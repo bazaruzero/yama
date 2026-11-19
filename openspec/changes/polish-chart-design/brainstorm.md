@@ -1,0 +1,5 @@
+Operators need to inspect dense charts during polling. The agreed intent retains Go-rendered monotone curves, introduces transparent fills and removes repeated dots. Render inspection targets and their descriptions on the server. Keep the panel shell stable during polling so inspection can continue. Use the original configured series position for each color. Later cycles own localization and view controls.
+
+The supplied intent records the operator's design decisions. On the existing 800-unit chart, 360 visible circles are only about two units apart. Transparent hit regions preserve sample inspection while freeing the visible surface for the curve. A client-side nearest-sample search would require processing a series in the browser. Server-prepared hit regions fit the existing Go renderer and let the browser use native hit testing.
+
+The current panel fragment owns its polling trigger. A persistent shell can retain the tooltip and pointer context while a response replaces the drawing. Keeping the existing fragment endpoint preserves the server's connectivity and empty-state behavior.

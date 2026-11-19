@@ -2,7 +2,11 @@
 package chart
 
 import (
+	"encoding/base64"
 	"fmt"
+	"html"
+	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +38,8 @@ type Options struct {
 	// From and To define the visible time window (the x axis domain).
 	// Points outside the window are excluded.
 	From, To time.Time
+	// Panel identifies this plot within the dashboard document.
+	Panel string
 }
 
 // Series is one named metric series rendered as a single line.
@@ -43,9 +49,7 @@ type Series struct {
 }
 
 // Clip returns only the points that fall within the window in opts, in
-// their original order, for each series. Render draws exactly these points;
-// callers use the clipped lengths to decide between a chart and a no-data
-// state.
+// their original order, for each series.
 func Clip(series []Series, opts Options) []Series {
 	out := make([]Series, len(series))
 	for i, s := range series {
@@ -97,98 +101,175 @@ func Render(series []Series, opts Options) string {
 		to = from.Add(time.Second)
 	}
 
-	ymin, ymax := vmin, vmax
-	if ymin == ymax {
-		ymin, ymax = vmin-1, vmax+1
-	} else {
-		pad := (vmax - vmin) * 0.1
-		ymin, ymax = vmin-pad, vmax+pad
+	// Scale before subtracting extrema so opposite-sign large values and
+	// subnormal ranges can share the same tick and projection arithmetic.
+	magnitude := math.Max(math.Abs(vmin), math.Abs(vmax))
+	scale := 1.0
+	if magnitude > 0 {
+		_, exponent := math.Frexp(magnitude)
+		scale = math.Ldexp(1, exponent-1)
 	}
-
-	plotX0, plotX1 := padL, width-padR
-	plotY0, plotY1 := padTop, height-padBot
-	spanX := float64(to.Sub(from))
-	spanY := ymax - ymin
-
-	xOf := func(ts time.Time) float64 {
-		frac := float64(ts.Sub(from)) / spanX
-		return plotX0 + frac*(plotX1-plotX0)
+	lo, hi := vmin/scale, vmax/scale
+	// Around a constant value, reserve enough space for distinct readable
+	// ticks, even when neighboring samples differ by only one ULP.
+	if hi-lo < 1e-10 {
+		lo -= 0.5
+		hi += 0.5
 	}
-	yOf := func(v float64) float64 {
-		frac := (v - ymin) / spanY
-		return plotY1 - frac*(plotY1-plotY0)
+	step := niceStep((hi-lo)/4*scale) / scale
+	if step == 0 || math.IsInf(step, 0) {
+		step = math.Max((hi-lo)/4, math.SmallestNonzeroFloat64)
 	}
-
-	single := len(in) == 1
+	lowTick, highTick := math.Floor(lo/step), math.Ceil(hi/step)
+	ymin, ymax := lowTick*step, highTick*step
+	// Count intervals separately: incrementing a large tick index by one
+	// can fail to advance at float64 precision.
+	intervals := int(math.Round(highTick - lowTick))
+	type tick struct {
+		value float64
+		label string
+	}
+	ticks := make([]tick, 0, intervals+1)
+	left := padL
+	for i := 0; i <= intervals; i++ {
+		value := (lowTick + float64(i)) * step * scale
+		if math.IsInf(value, 0) {
+			continue
+		}
+		if value == 0 {
+			value = 0
+		} // Suppress negative zero in axis labels.
+		label := strconv.FormatFloat(value, 'g', 12, 64)
+		ticks = append(ticks, tick{value, label})
+		// The narrow layout uses 20-unit tabular labels. Allow for a
+		// digit's advance and a small gap on each side of the text.
+		left = math.Max(left, math.Ceil(12.5*float64(len(label))+8))
+	}
+	plotRight, plotBottom := width-padR, height-padBot
+	xOf := func(ts time.Time) float64 { return left + float64(ts.Sub(from))/float64(to.Sub(from))*(plotRight-left) }
+	yOf := func(value float64) float64 { return plotBottom - (value/scale-ymin)/(ymax-ymin)*(plotBottom-padTop) }
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="img">`, width, height)
-
-	// Y axis: grid lines and labels at 5 positions.
-	for k := 0; k <= 4; k++ {
-		y := plotY0 + float64(k)*(plotY1-plotY0)/4
-		v := ymax - float64(k)*spanY/4
-		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/>`, plotX0, y, plotX1, y)
-		fmt.Fprintf(&b, `<text class="label label-y" x="%g" y="%g" text-anchor="end">%s</text>`, plotX0-6, y+4, fmtVal(v))
+	fmt.Fprintf(&b, `<svg class="chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Metric chart, UTC" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g">`, width, height, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), left, plotRight, padTop, plotBottom)
+	for _, t := range ticks {
+		y := math.Round(yOf(t.value))
+		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/><text class="label label-y" x="%g" y="%g" text-anchor="end">%s</text>`, left, y, plotRight, y, left-6, y+4, t.label)
 	}
-
-	// X axis: 7 grid ticks and UTC time labels across the window.
-	ticks := 6
-	for k := 0; k <= ticks; k++ {
-		x := plotX0 + float64(k)*(plotX1-plotX0)/float64(ticks)
-		ts := from.Add(time.Duration(float64(k) * float64(to.Sub(from)) / float64(ticks)))
-		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/>`, x, plotY0, x, plotY1)
+	for k := 0; k <= 6; k++ {
+		ts := from.Add(time.Duration(float64(to.Sub(from)) * float64(k) / 6))
 		anchor := "middle"
 		if k == 0 {
 			anchor = "start"
-		} else if k == ticks {
+		} else if k == 6 {
 			anchor = "end"
 		}
-		fmt.Fprintf(&b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s">%s</text>`, x, plotY1+18, anchor, ts.UTC().Format("15:04:05"))
+		fmt.Fprintf(&b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s" data-time="%s">%s</text>`, math.Round(xOf(ts)), plotBottom+18, anchor, ts.UTC().Format(time.RFC3339Nano), ts.UTC().Format("15:04:05"))
 	}
-
+	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
+	var hits []hit
 	for i, s := range in {
 		if len(s.Points) == 0 {
 			continue
 		}
-		var colorAttr string
-		if !single {
-			colorAttr = fmt.Sprintf(` style="stroke:%s"`, seriesColorAt(i))
+		id := fmt.Sprintf("area-%s-%d", panelID, i)
+		color := seriesColorAt(i)
+		opacity := "0.18"
+		if len(in) > 1 {
+			opacity = "0.09"
 		}
+		fmt.Fprintf(&b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
 		verts := make([][2]float64, len(s.Points))
+		name := html.EscapeString(s.Name)
 		for j, p := range s.Points {
-			verts[j] = [2]float64{xOf(p.Timestamp), yOf(p.Value)}
+			x, y := xOf(p.Timestamp), yOf(p.Value)
+			verts[j] = [2]float64{x, y}
+			hits = append(hits, hit{x, y, name, p})
 		}
-		fmt.Fprintf(&b, `<path class="line" fill="none" stroke-linejoin="round" stroke-linecap="round"%s d="%s"/>`, colorAttr, smoothPath(verts))
-		var dotColorAttr string
-		if !single {
-			dotColorAttr = fmt.Sprintf(` style="fill:%s"`, seriesColorAt(i))
+		path := smoothPath(verts)
+		// A short capped stroke marks an isolated observation.
+		if len(verts) == 1 {
+			path += " h0.01"
 		}
-		for _, p := range s.Points {
-			fmt.Fprintf(&b, `<circle class="dot" cx="%g" cy="%g" r="2.5"%s><title>%s — %s</title></circle>`,
-				xOf(p.Timestamp), yOf(p.Value), dotColorAttr, p.Timestamp.UTC().Format("2006-01-02 15:04:05"), fmtVal(p.Value))
-		}
+		fmt.Fprintf(&b, `<path class="area" fill="url(#%s)" d="%s V%g H%s Z"/>`, id, path, plotBottom, coord(verts[0][0]))
+		fmt.Fprintf(&b, `<path class="line" fill="none" stroke-linejoin="round" stroke-linecap="round" style="stroke:%s" d="%s"/>`, color, path)
 	}
-
-	// Legend sits below the chart, under the x axis labels.
-	var legend string
-	if single {
-		last := in[0].Points[len(in[0].Points)-1].Value
-		legend = fmt.Sprintf("min %s · max %s · current %s", fmtVal(vmin), fmtVal(vmax), fmtVal(last))
-	} else {
-		parts := make([]string, 0, len(in))
-		for _, s := range in {
-			if len(s.Points) == 0 {
-				parts = append(parts, s.Name+": —")
-				continue
+	b.WriteString(`<g fill="transparent">`)
+	writeHits(&b, hits, left, plotRight, plotBottom)
+	b.WriteString("</g>")
+	fmt.Fprintf(&b, `<line class="crosshair" visibility="hidden" pointer-events="none" y1="%g" y2="%g"/></svg><ul class="legend" aria-label="Series">`, padTop, plotBottom)
+	for i, s := range in {
+		name := html.EscapeString(s.Name)
+		summary := name + ": —"
+		if len(s.Points) > 0 {
+			value := fmtVal(s.Points[len(s.Points)-1].Value)
+			summary = name + ": " + value
+			if len(in) == 1 {
+				summary = name + " · min " + fmtVal(vmin) + " · max " + fmtVal(vmax) + " · current " + value
 			}
-			parts = append(parts, s.Name+": "+fmtVal(s.Points[len(s.Points)-1].Value))
 		}
-		legend = strings.Join(parts, " · ")
+		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s">%s</li>`, name, i, seriesColorAt(i), summary)
 	}
-	fmt.Fprintf(&b, `<text class="legend" x="%g" y="%g" text-anchor="middle">%s</text>`,
-		width/2, plotY1+40, legend)
-	b.WriteString(`</svg>`)
+	b.WriteString("</ul>")
 	return b.String()
+}
+
+func niceStep(target float64) float64 {
+	if target == 0 {
+		return 0
+	}
+	base := math.Pow10(int(math.Floor(math.Log10(target))))
+	for _, factor := range []float64{1, 2, 5} {
+		if target <= factor*base {
+			return factor * base
+		}
+	}
+	return 10 * base
+}
+
+type hit struct {
+	x, y   float64
+	series string
+	point  agent.Point
+}
+
+// writeHits partitions time at adjacent sample midpoints. At shared times,
+// vertical midpoints select the closest value. The browser uses native SVG
+// hit testing, including on the empty margins before and after the samples.
+func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64) {
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].x == hits[j].x {
+			return hits[i].y < hits[j].y
+		}
+		return hits[i].x < hits[j].x
+	})
+	for i := 0; i < len(hits); {
+		end := i + 1
+		for end < len(hits) && hits[end].x == hits[i].x {
+			end++
+		}
+		edge := right
+		if end < len(hits) {
+			edge = math.Round((hits[i].x+hits[end].x)*50) / 100
+		}
+		top := padTop
+		for j := i; j < end; j++ {
+			h := hits[j]
+			lower := bottom
+			if j+1 < end {
+				lower = math.Round((h.y+hits[j+1].y)*50) / 100
+			}
+			ts := h.point.Timestamp.UTC().Format(time.RFC3339Nano)
+			value := fmtVal(h.point.Value)
+			fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`, coord(left), coord(top), coord(edge-left), coord(lower-top), coord(h.x), h.series, ts, value, h.series, ts, value)
+			top = lower
+		}
+		left = edge
+		i = end
+	}
+}
+
+// coord rounds geometry to hundredths of a view-box unit for compact SVG.
+func coord(v float64) string {
+	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
 }
 
 // smoothPath returns a smooth SVG path through the vertices: a monotone
@@ -201,7 +282,7 @@ func smoothPath(v [][2]float64) string {
 		return ""
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "M %g %g", v[0][0], v[0][1])
+	fmt.Fprintf(&b, "M %s %s", coord(v[0][0]), coord(v[0][1]))
 	if len(v) == 1 {
 		return b.String()
 	}
@@ -228,10 +309,10 @@ func smoothPath(v [][2]float64) string {
 		if dx == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, " C %g %g %g %g %g %g",
-			v[k][0]+dx/3, v[k][1]+tangents[k]*dx/3,
-			v[k+1][0]-dx/3, v[k+1][1]-tangents[k+1]*dx/3,
-			v[k+1][0], v[k+1][1])
+		fmt.Fprintf(&b, " C %s %s %s %s %s %s",
+			coord(v[k][0]+dx/3), coord(v[k][1]+tangents[k]*dx/3),
+			coord(v[k+1][0]-dx/3), coord(v[k+1][1]-tangents[k+1]*dx/3),
+			coord(v[k+1][0]), coord(v[k+1][1]))
 	}
 	return b.String()
 }

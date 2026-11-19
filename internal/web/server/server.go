@@ -137,9 +137,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePanel returns one panel body fragment: chart, no-data, or error
-// state. The fragment carries its own htmx polling attributes so the swap
-// keeps refreshing in place. Any fetch result updates the connectivity
-// state that drives the banner.
+// state. The persistent panel body polls for this content. Each result
+// updates the connectivity state that drives the banner.
 func (s *Server) handlePanel(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	g, ok := s.findGraph(name)
@@ -193,14 +192,11 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 		}
 	}
 
-	window := chart.Options{From: from, To: to}
-	clipped := chart.Clip(series, window)
-	for _, ser := range clipped {
-		if len(ser.Points) > 0 {
-			view.State = stateChart
-			view.Chart = template.HTML(chart.Render(clipped, window))
-			return view
-		}
+	window := chart.Options{From: from, To: to, Panel: g.Name}
+	if markup := chart.Render(series, window); markup != "" {
+		view.State = stateChart
+		view.Chart = template.HTML(markup)
+		return view
 	}
 	view.State = stateNoData
 	return view

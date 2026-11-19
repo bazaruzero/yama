@@ -161,10 +161,11 @@ Then open `http://localhost:8081`.
 
 ### Behavior
 
-- Each panel shows the **last hour** of its metric(s) as a smooth line chart
-  (per-series or min/max/current legend under the chart, tooltips on every
-  point) and refreshes automatically every `refresh.interval` — no page
-  reload, no user action.
+- Each panel shows the **last hour** of its metrics. Hover over the plot
+  to inspect the nearest sample's UTC timestamp and value. The crosshair
+  and tooltip follow the pointer and stay visible during automatic refresh.
+  A single-series legend shows the minimum, maximum and current value.
+  Multi-series legends show each metric's current value in its configured color.
 - A metric with no data in the window renders an explicit "No data in the
   last hour" panel; the rest of the page is unaffected.
 - If the agent becomes unreachable, a visible banner appears and panels
@@ -174,6 +175,23 @@ Then open `http://localhost:8081`.
 - The page uses a light warm theme; all assets (including the vendored
   htmx) are embedded in the binary and served by the frontend itself — no
   CDN, no external requests, no Node/npm toolchain.
+
+### Dashboard design tokens
+
+The embedded stylesheet in `internal/web/server/assets/app.css` defines
+the tokens shared by panels, legends, tooltips and dashboard controls.
+
+| Purpose | CSS custom properties |
+| --- | --- |
+| Page, panel and inset backgrounds | `--bg`, `--panel`, `--surface-soft` |
+| Borders and chart guides | `--border`, `--grid` |
+| Text, secondary text, accent and errors | `--text`, `--muted`, `--accent`, `--error` |
+| Interface and detail typography | `--font-ui`, `--font-detail` |
+| Spacing scale | `--space-1`, `--space-2`, `--space-3`, `--space-4`, `--space-6` |
+| Corner radii and floating tooltip shadow | `--radius-sm`, `--radius-panel`, `--shadow-float` |
+
+The chart renderer assigns palette colors by position in the graph's
+configured metric list. The matching legend chip receives `--series-color`.
 
 ## How collection is scheduled
 

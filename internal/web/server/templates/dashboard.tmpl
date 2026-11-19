@@ -6,6 +6,7 @@
   <title>YAMA Dashboard</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
 </head>
 <body>
   <h1>YAMA</h1>
@@ -16,7 +17,11 @@
         <h2>{{.Graph.Name}}</h2>
         {{with .Graph.Description}}<p class="panel-desc">{{.}}</p>{{end}}
       </header>
-      {{template "panelbody.tmpl" .}}
+      <div class="panel-body" hx-get="{{.PanelURL}}" hx-trigger="every {{.Interval}}" hx-swap="innerHTML">{{template "panelbody.tmpl" .}}</div>
+      <div class="chart-tooltip" role="tooltip" hidden>
+        <time></time>
+        <span class="reading"></span>
+      </div>
     </section>{{end}}
   </main>
 </body>
