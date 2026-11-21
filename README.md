@@ -162,7 +162,10 @@ Then open `http://localhost:8081`.
 ### Behavior
 
 - Each panel shows the **last hour** of its metrics. Hover over the plot
-  to inspect the nearest sample's UTC timestamp and value. The crosshair
+  to inspect the nearest sample's local date, time and value. Axis labels
+  and hover times use your browser's timezone, including daylight saving
+  transitions. Each viewer sees their own local times after every refresh.
+  With JavaScript disabled, the axis shows UTC. The crosshair
   and tooltip follow the pointer and stay visible during automatic refresh.
   A single-series legend shows the minimum, maximum and current value.
   Multi-series legends show each metric's current value in its configured color.

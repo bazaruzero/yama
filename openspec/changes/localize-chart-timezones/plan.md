@@ -1,0 +1,1 @@
+Run the timezone checks against the existing UTC-only dashboard first. Extend the shared script to localize formatted text without changing the UTC machine attributes. Check the real browser in several emulated timezones, including a real htmx refresh. Run the repository gates and document how to test on localhost.
