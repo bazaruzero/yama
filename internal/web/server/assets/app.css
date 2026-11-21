@@ -70,7 +70,7 @@ main.grid {
 .panel-body { min-height: 10rem; }
 .chart { width: 100%; height: auto; display: block; }
 .chart .grid { stroke: var(--grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart .line { stroke-width: 2; vector-effect: non-scaling-stroke; }
+.chart .line { stroke-width: 1; vector-effect: non-scaling-stroke; }
 .chart .label {
   fill: var(--muted);
   font: 13px var(--font-ui);
