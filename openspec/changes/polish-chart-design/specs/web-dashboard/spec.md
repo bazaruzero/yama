@@ -14,3 +14,7 @@ The dashboard SHALL render smooth series lines with translucent gradient fills, 
 #### Scenario: Empty series
 - **WHEN** an earlier configured series has no points
 - **THEN** the remaining lines retain their configured palette positions and the legend identifies the empty series
+
+#### Scenario: Collection begins late in the display window
+- **WHEN** the earliest sample is in the latter half of the one-hour window
+- **THEN** the chart identifies the leading interval without readings, plots observations at their actual times, and keeps the current value easy to distinguish from the minimum and maximum

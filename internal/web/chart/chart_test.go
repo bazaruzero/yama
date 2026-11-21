@@ -84,7 +84,7 @@ func TestRenderFlatSeries(t *testing.T) {
 	if strings.Contains(got, "NaN") {
 		t.Errorf("chart contains NaN:\n%s", got)
 	}
-	if !strings.Contains(got, "min 5.00 · max 5.00 · current 5.00") {
+	if !strings.Contains(got, `<strong class="legend-current">current 5</strong> <span class="legend-min">min 5</span> <span class="legend-max">max 5</span>`) {
 		t.Errorf("missing flat legend values:\n%s", got)
 	}
 }
@@ -142,7 +142,7 @@ func TestRenderMultiSeries(t *testing.T) {
 		t.Error("expected gradient per line and no sample dots")
 	}
 	// Per-series legend: name + current value for each series.
-	if !strings.Contains(got, "commits: 4.00") || !strings.Contains(got, "reads: 9.00") {
+	if !strings.Contains(got, `commits</span> <strong class="legend-current">4</strong>`) || !strings.Contains(got, `reads</span> <strong class="legend-current">9</strong>`) {
 		t.Errorf("missing per-series legend:\n%s", got)
 	}
 	if strings.Contains(got, "min ") && strings.Contains(got, "max ") {
@@ -169,10 +169,10 @@ func TestRenderMultiSeriesWithEmptySeries(t *testing.T) {
 	if n := strings.Count(got, `<path class="line"`); n != 1 {
 		t.Errorf("line paths = %d, want 1 (empty series draws nothing):\n%s", n, got)
 	}
-	if !strings.Contains(got, "alive: 2.00") {
+	if !strings.Contains(got, `alive</span> <strong class="legend-current">2</strong>`) {
 		t.Errorf("missing legend for populated series:\n%s", got)
 	}
-	if !strings.Contains(got, "dead: —") {
+	if !strings.Contains(got, `dead</span> <strong class="legend-current">—</strong>`) {
 		t.Errorf("missing legend entry for empty series:\n%s", got)
 	}
 }
@@ -230,7 +230,7 @@ func TestSmoothPath(t *testing.T) {
 			// without overshooting the data.
 			name:  "peak has zero tangent and no overshoot",
 			verts: [][2]float64{{0, 0}, {3, 3}, {6, 0}},
-			want:  "M 0 0 C 1 1 2 3 3 3 C 4 3 5 1 6 0",
+			want:  "M 0 0 C 1 1 2 3 3 3 4 3 5 1 6 0",
 		},
 	}
 	for _, tt := range tests {
@@ -260,11 +260,11 @@ func TestRenderLegendAxesAndScaling(t *testing.T) {
 	}}}
 	got := Render(series, Options{From: winFrom, To: winTo})
 
-	if !strings.Contains(got, "min 0.00 · max 5.00 · current 1.00") {
+	if !strings.Contains(got, `<strong class="legend-current">current 1</strong> <span class="legend-min">min 0</span> <span class="legend-max">max 5</span>`) {
 		t.Errorf("missing min/max/current legend:\n%s", got)
 	}
 
-	for _, want := range []string{">0<", ">2<", ">4<", ">6<", `data-x="48"`, `data-x="418"`, ">11:00:00<", ">12:00:00<", `</svg><ul class="legend"`, `data-series-index="0"`, `class="crosshair"`} {
+	for _, want := range []string{">0<", ">2<", ">4<", ">6<", `data-x="48"`, `data-x="418"`, ">11:00<", ">12:00<", `</svg><ul class="legend"`, `data-series-index="0"`, `class="crosshair"`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -291,8 +291,8 @@ func TestSharedTimeHitRegionsAndIdentity(t *testing.T) {
 	}
 	got := Render(series, Options{From: winFrom, To: winTo, Panel: "my panel"})
 	for _, want := range []string{
-		`class="hit" x="48" y="14" width="740" height="124" data-x="418" data-series="&lt;high&gt;"`,
-		`class="hit" x="48" y="138" width="740" height="124" data-x="418" data-series="low"`,
+		`class="hit" x="48" y="14" width="740" height="108" data-x="418" data-series="&lt;high&gt;"`,
+		`class="hit" x="48" y="122" width="740" height="108" data-x="418" data-series="low"`,
 		`data-series="&lt;high&gt;" data-series-index="1" style="--series-color:` + palette[1],
 		`aria-label="&lt;high&gt; 2026-10-02T11:30:00Z 10.00"`,
 	} {
@@ -325,5 +325,37 @@ func TestAdjacentValuesAndWideTickGutter(t *testing.T) {
 		if len(ticks) < 2 || ticks[0][1] == ticks[1][1] {
 			t.Errorf("indistinct tick labels near %g", v)
 		}
+	}
+}
+
+func TestLeadingCoverageAndCompactAxis(t *testing.T) {
+	latest := Series{Name: "recent", Points: []agent.Point{{Timestamp: at(45, 12), Value: 0.01234}}}
+	for _, tc := range []struct {
+		name string
+		data []Series
+		note bool
+	}{
+		{"late sample", []Series{latest}, true},
+		{"one series has earlier data", []Series{latest, {Name: "early", Points: []agent.Point{{Timestamp: at(29, 59), Value: 1}}}}, false},
+		{"half covered", []Series{{Name: "m", Points: []agent.Point{{Timestamp: at(30, 0), Value: 1}}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Render(tc.data, Options{From: winFrom, To: winTo})
+			if strings.Contains(got, ">No earlier samples</text>") != tc.note {
+				t.Errorf("coverage annotation mismatch")
+			}
+			for _, want := range []string{`viewBox="0 0 800 260"`, `data-plot-bottom="230"`, `data-time="2026-10-02T11:00:00Z">11:00<`} {
+				if !strings.Contains(got, want) {
+					t.Errorf("missing %s", want)
+				}
+			}
+			if tc.name == "late sample" {
+				for _, want := range []string{`data-time="2026-10-02T11:45:12Z"`, "current 0.01234<"} {
+					if !strings.Contains(got, want) {
+						t.Errorf("missing %s", want)
+					}
+				}
+			}
+		})
 	}
 }

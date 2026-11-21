@@ -10,6 +10,8 @@ Run yama-web with a graph containing one metric collected every ten seconds and 
 
 ## Scope
 
+For a newly started collector, inspect a graph with readings only in the last few minutes. The full hour should remain visible, with an indication that earlier samples are unavailable. Check that the latest session count stands out in the legend, whole counts have no decimal suffix, and the legend sits close to the time axis.
+
 Timestamps use UTC. Range selection, refresh controls, zoom and interactive legend selection belong to later features.
 
 ## Automated verification
@@ -18,4 +20,4 @@ Timestamps use UTC. Range selection, refresh controls, zoom and interactive lege
 - Chrome exercised the real dashboard with a local fixture serving 360 samples per series. Both the single-series and two-series panels rendered their expected curves and gradients. All requests stayed on the dashboard origin.
 - During a ten-second poll, the SVG changed and the stationary pointer's reading advanced by ten seconds. The panel persisted, and the chart and tooltip stayed visible in every sampled animation frame.
 - Chrome showed two columns at 1440 pixels and one at 390 pixels without page overflow.
-- The deterministic 360-sample rendering test measured 107,500 uncompressed bytes, compared with 87,234 before the change.
+- The deterministic 360-sample rendering test measured 106,134 uncompressed bytes, compared with 87,234 before the change.

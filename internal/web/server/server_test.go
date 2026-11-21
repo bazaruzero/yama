@@ -29,6 +29,8 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 	}{
 		{"/static/htmx.min.js", "text/javascript", "htmx"},
 		{"/static/app.css", "text/css", "--space-"},
+		{"/static/app.css", "text/css", ".chart .coverage-note"},
+		{"/static/app.css", "text/css", ".legend-current"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
 	} {
 		resp, err := http.Get(ts.URL + tc.path)

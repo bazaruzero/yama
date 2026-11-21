@@ -17,9 +17,9 @@ import (
 // SVG canvas dimensions.
 const (
 	width  = 800.0
-	height = 320.0
+	height = 260.0
 	padTop = 14.0
-	padBot = 58.0 // room for x axis labels and the legend line below them
+	padBot = 30.0 // room for x axis labels; the legend is outside the SVG
 	padL   = 48.0 // room for y axis labels
 	padR   = 12.0
 )
@@ -76,9 +76,13 @@ func Render(series []Series, opts Options) string {
 	in := Clip(series, opts)
 
 	vmin, vmax := 0.0, 0.0
+	earliest := opts.To
 	first := true
 	for _, s := range in {
 		for _, p := range s.Points {
+			if p.Timestamp.Before(earliest) {
+				earliest = p.Timestamp
+			}
 			if first {
 				vmin, vmax = p.Value, p.Value
 				first = false
@@ -162,7 +166,10 @@ func Render(series []Series, opts Options) string {
 		} else if k == 6 {
 			anchor = "end"
 		}
-		fmt.Fprintf(&b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s" data-time="%s">%s</text>`, math.Round(xOf(ts)), plotBottom+18, anchor, ts.UTC().Format(time.RFC3339Nano), ts.UTC().Format("15:04:05"))
+		fmt.Fprintf(&b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s" data-time="%s">%s</text>`, math.Round(xOf(ts)), plotBottom+18, anchor, ts.UTC().Format(time.RFC3339Nano), ts.UTC().Format("15:04"))
+	}
+	if earliest.Sub(from) >= to.Sub(from)/2 {
+		fmt.Fprintf(&b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">No earlier samples</text>`, (left+xOf(earliest))/2, (padTop+plotBottom)/2)
 	}
 	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
 	var hits []hit
@@ -198,15 +205,17 @@ func Render(series []Series, opts Options) string {
 	fmt.Fprintf(&b, `<line class="crosshair" visibility="hidden" pointer-events="none" y1="%g" y2="%g"/></svg><ul class="legend" aria-label="Series">`, padTop, plotBottom)
 	for i, s := range in {
 		name := html.EscapeString(s.Name)
-		summary := name + ": —"
+		value := "—"
 		if len(s.Points) > 0 {
-			value := fmtVal(s.Points[len(s.Points)-1].Value)
-			summary = name + ": " + value
-			if len(in) == 1 {
-				summary = name + " · min " + fmtVal(vmin) + " · max " + fmtVal(vmax) + " · current " + value
-			}
+			value = strconv.FormatFloat(s.Points[len(s.Points)-1].Value, 'g', 6, 64)
 		}
-		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s">%s</li>`, name, i, seriesColorAt(i), summary)
+		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><span class="legend-name">%s</span> `, name, i, seriesColorAt(i), name)
+		if len(in) == 1 {
+			fmt.Fprintf(&b, `<strong class="legend-current">current %s</strong> <span class="legend-min">min %s</span> <span class="legend-max">max %s</span>`, value, strconv.FormatFloat(vmin, 'g', 6, 64), strconv.FormatFloat(vmax, 'g', 6, 64))
+		} else {
+			fmt.Fprintf(&b, `<strong class="legend-current">%s</strong>`, value)
+		}
+		b.WriteString("</li>")
 	}
 	b.WriteString("</ul>")
 	return b.String()
@@ -304,12 +313,18 @@ func smoothPath(v [][2]float64) string {
 			tangents[k] = (deltas[k-1] * deltas[k]) / (deltas[k-1] + deltas[k])
 		}
 	}
+	started := false
 	for k := 0; k < n; k++ {
 		dx := v[k+1][0] - v[k][0]
 		if dx == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, " C %s %s %s %s %s %s",
+		// Additional cubic segments reuse the first SVG command.
+		if !started {
+			b.WriteString(" C")
+			started = true
+		}
+		fmt.Fprintf(&b, " %s %s %s %s %s %s",
 			coord(v[k][0]+dx/3), coord(v[k][1]+tangents[k]*dx/3),
 			coord(v[k+1][0]-dx/3), coord(v[k+1][1]-tangents[k+1]*dx/3),
 			coord(v[k+1][0]), coord(v[k+1][1]))
