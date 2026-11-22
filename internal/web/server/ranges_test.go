@@ -20,6 +20,9 @@ func TestPanelRequestBounds(t *testing.T) {
 		span  time.Duration
 	}{
 		{"", time.Hour},
+		{"range=1m", time.Minute},
+		{"range=5m", 5 * time.Minute},
+		{"range=3h&p.A.B.range=1m", time.Minute},
 		{"range=3h", 3 * time.Hour},
 		{"range=3h&p.A.B.range=15m", 15 * time.Minute},
 		{"range=3h&p.A.B.range=wrong", 3 * time.Hour},

@@ -26,7 +26,7 @@ func TestDashboardRangeControls(t *testing.T) {
 			if !found || !strings.Contains(options, `value="`+control.selected+`" selected`) {
 				t.Errorf("query %q: %s missing selected %s", tc.query, control.attr, control.selected)
 			}
-			for _, preset := range []string{"15m", "30m", "1h", "3h", "6h", "12h", "24h"} {
+			for _, preset := range []string{"1m", "5m", "15m", "30m", "1h", "3h", "6h", "12h", "24h"} {
 				if !strings.Contains(options, `value="`+preset+`"`) {
 					t.Errorf("%s missing preset %s", control.attr, preset)
 				}

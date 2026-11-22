@@ -180,7 +180,7 @@ Then open `http://localhost:8081`.
 
 ### Chart time ranges
 
-Choose **15m, 30m, 1h, 3h, 6h, 12h or 24h** for the dashboard. Each panel
+Choose **1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h or 24h** for the dashboard. Each panel
 inherits that range until you choose a panel override. Clearing the override
 restores the dashboard selection. A relative range advances with each poll.
 The URL records your choices so you can share a view or revisit it with Back.

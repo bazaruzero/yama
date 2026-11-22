@@ -31,7 +31,7 @@ A panel with no readings in its selected interval SHALL show an empty-state mess
 ## ADDED Requirements
 
 ### Requirement: Shareable time range selection
-The dashboard SHALL offer 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Each valid panel selection SHALL override the global selection. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Invalid selections SHALL fall back to the enclosing scope or the one-hour default. The URL SHALL reproduce the current selections across navigation, sharing and reload.
+The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Each valid panel selection SHALL override the global selection. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Invalid selections SHALL fall back to the enclosing scope or the one-hour default. The URL SHALL reproduce the current selections across navigation, sharing and reload.
 
 #### Scenario: Rolling override
 - **WHEN** the dashboard uses three hours and one panel overrides it with fifteen minutes

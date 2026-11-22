@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-var presets = []string{"15m", "30m", "1h", "3h", "6h", "12h", "24h"}
+var presets = []string{"1m", "5m", "15m", "30m", "1h", "3h", "6h", "12h", "24h"}
 
 type timeRange struct {
 	preset   string
