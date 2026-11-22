@@ -359,3 +359,61 @@ func TestLeadingCoverageAndCompactAxis(t *testing.T) {
 		})
 	}
 }
+
+func TestDayRenderingBudget(t *testing.T) {
+	points := make([]agent.Point, 86400)
+	for i := range points {
+		points[i] = agent.Point{Timestamp: winFrom.Add(time.Second * time.Duration(i)), Value: float64(i % 99)}
+	}
+	points[2143].Value = -111
+	points[2144].Value = 999
+	points[len(points)-1].Value = 27
+	got := Render([]Series{{Name: "m", Points: points}}, Options{From: winFrom, To: winFrom.Add(24 * time.Hour)})
+	n := strings.Count(got, `class="hit"`)
+	t.Logf("86400 samples: %d inspection targets, %d bytes", n, len(got))
+	if n > 1000 {
+		t.Errorf("too many inspection targets: %d", n)
+	}
+	for _, want := range []string{"current 27<", "min -111<", "max 999<", ">1000<", `data-value="-111.00"`, `data-value="999.00"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	var previous int
+	for _, i := range []int{0, 2143, 2144, len(points) - 1} {
+		p := strings.Index(got, `data-series="m" data-time="`+points[i].Timestamp.Format(time.RFC3339Nano)+`"`)
+		if p <= previous {
+			t.Errorf("sample %d missing or not chronological", i)
+		}
+		previous = p
+	}
+}
+
+func TestAdaptiveTimeLabels(t *testing.T) {
+	series := []Series{{Name: "m", Points: []agent.Point{{Timestamp: winFrom, Value: 1}}}}
+	for _, span := range []time.Duration{12*time.Hour - time.Nanosecond, 12 * time.Hour, 24 * time.Hour} {
+		got := Render(series, Options{From: winFrom, To: winFrom.Add(span)})
+		dateTicks := strings.Count(got, `data-time-format="date-time"`)
+		long := span >= 12*time.Hour
+		if (dateTicks > 0) != long || (long && (dateTicks > 5 || !strings.Contains(got, ">10-02 11:00<"))) {
+			t.Errorf("date ticks = %d for %s", dateTicks, span)
+		}
+	}
+}
+
+func TestDecimationThresholdAndCoincidentSamples(t *testing.T) {
+	points := make([]agent.Point, maxPlottedPoints+1)
+	for i := range points {
+		points[i] = agent.Point{Timestamp: winFrom, Value: 10}
+	}
+	points[30].Value = 42
+	points[31].Value = -20
+	got := decimate(points[:maxPlottedPoints])
+	if len(got) != maxPlottedPoints {
+		t.Errorf("within-budget points reduced to %d", len(got))
+	}
+	got = decimate(points)
+	if len(got) != 4 || got[0] != points[0] || got[1] != points[30] || got[2] != points[31] || got[3] != points[len(points)-1] {
+		t.Error("coincident samples lost ordered extremes or endpoints")
+	}
+}

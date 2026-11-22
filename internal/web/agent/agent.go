@@ -57,8 +57,8 @@ type rawPoint struct {
 func (c *Client) Points(ctx context.Context, name string, from, to time.Time) ([]Point, error) {
 	u := fmt.Sprintf("%s/api/v1/metrics/%s/data", c.baseURL, url.PathEscape(name))
 	q := url.Values{}
-	q.Set("from", from.Format(time.RFC3339))
-	q.Set("to", to.Format(time.RFC3339))
+	q.Set("from", from.Format(time.RFC3339Nano))
+	q.Set("to", to.Format(time.RFC3339Nano))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, &Error{Metric: name, Err: err}

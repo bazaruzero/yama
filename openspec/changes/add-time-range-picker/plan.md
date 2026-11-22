@@ -1,0 +1,1 @@
+Test the default, presets, fixed ranges, tampered input, panel precedence and nanosecond request bounds at HTTP entry points. Exercise a day of one-second samples with spikes and validate retained extrema and last value. Test controls against actual fragments, localized day labels and browser history. Deploy the verified web binary for operator review.

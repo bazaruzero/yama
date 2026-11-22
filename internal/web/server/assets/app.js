@@ -33,7 +33,10 @@
   function localizeCharts(root) {
     for (const chart of root.querySelectorAll("svg.chart")) {
       for (const tick of chart.querySelectorAll(".label-x[data-time]")) {
-        tick.textContent = clockTime(localDate(tick.dataset.time));
+        const date = localDate(tick.dataset.time);
+        const day = tick.dataset.timeFormat === "date-time"
+          ? twoDigits(date.getMonth() + 1) + "-" + twoDigits(date.getDate()) + " " : "";
+        tick.textContent = day + clockTime(date);
       }
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (zone !== "UTC") {
@@ -82,6 +85,32 @@
   }
 
   localizeCharts(document);
+  // Polls and immediate redraws read the same URL, including after a panel
+  // switches from a fixed period back to an inherited rolling range.
+  document.addEventListener("htmx:configRequest", event => {
+    if (event.detail.elt.matches(".panel-body")) {
+      const endpoint = new URL(event.detail.path, location.href);
+      event.detail.path = endpoint.pathname + location.search;
+    }
+  });
+  document.addEventListener("change", event => {
+    const select = event.target;
+    if (!select.matches("#dashboard-range, .panel-range")) return;
+    const panel = select.closest(".panel");
+    const prefix = panel ? "p." + panel.dataset.panel + "." : "";
+    const url = new URL(location.href);
+    for (const key of ["range", "from", "to"]) url.searchParams.delete(prefix + key);
+    if (select.value !== "inherit") url.searchParams.set(prefix + "range", select.value);
+    history.pushState(null, "", url);
+    const panels = panel ? [panel] : document.querySelectorAll(".panel");
+    for (const target of panels) {
+      if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
+      const body = target.querySelector(".panel-body");
+      htmx.trigger(body, "htmx:abort");
+      htmx.trigger(body, "rangeChanged");
+    }
+  });
+  window.addEventListener("popstate", () => location.reload());
   for (const panel of document.querySelectorAll(".panel")) {
     panel.addEventListener("pointermove", event => {
       if (event.pointerType === "touch") return;

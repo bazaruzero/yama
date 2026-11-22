@@ -161,7 +161,7 @@ Then open `http://localhost:8081`.
 
 ### Behavior
 
-- Each panel shows the **last hour** of its metrics. Hover over the plot
+- Each panel starts with the **last hour** of its metrics. Hover over the plot
   to inspect the nearest sample's local date, time and value. Axis labels
   and hover times use your browser's timezone, including daylight saving
   transitions. Each viewer sees their own local times after every refresh.
@@ -169,8 +169,7 @@ Then open `http://localhost:8081`.
   and tooltip follow the pointer and stay visible during automatic refresh.
   A single-series legend shows the minimum, maximum and current value.
   Multi-series legends show each metric's current value in its configured color.
-- A metric with no data in the window renders an explicit "No data in the
-  last hour" panel; the rest of the page is unaffected.
+- An empty panel identifies the window that has no readings.
 - If the agent becomes unreachable, a visible banner appears and panels
   switch to an error state; when the agent comes back, everything recovers
   automatically — no frontend restart needed. The frontend also starts
@@ -178,6 +177,28 @@ Then open `http://localhost:8081`.
 - The page uses a light warm theme; all assets (including the vendored
   htmx) are embedded in the binary and served by the frontend itself — no
   CDN, no external requests, no Node/npm toolchain.
+
+### Chart time ranges
+
+Choose **15m, 30m, 1h, 3h, 6h, 12h or 24h** for the dashboard. Each panel
+inherits that range until you choose a panel override. Clearing the override
+restores the dashboard selection. A relative range advances with each poll.
+The URL records your choices so you can share a view or revisit it with Back.
+
+| Example query | Result |
+| --- | --- |
+| `?range=3h` | All panels show the last three hours. |
+| `?range=3h&p.Active%20Sessions.range=15m` | Active Sessions shows fifteen minutes and other panels inherit three hours. |
+| `?from=2026-10-20T18:00:00Z&to=2026-10-20T21:00:00Z` | Polls repeatedly fetch the same fixed period. |
+
+Use either `range` or a complete, increasing RFC3339 `from` and `to` pair.
+Prefix any of these keys with `p.<graph name>.` for one panel. URL-encode
+graph names and timestamp offsets. Invalid or conflicting panel selections
+inherit the dashboard range; an invalid dashboard range defaults to one hour.
+At twelve hours and above, ticks include the local date. For dense series,
+each chart draws up to 1,000 representative samples per series. The visible
+curve retains bucket extrema and the first and last readings; the legend
+and vertical scale use all in-range samples.
 
 ### Dashboard design tokens
 

@@ -158,15 +158,19 @@ func Render(series []Series, opts Options) string {
 		y := math.Round(yOf(t.value))
 		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/><text class="label label-y" x="%g" y="%g" text-anchor="end">%s</text>`, left, y, plotRight, y, left-6, y+4, t.label)
 	}
-	for k := 0; k <= 6; k++ {
-		ts := from.Add(time.Duration(float64(to.Sub(from)) * float64(k) / 6))
+	layout, formatAttr, divisions := "15:04", "", 6
+	if to.Sub(from) >= 12*time.Hour {
+		layout, formatAttr, divisions = "01-02 15:04", ` data-time-format="date-time"`, 2
+	}
+	for k := 0; k <= divisions; k++ {
+		ts := from.Add(time.Duration(float64(to.Sub(from)) * float64(k) / float64(divisions)))
 		anchor := "middle"
 		if k == 0 {
 			anchor = "start"
-		} else if k == 6 {
+		} else if k == divisions {
 			anchor = "end"
 		}
-		fmt.Fprintf(&b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s" data-time="%s">%s</text>`, math.Round(xOf(ts)), plotBottom+18, anchor, ts.UTC().Format(time.RFC3339Nano), ts.UTC().Format("15:04"))
+		fmt.Fprintf(&b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s"%s data-time="%s">%s</text>`, math.Round(xOf(ts)), plotBottom+18, anchor, formatAttr, ts.UTC().Format(time.RFC3339Nano), ts.UTC().Format(layout))
 	}
 	if earliest.Sub(from) >= to.Sub(from)/2 {
 		fmt.Fprintf(&b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">No earlier samples</text>`, (left+xOf(earliest))/2, (padTop+plotBottom)/2)
@@ -184,9 +188,10 @@ func Render(series []Series, opts Options) string {
 			opacity = "0.09"
 		}
 		fmt.Fprintf(&b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
-		verts := make([][2]float64, len(s.Points))
+		plotted := decimate(s.Points)
+		verts := make([][2]float64, len(plotted))
 		name := html.EscapeString(s.Name)
-		for j, p := range s.Points {
+		for j, p := range plotted {
 			x, y := xOf(p.Timestamp), yOf(p.Value)
 			verts[j] = [2]float64{x, y}
 			hits = append(hits, hit{x, y, name, p})
@@ -221,6 +226,46 @@ func Render(series []Series, opts Options) string {
 	return b.String()
 }
 
+const maxPlottedPoints = 1000
+
+// decimate keeps the endpoints and the extrema in each occupied time bucket.
+// Input comes from the agent in ascending time order. Scale and legend
+// calculations use the original points; this reduction only affects drawing.
+func decimate(points []agent.Point) []agent.Point {
+	if len(points) <= maxPlottedPoints {
+		return points
+	}
+	first, last := points[0].Timestamp, points[len(points)-1].Timestamp
+	const buckets = (maxPlottedPoints - 2) / 2
+	span := float64(last.Sub(first))
+	bucketOf := func(p agent.Point) int {
+		if span == 0 {
+			return 0
+		}
+		return min(buckets-1, int(float64(p.Timestamp.Sub(first))/span*buckets))
+	}
+	out := make([]agent.Point, 1, maxPlottedPoints)
+	out[0] = points[0]
+	for i := 1; i < len(points)-1; {
+		bucket := bucketOf(points[i])
+		low, high := i, i
+		i++
+		for i < len(points)-1 && bucketOf(points[i]) == bucket {
+			if points[i].Value < points[low].Value {
+				low = i
+			}
+			if points[i].Value > points[high].Value {
+				high = i
+			}
+			i++
+		}
+		out = append(out, points[min(low, high)])
+		if low != high {
+			out = append(out, points[max(low, high)])
+		}
+	}
+	return append(out, points[len(points)-1])
+}
 func niceStep(target float64) float64 {
 	if target == 0 {
 		return 0

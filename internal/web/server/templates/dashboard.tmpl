@@ -9,20 +9,41 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <h1>YAMA</h1>
+  <div id="dashboard">
+  <header class="dashboard-header">
+    <h1>YAMA</h1>
+    <label class="range-control">Dashboard range
+      <select id="dashboard-range">{{template "range-options" .}}</select>
+    </label>
+  </header>
   <div id="banner" hx-get="/banner" hx-trigger="every {{.Interval}}" hx-swap="innerHTML">{{template "banner.tmpl" .BackendDown}}</div>
   <main class="grid">
-    {{range .Panels}}<section class="panel">
+    {{range .Panels}}<section class="panel" data-panel="{{.Graph.Name}}">
       <header class="panel-header">
-        <h2>{{.Graph.Name}}</h2>
-        {{with .Graph.Description}}<p class="panel-desc">{{.}}</p>{{end}}
+        <div>
+          <h2>{{.Graph.Name}}</h2>
+          {{with .Graph.Description}}<p class="panel-desc">{{.}}</p>{{end}}
+        </div>
+        <label class="range-control">Panel range
+          <select class="panel-range" aria-label="Time range for {{.Graph.Name}}">
+            <option value="inherit"{{if eq .RangeValue "inherit"}} selected{{end}}>Use dashboard range</option>
+            {{template "range-options" .}}
+          </select>
+        </label>
       </header>
-      <div class="panel-body" hx-get="{{.PanelURL}}" hx-trigger="every {{.Interval}}" hx-swap="innerHTML">{{template "panelbody.tmpl" .}}</div>
+      <div class="panel-body" hx-get="{{.PanelURL}}" hx-trigger="every {{.Interval}}, rangeChanged" hx-swap="innerHTML">{{template "panelbody.tmpl" .}}</div>
       <div class="chart-tooltip" role="tooltip" hidden>
         <time></time>
         <span class="reading"></span>
       </div>
     </section>{{end}}
   </main>
+  </div>
 </body>
 </html>
+
+{{define "range-options"}}
+  {{if eq .RangeValue "fixed"}}<option value="fixed" selected disabled>Fixed period</option>{{end}}
+  {{$current := .RangeValue}}
+  {{range .Presets}}<option value="{{.}}"{{if eq . $current}} selected{{end}}>Last {{.}}</option>{{end}}
+{{end}}
