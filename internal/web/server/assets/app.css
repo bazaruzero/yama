@@ -51,7 +51,7 @@ h1 {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
-  font-size: var(--font-detail);
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .range-control select {
@@ -81,13 +81,25 @@ h1 {
   min-height: 30px;
 }
 .dashboard-controls button { cursor: pointer; font-weight: 550; }
+#refresh-now {
+  appearance: none;
+  min-height: 30px;
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface-soft);
+  border-color: var(--border);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  box-shadow: none;
+}
+#refresh-now:hover { background: var(--panel); border-color: var(--accent); }
 .dashboard-controls button:hover { background: var(--surface-soft); border-color: var(--accent); }
 .dashboard-controls button:focus-visible, .range-control input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 #last-updated, #refresh-feedback {
-  font-size: var(--font-detail);
+  font-size: 0.75rem;
   color: var(--muted);
 }
 #last-updated { margin: calc(-1 * var(--space-3)) 0 var(--space-4); font-variant-numeric: tabular-nums; }
