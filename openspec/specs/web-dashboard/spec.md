@@ -32,22 +32,19 @@ The system SHALL serve a single dashboard page in HTML at the root path on the c
 - **THEN** the frontend exits with a non-zero status and an error naming the address
 
 ### Requirement: Server-side metric retrieval from the agent
-The system SHALL retrieve metric data for panels by calling the agent's existing read-only metric data endpoint server-side — once per referenced series, including series derived from multi-metrics — and SHALL NOT require the browser to call the agent directly. All data requests issued by the dashboard SHALL target the frontend's own origin.
+The dashboard SHALL query the existing read-only agent endpoint server-side once per referenced series using the effective panel bounds. Browser requests SHALL stay on the dashboard origin.
 
 #### Scenario: Browser-origin-only data flow
-- **WHEN** the dashboard displays data in a browser that has no cross-origin access to the agent
-- **THEN** panels still render, because only the frontend server contacts the agent
+- **WHEN** the viewer selects a range
+- **THEN** the frontend retrieves data and serves the resulting chart from the dashboard origin
 
 #### Scenario: Agent queried with the one-hour range
-- **WHEN** the frontend server fetches data for a panel
-- **THEN** it requests each referenced series' points for the last hour up to now from the agent's metric data endpoint
+- **WHEN** the dashboard opens without a valid range selection
+- **THEN** the frontend queries all configured series for the last hour
 
-### Requirement: Fixed one-hour display window
-Each panel SHALL display the metric's data points falling within the last hour up to the current time, and SHALL NOT display points older than one hour.
-
-#### Scenario: Older points excluded
-- **WHEN** a metric has stored points both inside and outside the last hour
-- **THEN** the panel's chart shows only the points inside the last hour
+#### Scenario: Fixed period
+- **WHEN** a panel with fixed bounds polls twice
+- **THEN** both requests use the same inclusive timestamps
 
 ### Requirement: Automatic refresh without reload
 The system SHALL refresh every panel's data automatically at the configured polling interval, without reloading the page and without any user action.
@@ -57,11 +54,11 @@ The system SHALL refresh every panel's data automatically at the configured poll
 - **THEN** the new point appears in the panel within roughly one polling interval, with no page reload
 
 ### Requirement: Panel no-data state
-When a panel's metric has no data points in the display window, the system SHALL render an explicit no-data indication in that panel, and other panels SHALL remain unaffected.
+A panel with no readings in its selected interval SHALL show an empty-state message for that interval while other panels remain available.
 
 #### Scenario: Metric without data
-- **WHEN** a configured metric name has no stored points in the last hour
-- **THEN** that panel shows an explicit no-data indication instead of a chart, and the rest of the page renders normally
+- **WHEN** a panel has no observations within its effective range
+- **THEN** its empty state identifies the selected window
 
 ### Requirement: Backend connectivity state and automatic recovery
 When the agent cannot be reached, the system SHALL show a visible indication of the backend problem on the page, SHALL keep serving the dashboard, and SHALL recover automatically — resuming data display and clearing the indication — once the agent becomes reachable again, without a frontend restart or page reload.
@@ -107,3 +104,21 @@ The dashboard SHALL display axis labels and inspected sample times in the viewin
 #### Scenario: Daylight saving transition
 - **WHEN** a window spans a daylight saving transition
 - **THEN** each timestamp uses the offset applicable at its own instant
+
+### Requirement: Shareable time range selection
+The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Each valid panel selection SHALL override the global selection. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Invalid selections SHALL fall back to the enclosing scope or the one-hour default. The URL SHALL reproduce the current selections across navigation, sharing and reload.
+
+#### Scenario: Rolling override
+- **WHEN** the dashboard uses three hours and one panel overrides it with fifteen minutes
+- **THEN** that panel polls for the last fifteen minutes and clearing its override restores three hours
+
+#### Scenario: Browser history
+- **WHEN** the viewer navigates back after changing the selected window
+- **THEN** the previous selection and its panels are restored
+
+### Requirement: Dense and long-range chart display
+The dashboard SHALL bound rendered points per series while retaining first, last and bucket extrema and computing the scale and legend from all in-range readings. Windows of twelve hours or longer SHALL include the local calendar date on axis labels.
+
+#### Scenario: Full day of second-resolution readings
+- **WHEN** the viewer selects a day containing an isolated spike
+- **THEN** the chart retains the spike, true summary values, accessible hover inspection and date-aware ticks within its rendering budget
