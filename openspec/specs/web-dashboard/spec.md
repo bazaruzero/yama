@@ -47,11 +47,19 @@ The dashboard SHALL query the existing read-only agent endpoint server-side once
 - **THEN** both requests use the same inclusive timestamps
 
 ### Requirement: Automatic refresh without reload
-The system SHALL refresh every panel's data automatically at the configured polling interval, without reloading the page and without any user action.
+The dashboard SHALL refresh using the URL-selected cadence or configured default without reloading the page. It SHALL offer Off, 5s, 10s, 30s, 1m, 5m and custom whole minute or hour intervals from one minute to 24 hours. Invalid selections SHALL use the configured default. Cadence changes SHALL replace URL history.
 
 #### Scenario: New point appears automatically
-- **WHEN** the dashboard is open and idle, and a new data point is collected by the agent
-- **THEN** the new point appears in the panel within roughly one polling interval, with no page reload
+- **WHEN** automatic refresh is enabled and a new point is collected
+- **THEN** it appears within roughly one selected interval
+
+#### Scenario: Pause and manual refresh
+- **WHEN** Off is selected
+- **THEN** panel and banner polling stop and Refresh now performs one fetch of the current windows
+
+#### Scenario: Fixed period
+- **WHEN** a fixed period refreshes
+- **THEN** the original bounds are reused
 
 ### Requirement: Panel no-data state
 A panel with no readings in its selected interval SHALL show an empty-state message for that interval while other panels remain available.
@@ -122,3 +130,10 @@ The dashboard SHALL bound rendered points per series while retaining first, last
 #### Scenario: Full day of second-resolution readings
 - **WHEN** the viewer selects a day containing an isolated spike
 - **THEN** the chart retains the spike, true summary values, accessible hover inspection and date-aware ticks within its rendering budget
+
+### Requirement: Visible data freshness
+The dashboard SHALL display the local timestamp of successful updates. Failed requests SHALL NOT advance the last successful update indicator.
+
+#### Scenario: Paused data
+- **WHEN** polling is paused
+- **THEN** the last successful timestamp stays visible
