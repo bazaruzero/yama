@@ -200,6 +200,18 @@ each chart draws up to 1,000 representative samples per series. The visible
 curve retains bucket extrema and the first and last readings; the legend
 and vertical scale use all in-range samples.
 
+### Refresh cadence
+
+Choose Off, 5s, 10s, 30s, 1m or 5m, or enter a custom whole minute/hour
+interval such as `15m` or `2h` (one minute through 24 hours).
+`?refresh=30s` shares the cadence; without a valid parameter the
+`webui.yaml` refresh interval is used. Cadence changes replace the current
+history entry. Off pauses both chart and connectivity polling.
+
+**Refresh now** fetches all selected windows once, including while paused.
+Relative ranges advance to the current time; fixed ranges retain their
+bounds. The last-updated time uses your browser timezone and remains visible while paused. Failed updates retain the last successful time.
+
 ### Dashboard design tokens
 
 The embedded stylesheet in `internal/web/server/assets/app.css` defines

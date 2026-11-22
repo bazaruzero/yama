@@ -84,6 +84,124 @@
     if (pointer) inspect(document.elementFromPoint(pointer.x, pointer.y));
   }
 
+  function setupRefresh() {
+    const dashboard = document.getElementById("dashboard");
+    if (!dashboard) return;
+    const select = document.getElementById("refresh-cadence");
+    const form = document.getElementById("custom-refresh");
+    const input = document.getElementById("custom-cadence");
+    const feedback = document.getElementById("refresh-feedback");
+    const status = document.getElementById("last-updated");
+    const stamp = status.querySelector("time");
+const bodies = Array.from(dashboard.querySelectorAll(".panel-body"));
+    const defaultValue = dashboard.dataset.defaultRefresh;
+    const defaultSeconds = Number(dashboard.dataset.defaultSeconds);
+    const presetSeconds = {off: 0, "5s": 5, "10s": 10, "30s": 30, "1m": 60, "5m": 300};
+    let seconds = Number(dashboard.dataset.refreshSeconds);
+    let timer;
+function ensureChoice(value) {
+      if (!Array.from(select.options).some(option => option.value === value)) {
+        select.add(new Option(value, value), select.lastElementChild);
+      }
+    }
+    ensureChoice(defaultValue);
+
+    function refresh(automatic) {
+      for (const target of [...bodies, document.getElementById("banner")]) {
+        // A slow request covers this tick. Keep manual and range events available.
+        if (automatic && target.classList.contains("htmx-request")) continue;
+        htmx.trigger(target, "refreshTick");
+      }
+    }
+
+
+    function recordSuccess(body) {
+      const time = body.firstElementChild?.dataset.updatedAt;
+      if (time) body.dataset.lastSuccess = time;
+    }
+    function updateStatus() {
+      // The oldest successful panel gives a conservative dashboard freshness.
+      // A failed response leaves that panel's previous success in place.
+      let earliest;
+      for (const body of bodies) {
+        const time = body.dataset.lastSuccess;
+        if (!time) return;
+        if (!earliest || Date.parse(time) < Date.parse(earliest)) earliest = time;
+      }
+      if (!earliest) {
+        stamp.textContent = "No panels";
+        return;
+      }
+      stamp.dateTime = earliest;
+      stamp.textContent = readingTime(earliest).replace(/\.\d+ UTC/, " UTC");
+    }
+    bodies.forEach(recordSuccess);
+    updateStatus();
+    document.addEventListener("htmx:afterSwap", event => {
+      const body = event.detail.target;
+      if (body.matches(".panel-body")) {
+        recordSuccess(body);
+        updateStatus();
+      }
+    });
+
+    // Schedule one network tick; paused dashboards have no polling timer.
+    function step() {
+      refresh(true);
+      timer = setTimeout(step, seconds * 1000);
+    }
+    function resetTimer() {
+      clearTimeout(timer);
+      if (seconds > 0) timer = setTimeout(step, seconds * 1000);
+    }
+
+    function applyCadence(value, interval, useDefault = false) {
+      const url = new URL(location.href);
+      if (useDefault) url.searchParams.delete("refresh");
+      else url.searchParams.set("refresh", value);
+      history.replaceState(history.state, "", url);
+      ensureChoice(value);
+      select.value = value;
+      form.hidden = true;
+      seconds = interval;
+      resetTimer();
+    }
+    function customSeconds(value) {
+      if (!/^[1-9][0-9]*[mh]$/.test(value)) return 0;
+      const interval = Number(value.slice(0, -1)) * (value.endsWith("h") ? 3600 : 60);
+      return interval <= 86400 ? interval : 0;
+    }
+
+    select.addEventListener("change", () => {
+      feedback.textContent = "";
+      if (select.value === "custom") {
+        form.hidden = false;
+        input.focus();
+      } else if (select.value in presetSeconds) {
+        applyCadence(select.value, presetSeconds[select.value]);
+      } else {
+        const interval = customSeconds(select.value);
+        applyCadence(select.value, interval || defaultSeconds, !interval);
+      }
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const value = input.value.trim();
+      const interval = customSeconds(value);
+      if (interval) {
+        applyCadence(value, interval);
+        feedback.textContent = "";
+      } else {
+        applyCadence(defaultValue, defaultSeconds, true);
+        feedback.textContent = "Use whole minutes or hours from 1m to 24h. Using " + defaultValue + ".";
+      }
+      select.focus();
+    });
+    document.getElementById("refresh-now").addEventListener("click", () => refresh(false));
+    resetTimer();
+  }
+
+  setupRefresh();
   localizeCharts(document);
   // Polls and immediate redraws read the same URL, including after a panel
   // switches from a fixed period back to an inherited rolling range.

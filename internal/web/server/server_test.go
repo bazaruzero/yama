@@ -130,8 +130,8 @@ func TestDashboardRendersPanelsInConfigOrder(t *testing.T) {
 	if !strings.Contains(page, `hx-get="/panels/Zeta"`) || !strings.Contains(page, `hx-get="/panels/Alpha"`) {
 		t.Errorf("missing panel polling URLs:\n%s", page)
 	}
-	if !strings.Contains(page, `hx-trigger="every 3s"`) {
-		t.Errorf("refresh interval not wired into hx-trigger:\n%s", page)
+	if !strings.Contains(page, `data-refresh-seconds="3"`) || strings.Contains(page, `hx-trigger="every`) {
+		t.Errorf("dashboard scheduler must own the configured interval:\n%s", page)
 	}
 	if !strings.Contains(page, "<svg") {
 		t.Errorf("initial page render missing chart svg:\n%s", page)
@@ -176,7 +176,7 @@ func TestPanelFragmentChart(t *testing.T) {
 		t.Errorf("fragment missing chart:\n%s", frag)
 	}
 	page := get(t, ts.URL+"/")
-	for _, want := range []string{`hx-get="/panels/My%20Panel"`, `hx-trigger="every 3s"`, `hx-swap="innerHTML"`, `role="tooltip"`} {
+	for _, want := range []string{`hx-get="/panels/My%20Panel"`, `hx-trigger="refreshTick, rangeChanged"`, `hx-swap="innerHTML"`, `role="tooltip"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("initial page missing %s", want)
 		}

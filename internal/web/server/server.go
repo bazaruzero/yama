@@ -91,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 type panelView struct {
+	UpdatedAt               string
 	Presets                 []string
 	RangeValue, WindowLabel string
 	Graph                   config.Graph
@@ -101,17 +102,19 @@ type panelView struct {
 }
 
 type dashboardView struct {
-	Presets     []string
-	RangeValue  string
-	Interval    string
-	BackendDown bool
-	Panels      []panelView
+	RefreshValue, DefaultRefresh, UpdatedAt string
+	RefreshSeconds, DefaultRefreshSeconds   float64
+	Presets                                 []string
+	RangeValue                              string
+	Interval                                string
+	BackendDown                             bool
+	Panels                                  []panelView
 }
 
 // handleDashboard renders the full page with the initial panel content,
 // fetched concurrently so a slow agent cannot serialize page delivery.
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	interval := s.cfg.Refresh.EffectiveInterval()
+	interval := refreshInterval(r.URL.Query(), s.cfg.Refresh.EffectiveInterval())
 	q := r.URL.Query()
 	global := dashboardRange(q)
 	now := s.now().UTC()
@@ -134,7 +137,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	s.conn.set(!down)
 	s.render(w, http.StatusOK, "dashboard.tmpl", dashboardView{
-		Interval:    interval.String(),
+		Interval:     interval.String(),
+		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
+		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(), UpdatedAt: now.Format(time.RFC3339Nano),
 		BackendDown: down,
 		Presets:     presets,
 		RangeValue:  global.value(),
@@ -206,6 +211,7 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 		}
 	}
 
+	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	window := chart.Options{From: from, To: to, Panel: g.Name}
 	if markup := chart.Render(series, window); markup != "" {
 		view.State = stateChart

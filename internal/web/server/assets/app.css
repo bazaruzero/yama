@@ -63,6 +63,34 @@ h1 {
   padding: var(--space-1) var(--space-2);
 }
 .range-control select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dashboard-controls, #custom-refresh {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+#custom-refresh[hidden] { display: none; }
+.dashboard-controls button, .range-control input {
+  font: inherit;
+  font-size: var(--font-detail);
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  min-height: 30px;
+}
+.dashboard-controls button { cursor: pointer; font-weight: 550; }
+.dashboard-controls button:hover { background: var(--surface-soft); border-color: var(--accent); }
+.dashboard-controls button:focus-visible, .range-control input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+#last-updated, #refresh-feedback {
+  font-size: var(--font-detail);
+  color: var(--muted);
+}
+#last-updated { margin: calc(-1 * var(--space-3)) 0 var(--space-4); font-variant-numeric: tabular-nums; }
 main.grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
