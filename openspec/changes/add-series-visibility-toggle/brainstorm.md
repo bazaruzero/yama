@@ -1,0 +1,1 @@
+The approved intent chooses server re-render for honest scale and statistics. Keep the graph's full configured order while marking hidden members, so isolated lines retain colors and unselected chips remain available. Repeated URL values avoid delimiter ambiguity in dotted names. All restores default and unknown or duplicate names fall back to all.

@@ -200,6 +200,19 @@ each chart draws up to 1,000 representative samples per series. The visible
 curve retains bucket extrema and the first and last readings; the legend
 and vertical scale use all in-range samples.
 
+### Series visibility
+
+On a multi-series panel, click a legend chip to isolate that metric.
+Ctrl+click (Cmd+click on macOS) adds or removes a series. **All**, clicking
+the sole visible series, or removing the last selected series restores
+the complete graph. Dimmed chips remain available for selection.
+
+The server fetches only selected metrics and fits the scale and summaries
+to them. Each metric retains its configured color. Selection is shared by
+repeated URL fields such as `p.Database.series=db_stats.commits` and
+`p.Database.series=db_stats.reads`. Invalid names or duplicate selections
+show all series. Selection survives polling, zoom, reset and browser history.
+
 ### Drag to zoom
 
 Drag horizontally inside a chart with the mouse to inspect a smaller period.

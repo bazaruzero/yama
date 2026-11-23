@@ -4,6 +4,7 @@
 (() => {
   let pointer;
   let drag;
+  const legendFocus = new WeakMap();
 
   function localDate(timestamp) {
     // RFC3339Nano can exceed Date's millisecond precision. Let the browser
@@ -124,6 +125,42 @@
     const body = panel.querySelector(".panel-body");
     htmx.trigger(body, "htmx:abort");
     htmx.trigger(body, "rangeChanged");
+  }
+
+  function toggleSeries(event, button) {
+    const panel = button.closest(".panel");
+    const legend = button.closest(".legend");
+    const key = "p." + panel.dataset.panel + ".series";
+    const url = new URL(location.href);
+    const requested = url.searchParams.getAll(key);
+    if (button.hasAttribute("data-series-all") && !requested.length) return;
+
+    const names = Array.from(legend.querySelectorAll("button[data-series]"), chip => chip.dataset.series);
+    // Read selection from the current URL: several clicks can arrive before
+    // the first server-rendered replacement. The DOM supplies identities only.
+    let visible = new Set(requested);
+    if (!visible.size || visible.size !== requested.length || requested.some(name => !names.includes(name))) {
+      visible = new Set(names);
+    }
+    const name = button.dataset.series;
+    if (button.hasAttribute("data-series-all")) {
+      visible.clear();
+    } else if (event.ctrlKey || event.metaKey) {
+      if (visible.has(name)) visible.delete(name);
+      else visible.add(name);
+    } else if (visible.size === 1 && visible.has(name)) {
+      visible.clear();
+    } else {
+      visible = new Set([name]);
+    }
+    url.searchParams.delete(key);
+    if (visible.size < names.length) {
+      for (const member of names) {
+        if (visible.has(member)) url.searchParams.append(key, member);
+      }
+    }
+    history.pushState(null, "", url);
+    redrawPanel(panel);
   }
 
   function setPanelPicker(panel, value) {
@@ -262,11 +299,19 @@
     cancelDrag();
   });
   document.addEventListener("htmx:beforeSwap", event => {
-    if (drag?.body === event.detail.target) event.detail.shouldSwap = false;
+    const body = event.detail.target;
+    if (drag?.body === body) event.detail.shouldSwap = false;
+    const active = document.activeElement;
+    if (event.detail.shouldSwap && body.matches(".panel-body") && body.contains(active)
+        && active.matches(".legend button")) {
+      legendFocus.set(body, active.dataset.series ?? null);
+    }
   });
   document.addEventListener("click", event => {
     const reset = event.target.closest(".zoom-reset");
     if (reset) resetZoom(reset.closest(".panel"));
+    const chip = event.target.closest(".legend button[data-series], .legend button[data-series-all]");
+    if (chip) toggleSeries(event, chip);
   });
 
   function setupRefresh() {
@@ -430,8 +475,18 @@
     });
   }
   document.addEventListener("htmx:afterSwap", event => {
-    localizeCharts(event.detail.target);
-    if (pointer?.panel.contains(event.detail.target)) restore();
+    const body = event.detail.target;
+    localizeCharts(body);
+    if (pointer?.panel.contains(body)) restore();
+    if (legendFocus.has(body)) {
+      const member = legendFocus.get(body);
+      legendFocus.delete(body);
+      if (document.activeElement === document.body) {
+        const buttons = body.querySelectorAll(".legend button");
+        const replacement = Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
+        replacement?.focus({preventScroll: true});
+      }
+    }
   });
   window.addEventListener("resize", restore);
   document.addEventListener("scroll", restore, {capture: true, passive: true});

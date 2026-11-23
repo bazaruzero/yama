@@ -44,6 +44,8 @@ type Options struct {
 
 // Series is one named metric series rendered as a single line.
 type Series struct {
+	// Hidden retains the configured palette position while excluding this series from the plot.
+	Hidden bool
 	Name   string
 	Points []agent.Point
 }
@@ -60,7 +62,8 @@ func Clip(series []Series, opts Options) []Series {
 			}
 			in = append(in, p)
 		}
-		out[i] = Series{Name: s.Name, Points: in}
+		s.Points = in
+		out[i] = s
 	}
 	return out
 }
@@ -78,7 +81,12 @@ func Render(series []Series, opts Options) string {
 	vmin, vmax := 0.0, 0.0
 	earliest := opts.To
 	first := true
+	visible := 0
 	for _, s := range in {
+		if s.Hidden {
+			continue
+		}
+		visible++
 		for _, p := range s.Points {
 			if p.Timestamp.Before(earliest) {
 				earliest = p.Timestamp
@@ -178,13 +186,13 @@ func Render(series []Series, opts Options) string {
 	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
 	var hits []hit
 	for i, s := range in {
-		if len(s.Points) == 0 {
+		if s.Hidden || len(s.Points) == 0 {
 			continue
 		}
 		id := fmt.Sprintf("area-%s-%d", panelID, i)
 		color := seriesColorAt(i)
 		opacity := "0.18"
-		if len(in) > 1 {
+		if visible > 1 {
 			opacity = "0.09"
 		}
 		fmt.Fprintf(&b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
@@ -207,18 +215,51 @@ func Render(series []Series, opts Options) string {
 	b.WriteString(`<g fill="transparent">`)
 	writeHits(&b, hits, left, plotRight, plotBottom)
 	b.WriteString("</g>")
-	fmt.Fprintf(&b, `<line class="crosshair" visibility="hidden" pointer-events="none" y1="%g" y2="%g"/></svg><ul class="legend" aria-label="Series">`, padTop, plotBottom)
-	for i, s := range in {
-		name := html.EscapeString(s.Name)
-		value := "—"
-		if len(s.Points) > 0 {
-			value = strconv.FormatFloat(s.Points[len(s.Points)-1].Value, 'g', 6, 64)
+	fmt.Fprintf(&b, `<line class="crosshair" visibility="hidden" pointer-events="none" y1="%g" y2="%g"/></svg>`, padTop, plotBottom)
+	b.WriteString(Legend(in))
+	return b.String()
+}
+
+// Legend returns the configured chips and the visible series' summaries.
+// Pass the same window-clipped points used to render the chart. A multi-series
+// panel can also use this legend to change selection while it has no data.
+func Legend(series []Series) string {
+	var b strings.Builder
+	visible := 0
+	for _, s := range series {
+		if !s.Hidden {
+			visible++
 		}
-		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><span class="legend-name">%s</span> `, name, i, seriesColorAt(i), name)
-		if len(in) == 1 {
-			fmt.Fprintf(&b, `<strong class="legend-current">current %s</strong> <span class="legend-min">min %s</span> <span class="legend-max">max %s</span>`, value, strconv.FormatFloat(vmin, 'g', 6, 64), strconv.FormatFloat(vmax, 'g', 6, 64))
-		} else {
-			fmt.Fprintf(&b, `<strong class="legend-current">%s</strong>`, value)
+	}
+	b.WriteString(`<ul class="legend" aria-label="Series">`)
+	interactive := len(series) > 1
+	if interactive {
+		fmt.Fprintf(&b, `<li class="legend-chip legend-all"><button type="button" data-series-all aria-pressed="%t">All</button></li>`, visible == len(series))
+	}
+	for i, s := range series {
+		name := html.EscapeString(s.Name)
+		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s">`, name, i, seriesColorAt(i))
+		if interactive {
+			fmt.Fprintf(&b, `<button type="button" data-series="%s" aria-pressed="%t">`, name, !s.Hidden)
+		}
+		fmt.Fprintf(&b, `<span class="legend-name">%s</span>`, name)
+		if !s.Hidden {
+			switch {
+			case len(s.Points) == 0:
+				b.WriteString(` <strong class="legend-current">—</strong>`)
+			case visible == 1:
+				low, high := s.Points[0].Value, s.Points[0].Value
+				for _, p := range s.Points[1:] {
+					low = min(low, p.Value)
+					high = max(high, p.Value)
+				}
+				fmt.Fprintf(&b, ` <strong class="legend-current">current %.6g</strong> <span class="legend-min">min %.6g</span> <span class="legend-max">max %.6g</span>`, s.Points[len(s.Points)-1].Value, low, high)
+			default:
+				fmt.Fprintf(&b, ` <strong class="legend-current">%.6g</strong>`, s.Points[len(s.Points)-1].Value)
+			}
+		}
+		if interactive {
+			b.WriteString("</button>")
 		}
 		b.WriteString("</li>")
 	}

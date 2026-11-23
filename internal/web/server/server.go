@@ -92,6 +92,7 @@ func (s *Server) Handler() http.Handler {
 
 type panelView struct {
 	UpdatedAt               string
+	Legend                  template.HTML
 	Presets                 []string
 	RangeValue, WindowLabel string
 	Graph                   config.Graph
@@ -190,15 +191,20 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 	}
 	from, to := selected.bounds(now)
 
+	visible := visibleSeries(q, g.Name, g.Metric)
 	series := make([]chart.Series, len(g.Metric))
 	errs := make([]error, len(g.Metric))
 	var wg sync.WaitGroup
 	for i, name := range g.Metric {
+		series[i] = chart.Series{Name: name, Hidden: !visible[i]}
+		if !visible[i] {
+			continue
+		}
 		wg.Add(1)
 		go func(i int, name string) {
 			defer wg.Done()
 			points, err := s.client.Points(ctx, name, from, to)
-			series[i] = chart.Series{Name: name, Points: points}
+			series[i].Points = points
 			errs[i] = err
 		}(i, name)
 	}
@@ -206,6 +212,9 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 
 	for i, err := range errs {
 		if err != nil {
+			if len(series) > 1 {
+				view.Legend = template.HTML(chart.Legend(series))
+			}
 			s.log.Debug("panel fetch failed", "graph", g.Name, "metric", g.Metric[i], "error", err)
 			return view
 		}
@@ -219,6 +228,9 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 		return view
 	}
 	view.State = stateNoData
+	if len(series) > 1 {
+		view.Legend = template.HTML(chart.Legend(series))
+	}
 	return view
 }
 

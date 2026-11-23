@@ -417,3 +417,45 @@ func TestDecimationThresholdAndCoincidentSamples(t *testing.T) {
 		t.Error("coincident samples lost ordered extremes or endpoints")
 	}
 }
+
+func TestHiddenSeriesRefitsScaleAndPreservesPalette(t *testing.T) {
+	series := []Series{
+		{Name: "noise", Hidden: true, Points: []agent.Point{{Timestamp: winFrom, Value: 9000}}},
+		{Name: "db.reads", Points: []agent.Point{{Timestamp: winFrom, Value: 1}, {Timestamp: winTo, Value: 3}}},
+	}
+	opts := Options{From: winFrom, To: winTo}
+	if !Clip(series, opts)[0].Hidden {
+		t.Fatal("clip lost hidden flag")
+	}
+	got := Render(series, opts)
+	for _, want := range []string{`<button type="button" data-series-all aria-pressed="false"`, `<button type="button" data-series="noise" aria-pressed="false"`, `<button type="button" data-series="db.reads" aria-pressed="true"`, `style="stroke:` + palette[1] + `"`, ">min 1<", ">max 3<", ">current 3<", ">3</text>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(got, "9000") || strings.Count(got, `class="hit"`) != 2 || strings.Count(got, `class="line"`) != 1 {
+		t.Error("hidden samples rendered")
+	}
+	series[1].Points = nil
+	if Render(series, opts) != "" {
+		t.Error("hidden-only data should leave chart empty")
+	}
+	legend := Legend(series)
+	if !strings.Contains(legend, "data-series-all") || !strings.Contains(legend, `data-series="db.reads" aria-pressed="true"`) {
+		t.Error("empty state missing controls")
+	}
+}
+func TestSeriesLegendModes(t *testing.T) {
+	series := []Series{{Name: "a"}, {Name: "<b>"}, {Name: "c"}}
+	if strings.Contains(Legend(series[:1]), "<button") {
+		t.Error("single-series legend is interactive")
+	}
+	if !strings.Contains(Legend(series), `data-series-all aria-pressed="true"`) {
+		t.Error("all control not selected")
+	}
+	series[0].Hidden = true
+	got := Legend(series)
+	if !strings.Contains(got, `data-series="&lt;b&gt;" aria-pressed="true"`) || strings.Count(got, `class="legend-current"`) != 2 || strings.Contains(got, `class="legend-min"`) {
+		t.Error("incorrect mixed selection")
+	}
+}
