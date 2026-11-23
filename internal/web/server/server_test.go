@@ -160,7 +160,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js"`, `href="/static/app.css?v=refresh-controls-2"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js"`, `href="/static/app.css?v=chart-zoom-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}

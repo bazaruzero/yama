@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YAMA Dashboard</title>
-  <link rel="stylesheet" href="/static/app.css?v=refresh-controls-2">
+  <link rel="stylesheet" href="/static/app.css?v=chart-zoom-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
@@ -47,12 +47,15 @@
           <h2>{{.Graph.Name}}</h2>
           {{with .Graph.Description}}<p class="panel-desc">{{.}}</p>{{end}}
         </div>
-        <label class="range-control">Panel range
-          <select class="panel-range" aria-label="Time range for {{.Graph.Name}}">
-            <option value="inherit"{{if eq .RangeValue "inherit"}} selected{{end}}>Use dashboard range</option>
-            {{template "range-options" .}}
-          </select>
-        </label>
+        <div class="panel-controls">
+          <label class="range-control">Panel range
+            <select class="panel-range" aria-label="Time range for {{.Graph.Name}}">
+              <option value="inherit"{{if eq .RangeValue "inherit"}} selected{{end}}>Use dashboard range</option>
+              {{template "range-options" .}}
+            </select>
+          </label>
+          <button type="button" class="zoom-reset"{{if ne .RangeValue "fixed"}} hidden{{end}} aria-label="Reset time range for {{.Graph.Name}}">Reset</button>
+        </div>
       </header>
       <div class="panel-body" hx-get="{{.PanelURL}}" hx-trigger="refreshTick, rangeChanged" hx-swap="innerHTML">{{template "panelbody.tmpl" .}}</div>
       <div class="chart-tooltip" role="tooltip" hidden>

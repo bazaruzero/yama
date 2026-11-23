@@ -200,6 +200,20 @@ each chart draws up to 1,000 representative samples per series. The visible
 curve retains bucket extrema and the first and last readings; the legend
 and vertical scale use all in-range samples.
 
+### Drag to zoom
+
+Drag horizontally inside a chart with the mouse to inspect a smaller period.
+The selected panel fetches that fixed period again and fits its scale to the
+readings. A short enough period shows every sample within the 1,000-point
+budget. Other panels keep their selections.
+
+Use **Reset** to restore the panel's range before zooming, or choose a preset
+to return to a rolling range. Zoom and Reset update browser history and can
+be shared by URL. Nested zooms keep the original reset destination in
+`p.<graph name>.zoomBack`. Automatic and manual refresh retain zoomed bounds.
+Drags shorter than eight pixels or ending outside the plot are cancelled.
+Press Escape to cancel a selection. This interaction uses a desktop mouse.
+
 ### Refresh cadence
 
 Choose Off, 5s, 10s, 30s, 1m or 5m, or enter a custom whole minute/hour

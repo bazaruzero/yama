@@ -63,14 +63,14 @@ h1 {
   padding: var(--space-1) var(--space-2);
 }
 .range-control select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.dashboard-controls, #custom-refresh {
+.dashboard-controls, .panel-controls, #custom-refresh {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
 }
 #custom-refresh[hidden] { display: none; }
-.dashboard-controls button, .range-control input {
+.dashboard-controls button, .zoom-reset, .range-control input {
   font: inherit;
   font-size: var(--font-detail);
   color: var(--text);
@@ -80,7 +80,7 @@ h1 {
   padding: var(--space-1) var(--space-2);
   min-height: 30px;
 }
-.dashboard-controls button { cursor: pointer; font-weight: 550; }
+.dashboard-controls button, .zoom-reset { cursor: pointer; font-weight: 550; }
 #refresh-now {
   appearance: none;
   min-height: 30px;
@@ -93,8 +93,8 @@ h1 {
   box-shadow: none;
 }
 #refresh-now:hover { background: var(--panel); border-color: var(--accent); }
-.dashboard-controls button:hover { background: var(--surface-soft); border-color: var(--accent); }
-.dashboard-controls button:focus-visible, .range-control input:focus-visible {
+.dashboard-controls button:hover, .zoom-reset:hover { background: var(--surface-soft); border-color: var(--accent); }
+.dashboard-controls button:focus-visible, .zoom-reset:focus-visible, .range-control input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -161,6 +161,14 @@ main.grid {
   vector-effect: non-scaling-stroke;
 }
 .chart .hit { fill: transparent; pointer-events: all; cursor: crosshair; }
+.chart .zoom-selection {
+  fill: var(--accent);
+  fill-opacity: 0.18;
+  stroke: var(--accent);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
 .legend {
   display: flex;
   flex-wrap: wrap;

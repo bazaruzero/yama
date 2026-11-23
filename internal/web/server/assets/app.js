@@ -3,6 +3,7 @@
 // synchronously so the crosshair is ready for the same paint as the chart.
 (() => {
   let pointer;
+  let drag;
 
   function localDate(timestamp) {
     // RFC3339Nano can exceed Date's millisecond precision. Let the browser
@@ -81,8 +82,192 @@
   }
 
   function restore() {
-    if (pointer) inspect(document.elementFromPoint(pointer.x, pointer.y));
+    if (pointer && !drag) inspect(document.elementFromPoint(pointer.x, pointer.y));
   }
+
+  // Date supplies calendar conversion; keep sub-millisecond precision for
+  // the bounds that go back to the agent, including instants before 1970.
+  function epochNanos(text) {
+    const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(text);
+    if (!match) return null;
+    const civil = new Date(match[1] + "Z");
+    if (!Number.isFinite(civil.getTime()) || !civil.toISOString().startsWith(match[1])) return null;
+    const ms = Date.parse(match[1] + match[3]);
+    return BigInt(ms) * 1000000n + BigInt((match[2] || "").padEnd(9, "0"));
+  }
+
+  function zoomTime(chart, x) {
+    const {from, to, plotLeft, plotRight} = chart.dataset;
+    const start = epochNanos(from);
+    const end = epochNanos(to);
+    if (start === null || end === null || end <= start) return null;
+    const scale = 2n ** 52n;
+    const ratio = (x - Number(plotLeft)) / (Number(plotRight) - Number(plotLeft));
+    const fraction = BigInt(Math.round(ratio * Number(scale)));
+    const instant = start + ((end - start) * fraction + scale / 2n) / scale;
+    const nanos = ((instant % 1000000000n) + 1000000000n) % 1000000000n;
+    const seconds = new Date(Number((instant - nanos) / 1000000n)).toISOString().slice(0, 19);
+    const digits = String(nanos).padStart(9, "0").replace(/0+$/, "");
+    return seconds + (digits ? "." + digits : "") + "Z";
+  }
+
+  function plotPosition(chart, event) {
+    const matrix = chart.getScreenCTM();
+    if (!matrix) return null;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    const {plotLeft, plotRight, plotTop, plotBottom} = chart.dataset;
+    return point.x >= Number(plotLeft) && point.x <= Number(plotRight)
+      && point.y >= Number(plotTop) && point.y <= Number(plotBottom) ? point.x : null;
+  }
+
+  function redrawPanel(panel) {
+    const body = panel.querySelector(".panel-body");
+    htmx.trigger(body, "htmx:abort");
+    htmx.trigger(body, "rangeChanged");
+  }
+
+  function setPanelPicker(panel, value) {
+    const select = panel.querySelector(".panel-range");
+    const fixed = select.querySelector('[value="fixed"]');
+    if (value === "fixed" && !fixed) {
+      const option = new Option("Fixed period", "fixed");
+      option.disabled = true;
+      select.add(option);
+    } else if (value !== "fixed") {
+      fixed?.remove();
+    }
+    select.value = value;
+    panel.querySelector(".zoom-reset").hidden = value !== "fixed";
+  }
+
+  function applyZoom(panel, chart, from, to) {
+    const url = new URL(location.href);
+    const prefix = "p." + panel.dataset.panel + ".";
+    const previous = panel.querySelector(".panel-range").value;
+    if (previous !== "fixed" || !url.searchParams.has(prefix + "zoomBack")) {
+      const backup = new URLSearchParams();
+      if (previous === "fixed") {
+        backup.set("from", chart.dataset.from);
+        backup.set("to", chart.dataset.to);
+      } else if (previous !== "inherit") {
+        backup.set("range", previous);
+      }
+      url.searchParams.set(prefix + "zoomBack", backup.toString());
+    }
+    url.searchParams.delete(prefix + "range");
+    url.searchParams.set(prefix + "from", from);
+    url.searchParams.set(prefix + "to", to);
+    history.pushState(null, "", url);
+    setPanelPicker(panel, "fixed");
+    redrawPanel(panel);
+  }
+
+  function resetZoom(panel) {
+    const url = new URL(location.href);
+    const prefix = "p." + panel.dataset.panel + ".";
+    const backups = url.searchParams.getAll(prefix + "zoomBack");
+    const backup = new URLSearchParams(backups.length === 1 ? backups[0] : "");
+    for (const key of ["range", "from", "to", "zoomBack"]) url.searchParams.delete(prefix + key);
+    let value = "inherit";
+    const preset = backup.get("range");
+    const options = panel.querySelector(".panel-range").options;
+    if (backup.size === 1 && preset !== "inherit" && preset !== "fixed"
+        && Array.from(options).some(option => option.value === preset)) {
+      value = preset;
+      url.searchParams.set(prefix + "range", preset);
+    } else if (backup.size === 2 && backup.has("from") && backup.has("to")) {
+      const from = epochNanos(backup.get("from"));
+      const to = epochNanos(backup.get("to"));
+      if (from !== null && to !== null && to > from && to - from <= (1n << 63n) - 1n) {
+        value = "fixed";
+        url.searchParams.set(prefix + "from", backup.get("from"));
+        url.searchParams.set(prefix + "to", backup.get("to"));
+      }
+    }
+    history.pushState(null, "", url);
+    setPanelPicker(panel, value);
+    redrawPanel(panel);
+  }
+
+  function cancelDrag(resumeRequest = true) {
+    if (!drag) return;
+    const {chart, id, selection, body, interruptedRequest} = drag;
+    drag = null;
+    selection.remove();
+    if (chart.hasPointerCapture(id)) chart.releasePointerCapture(id);
+    restore();
+    // A cancelled gesture must still finish any range change it interrupted,
+    // including when the dashboard is paused and there will be no later poll.
+    if (resumeRequest && interruptedRequest) htmx.trigger(body, "rangeChanged");
+  }
+
+  document.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || event.pointerType !== "mouse" || drag) return;
+    const chart = event.target.closest(".panel[data-panel] svg.chart");
+    if (!chart) return;
+    const x = plotPosition(chart, event);
+    if (x === null) return;
+    const panel = chart.closest(".panel");
+    const body = panel.querySelector(".panel-body");
+    const selection = document.createElementNS(chart.namespaceURI, "rect");
+    selection.setAttribute("class", "zoom-selection");
+    selection.setAttribute("aria-hidden", "true");
+    selection.setAttribute("y", chart.dataset.plotTop);
+    selection.setAttribute("height", Number(chart.dataset.plotBottom) - Number(chart.dataset.plotTop));
+    selection.setAttribute("width", 0);
+    drag = {chart, panel, body, selection, x, clientX: event.clientX, id: event.pointerId,
+      interruptedRequest: body.classList.contains("htmx-request")};
+    pointer = {panel, x: event.clientX, y: event.clientY};
+    htmx.trigger(body, "htmx:abort");
+    clear(panel);
+    chart.appendChild(selection);
+    chart.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  document.addEventListener("pointermove", event => {
+    if (drag?.id !== event.pointerId) return;
+    pointer = {panel: drag.panel, x: event.clientX, y: event.clientY};
+    const x = plotPosition(drag.chart, event);
+    drag.selection.setAttribute("x", x === null ? drag.x : Math.min(x, drag.x));
+    drag.selection.setAttribute("width", x === null ? 0 : Math.abs(x - drag.x));
+  });
+  document.addEventListener("pointerup", event => {
+    if (drag?.id !== event.pointerId) return;
+    const {chart, panel, x, clientX} = drag;
+    pointer = {panel, x: event.clientX, y: event.clientY};
+    const end = plotPosition(chart, event);
+    if (end === null || Math.abs(event.clientX - clientX) < 8) {
+      cancelDrag();
+      return;
+    }
+    const from = zoomTime(chart, Math.min(x, end));
+    const to = zoomTime(chart, Math.max(x, end));
+    if (!from || !to || from === to) {
+      cancelDrag();
+      return;
+    }
+    cancelDrag(false);
+    applyZoom(panel, chart, from, to);
+  });
+  for (const type of ["pointercancel", "lostpointercapture"]) {
+    document.addEventListener(type, event => {
+      if (drag?.id === event.pointerId) cancelDrag();
+    });
+  }
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") cancelDrag();
+  });
+  window.addEventListener("blur", () => {
+    pointer = undefined;
+    cancelDrag();
+  });
+  document.addEventListener("htmx:beforeSwap", event => {
+    if (drag?.body === event.detail.target) event.detail.shouldSwap = false;
+  });
+  document.addEventListener("click", event => {
+    const reset = event.target.closest(".zoom-reset");
+    if (reset) resetZoom(reset.closest(".panel"));
+  });
 
   function setupRefresh() {
     const dashboard = document.getElementById("dashboard");
@@ -93,13 +278,14 @@
     const feedback = document.getElementById("refresh-feedback");
     const status = document.getElementById("last-updated");
     const stamp = status.querySelector("time");
-const bodies = Array.from(dashboard.querySelectorAll(".panel-body"));
+    const bodies = Array.from(dashboard.querySelectorAll(".panel-body"));
     const defaultValue = dashboard.dataset.defaultRefresh;
     const defaultSeconds = Number(dashboard.dataset.defaultSeconds);
     const presetSeconds = {off: 0, "5s": 5, "10s": 10, "30s": 30, "1m": 60, "5m": 300};
     let seconds = Number(dashboard.dataset.refreshSeconds);
     let timer;
-function ensureChoice(value) {
+
+    function ensureChoice(value) {
       if (!Array.from(select.options).some(option => option.value === value)) {
         select.add(new Option(value, value), select.lastElementChild);
       }
@@ -108,12 +294,12 @@ function ensureChoice(value) {
 
     function refresh(automatic) {
       for (const target of [...bodies, document.getElementById("banner")]) {
+        if (target === drag?.body) continue;
         // A slow request covers this tick. Keep manual and range events available.
         if (automatic && target.classList.contains("htmx-request")) continue;
         htmx.trigger(target, "refreshTick");
       }
     }
-
 
     function recordSuccess(body) {
       const time = body.firstElementChild?.dataset.updatedAt;
@@ -218,20 +404,23 @@ function ensureChoice(value) {
     const prefix = panel ? "p." + panel.dataset.panel + "." : "";
     const url = new URL(location.href);
     for (const key of ["range", "from", "to"]) url.searchParams.delete(prefix + key);
+    if (panel) {
+      url.searchParams.delete(prefix + "zoomBack");
+      setPanelPicker(panel, select.value);
+    }
     if (select.value !== "inherit") url.searchParams.set(prefix + "range", select.value);
     history.pushState(null, "", url);
     const panels = panel ? [panel] : document.querySelectorAll(".panel");
     for (const target of panels) {
       if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
-      const body = target.querySelector(".panel-body");
-      htmx.trigger(body, "htmx:abort");
-      htmx.trigger(body, "rangeChanged");
+      if (target === drag?.panel) cancelDrag(false);
+      redrawPanel(target);
     }
   });
   window.addEventListener("popstate", () => location.reload());
   for (const panel of document.querySelectorAll(".panel")) {
     panel.addEventListener("pointermove", event => {
-      if (event.pointerType === "touch") return;
+      if (event.pointerType === "touch" || drag) return;
       pointer = {panel, x: event.clientX, y: event.clientY};
       inspect(event.target);
     });
