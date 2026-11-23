@@ -5,7 +5,7 @@ Defines the frontend's dashboard server: it turns any running, unmodified agent'
 ## Requirements
 
 ### Requirement: Decimal chart summaries and range mean
-Chart values SHALL display large numbers in full decimal notation. Each visible series with readings SHALL show its arithmetic mean over all observations within that panel's effective range, before rendering decimation. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL display up to six fractional digits with trailing zeros removed. Hidden series and out-of-range observations SHALL NOT contribute.
+Chart values SHALL display large numbers in full decimal notation. Each visible series with readings SHALL show its arithmetic mean over all observations within that panel's effective range, before rendering decimation. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL be rounded to the nearest whole number, with half values rounded away from zero. Hidden series and out-of-range observations SHALL NOT contribute.
 
 #### Scenario: Large current value
 - **WHEN** a visible series has a current value of 1809010

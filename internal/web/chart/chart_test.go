@@ -467,7 +467,7 @@ func TestWindowSummaryDecimalAndMean(t *testing.T) {
 	points[100].Value = 1809014
 	series := []Series{{Name: "commits", Points: append(points, agent.Point{Timestamp: winFrom.Add(-time.Second), Value: 999999999})}}
 	got := Render(series, Options{From: winFrom, To: winTo})
-	for _, want := range []string{">current 1809010<", ">min 1809010<", ">max 1809014<", ">mean 1809010.002<"} {
+	for _, want := range []string{">current 1809010<", ">min 1809010<", ">max 1809014<", ">mean 1809010<"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s", want)
 		}

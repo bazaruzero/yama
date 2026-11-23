@@ -291,7 +291,7 @@ func meanValue(points []agent.Point) string {
 		sum = next
 	}
 	mean := math.Max(-1, math.Min(1, sum/float64(len(points)))) * scale
-	text := strings.TrimRight(strings.TrimRight(strconv.FormatFloat(mean, 'f', 6, 64), "0"), ".")
+	text := strconv.FormatFloat(math.Round(mean), 'f', 0, 64)
 	if text == "-0" {
 		return "0"
 	}

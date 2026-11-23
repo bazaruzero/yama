@@ -205,7 +205,7 @@ and vertical scale use all in-range samples.
 Chart summaries display full decimal values. Each visible series also shows
 its arithmetic **mean** over all readings in the panel's selected period,
 using its override or the inherited dashboard range. The mean uses the full
-data before rendering reduction and displays up to six decimal places.
+data before rendering reduction and rounds to the nearest whole number.
 
 On a multi-series panel, click a legend chip to isolate that metric.
 Ctrl+click (Cmd+click on macOS) adds or removes a series. Clicking
