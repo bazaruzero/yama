@@ -459,3 +459,21 @@ func TestSeriesLegendModes(t *testing.T) {
 		t.Error("incorrect mixed selection")
 	}
 }
+func TestWindowSummaryDecimalAndMean(t *testing.T) {
+	points := make([]agent.Point, 2000)
+	for i := range points {
+		points[i] = agent.Point{Timestamp: winFrom.Add(time.Duration(i) * time.Second), Value: 1809010}
+	}
+	points[100].Value = 1809014
+	series := []Series{{Name: "commits", Points: append(points, agent.Point{Timestamp: winFrom.Add(-time.Second), Value: 999999999})}}
+	got := Render(series, Options{From: winFrom, To: winTo})
+	for _, want := range []string{">current 1809010<", ">min 1809010<", ">max 1809014<", ">mean 1809010.002<"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	multi := Render(append(series, Series{Name: "reads", Points: []agent.Point{{Timestamp: winFrom, Value: 2}, {Timestamp: winTo, Value: 4}}}), Options{From: winFrom, To: winTo})
+	if strings.Count(multi, "legend-mean") != 2 || !strings.Contains(multi, ">mean 3<") {
+		t.Error("missing multi-series means")
+	}
+}

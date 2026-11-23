@@ -230,7 +230,7 @@ main.grid {
   font-weight: 700;
   color: var(--text);
 }
-.legend-min, .legend-max {
+.legend-min, .legend-max, .legend-mean {
   color: var(--muted);
   font-size: 0.75rem;
 }

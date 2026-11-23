@@ -4,6 +4,17 @@ Defines the frontend's dashboard server: it turns any running, unmodified agent'
 
 ## Requirements
 
+### Requirement: Decimal chart summaries and range mean
+Chart values SHALL display large numbers in full decimal notation. Each visible series with readings SHALL show its arithmetic mean over all observations within that panel's effective range, before rendering decimation. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL display up to six fractional digits with trailing zeros removed. Hidden series and out-of-range observations SHALL NOT contribute.
+
+#### Scenario: Large current value
+- **WHEN** a visible series has a current value of 1809010
+- **THEN** the legend shows 1809010 in decimal notation
+
+#### Scenario: Mean across a selected period
+- **WHEN** a selected window contains readings 2 and 4
+- **THEN** that series shows mean 3, including when other ranges contain different readings or the parent chart is decimated
+
 ### Requirement: Dashboard page from graphs config
 The system SHALL serve a single dashboard page in HTML at the root path on the configured listen address, rendering one panel per graph defined in the graphs config, ordered as configured — regardless of how many series a graph references. Each panel SHALL show the graph's title and description and a line chart of its metric series: a single line when the graph references one series, and one line per referenced series when it references several. Multi-series charts SHALL assign each series a distinct color from a fixed repeating palette and SHALL show a per-series legend (series name and current value) below the chart; single-series charts SHALL show the existing min/max/current legend. All series in one panel SHALL share one absolute y-axis (no normalization). The page SHALL use a light warm color theme, panels SHALL be laid out at most two per row (stacking to one on narrow screens). All page assets (styles and scripts) SHALL be served by the frontend itself, with no requests to external hosts. The frontend SHALL start and serve the page even when the agent is unreachable.
 

@@ -151,7 +151,7 @@ func Render(series []Series, opts Options) string {
 		if value == 0 {
 			value = 0
 		} // Suppress negative zero in axis labels.
-		label := strconv.FormatFloat(value, 'g', 12, 64)
+		label := decimalValue(value)
 		ticks = append(ticks, tick{value, label})
 		// The narrow layout uses 20-unit tabular labels. Allow for a
 		// digit's advance and a small gap on each side of the text.
@@ -250,10 +250,13 @@ func Legend(series []Series) string {
 					low = min(low, p.Value)
 					high = max(high, p.Value)
 				}
-				fmt.Fprintf(&b, ` <strong class="legend-current">current %.6g</strong> <span class="legend-min">min %.6g</span> <span class="legend-max">max %.6g</span>`, s.Points[len(s.Points)-1].Value, low, high)
+				fmt.Fprintf(&b, ` <strong class="legend-current">current %s</strong> <span class="legend-min">min %s</span> <span class="legend-max">max %s</span>`, decimalValue(s.Points[len(s.Points)-1].Value), decimalValue(low), decimalValue(high))
 			default:
-				fmt.Fprintf(&b, ` <strong class="legend-current">%.6g</strong>`, s.Points[len(s.Points)-1].Value)
+				fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, decimalValue(s.Points[len(s.Points)-1].Value))
 			}
+		}
+		if !s.Hidden && len(s.Points) > 0 {
+			fmt.Fprintf(&b, ` <span class="legend-mean">mean %s</span>`, meanValue(s.Points))
 		}
 		if interactive {
 			b.WriteString("</button>")
@@ -265,6 +268,35 @@ func Legend(series []Series) string {
 }
 
 const maxPlottedPoints = 1000
+
+func decimalValue(value float64) string {
+	return strconv.FormatFloat(value, 'f', -1, 64)
+}
+
+// meanValue uses all selected-window readings, before display decimation.
+// Scaling and compensated summation avoid overflow and reduce rounding loss.
+func meanValue(points []agent.Point) string {
+	scale := 0.0
+	for _, point := range points {
+		scale = math.Max(scale, math.Abs(point.Value))
+	}
+	if scale == 0 {
+		return "0"
+	}
+	sum, correction := 0.0, 0.0
+	for _, point := range points {
+		value := point.Value/scale - correction
+		next := sum + value
+		correction = (next - sum) - value
+		sum = next
+	}
+	mean := math.Max(-1, math.Min(1, sum/float64(len(points)))) * scale
+	text := strings.TrimRight(strings.TrimRight(strconv.FormatFloat(mean, 'f', 6, 64), "0"), ".")
+	if text == "-0" {
+		return "0"
+	}
+	return text
+}
 
 // decimate keeps the endpoints and the extrema in each occupied time bucket.
 // Input comes from the agent in ascending time order. Scale and legend
