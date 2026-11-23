@@ -4,6 +4,13 @@ Defines the frontend's dashboard server: it turns any running, unmodified agent'
 
 ## Requirements
 
+### Requirement: Chart peak headroom
+The vertical chart domain SHALL reserve at least eight percent of the observed value span above the highest visible reading before rounding its upper bound to a human-friendly tick. A flat series SHALL retain a readable expanded domain. Summary values SHALL reflect the observations.
+
+#### Scenario: Peak coincides with a rounded tick
+- **WHEN** a chart contains values from 1 to 2
+- **THEN** its upper tick is above 2 and its reported maximum remains 2
+
 ### Requirement: Decimal chart summaries and range mean
 Chart values SHALL display large numbers in full decimal notation. Each visible series with readings SHALL show its arithmetic mean over all observations within that panel's effective range, before rendering decimation. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL be rounded to the nearest whole number, with half values rounded away from zero. Hidden series and out-of-range observations SHALL NOT contribute.
 

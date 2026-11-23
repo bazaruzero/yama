@@ -291,8 +291,8 @@ func TestSharedTimeHitRegionsAndIdentity(t *testing.T) {
 	}
 	got := Render(series, Options{From: winFrom, To: winTo, Panel: "my panel"})
 	for _, want := range []string{
-		`class="hit" x="48" y="14" width="740" height="108" data-x="418" data-series="&lt;high&gt;"`,
-		`class="hit" x="48" y="122" width="740" height="108" data-x="418" data-series="low"`,
+		`class="hit" x="48" y="14" width="740" height="144" data-x="418" data-series="&lt;high&gt;"`,
+		`class="hit" x="48" y="158" width="740" height="72" data-x="418" data-series="low"`,
 		`data-series="&lt;high&gt;" data-series-index="1" style="--series-color:` + palette[1],
 		`aria-label="&lt;high&gt; 2026-10-02T11:30:00Z 10.00"`,
 	} {
@@ -475,5 +475,16 @@ func TestWindowSummaryDecimalAndMean(t *testing.T) {
 	multi := Render(append(series, Series{Name: "reads", Points: []agent.Point{{Timestamp: winFrom, Value: 2}, {Timestamp: winTo, Value: 4}}}), Options{From: winFrom, To: winTo})
 	if strings.Count(multi, "legend-mean") != 2 || !strings.Contains(multi, ">mean 3<") {
 		t.Error("missing multi-series means")
+	}
+}
+func TestChartPeakHasHeadroom(t *testing.T) {
+	got := Render([]Series{{Name: "sessions", Points: []agent.Point{
+		{Timestamp: winFrom, Value: 1}, {Timestamp: winTo, Value: 2},
+	}}}, Options{From: winFrom, To: winTo})
+	if !strings.Contains(got, ">2.5</text>") {
+		t.Error("axis must reserve headroom above peak 2")
+	}
+	if !strings.Contains(got, ">max 2<") {
+		t.Error("headroom changed reported peak")
 	}
 }

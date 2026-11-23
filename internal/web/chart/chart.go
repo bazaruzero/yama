@@ -132,7 +132,9 @@ func Render(series []Series, opts Options) string {
 	if step == 0 || math.IsInf(step, 0) {
 		step = math.Max((hi-lo)/4, math.SmallestNonzeroFloat64)
 	}
-	lowTick, highTick := math.Floor(lo/step), math.Ceil(hi/step)
+	// Keep at least eight percent of the observed span above the peak,
+	// then round upward to a readable tick. Data and summaries stay exact.
+	lowTick, highTick := math.Floor(lo/step), math.Ceil((hi+(hi-lo)*0.08)/step)
 	ymin, ymax := lowTick*step, highTick*step
 	// Count intervals separately: incrementing a large tick index by one
 	// can fail to advance at float64 precision.
