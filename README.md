@@ -203,7 +203,7 @@ and vertical scale use all in-range samples.
 ### Series visibility
 
 On a multi-series panel, click a legend chip to isolate that metric.
-Ctrl+click (Cmd+click on macOS) adds or removes a series. **All**, clicking
+Ctrl+click (Cmd+click on macOS) adds or removes a series. Clicking
 the sole visible series, or removing the last selected series restores
 the complete graph. Dimmed chips remain available for selection.
 

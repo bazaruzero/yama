@@ -428,7 +428,7 @@ func TestHiddenSeriesRefitsScaleAndPreservesPalette(t *testing.T) {
 		t.Fatal("clip lost hidden flag")
 	}
 	got := Render(series, opts)
-	for _, want := range []string{`<button type="button" data-series-all aria-pressed="false"`, `<button type="button" data-series="noise" aria-pressed="false"`, `<button type="button" data-series="db.reads" aria-pressed="true"`, `style="stroke:` + palette[1] + `"`, ">min 1<", ">max 3<", ">current 3<", ">3</text>"} {
+	for _, want := range []string{`<button type="button" data-series="noise" aria-pressed="false"`, `<button type="button" data-series="db.reads" aria-pressed="true"`, `style="stroke:` + palette[1] + `"`, ">min 1<", ">max 3<", ">current 3<", ">3</text>"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -441,7 +441,7 @@ func TestHiddenSeriesRefitsScaleAndPreservesPalette(t *testing.T) {
 		t.Error("hidden-only data should leave chart empty")
 	}
 	legend := Legend(series)
-	if !strings.Contains(legend, "data-series-all") || !strings.Contains(legend, `data-series="db.reads" aria-pressed="true"`) {
+	if !strings.Contains(legend, `data-series="db.reads" aria-pressed="true"`) {
 		t.Error("empty state missing controls")
 	}
 }
@@ -450,8 +450,8 @@ func TestSeriesLegendModes(t *testing.T) {
 	if strings.Contains(Legend(series[:1]), "<button") {
 		t.Error("single-series legend is interactive")
 	}
-	if !strings.Contains(Legend(series), `data-series-all aria-pressed="true"`) {
-		t.Error("all control not selected")
+	if strings.Contains(Legend(series), "data-series-all") {
+		t.Error("redundant all control rendered")
 	}
 	series[0].Hidden = true
 	got := Legend(series)

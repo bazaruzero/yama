@@ -133,7 +133,6 @@
     const key = "p." + panel.dataset.panel + ".series";
     const url = new URL(location.href);
     const requested = url.searchParams.getAll(key);
-    if (button.hasAttribute("data-series-all") && !requested.length) return;
 
     const names = Array.from(legend.querySelectorAll("button[data-series]"), chip => chip.dataset.series);
     // Read selection from the current URL: several clicks can arrive before
@@ -143,9 +142,7 @@
       visible = new Set(names);
     }
     const name = button.dataset.series;
-    if (button.hasAttribute("data-series-all")) {
-      visible.clear();
-    } else if (event.ctrlKey || event.metaKey) {
+    if (event.ctrlKey || event.metaKey) {
       if (visible.has(name)) visible.delete(name);
       else visible.add(name);
     } else if (visible.size === 1 && visible.has(name)) {
@@ -310,7 +307,7 @@
   document.addEventListener("click", event => {
     const reset = event.target.closest(".zoom-reset");
     if (reset) resetZoom(reset.closest(".panel"));
-    const chip = event.target.closest(".legend button[data-series], .legend button[data-series-all]");
+    const chip = event.target.closest(".legend button[data-series]");
     if (chip) toggleSeries(event, chip);
   });
 

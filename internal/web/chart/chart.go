@@ -233,9 +233,6 @@ func Legend(series []Series) string {
 	}
 	b.WriteString(`<ul class="legend" aria-label="Series">`)
 	interactive := len(series) > 1
-	if interactive {
-		fmt.Fprintf(&b, `<li class="legend-chip legend-all"><button type="button" data-series-all aria-pressed="%t">All</button></li>`, visible == len(series))
-	}
 	for i, s := range series {
 		name := html.EscapeString(s.Name)
 		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s">`, name, i, seriesColorAt(i))

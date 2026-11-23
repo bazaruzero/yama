@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Series visibility selection
-On multi-series panels, a plain legend-chip click SHALL isolate that series, and Ctrl or Cmd click SHALL toggle its visibility. All and clicking the sole visible series SHALL restore all series. Hidden series SHALL remain as dimmed readable controls. Selection SHALL persist in the URL across refresh, sharing, history and zoom. Invalid selection SHALL show all series.
+On multi-series panels, a plain legend-chip click SHALL isolate that series, and Ctrl or Cmd click SHALL toggle its visibility. Clicking the sole visible series SHALL restore all series. Hidden series SHALL remain as dimmed readable controls. Selection SHALL persist in the URL across refresh, sharing, history and zoom. Invalid selection SHALL show all series.
 
 #### Scenario: Isolated metric
 - **WHEN** the viewer isolates one metric
