@@ -22,9 +22,6 @@ import (
 //go:embed templates/*.tmpl
 var templatesFS embed.FS
 
-// displayWindow is the fixed rolling time window each panel shows.
-const displayWindow = time.Hour
-
 // Panel body states.
 const (
 	stateChart  = "chart"
@@ -94,30 +91,41 @@ func (s *Server) Handler() http.Handler {
 }
 
 type panelView struct {
-	Graph    config.Graph
-	PanelURL string
-	Interval string
-	State    string
-	Chart    template.HTML
+	UpdatedAt               string
+	Legend                  template.HTML
+	Presets                 []string
+	RangeValue, WindowLabel string
+	Graph                   config.Graph
+	PanelURL                string
+	Interval                string
+	State                   string
+	Chart                   template.HTML
 }
 
 type dashboardView struct {
-	Interval    string
-	BackendDown bool
-	Panels      []panelView
+	RefreshValue, DefaultRefresh, UpdatedAt string
+	RefreshSeconds, DefaultRefreshSeconds   float64
+	Presets                                 []string
+	RangeValue                              string
+	Interval                                string
+	BackendDown                             bool
+	Panels                                  []panelView
 }
 
 // handleDashboard renders the full page with the initial panel content,
 // fetched concurrently so a slow agent cannot serialize page delivery.
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	interval := s.cfg.Refresh.EffectiveInterval()
+	interval := refreshInterval(r.URL.Query(), s.cfg.Refresh.EffectiveInterval())
+	q := r.URL.Query()
+	global := dashboardRange(q)
+	now := s.now().UTC()
 	views := make([]panelView, len(s.graphs))
 	var wg sync.WaitGroup
 	for i, g := range s.graphs {
 		wg.Add(1)
 		go func(i int, g config.Graph) {
 			defer wg.Done()
-			views[i] = s.fetchPanel(r.Context(), g, interval)
+			views[i] = s.fetchPanel(r.Context(), g, interval, q, global, now)
 		}(i, g)
 	}
 	wg.Wait()
@@ -130,16 +138,19 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	s.conn.set(!down)
 	s.render(w, http.StatusOK, "dashboard.tmpl", dashboardView{
-		Interval:    interval.String(),
+		Interval:     interval.String(),
+		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
+		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(), UpdatedAt: now.Format(time.RFC3339Nano),
 		BackendDown: down,
+		Presets:     presets,
+		RangeValue:  global.value(),
 		Panels:      views,
 	})
 }
 
 // handlePanel returns one panel body fragment: chart, no-data, or error
-// state. The fragment carries its own htmx polling attributes so the swap
-// keeps refreshing in place. Any fetch result updates the connectivity
-// state that drives the banner.
+// state. The persistent panel body polls for this content. Each result
+// updates the connectivity state that drives the banner.
 func (s *Server) handlePanel(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	g, ok := s.findGraph(name)
@@ -147,7 +158,8 @@ func (s *Server) handlePanel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown panel", http.StatusNotFound)
 		return
 	}
-	view := s.fetchPanel(r.Context(), g, s.cfg.Refresh.EffectiveInterval())
+	q := r.URL.Query()
+	view := s.fetchPanel(r.Context(), g, s.cfg.Refresh.EffectiveInterval(), q, dashboardRange(q), s.now().UTC())
 	s.conn.set(view.State != stateError)
 	s.render(w, http.StatusOK, "panelbody.tmpl", view)
 }
@@ -159,28 +171,40 @@ func (s *Server) handleBanner(w http.ResponseWriter, r *http.Request) {
 }
 
 // fetchPanel builds the panel view for one graph, fetching every series'
-// points for the fixed last-hour window from the agent concurrently. Any
+// points for the effective display window from the agent concurrently. Any
 // series fetch failing marks the panel as error; a chart renders when at
 // least one series has data in the window.
-func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.Duration) panelView {
-	view := panelView{
-		Graph:    g,
-		PanelURL: "/panels/" + url.PathEscape(g.Name),
-		Interval: interval.String(),
-		State:    stateError,
+func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.Duration, q url.Values, selected timeRange, now time.Time) panelView {
+	value := "inherit"
+	if override, ok := readRange(q, "p."+g.Name+"."); ok {
+		selected = override
+		value = selected.value()
 	}
-	to := s.now().UTC()
-	from := to.Add(-displayWindow)
+	view := panelView{
+		Graph:       g,
+		PanelURL:    selected.panelURL(g.Name),
+		Presets:     presets,
+		RangeValue:  value,
+		WindowLabel: selected.label(),
+		Interval:    interval.String(),
+		State:       stateError,
+	}
+	from, to := selected.bounds(now)
 
+	visible := visibleSeries(q, g.Name, g.Metric)
 	series := make([]chart.Series, len(g.Metric))
 	errs := make([]error, len(g.Metric))
 	var wg sync.WaitGroup
 	for i, name := range g.Metric {
+		series[i] = chart.Series{Name: name, Hidden: !visible[i]}
+		if !visible[i] {
+			continue
+		}
 		wg.Add(1)
 		go func(i int, name string) {
 			defer wg.Done()
 			points, err := s.client.Points(ctx, name, from, to)
-			series[i] = chart.Series{Name: name, Points: points}
+			series[i].Points = points
 			errs[i] = err
 		}(i, name)
 	}
@@ -188,21 +212,25 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 
 	for i, err := range errs {
 		if err != nil {
+			if len(series) > 1 {
+				view.Legend = template.HTML(chart.Legend(series))
+			}
 			s.log.Debug("panel fetch failed", "graph", g.Name, "metric", g.Metric[i], "error", err)
 			return view
 		}
 	}
 
-	window := chart.Options{From: from, To: to}
-	clipped := chart.Clip(series, window)
-	for _, ser := range clipped {
-		if len(ser.Points) > 0 {
-			view.State = stateChart
-			view.Chart = template.HTML(chart.Render(clipped, window))
-			return view
-		}
+	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
+	window := chart.Options{From: from, To: to, Panel: g.Name}
+	if markup := chart.Render(series, window); markup != "" {
+		view.State = stateChart
+		view.Chart = template.HTML(markup)
+		return view
 	}
 	view.State = stateNoData
+	if len(series) > 1 {
+		view.Legend = template.HTML(chart.Legend(series))
+	}
 	return view
 }
 

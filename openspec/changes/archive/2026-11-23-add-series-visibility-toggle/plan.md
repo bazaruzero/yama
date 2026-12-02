@@ -1,0 +1,1 @@
+Start with a multi-series HTTP fixture showing that baseline ignores selection. Preserve configuration index while filtering requests. Renderer tests should assert semantic chip states and isolated scale. Chrome checks actual mouse modifiers and both reset affordances, refresh, zoom, copying URL, history and narrow chip wrapping. Deliver locally for operator verification.

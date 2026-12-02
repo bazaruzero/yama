@@ -1,0 +1,1 @@
+The operator approved range controls and authorized cadence selection. Use a single browser scheduler with the URL as source. Off pauses banner and panels together. Manual refresh always fetches the selected windows. Failed requests retain their previous successful timestamp.

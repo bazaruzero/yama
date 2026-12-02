@@ -1,0 +1,1 @@
+The agreed intent places display conversion in the viewing browser. The existing chart carries UTC time on every axis tick and sample. Reusing those hooks avoids guessing the timezone on the server. The hour scale, sampling, polling and one-pixel line are independent of wall-clock formatting. The Moscow example crosses midnight: 20:00–23:00 UTC becomes 23:00–02:00 local.

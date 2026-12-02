@@ -28,7 +28,10 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		contains    string
 	}{
 		{"/static/htmx.min.js", "text/javascript", "htmx"},
-		{"/static/app.css", "text/css", "committed asset"},
+		{"/static/app.css", "text/css", "--space-"},
+		{"/static/app.css", "text/css", ".chart .coverage-note"},
+		{"/static/app.css", "text/css", ".legend-current"},
+		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
 	} {
 		resp, err := http.Get(ts.URL + tc.path)
 		if err != nil {
@@ -127,8 +130,8 @@ func TestDashboardRendersPanelsInConfigOrder(t *testing.T) {
 	if !strings.Contains(page, `hx-get="/panels/Zeta"`) || !strings.Contains(page, `hx-get="/panels/Alpha"`) {
 		t.Errorf("missing panel polling URLs:\n%s", page)
 	}
-	if !strings.Contains(page, `hx-trigger="every 3s"`) {
-		t.Errorf("refresh interval not wired into hx-trigger:\n%s", page)
+	if !strings.Contains(page, `data-refresh-seconds="3"`) || strings.Contains(page, `hx-trigger="every`) {
+		t.Errorf("dashboard scheduler must own the configured interval:\n%s", page)
 	}
 	if !strings.Contains(page, "<svg") {
 		t.Errorf("initial page render missing chart svg:\n%s", page)
@@ -157,7 +160,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `href="/static/app.css"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js"`, `href="/static/app.css?v=summary-values-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -172,8 +175,14 @@ func TestPanelFragmentChart(t *testing.T) {
 	if !strings.Contains(frag, "<svg") || !strings.Contains(frag, `class="line"`) {
 		t.Errorf("fragment missing chart:\n%s", frag)
 	}
-	if !strings.Contains(frag, `hx-get="/panels/My%20Panel"`) || !strings.Contains(frag, `hx-trigger="every 3s"`) {
-		t.Errorf("fragment missing polling attributes to continue refresh:\n%s", frag)
+	page := get(t, ts.URL+"/")
+	for _, want := range []string{`hx-get="/panels/My%20Panel"`, `hx-trigger="refreshTick, rangeChanged"`, `hx-swap="innerHTML"`, `role="tooltip"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("initial page missing %s", want)
+		}
+	}
+	if strings.Contains(frag, "hx-get") || strings.Contains(frag, `role="tooltip"`) {
+		t.Error("a refresh must preserve the existing polling element and tooltip")
 	}
 }
 
@@ -209,6 +218,26 @@ func TestUnknownPanelIs404(t *testing.T) {
 	}
 }
 
+func TestEmptyPanelRecoversOnNextPoll(t *testing.T) {
+	var populated atomic.Bool
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if populated.Load() {
+			okAgent(w, r)
+			return
+		}
+		fmt.Fprint(w, "[]")
+	}, []config.Graph{{Name: "Recover", Metric: config.MetricList{"m"}}})
+	page := get(t, ts.URL+"/")
+	if !strings.Contains(page, "No data in the last hour") || !strings.Contains(page, `hx-get="/panels/Recover"`) {
+		t.Fatal("empty panel must keep polling")
+	}
+	populated.Store(true)
+	frag := get(t, ts.URL+"/panels/Recover")
+	if !strings.Contains(frag, `class="hit"`) || strings.Contains(frag, "No data in the last hour") {
+		t.Fatal("next poll must restore the inspectable chart")
+	}
+}
+
 // TestMultiSeriesGraphRendersOnePanel verifies a graph listing several
 // series renders a single panel with one line per series.
 func TestMultiSeriesGraphRendersOnePanel(t *testing.T) {
@@ -223,7 +252,7 @@ func TestMultiSeriesGraphRendersOnePanel(t *testing.T) {
 	if strings.Count(page, "<h2>") != 1 {
 		t.Errorf("panels = %d, want 1", strings.Count(page, "<h2>"))
 	}
-	if !strings.Contains(page, "db_stats.commits: 1.00 · db_stats.reads: 1.00") {
+	if !strings.Contains(page, `data-series="db_stats.commits"`) || !strings.Contains(page, `data-series="db_stats.reads"`) || !strings.Contains(page, `class="legend"`) {
 		t.Errorf("missing per-series legend:\n%s", page)
 	}
 }
@@ -249,7 +278,7 @@ func TestMultiSeriesGraphWithEmptySeriesStillRenders(t *testing.T) {
 	if got := strings.Count(frag, `<path class="line"`); got != 1 {
 		t.Errorf("line paths = %d, want 1 (only the populated series):\n%s", got, frag)
 	}
-	if !strings.Contains(frag, "m: 1.00") || !strings.Contains(frag, "empty_metric: —") {
+	if !strings.Contains(frag, `data-series="m"`) || !strings.Contains(frag, `data-series="empty_metric"`) || !strings.Contains(frag, "—") {
 		t.Errorf("legend must name both series:\n%s", frag)
 	}
 	if strings.Contains(frag, "No data in the last hour") {

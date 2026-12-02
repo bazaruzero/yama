@@ -1,0 +1,1 @@
+Exercise valid, duplicate and malformed refresh values before implementation. Extend server view models and fragment metadata. Implement one client timer and controls with URL replacement. Verify real polls, Off/manual, successful timestamps and fixed versus sliding ranges, then run repository verification.

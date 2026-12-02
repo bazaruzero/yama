@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Dashboard timezone regression</title>
+  <!-- From the repository root run:
+       python -m http.server 8077 --bind 127.0.0.1 --directory internal/web/server
+       Open http://127.0.0.1:8077/testdata/timezones.html in Chrome. Set
+       a timezone in DevTools Sensors and reload with cache disabled.
+       PASS appears after the first htmx poll. -->
+  <script src="../assets/htmx.min.js" defer></script>
+  <script src="../assets/app.js" defer></script>
+  <script defer src="timezones.js"></script>
+</head>
+<body>
+  <output id="result">Running</output>
+  <section class="panel">
+    <div class="panel-body" hx-get="timezones.html" hx-trigger="every 1s" hx-swap="innerHTML" hx-select=".chart">
+      <svg class="chart" viewBox="0 0 400 80" width="400" height="80" aria-label="Metric chart, UTC">
+        <text class="label label-x" x="0" y="75" data-time="2026-03-08T06:59:00Z">06:59</text>
+        <text class="label label-x" x="100" y="75" data-time="2026-03-08T07:00:00Z">07:00</text>
+        <text class="label label-x" x="200" y="75" data-time="2026-10-20T21:00:00Z">21:00</text>
+        <rect class="hit" width="150" height="50" fill="transparent" data-time="2026-10-20T21:00:00.123456789Z" data-value="12" data-x="50" data-series="sessions"/>
+        <rect class="hit" x="150" width="125" height="50" fill="transparent" data-time="2026-11-01T05:30:00Z" data-value="3" data-x="200" data-series="sessions"/>
+        <rect class="hit" x="275" width="125" height="50" fill="transparent" data-time="2026-11-01T06:30:00Z" data-value="7" data-x="350" data-series="sessions"/>
+        <line class="crosshair" visibility="hidden" pointer-events="none"/>
+      </svg>
+    </div>
+    <div class="chart-tooltip" role="tooltip" style="pointer-events:none" hidden>
+      <time></time><span class="reading"></span>
+    </div>
+  </section>
+</body>
+</html>
