@@ -1,0 +1,19 @@
+# Agent configuration — copy to config.yaml and edit.
+postgres:
+  host: "localhost"
+  port: 5415
+  database: "postgres"
+  user: "monitor"
+  password: "pass123"        # or set PG_PASSWORD in the environment
+  sslmode: "prefer"
+  max_db_connections: 2   # max concurrent connections to PostgreSQL (default 1, minimum 1)
+
+collector:
+  interval: 2s         # global collection interval (per-metric override in metrics.yaml)
+  query_timeout: 1s     # global query timeout (per-metric override in metrics.yaml; must not exceed effective interval)
+
+storage:
+  data_dir: "./data"
+
+api:
+  listen: ":8080"

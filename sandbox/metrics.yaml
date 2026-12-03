@@ -1,0 +1,24 @@
+# Metrics configuration — copy to metrics.yaml and edit.
+# The select_1 metric verifies the full collection pipeline against any
+# reachable PostgreSQL. Add your own metrics below — no code changes needed.
+metrics:
+  - name: active_sessions
+    query: "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND backend_type = 'client backend'"
+    type: gauge
+    # interval: 5s      # optional per-metric override of collector.interval
+    # query_timeout: 30s  # optional per-metric override of collector.query_timeout (must not exceed effective interval)
+    # enabled: false    # optional; default is enabled
+
+  # A multi metric runs one query returning one row with several numeric
+  # columns; each column becomes its own series named <metric>.<column>,
+  # typed per the columns map. The query's returned columns must exactly
+  # match the declared set — a mismatch fails that run (logged) and later
+  # runs continue.
+  - name: db_stats
+    query: "SELECT sum(xact_commit) AS commits, sum(xact_rollback) AS rollbacks 
+            FROM pg_stat_database 
+            WHERE datid IN (SELECT oid FROM pg_database WHERE datallowconn)"
+    type: multi
+    columns:
+      commits: counter
+      rollbacks: counter
