@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YAMA Dashboard</title>
-  <link rel="stylesheet" href="/static/app.css?v=summary-values-1">
+  <link rel="stylesheet" href="/static/app.css?v=absolute-period-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
@@ -14,7 +14,10 @@
     <h1>YAMA</h1>
     <div class="dashboard-controls">
     <label class="range-control">Dashboard range
-      <select id="dashboard-range">{{template "range-options" .}}</select>
+      <select id="dashboard-range" aria-controls="absolute-range">
+        {{template "range-options" .}}
+        <option value="custom">Custom period</option>
+      </select>
     </label>
     <label class="range-control">Auto-refresh
       <select id="refresh-cadence">
@@ -37,6 +40,29 @@
     <button type="button" id="refresh-now">Refresh now</button>
     <span id="refresh-feedback" role="status"></span>
     </div>
+    <form id="absolute-range" class="absolute-range" aria-label="Custom period"{{if .RangeFrom}} data-from="{{.RangeFrom}}" data-to="{{.RangeTo}}"{{end}} novalidate hidden>
+      <span id="absolute-timezone"></span>
+      <div class="absolute-fields">
+        <div class="range-control absolute-bound">
+          <label for="absolute-from">Start</label>
+          <input id="absolute-from" type="datetime-local" step="1" required aria-describedby="absolute-timezone absolute-feedback">
+          <div class="absolute-occurrence" hidden>
+            <label for="absolute-from-occurrence">Start occurrence</label>
+            <select id="absolute-from-occurrence" aria-describedby="absolute-feedback"></select>
+          </div>
+        </div>
+        <div class="range-control absolute-bound">
+          <label for="absolute-to">End</label>
+          <input id="absolute-to" type="datetime-local" step="1" required aria-describedby="absolute-timezone absolute-feedback">
+          <div class="absolute-occurrence" hidden>
+            <label for="absolute-to-occurrence">End occurrence</label>
+            <select id="absolute-to-occurrence" aria-describedby="absolute-feedback"></select>
+          </div>
+        </div>
+        <button type="submit">Apply</button>
+      </div>
+      <div id="absolute-feedback" role="status"></div>
+    </form>
   </header>
   <p id="last-updated">Last updated <time>Awaiting data</time></p>
   <div id="banner" hx-get="/banner" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .BackendDown}}</div>

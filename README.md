@@ -185,6 +185,32 @@ inherits that range until you choose a panel override. Clearing the override
 restores the dashboard selection. A relative range advances with each poll.
 The URL records your choices so you can share a view or revisit it with Back.
 
+In **Dashboard range**, choose **Custom period** below **Last 24h** to enter
+a **Start** and **End** to the second in the displayed browser timezone.
+Choosing **Custom period** sets **Auto-refresh** to **Off** and stops polling.
+The menu shows **Custom period** while you edit. The current chart range
+stays applied until you select **Apply**. A successful Apply refreshes inheriting
+panels and keeps their series selections and all panel overrides. Automatic
+and manual refreshes reuse the fixed bounds. Choose a dashboard preset to
+resume a rolling range and hide the calendar. Choose **Custom period** again
+to reopen the calendar with its draft still filled in. Choosing the already
+applied preset closes the calendar without refreshing the charts. Auto-refresh
+stays Off after Apply or a preset change until you choose a cadence. **Refresh
+now** is available while paused.
+
+If a clock change skips a local time, choose another time. When a time
+occurs twice, choose the occurrence by its UTC offset and timestamp. The
+chosen end instant must follow the start instant. The form shows any error
+beside the fields and keeps the current view in place.
+
+If the browser timezone changes while you edit the period, the form shows
+the current timezone and asks you to reload. Reload the dashboard and review
+both times before applying. The current applied period stays in the URL.
+
+A shared fixed link shows the same period in the viewer's browser timezone.
+Reapplying an unchanged bound preserves its exact timestamp, including any
+fractional seconds.
+
 | Example query | Result |
 | --- | --- |
 | `?range=3h` | All panels show the last three hours. |
@@ -360,6 +386,22 @@ make lint     # go vet + gofmt check
 make css      # optional: recompile the dashboard CSS (Tailwind standalone CLI)
 make clean    # remove build artifacts
 ```
+
+### Dashboard calendar browser checks
+
+Build `yama-web` and run the integration checks from the repository root
+with Node.js, Playwright, and Chromium (`npx playwright install chromium`).
+
+```sh
+make build
+node --test internal/web/server/testdata/date_time_picker.cjs
+```
+
+Set `YAMA_WEB_BINARY` to use a different built executable, `PLAYWRIGHT_MODULE`
+to use Playwright from another location, or `CHROME_PATH` to use an installed
+Chrome or Chromium executable. The checks run the built dashboard against a
+temporary loopback agent fixture. The dashboard itself runs from the Go
+binary with embedded assets.
 
 ### After cloning to a new computer
 

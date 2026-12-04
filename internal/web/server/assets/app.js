@@ -5,6 +5,8 @@
   let pointer;
   let drag;
   const legendFocus = new WeakMap();
+  // The server stores range durations in a signed 64-bit count of nanoseconds.
+  const maxRangeNanoseconds = (1n << 63n) - 1n;
 
   function localDate(timestamp) {
     // RFC3339Nano can exceed Date's millisecond precision. Let the browser
@@ -18,6 +20,12 @@
 
   function clockTime(date) {
     return twoDigits(date.getHours()) + ":" + twoDigits(date.getMinutes());
+  }
+
+  function localCalendarTime(date) {
+    const day = [String(date.getFullYear()).padStart(4, "0"),
+      twoDigits(date.getMonth() + 1), twoDigits(date.getDate())].join("-");
+    return day + "T" + clockTime(date) + ":" + twoDigits(date.getSeconds());
   }
 
   function readingTime(timestamp) {
@@ -160,17 +168,20 @@
     redrawPanel(panel);
   }
 
-  function setPanelPicker(panel, value) {
-    const select = panel.querySelector(".panel-range");
+  function setRangePicker(select, value, before = null) {
     const fixed = select.querySelector('[value="fixed"]');
     if (value === "fixed" && !fixed) {
       const option = new Option("Fixed period", "fixed");
       option.disabled = true;
-      select.add(option);
+      select.add(option, before);
     } else if (value !== "fixed") {
       fixed?.remove();
     }
     select.value = value;
+  }
+
+  function setPanelPicker(panel, value) {
+    setRangePicker(panel.querySelector(".panel-range"), value);
     panel.querySelector(".zoom-reset").hidden = value !== "fixed";
   }
 
@@ -212,7 +223,7 @@
     } else if (backup.size === 2 && backup.has("from") && backup.has("to")) {
       const from = epochNanos(backup.get("from"));
       const to = epochNanos(backup.get("to"));
-      if (from !== null && to !== null && to > from && to - from <= (1n << 63n) - 1n) {
+      if (from !== null && to !== null && to > from && to - from <= maxRangeNanoseconds) {
         value = "fixed";
         url.searchParams.set(prefix + "from", backup.get("from"));
         url.searchParams.set(prefix + "to", backup.get("to"));
@@ -427,9 +438,215 @@
     });
     document.getElementById("refresh-now").addEventListener("click", () => refresh(false));
     resetTimer();
+    return () => {
+      feedback.textContent = "";
+      if (seconds !== 0 || select.value !== "off") applyCadence("off", 0);
+    };
   }
 
-  setupRefresh();
+  function applyRangeChange(url, panel) {
+    history.pushState(null, "", url);
+    const panels = panel ? [panel] : document.querySelectorAll(".panel");
+    for (const target of panels) {
+      if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
+      if (target === drag?.panel) cancelDrag(false);
+      redrawPanel(target);
+    }
+  }
+
+  // Interpret a Date's local fields on the UTC calendar, without applying
+  // another timezone conversion or losing historical sub-minute offsets.
+  function localFieldsAsUTC(date) {
+    const wallTime = new Date(0);
+    wallTime.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+    return wallTime.setUTCHours(date.getHours(), date.getMinutes(), date.getSeconds(), 0);
+  }
+
+  function localTimeCandidates(wallTime) {
+    const offsets = new Set();
+    const hour = 3600000;
+    // Probe both sides of nearby transitions. The wall-clock timestamp is an
+    // offset away from the real instant, so include more than a day each way.
+    for (let probe = wallTime - 36 * hour; probe <= wallTime + 36 * hour; probe += hour) {
+      offsets.add(localFieldsAsUTC(new Date(probe)) - probe);
+    }
+    return Array.from(offsets, offset => wallTime - offset)
+      .filter(instant => localFieldsAsUTC(new Date(instant)) === wallTime)
+      .sort((first, second) => first - second);
+  }
+
+  function wholeSecondISO(instant) {
+    return new Date(instant).toISOString().replace(/\.000Z$/, "Z");
+  }
+
+  function offsetLabel(offset) {
+    const seconds = Math.abs(offset) / 1000;
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    const remainder = seconds % 60;
+    return "UTC" + (offset < 0 ? "-" : "+") + twoDigits(hours) + ":" + twoDigits(minutes)
+      + (remainder ? ":" + twoDigits(remainder) : "");
+  }
+
+  function setupAbsoluteRange(pauseRefresh) {
+    const form = document.getElementById("absolute-range");
+    if (!form) return;
+    const picker = document.getElementById("dashboard-range");
+    const feedback = document.getElementById("absolute-feedback");
+    const timezoneLabel = document.getElementById("absolute-timezone");
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    timezoneLabel.textContent = "Timezone: " + timezone;
+    let appliedSelection = picker.value;
+    let timezoneChanged = false;
+    let invalidControl;
+
+    function clearValidation() {
+      if (!invalidControl) return;
+      invalidControl.removeAttribute("aria-invalid");
+      invalidControl = undefined;
+      feedback.textContent = "";
+    }
+
+    function checkTimezone() {
+      const current = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (!timezoneChanged && current === timezone) return true;
+      const label = "Timezone: " + current;
+      if (timezoneLabel.textContent !== label) timezoneLabel.textContent = label;
+      if (!timezoneChanged) {
+        // Keep the draft blocked even if the browser returns to the first zone.
+        timezoneChanged = true;
+        clearValidation();
+        feedback.textContent = "Browser timezone changed. Reload the dashboard and review both times before applying.";
+      }
+      return false;
+    }
+
+    function invalidate(control, message) {
+      invalidControl = control;
+      control.setAttribute("aria-invalid", "true");
+      feedback.textContent = message;
+      control.focus();
+      return null;
+    }
+
+    function setupBound(key, label) {
+      const input = document.getElementById("absolute-" + key);
+      const occurrence = document.getElementById("absolute-" + key + "-occurrence");
+      let appliedTimestamp = form.dataset[key];
+      let displayedValue;
+      let candidates = [];
+
+      function updateChoices() {
+        if (!checkTimezone()) return false;
+        if (input.value === displayedValue) return true;
+        displayedValue = input.value;
+        const wallTime = input.valueAsNumber;
+        candidates = input.validity.valid && Number.isFinite(wallTime) ? localTimeCandidates(wallTime) : [];
+        occurrence.parentElement.hidden = candidates.length < 2;
+        occurrence.required = candidates.length > 1;
+        occurrence.replaceChildren(new Option("Choose an occurrence", ""));
+        for (const candidate of candidates) {
+          const iso = wholeSecondISO(candidate);
+          occurrence.add(new Option(offsetLabel(wallTime - candidate) + " · " + iso, iso));
+        }
+        return true;
+      }
+
+      if (appliedTimestamp) input.value = localCalendarTime(localDate(appliedTimestamp));
+      updateChoices();
+      if (appliedTimestamp && candidates.length > 1) occurrence.value = wholeSecondISO(localDate(appliedTimestamp));
+      input.addEventListener("input", () => {
+        if (input.value !== displayedValue) appliedTimestamp = undefined;
+        updateChoices();
+      });
+
+      function read() {
+        if (!updateChoices()) return null;
+        if (!input.validity.valid) {
+          return invalidate(input, "Enter a valid " + label.toLowerCase() + " time to the second.");
+        }
+        if (!candidates.length) {
+          return invalidate(input, label + " time does not exist in " + timezone + ".");
+        }
+        const instant = candidates.length === 1 ? wholeSecondISO(candidates[0]) : occurrence.value;
+        if (!instant) {
+          return invalidate(occurrence, "Choose an occurrence for the repeated " + label.toLowerCase() + " time.");
+        }
+        const timestamp = appliedTimestamp && wholeSecondISO(localDate(appliedTimestamp)) === instant
+          ? appliedTimestamp : instant;
+        const nanos = epochNanos(timestamp);
+        if (nanos === null) return invalidate(input, label + " UTC time is outside the supported year range.");
+        return {timestamp, nanos};
+      }
+      function rememberApplied(timestamp) {
+        appliedTimestamp = timestamp;
+      }
+      return {input, read, rememberApplied};
+    }
+
+    const start = setupBound("from", "Start");
+    const end = setupBound("to", "End");
+    function openForm() {
+      form.hidden = false;
+      checkTimezone();
+    }
+    if (appliedSelection === "fixed") openForm();
+
+    picker.addEventListener("change", () => {
+      const value = picker.value;
+      if (value === "custom") {
+        pauseRefresh();
+        openForm();
+        return;
+      }
+      form.hidden = true;
+      if (value === appliedSelection) return;
+      const url = new URL(location.href);
+      url.searchParams.delete("from");
+      url.searchParams.delete("to");
+      url.searchParams.set("range", value);
+      setRangePicker(picker, value);
+      applyRangeChange(url);
+      appliedSelection = value;
+    });
+
+    function checkVisibleTimezone() {
+      if (!form.hidden && !document.hidden) checkTimezone();
+    }
+    window.addEventListener("focus", checkVisibleTimezone);
+    document.addEventListener("visibilitychange", checkVisibleTimezone);
+    form.addEventListener("input", () => {
+      if (checkTimezone()) clearValidation();
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!checkTimezone()) return;
+      clearValidation();
+      const from = start.read();
+      if (!from) return;
+      const to = end.read();
+      if (!to) return;
+      if (to.nanos <= from.nanos) {
+        invalidate(end.input, "End must be after start.");
+        return;
+      }
+      if (to.nanos - from.nanos > maxRangeNanoseconds) {
+        invalidate(end.input, "This period is too long. Choose an end time closer to the start.");
+        return;
+      }
+      const url = new URL(location.href);
+      url.searchParams.delete("range");
+      url.searchParams.set("from", from.timestamp);
+      url.searchParams.set("to", to.timestamp);
+      setRangePicker(picker, "fixed", picker.firstElementChild);
+      applyRangeChange(url);
+      appliedSelection = "fixed";
+      start.rememberApplied(from.timestamp);
+      end.rememberApplied(to.timestamp);
+    });
+  }
+
+  setupAbsoluteRange(setupRefresh());
   localizeCharts(document);
   // Polls and immediate redraws read the same URL, including after a panel
   // switches from a fixed period back to an inherited rolling range.
@@ -441,23 +658,14 @@
   });
   document.addEventListener("change", event => {
     const select = event.target;
-    if (!select.matches("#dashboard-range, .panel-range")) return;
+    if (!select.matches(".panel-range")) return;
     const panel = select.closest(".panel");
-    const prefix = panel ? "p." + panel.dataset.panel + "." : "";
+    const prefix = "p." + panel.dataset.panel + ".";
     const url = new URL(location.href);
-    for (const key of ["range", "from", "to"]) url.searchParams.delete(prefix + key);
-    if (panel) {
-      url.searchParams.delete(prefix + "zoomBack");
-      setPanelPicker(panel, select.value);
-    }
+    for (const key of ["range", "from", "to", "zoomBack"]) url.searchParams.delete(prefix + key);
+    setPanelPicker(panel, select.value);
     if (select.value !== "inherit") url.searchParams.set(prefix + "range", select.value);
-    history.pushState(null, "", url);
-    const panels = panel ? [panel] : document.querySelectorAll(".panel");
-    for (const target of panels) {
-      if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
-      if (target === drag?.panel) cancelDrag(false);
-      redrawPanel(target);
-    }
+    applyRangeChange(url, panel);
   });
   window.addEventListener("popstate", () => location.reload());
   for (const panel of document.querySelectorAll(".panel")) {

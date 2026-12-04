@@ -107,6 +107,7 @@ type dashboardView struct {
 	RefreshSeconds, DefaultRefreshSeconds   float64
 	Presets                                 []string
 	RangeValue                              string
+	RangeFrom, RangeTo                      string
 	Interval                                string
 	BackendDown                             bool
 	Panels                                  []panelView
@@ -137,6 +138,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.conn.set(!down)
+	var from, to string
+	if global.preset == "" {
+		from = global.from.Format(time.RFC3339Nano)
+		to = global.to.Format(time.RFC3339Nano)
+	}
 	s.render(w, http.StatusOK, "dashboard.tmpl", dashboardView{
 		Interval:     interval.String(),
 		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
@@ -144,6 +150,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		BackendDown: down,
 		Presets:     presets,
 		RangeValue:  global.value(),
+		RangeFrom:   from,
+		RangeTo:     to,
 		Panels:      views,
 	})
 }
