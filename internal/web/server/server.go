@@ -100,6 +100,7 @@ type panelView struct {
 	Interval                string
 	State                   string
 	Chart                   template.HTML
+	ZoomData                template.JS
 }
 
 type dashboardView struct {
@@ -230,6 +231,12 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	window := chart.Options{From: from, To: to, Panel: g.Name}
+	if snapshot, err := chart.ZoomSnapshot(series, window); err != nil {
+		s.log.Warn("panel zoom snapshot encoding failed", "graph", g.Name, "from", from, "to", to, "error", err)
+	} else {
+		// ZoomSnapshot marshals JSON with markup escapes for the script element.
+		view.ZoomData = template.JS(snapshot)
+	}
 	if markup := chart.Render(series, window); markup != "" {
 		view.State = stateChart
 		view.Chart = template.HTML(markup)

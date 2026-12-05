@@ -247,11 +247,17 @@ show all series. Selection survives polling, zoom, reset and browser history.
 ### Drag to zoom
 
 Drag horizontally inside a chart with the mouse to inspect a smaller period.
-The selected panel fetches that fixed period again and fits its scale to the
-readings. A short enough period shows every sample within the 1,000-point
-budget. Other panels keep their selections.
+The selected panel fits its scale and summaries to the original readings
+inside both selected bounds. When the latest successful response contains
+every original reading for every visible series across that period, zoom
+redraws immediately using those samples and keeps the last successful fetch
+time. A covered period without readings shows “No data”. Each series can
+carry up to 1,000 original samples. If a visible series exceeded that budget,
+its coverage is incomplete, or the coverage information is missing or invalid,
+the panel fetches the selected period. Other panels keep their selections.
 
-Use **Reset** to restore the panel's range before zooming, or choose a preset
+Use **Reset** to fetch fresh data for the panel's range before zooming.
+A restored rolling range ends at the new request time. Choose a preset
 to return to a rolling range. Zoom and Reset update browser history and can
 be shared by URL. Nested zooms keep the original reset destination in
 `p.<graph name>.zoomBack`. Automatic and manual refresh retain zoomed bounds.
@@ -387,13 +393,18 @@ make css      # optional: recompile the dashboard CSS (Tailwind standalone CLI)
 make clean    # remove build artifacts
 ```
 
-### Dashboard calendar browser checks
+### Dashboard browser checks
 
-Build `yama-web` and run the integration checks from the repository root
-with Node.js, Playwright, and Chromium (`npx playwright install chromium`).
+From the repository root, install the development browser tools in a temporary
+directory and run the zoom and calendar checks against the built dashboard.
 
 ```sh
 make build
+browser_tools=$(mktemp -d)
+npm install --prefix "$browser_tools" playwright
+"$browser_tools/node_modules/.bin/playwright" install chromium
+export PLAYWRIGHT_MODULE="$browser_tools/node_modules/playwright"
+node --test internal/web/server/testdata/reuse_samples_on_zoom.cjs
 node --test internal/web/server/testdata/date_time_picker.cjs
 ```
 

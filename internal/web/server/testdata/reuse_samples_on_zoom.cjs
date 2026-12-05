@@ -1,0 +1,521 @@
+#!/usr/bin/env node
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {once} = require('node:events');
+const {mkdtemp, rm, writeFile} = require('node:fs/promises');
+const http = require('node:http');
+const {tmpdir} = require('node:os');
+const path = require('node:path');
+const {after, before, test} = require('node:test');
+const {setTimeout: delay} = require('node:timers/promises');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+
+const host = '127.0.0.1';
+const hour = ['2026-01-01T00:00:00.123456789Z', '2026-01-01T01:00:00.123456789Z'];
+const five = ['2026-01-01T00:15:00.123456789Z', '2026-01-01T00:20:00.123456789Z'];
+const points = Array.from({length: 61}, (_, minute) => ({
+  timestamp: new Date(Date.parse(hour[0]) + minute * 60000).toISOString().replace('.123Z', '.123456789Z'),
+  value: minute,
+}));
+const stored = {reads: points, writes: points, commits: points};
+const observed = [];
+let agent, processWeb, directory, browser, origin, hold;
+
+function nanos(time) {
+  const [second, fraction] = time.slice(0, -1).split('.');
+  return BigInt(Date.parse(second + 'Z')) * 1000000n + BigInt((fraction || '').padEnd(9, '0'));
+}
+
+async function listen(server) {
+  server.listen(0, host);
+  await once(server, 'listening');
+  return server.address().port;
+}
+
+before(async () => {
+  agent = http.createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://' + host);
+    const metric = /^\/api\/v1\/metrics\/([^/]+)\/data$/.exec(url.pathname)?.[1];
+    if (!stored[metric]) return response.writeHead(404).end();
+    const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+    observed.push({metric, from, to});
+    if (hold?.metric === metric) {
+      const gate = hold;
+      hold = undefined;
+      gate.started();
+      await gate.release;
+    }
+    const samples = stored[metric].filter(p => nanos(p.timestamp) >= nanos(from) && nanos(p.timestamp) <= nanos(to));
+    const json = JSON.stringify(samples, (_, value) => Object.is(value, -0) ? 'negative-zero' : value);
+    response.writeHead(200, {'Content-Type': 'application/json'}).end(json.replaceAll('"negative-zero"', '-0'));
+  });
+  const agentPort = await listen(agent);
+  const reservation = http.createServer();
+  const port = await listen(reservation);
+  directory = await mkdtemp(path.join(tmpdir(), 'yama-zoom-'));
+  const config = path.join(directory, 'webui.yaml'), graphs = path.join(directory, 'graphs.yaml');
+  try {
+    await writeFile(config, 'agent:\n  host: '+host+'\n  port: '+agentPort+'\nui:\n  listen: '+host+':'+port+'\nrefresh:\n  interval: 10s\n');
+    await writeFile(graphs, 'graphs:\n  - name: Metrics\n    metric: [writes, reads]\n  - name: Other\n    metric: commits\n');
+  } finally {
+    await new Promise(resolve => reservation.close(resolve));
+  }
+  origin = 'http://' + host + ':' + port;
+  const binary = process.env.YAMA_WEB_BINARY || path.resolve(__dirname, '../../../../bin',
+    process.platform === 'win32' ? 'yama-web.exe' : 'yama-web');
+  processWeb = spawn(binary, ['--config', config, '--graphs', graphs], {windowsHide: true});
+  let output = '', error;
+  processWeb.on('error', e => { error = e; });
+  processWeb.stderr.on('data', chunk => { output += chunk; });
+  const deadline = Date.now() + 5000;
+  while (!output.includes('dashboard listening')) {
+    if (error) throw error;
+    if (processWeb.exitCode !== null || Date.now() > deadline) throw Error(output || 'Startup timeout');
+    await delay(25);
+  }
+  browser = await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true});
+});
+
+after(async () => {
+  await browser?.close();
+  if (processWeb?.pid && processWeb.exitCode === null) {
+    const stopped = once(processWeb, 'exit');
+    processWeb.kill();
+    await stopped;
+  }
+  if (agent?.listening) await new Promise(resolve => agent.close(resolve));
+  if (directory) await rm(directory, {recursive: true, force: true});
+});
+
+const fixed = {from: hour[0], to: hour[1], refresh: 'off', 'p.Metrics.series': 'reads',
+  'p.Other.from': five[0], 'p.Other.to': five[1], note: 'keep'};
+async function dashboard(t, query = fixed, setup) {
+  const context = await browser.newContext({timezoneId: 'Europe/Moscow', viewport: {width: 1280, height: 960}});
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, [], 'uncaught browser errors'));
+  if (setup) await setup(page);
+  await page.goto(origin + '/?' + new URLSearchParams(query));
+  return page;
+}
+
+const panel = page => page.locator('[data-panel="Metrics"]');
+async function startDrag(page, start = 180, end = 240) {
+  // Give the plot 720 screen pixels (five seconds each in the one-hour fixture)
+  // so real mouse gestures select independently known, exact time bounds.
+  const chart = panel(page).locator('svg.chart');
+  await chart.evaluate(svg => {
+    const {plotLeft, plotRight} = svg.dataset;
+    svg.setAttribute('viewBox', plotLeft + ' 0 ' + (Number(plotRight) - Number(plotLeft)) + ' 260');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    svg.style.cssText = 'position:fixed;left:20px;top:300px;width:720px;height:260px;max-width:none;z-index:5';
+  });
+  await page.mouse.move(20 + start, 400);
+  await page.mouse.down();
+  await page.mouse.move(20 + end, 400);
+}
+
+async function drag(page, start, end, cancel = false) {
+  await startDrag(page, start, end);
+  if (cancel) await page.keyboard.press('Escape');
+  await page.mouse.up();
+}
+
+async function traffic(page, action) {
+  const browser = [], mark = observed.length;
+  const watch = request => browser.push(new URL(request.url()).pathname);
+  page.on('request', watch);
+  try {
+    await action();
+    await delay(350); // Start a new observation window after every action.
+    return {browser, agent: observed.slice(mark)};
+  } finally { page.off('request', watch); }
+}
+const quiet = {browser: [], agent: []};
+
+test('paused five-minute zoom reuses original readings without a request', async t => {
+  const page = await dashboard(t);
+  const target = panel(page);
+  const sibling = page.locator('[data-panel="Other"]');
+  const otherHTML = await sibling.innerHTML();
+  const previous = await page.evaluate(() => history.length);
+  const stamp = await target.locator('[data-updated-at]').getAttribute('data-updated-at');
+  const focusedSeries = target.locator('button[data-series="writes"]');
+  await focusedSeries.focus();
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  assert.equal(await focusedSeries.evaluate(button => button === document.activeElement), true,
+    'local redraw should restore the focused legend series');
+  const expected = new URLSearchParams({...fixed, 'p.Metrics.zoomBack': '', 'p.Metrics.from': five[0], 'p.Metrics.to': five[1]});
+  assert.deepEqual([...new URL(page.url()).searchParams].sort(), [...expected].sort());
+  assert.equal(await page.evaluate(() => history.length), previous + 1);
+  assert.equal(await sibling.innerHTML(), otherHTML);
+  assert.equal(await target.locator('[data-updated-at]').getAttribute('data-updated-at'), stamp);
+  assert.equal(await target.locator('.legend-current').innerText(), 'current 20');
+  assert.equal(await target.locator('.legend-mean').innerText(), 'mean 18');
+  assert.equal(await target.locator('.hit').count(), 6);
+  await target.locator('.hit').first().hover();
+  assert.equal(await target.locator('.chart-tooltip time').innerText(), '2026-01-01 03:15:00.123456789 UTC+03:00');
+  assert.equal(await target.locator('.chart-tooltip .reading').innerText(), 'reads · 15.00');
+});
+
+function originalData(t, metric, samples) {
+  const before = stored[metric];
+  stored[metric] = samples;
+  t.after(() => { stored[metric] = before; });
+}
+
+// Compare the actual browser and Go renderers before timezone localization.
+// This also exercises magnitudes whose very wide decimal labels leave no room
+// for a mouse gesture in the server's fixed viewBox.
+test('detached renderer agrees with Go on identical selected observations', async t => {
+  for (const [name, values] of [
+    ['large decimals and duplicate instants', [10000000000001.25, 10000000000001.375, 10000000000003.125]],
+    ['negative half mean', [-2, -3]], ['flat negative zero', [-0, -0]],
+    ['subnormal', [Number.MIN_VALUE, Number.MIN_VALUE * 2]], ['large magnitude', [1e300, -1e300]],
+    ['exact binary ties', [0.125, 0.375, -0.625]], ['isolated observation', [2.5]],
+  ]) {
+    await t.test(name, async t => {
+      const samples = values.map((value, i) => ({timestamp: i === 0 ? five[0] : five[1], value}));
+      originalData(t, 'reads', [{timestamp: five[0].replace('789Z', '788Z'), value: 10},
+        ...samples, {timestamp: five[1].replace('789Z', '790Z'), value: 12}]);
+      const page = await dashboard(t);
+      const selected = new URLSearchParams({...fixed, 'p.Metrics.from': five[0], 'p.Metrics.to': five[1]});
+      const reference = await fetch(origin + '/panels/Metrics?' + selected).then(r => r.text());
+      const result = await page.evaluate(({reference, five}) => {
+        const parse = text => {
+          const [second, fraction] = text.slice(0, -1).split('.');
+          return BigInt(Date.parse(second+'Z'))*1000000n + BigInt((fraction || '').padEnd(9,'0'));
+        };
+        const server = new DOMParser().parseFromString(reference, 'text/html').body.firstElementChild;
+        const source = document.querySelector('[data-panel="Metrics"] .panel-body');
+        const snapshot = window.YamaZoom?.read(source, 'Metrics', parse);
+        const local = snapshot && window.YamaZoom.render(snapshot, ...five, new Set(['reads']), parse);
+        function describe(node) {
+          return [node.localName, Object.fromEntries(Array.from(node.attributes, a => [a.name,a.value])),
+            node.children.length ? Array.from(node.children, describe) : node.textContent];
+        }
+        const content = root => Array.from(root.children).filter(el => !el.matches('.zoom-data')).map(describe);
+        return {local: local && content(local), server: content(server), connected: local?.isConnected};
+      }, {reference, five});
+      assert.ok(result.local, 'eligible samples should yield a detached chart');
+      assert.equal(result.connected, false);
+      assert.deepEqual(result.local, result.server);
+    });
+  }
+});
+
+function bounds(page) {
+  const q = new URL(page.url()).searchParams;
+  return [q.get('p.Metrics.from'), q.get('p.Metrics.to')];
+}
+
+function expectedAgent(metrics, [from, to]) {
+  return metrics.map(metric => ({metric, from, to})).sort((a,b) => a.metric.localeCompare(b.metric));
+}
+
+async function expectFetch(page, action, metrics) {
+  const actual = await traffic(page, action);
+  assert.deepEqual(actual.browser, ['/panels/Metrics']);
+  assert.deepEqual(actual.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(metrics, bounds(page)));
+}
+
+function withMetadata(original, change) {
+  return original.replace(/<script class="zoom-data" type="application\/json">(.*?)<\/script>/, (_, json) => {
+    const data = JSON.parse(json);
+    const replacement = change(data);
+    if (replacement === null) return '';
+    return '<script class="zoom-data" type="application/json">' + (replacement ?? JSON.stringify(data)) + '</script>';
+  });
+}
+
+function modifyDocument(change) {
+  return page => page.route(url => url.pathname === '/', async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, body: withMetadata(await response.text(), change)});
+  });
+}
+
+test('fallback requests exact bounds for missing, partial and malformed coverage', async t => {
+  for (const [name, change] of [
+    ['missing', () => null], ['malformed', () => '{'], ['version', d => { d.version++; }],
+    ['partial', d => { d.to = '2026-01-01T00:18:00Z'; d.series[1].points = []; }],
+    ['wrong panel', d => { d.panel = 'Other'; }], ['wrong budget', d => { d.maxPoints++; }],
+    ['duplicate index', d => { d.series[0].index = 1; }], ['wrong name', d => { d.series[1].name = 'unknown'; }],
+    ['duplicate name', d => { d.series[1].name = 'writes'; }],
+    ['omitted series', d => { d.series.shift(); d.series[0].index = 0; }],
+    ['invalid flag', d => { d.series[1].complete = 'true'; }],
+    ['hidden claims complete', d => { d.series[0].complete = true; d.series[0].points = []; }],
+    ['wrong hidden flag', d => { d.series[0].hidden = false; }],
+    ['invalid date', d => { d.series[1].points[0].timestamp = '2026-02-30T00:00:00Z'; }],
+    ['unordered', d => { d.series[1].points.reverse(); }],
+    ['out of bounds', d => { d.series[1].points[0].timestamp = '1970-01-01T00:00:00Z'; }],
+    ['nonfinite', d => JSON.stringify(d).replace('"value":0', '"value":1e999')],
+    ['over budget', d => { d.series[1].points = Array(1001).fill(d.series[1].points[0]); }],
+  ]) {
+    await t.test(name, async t => {
+      const page = await dashboard(t, fixed, modifyDocument(change));
+      await expectFetch(page, () => drag(page), ['reads']);
+      // The fallback's valid response becomes this panel's new source.
+      assert.deepEqual(await traffic(page, () => drag(page, 120, 600)), quiet);
+    });
+  }
+});
+
+test('mixed complete and dense visible series fetch, hidden dense series does not', async t => {
+  const dense = Array.from({length: 1001}, (_, i) => ({timestamp: points[Math.floor(i * 60 / 1000)].timestamp, value: i}));
+  originalData(t, 'writes', dense);
+  const query = {...fixed};
+  delete query['p.Metrics.series'];
+  const page = await dashboard(t, query);
+  await expectFetch(page, () => drag(page), ['writes', 'reads']);
+  // Invalid or duplicate URL selections resolve to all configured series.
+  for (const selection of [['bogus'], ['reads', 'reads']]) {
+    const params = new URLSearchParams(query);
+    selection.forEach(name => params.append('p.Metrics.series', name));
+    await page.goto(origin + '/?' + params);
+    await expectFetch(page, () => drag(page), ['writes', 'reads']);
+  }
+  const mark = observed.length;
+  await page.goto(origin + '/?' + new URLSearchParams(fixed));
+  assert.deepEqual(observed.slice(mark).map(r => r.metric).sort(), ['commits', 'reads']);
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  assert.equal(await panel(page).locator('[data-series-index="1"]').getAttribute('style'), '--series-color:#3f72af');
+});
+
+test('1000 original observations remain eligible, including duplicate instants', async t => {
+  originalData(t, 'reads', Array.from({length: 1000}, (_, value) => ({timestamp: five[0], value})));
+  const page = await dashboard(t);
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  assert.equal(await panel(page).locator('.hit').count(), 1000);
+  assert.equal(await panel(page).locator('.legend-mean').innerText(), 'mean 500');
+});
+
+test('nested local zoom uses original coverage and shows a covered empty period', async t => {
+  const page = await dashboard(t);
+  const body = panel(page).locator('.panel-body');
+  const stamp = await body.getAttribute('data-last-success');
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  assert.deepEqual(await traffic(page, () => drag(page, 144, 432)), quiet);
+  assert.deepEqual(await panel(page).locator('.hit').evaluateAll(hits => hits.map(h => h.dataset.time)), points.slice(16,19).map(p => p.timestamp));
+  assert.deepEqual(await traffic(page, () => drag(page, 120, 240)), quiet);
+  assert.equal(await body.locator('.state.nodata').innerText(), 'No data in the selected period');
+  assert.equal(await body.locator('[data-updated-at]').getAttribute('data-updated-at'), stamp);
+  assert.equal(await body.getAttribute('data-last-success'), stamp);
+  assert.equal(await body.locator('[data-series="writes"] button').getAttribute('aria-pressed'), 'false');
+  assert.equal(await body.locator('.legend-current').innerText(), '—');
+});
+
+function holdNext(t, metric) {
+  let started, resolve;
+  const seen = new Promise((ok, fail) => {
+    const timeout = setTimeout(() => fail(Error('Expected an in-flight ' + metric + ' request')), 5000);
+    started = () => { clearTimeout(timeout); ok(); };
+  });
+  const release = new Promise(ok => { resolve = ok; });
+  hold = {metric, started, release};
+  t.after(() => { hold = undefined; resolve(); });
+  return {seen, release: resolve};
+}
+
+test('visibility change finds no coverage for the newly requested series', async t => {
+  const page = await dashboard(t);
+  const gate = holdNext(t, 'writes');
+  await panel(page).locator('button[data-series="writes"]').click();
+  await gate.seen;
+  await expectFetch(page, () => drag(page), ['writes']);
+  gate.release();
+  assert.equal(await panel(page).locator('button[data-series="reads"]').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(await traffic(page, () => drag(page, 120, 600)), quiet);
+});
+
+test('a later incomplete response replaces the old coverage', async t => {
+  const page = await dashboard(t);
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  originalData(t, 'reads', Array.from({length: 1001}, (_, value) => ({timestamp: points[17].timestamp, value})));
+  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  assert.deepEqual(refresh.agent.filter(r => r.metric === 'reads'), expectedAgent(['reads'], five));
+  await expectFetch(page, () => drag(page, 120, 600), ['reads']);
+});
+
+test('a refreshed fragment with missing coverage clears local eligibility', async t => {
+  const page = await dashboard(t);
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  await page.route('**/panels/Metrics?**', async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, body: withMetadata(await response.text(), () => null)});
+  }, {times: 1});
+  await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  await expectFetch(page, () => drag(page, 120, 600), ['reads']);
+});
+
+test('local zoom interrupts a pending request and its release cannot overwrite the view', async t => {
+  const page = await dashboard(t);
+  const target = panel(page);
+  const initial = await target.locator('[data-updated-at]').getAttribute('data-updated-at');
+  const gate = holdNext(t, 'reads');
+  await page.getByRole('button', {name: 'Refresh now'}).click();
+  await gate.seen;
+  assert.deepEqual(await traffic(page, async () => {
+    await drag(page);
+    gate.release();
+  }), quiet);
+  assert.deepEqual(bounds(page), five);
+  assert.equal(await target.locator('svg.chart').getAttribute('data-from'), five[0]);
+  assert.equal(await target.locator('.hit').count(), 6);
+  assert.equal(await target.locator('[data-updated-at]').getAttribute('data-updated-at'), initial);
+});
+
+test('a legend request started during a drag cannot overwrite the completed local zoom', async t => {
+  const query = {...fixed};
+  delete query['p.Metrics.series'];
+  const page = await dashboard(t, query);
+  const target = panel(page);
+  const stamp = await target.locator('[data-updated-at]').getAttribute('data-updated-at');
+  await target.locator('button[data-series="reads"]').focus();
+  await startDrag(page);
+  const gate = holdNext(t, 'reads');
+  const selection = await traffic(page, async () => {
+    await page.keyboard.press('Enter');
+    await gate.seen;
+  });
+  assert.deepEqual(selection, {browser: ['/panels/Metrics'], agent: expectedAgent(['reads'], hour)});
+
+  async function assertSelectedView() {
+    assert.deepEqual(bounds(page), five);
+    assert.deepEqual(new URL(page.url()).searchParams.getAll('p.Metrics.series'), ['reads']);
+    const chart = target.locator('svg.chart');
+    assert.deepEqual(await chart.evaluate(svg => [svg.dataset.from, svg.dataset.to]), five);
+    assert.equal(await target.locator('button[data-series="reads"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await target.locator('button[data-series="writes"]').getAttribute('aria-pressed'), 'false');
+    assert.deepEqual(await chart.locator('.hit').evaluateAll(hits => hits.map(h => h.dataset.series)), Array(6).fill('reads'));
+    assert.equal(await target.locator('[data-updated-at]').getAttribute('data-updated-at'), stamp);
+    assert.equal(await target.locator('.panel-body').getAttribute('data-last-success'), stamp);
+  }
+  assert.deepEqual(await traffic(page, () => page.mouse.up()), quiet);
+  await assertSelectedView();
+  assert.deepEqual(await traffic(page, () => gate.release()), quiet);
+  await assertSelectedView();
+  assert.deepEqual(await traffic(page, () => drag(page, 120, 600)), quiet);
+});
+
+test('manual and scheduled refresh advance freshness at the selected fixed bounds', async t => {
+  const page = await dashboard(t);
+  const body = panel(page).locator('.panel-body');
+  const source = await body.getAttribute('data-last-success');
+  const globalTime = page.locator('#last-updated time');
+  const initialGlobal = await globalTime.getAttribute('datetime');
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  assert.equal(await body.getAttribute('data-last-success'), source);
+  assert.equal(await globalTime.getAttribute('datetime'), initialGlobal);
+  originalData(t, 'reads', points.map(p => ({...p, value: p.value + 100})));
+  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  assert.deepEqual(refresh.browser.sort(), ['/banner','/panels/Metrics','/panels/Other']);
+  assert.deepEqual(refresh.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(['reads','commits'], five));
+  const manual = await body.getAttribute('data-last-success');
+  assert.ok(nanos(manual) > nanos(source));
+  assert.equal(await body.locator('.legend-current').innerText(), 'current 120');
+  const scheduled = await traffic(page, async () => {
+    const next = page.waitForResponse(r => new URL(r.url()).pathname === '/panels/Metrics', {timeout: 10000});
+    await page.getByLabel('Auto-refresh').selectOption('5s');
+    await next;
+    await page.getByLabel('Auto-refresh').selectOption('off');
+  });
+  assert.deepEqual(scheduled.browser.sort(), ['/banner','/panels/Metrics','/panels/Other']);
+  assert.deepEqual(scheduled.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(['reads','commits'], five));
+  assert.ok(nanos(await body.getAttribute('data-last-success')) > nanos(manual));
+  assert.deepEqual(bounds(page), five);
+  await body.locator('.hit').first().hover();
+  assert.equal(await panel(page).locator('.chart-tooltip .reading').innerText(), 'reads · 115.00');
+  assert.match(await panel(page).locator('.chart-tooltip time').innerText(), /03:15:00\.123456789 UTC\+03:00/);
+});
+
+test('Reset fetches the original fixed range, Reload and Back restore the selected period', async t => {
+  const page = await dashboard(t, {...fixed, 'p.Metrics.from': hour[0], 'p.Metrics.to': hour[1]});
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  const selectedURL = page.url();
+  const reload = await traffic(page, () => page.reload());
+  assert.deepEqual(reload.agent.filter(r => r.metric === 'reads'), expectedAgent(['reads'], five));
+  const reset = await traffic(page, () => panel(page).locator('.zoom-reset').click());
+  assert.deepEqual(reset, {browser: ['/panels/Metrics'], agent: expectedAgent(['reads'], hour)});
+  assert.deepEqual(bounds(page), hour);
+  const back = await traffic(page, async () => {
+    const loaded = page.waitForResponse(r => r.url() === selectedURL && r.request().isNavigationRequest());
+    await page.goBack();
+    await loaded;
+    await page.waitForLoadState('load');
+  });
+  assert.equal(page.url(), selectedURL);
+  assert.equal(await panel(page).locator('svg.chart').getAttribute('data-from'), five[0]);
+  assert.deepEqual(back.agent.filter(r => r.metric === 'reads'), expectedAgent(['reads'], five));
+});
+
+test('Reset reevaluates the inherited rolling hour', async t => {
+  const now = Date.now();
+  originalData(t, 'reads', points.map((p,i) => ({value: p.value, timestamp: new Date(now - (60-i)*60000).toISOString()})));
+  const mark = observed.length;
+  const page = await dashboard(t, {range: '1h', refresh: 'off', 'p.Metrics.series': 'reads'});
+  const source = observed.slice(mark).find(r => r.metric === 'reads');
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  const reset = await traffic(page, () => panel(page).locator('.zoom-reset').click());
+  assert.deepEqual(reset.browser, ['/panels/Metrics']);
+  assert.equal(reset.agent.length, 1);
+  const fresh = reset.agent[0];
+  assert.equal(fresh.metric, 'reads');
+  assert.ok(nanos(fresh.from) > nanos(source.from));
+  assert.equal(nanos(fresh.to) - nanos(fresh.from), 3600000000000n);
+  assert.deepEqual(bounds(page), [null,null]);
+});
+
+test('small, outside and Escape-cancelled gestures keep history and requests unchanged', async t => {
+  const page = await dashboard(t);
+  const original = page.url(), length = await page.evaluate(() => history.length);
+  for (const args of [[180,187], [180,725], [180,240,true]]) {
+    assert.deepEqual(await traffic(page, () => drag(page, ...args)), quiet);
+    assert.equal(page.url(), original);
+    assert.equal(await page.evaluate(() => history.length), length);
+    assert.equal(await panel(page).locator('.zoom-selection').count(), 0);
+  }
+});
+
+for (const status of [503, 204]) {
+  test('panel HTTP ' + status + ' clears eligibility while the previous plot is visible', async t => {
+    const page = await dashboard(t);
+    await page.route('**/panels/Metrics?**', route => route.fulfill({status}), {times: 1});
+    const completed = page.waitForResponse(r => new URL(r.url()).pathname === '/panels/Metrics');
+    await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+    assert.equal((await completed).status(), status);
+    const focusedSeries = panel(page).locator('button[data-series="reads"]');
+    await focusedSeries.focus();
+    await expectFetch(page, () => drag(page), ['reads']);
+    assert.equal(await focusedSeries.evaluate(button => button === document.activeElement), true,
+      'fetched redraw should restore the focused legend series');
+  });
+}
+
+test('local multi-series curves, shared-time hit areas and date-time ticks agree with Go', async t => {
+  const query = {...fixed, from: '2025-12-30T00:00:00Z', to: '2026-01-03T00:00:00Z'};
+  delete query['p.Metrics.series'];
+  const times = ['2026-01-01T01:00:00Z', '2026-01-01T02:00:00Z', '2026-01-01T03:00:00Z',
+    '2026-01-01T04:00:00Z', '2026-01-01T05:00:00Z'];
+  originalData(t, 'reads', times.map((timestamp,i) => ({timestamp, value: [-2,1,5,-1,-2][i]})));
+  originalData(t, 'writes', times.map((timestamp,i) => ({timestamp, value: [2,-1,3,3,4][i]})));
+  const local = await dashboard(t, query);
+  assert.deepEqual(await traffic(local, () => drag(local, 180, 540)), quiet);
+  const reference = await dashboard(t, new URL(local.url()).searchParams);
+  const chartState = page => panel(page).evaluate(panel => {
+    const svg = panel.querySelector('svg.chart').cloneNode(true);
+    // Hover position depends on where the last gesture ended.
+    const cross = svg.querySelector('.crosshair');
+    for (const key of ['x1','x2','visibility']) cross.removeAttribute(key);
+    function describe(node) {
+      return [node.localName, Object.fromEntries(Array.from(node.attributes, a => [a.name, a.value])),
+        node.children.length ? Array.from(node.children, describe) : node.textContent];
+    }
+    return [describe(svg), describe(panel.querySelector('.legend'))];
+  });
+  assert.deepEqual(await chartState(local), await chartState(reference));
+  assert.equal(await panel(local).locator('.coverage-note').textContent(), 'No earlier samples');
+  assert.equal(await panel(local).locator('.label-x').first().textContent(), '12-31 03:00');
+});

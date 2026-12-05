@@ -5,6 +5,7 @@
   let pointer;
   let drag;
   const legendFocus = new WeakMap();
+  const zoomSnapshots = new WeakMap();
   // The server stores range durations in a signed 64-bit count of nanoseconds.
   const maxRangeNanoseconds = (1n << 63n) - 1n;
 
@@ -135,20 +136,51 @@
     htmx.trigger(body, "rangeChanged");
   }
 
+  function selectedSeries(url, key, names) {
+    const requested = url.searchParams.getAll(key);
+    const selected = new Set(requested);
+    if (!selected.size || selected.size !== requested.length || requested.some(name => !names.includes(name))) {
+      return new Set(names);
+    }
+    return selected;
+  }
+
+  function installSnapshot(body) {
+    const snapshot = window.YamaZoom?.read(body, body.closest(".panel").dataset.panel, epochNanos);
+    if (snapshot) zoomSnapshots.set(body, snapshot);
+    else zoomSnapshots.delete(body);
+  }
+
+  function rememberLegendFocus(body) {
+    const active = document.activeElement;
+    if (body.contains(active) && active.matches(".legend button")) {
+      legendFocus.set(body, active.dataset.series ?? null);
+    }
+  }
+
+  function restorePanelView(body) {
+    localizeCharts(body);
+    if (pointer?.panel.contains(body)) restore();
+    if (!legendFocus.has(body)) return;
+    const member = legendFocus.get(body);
+    legendFocus.delete(body);
+    if (document.activeElement === document.body) {
+      const buttons = body.querySelectorAll(".legend button");
+      const replacement = Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
+      replacement?.focus({preventScroll: true});
+    }
+  }
+
   function toggleSeries(event, button) {
     const panel = button.closest(".panel");
     const legend = button.closest(".legend");
     const key = "p." + panel.dataset.panel + ".series";
     const url = new URL(location.href);
-    const requested = url.searchParams.getAll(key);
 
     const names = Array.from(legend.querySelectorAll("button[data-series]"), chip => chip.dataset.series);
     // Read selection from the current URL: several clicks can arrive before
     // the first server-rendered replacement. The DOM supplies identities only.
-    let visible = new Set(requested);
-    if (!visible.size || visible.size !== requested.length || requested.some(name => !names.includes(name))) {
-      visible = new Set(names);
-    }
+    let visible = selectedSeries(url, key, names);
     const name = button.dataset.series;
     if (event.ctrlKey || event.metaKey) {
       if (visible.has(name)) visible.delete(name);
@@ -204,6 +236,21 @@
     url.searchParams.set(prefix + "to", to);
     history.pushState(null, "", url);
     setPanelPicker(panel, "fixed");
+    const body = panel.querySelector(".panel-body");
+    const snapshot = zoomSnapshots.get(body);
+    if (snapshot) {
+      const names = Array.from(body.querySelectorAll(".legend-chip"), chip => chip.dataset.series);
+      const visible = selectedSeries(url, prefix + "series", names);
+      const root = window.YamaZoom.render(snapshot, from, to, visible, epochNanos);
+      if (root) {
+        // A legend action can start an old-range request after pointerdown.
+        htmx.trigger(body, "htmx:abort");
+        rememberLegendFocus(body);
+        body.replaceChildren(root);
+        restorePanelView(body);
+        return;
+      }
+    }
     redrawPanel(panel);
   }
 
@@ -308,12 +355,10 @@
   });
   document.addEventListener("htmx:beforeSwap", event => {
     const body = event.detail.target;
+    // HTMX processes a completed 204 here and keeps the old panel in the DOM.
+    if (event.detail.xhr.status === 204) zoomSnapshots.delete(body);
     if (drag?.body === body) event.detail.shouldSwap = false;
-    const active = document.activeElement;
-    if (event.detail.shouldSwap && body.matches(".panel-body") && body.contains(active)
-        && active.matches(".legend button")) {
-      legendFocus.set(body, active.dataset.series ?? null);
-    }
+    if (event.detail.shouldSwap && body.matches(".panel-body")) rememberLegendFocus(body);
   });
   document.addEventListener("click", event => {
     const reset = event.target.closest(".zoom-reset");
@@ -648,6 +693,10 @@
 
   setupAbsoluteRange(setupRefresh());
   localizeCharts(document);
+  document.querySelectorAll(".panel-body").forEach(installSnapshot);
+  for (const type of ["htmx:responseError", "htmx:sendError", "htmx:timeout"]) {
+    document.addEventListener(type, event => zoomSnapshots.delete(event.detail.target));
+  }
   // Polls and immediate redraws read the same URL, including after a panel
   // switches from a fixed period back to an inherited rolling range.
   document.addEventListener("htmx:configRequest", event => {
@@ -681,17 +730,8 @@
   }
   document.addEventListener("htmx:afterSwap", event => {
     const body = event.detail.target;
-    localizeCharts(body);
-    if (pointer?.panel.contains(body)) restore();
-    if (legendFocus.has(body)) {
-      const member = legendFocus.get(body);
-      legendFocus.delete(body);
-      if (document.activeElement === document.body) {
-        const buttons = body.querySelectorAll(".legend button");
-        const replacement = Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
-        replacement?.focus({preventScroll: true});
-      }
-    }
+    if (body.matches(".panel-body")) installSnapshot(body);
+    restorePanelView(body);
   });
   window.addEventListener("resize", restore);
   document.addEventListener("scroll", restore, {capture: true, passive: true});

@@ -1,0 +1,126 @@
+package chart
+
+import (
+	"encoding/json"
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bazaruzero/yama/internal/web/agent"
+)
+
+func TestZoomSnapshot(t *testing.T) {
+	const unsafeName = "</script>&\u2028\u2029"
+	offset := time.FixedZone("offset", 3*60*60)
+	opts := Options{
+		From:  time.Date(2026, 1, 1, 3, 0, 0, 123456789, offset),
+		To:    time.Date(2026, 1, 1, 4, 0, 0, 987654321, offset),
+		Panel: "Queries " + unsafeName,
+	}
+
+	t.Run("mixed coverage", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			count    int
+			hidden   bool
+			complete bool
+		}{
+			{"empty", 0, false, true},
+			{unsafeName, 1, false, true},
+			{"hidden", 1, true, false},
+			{"at budget", 1000, false, true},
+			{"over budget", 1001, false, false},
+		}
+		series := make([]Series, len(cases))
+		for i, tc := range cases {
+			points := make([]agent.Point, tc.count+2)
+			points[0] = agent.Point{Timestamp: opts.From.Add(-time.Nanosecond), Value: 19}
+			for j := range tc.count {
+				points[j+1] = agent.Point{
+					Timestamp: opts.From.Add(time.Duration(j / 2)),
+					Value:     float64(j) - 0.123456789,
+				}
+			}
+			if tc.count > 1 {
+				points[tc.count].Timestamp = opts.To
+			}
+			points[len(points)-1] = agent.Point{Timestamp: opts.To.Add(time.Nanosecond), Value: 21}
+			series[i] = Series{Name: tc.name, Hidden: tc.hidden, Points: points}
+		}
+
+		data, err := ZoomSnapshot(series, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(string(data), "<>&\u2028\u2029") {
+			t.Error("snapshot contains unescaped markup-sensitive text")
+		}
+		var snapshot struct {
+			Version, MaxPoints int
+			Panel, From, To    string
+			Series             []struct {
+				Index            int
+				Name             string
+				Hidden, Complete *bool
+				Points           json.RawMessage
+			}
+		}
+		if err := json.Unmarshal(data, &snapshot); err != nil {
+			t.Fatalf("decode snapshot: %v", err)
+		}
+		if snapshot.Version != 1 || snapshot.MaxPoints != 1000 || snapshot.Panel != opts.Panel ||
+			snapshot.From != "2026-01-01T00:00:00.123456789Z" || snapshot.To != "2026-01-01T01:00:00.987654321Z" {
+			t.Errorf("incorrect header: version=%d maxPoints=%d panel=%q from=%q to=%q",
+				snapshot.Version, snapshot.MaxPoints, snapshot.Panel, snapshot.From, snapshot.To)
+		}
+		if len(snapshot.Series) != len(cases) {
+			t.Fatalf("got %d configured series, want %d", len(snapshot.Series), len(cases))
+		}
+		for i, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := snapshot.Series[i]
+				if got.Index != i || got.Name != tc.name {
+					t.Errorf("got index=%d name=%q, want index=%d name=%q", got.Index, got.Name, i, tc.name)
+				}
+				if got.Hidden == nil || got.Complete == nil || *got.Hidden != tc.hidden || *got.Complete != tc.complete {
+					t.Errorf("series needs explicit hidden=%t and complete=%t flags", tc.hidden, tc.complete)
+				}
+				if !tc.complete {
+					if got.Points != nil {
+						t.Error("incomplete series includes a points field")
+					}
+					return
+				}
+				var points []struct {
+					Timestamp string
+					Value     float64
+				}
+				if err := json.Unmarshal(got.Points, &points); err != nil {
+					t.Fatalf("decode complete series points: %v", err)
+				}
+				if points == nil || len(points) != tc.count {
+					t.Fatalf("complete series points must be a JSON array with %d entries, got %d", tc.count, len(points))
+				}
+				for j, p := range points {
+					want := series[i].Points[j+1]
+					if p.Timestamp != want.Timestamp.UTC().Format(time.RFC3339Nano) || p.Value != want.Value {
+						t.Errorf("point %d = %+v, want %+v (timestamp in UTC)", j, p, want)
+					}
+				}
+			})
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		value float64
+	}{{"NaN", math.NaN()}, {"positive infinity", math.Inf(1)}, {"negative infinity", math.Inf(-1)}} {
+		t.Run(tc.name, func(t *testing.T) {
+			series := []Series{{Name: "invalid", Points: []agent.Point{{Timestamp: opts.From, Value: tc.value}}}}
+			if data, err := ZoomSnapshot(series, opts); err == nil || len(data) != 0 {
+				t.Errorf("unencodable sample yielded data %q and error %v, want no data and an error", data, err)
+			}
+		})
+	}
+}

@@ -5,7 +5,7 @@ import (
 	"net/http"
 )
 
-//go:embed assets/htmx.min.js assets/app.css assets/app.js
+//go:embed assets/htmx.min.js assets/app.css assets/zoom.js assets/app.js
 var assetsFS embed.FS
 
 // staticHandler serves the embedded page assets at fixed same-origin paths.
@@ -16,6 +16,9 @@ func staticHandler() http.Handler {
 	})
 	mux.HandleFunc("GET /static/app.css", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "app.css", "text/css; charset=utf-8")
+	})
+	mux.HandleFunc("GET /static/zoom.js", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, "zoom.js", "text/javascript; charset=utf-8")
 	})
 	mux.HandleFunc("GET /static/app.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "app.js", "text/javascript; charset=utf-8")

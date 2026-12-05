@@ -1,4 +1,5 @@
-<div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}>{{if eq .State "chart"}}{{.Chart}}
+<div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}>{{if .ZoomData}}<script class="zoom-data" type="application/json">{{.ZoomData}}</script>{{end}}
+{{if eq .State "chart"}}{{.Chart}}
 {{else if eq .State "nodata"}}<div class="state nodata">No data in {{.WindowLabel}}</div>{{.Legend}}
 {{else}}<div class="state error">Data unavailable — backend unreachable</div>{{.Legend}}
 {{end}}</div>
