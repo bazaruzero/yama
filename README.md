@@ -226,6 +226,22 @@ each chart draws up to 1,000 representative samples per series. The visible
 curve retains bucket extrema and the first and last readings; the legend
 and vertical scale use all in-range samples.
 
+### Open a chart in its own tab
+
+Select the new-tab icon beside the range controls in a panel header to open
+that chart in its own tab. When **Reset** is visible, the icon sits immediately
+to its right. You can also copy the link to share the chart with its applied
+range, visible series, auto-refresh cadence and zoom Reset destination.
+Rolling ranges advance with each refresh, and fixed periods keep their exact
+timestamps.
+
+The plot uses the available viewport space while keeping axis labels the same
+size. The legend stays visible on ordinary desktop screens, and shorter views
+can scroll when the controls and plot need more room. The chart tab has its own
+range, series, zoom and refresh controls. Its changes apply only to that tab,
+and its refresh requests fetch only the chart's visible series. Edits to
+calendar fields enter the link when you select **Apply**.
+
 ### Series visibility
 
 Chart summaries display full decimal values. Each visible series also shows
@@ -396,7 +412,8 @@ make clean    # remove build artifacts
 ### Dashboard browser checks
 
 From the repository root, install the development browser tools in a temporary
-directory and run the zoom and calendar checks against the built dashboard.
+directory and run the chart tab, zoom and calendar checks against the built
+dashboard.
 
 ```sh
 make build
@@ -404,6 +421,7 @@ browser_tools=$(mktemp -d)
 npm install --prefix "$browser_tools" playwright
 "$browser_tools/node_modules/.bin/playwright" install chromium
 export PLAYWRIGHT_MODULE="$browser_tools/node_modules/playwright"
+node --test internal/web/server/testdata/chart_tab.cjs
 node --test internal/web/server/testdata/reuse_samples_on_zoom.cjs
 node --test internal/web/server/testdata/date_time_picker.cjs
 ```

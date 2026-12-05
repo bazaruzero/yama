@@ -6,6 +6,7 @@
   let drag;
   const legendFocus = new WeakMap();
   const zoomSnapshots = new WeakMap();
+  const chartLayout = window.YamaChartLayout;
   // The server stores range durations in a signed 64-bit count of nanoseconds.
   const maxRangeNanoseconds = (1n << 63n) - 1n;
 
@@ -122,12 +123,16 @@
   }
 
   function plotPosition(chart, event) {
-    const matrix = chart.getScreenCTM();
+    const matrix = plotSurface(chart).getScreenCTM();
     if (!matrix) return null;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     const {plotLeft, plotRight, plotTop, plotBottom} = chart.dataset;
     return point.x >= Number(plotLeft) && point.x <= Number(plotRight)
       && point.y >= Number(plotTop) && point.y <= Number(plotBottom) ? point.x : null;
+  }
+
+  function plotSurface(chart) {
+    return chartLayout ? chartLayout.surface(chart) : chart;
   }
 
   function redrawPanel(panel) {
@@ -160,6 +165,7 @@
 
   function restorePanelView(body) {
     localizeCharts(body);
+    chartLayout?.refresh(body);
     if (pointer?.panel.contains(body)) restore();
     if (!legendFocus.has(body)) return;
     const member = legendFocus.get(body);
@@ -171,11 +177,74 @@
     }
   }
 
+  const rangeKeys = ["range", "from", "to"];
+  const panelRangeKeys = [...rangeKeys, "zoomBack"];
+
+  function viewQueryFields() {
+    // Go discards whole fields with a literal semicolon or invalid percent escape.
+    return location.search.slice(1).split("&").filter(field => field && !/;|%(?![0-9a-f]{2})/i.test(field));
+  }
+
+  function queryFieldName(field) {
+    const [name] = field.split("=", 1);
+    try {
+      return decodeURIComponent(name.replaceAll("+", " "));
+    } catch {
+      // An invalid UTF-8 key cannot match a supported name. Keep its raw field
+      // available for history, where an unrelated key does not need decoding.
+      return null;
+    }
+  }
+
+  function readViewURL() {
+    const url = new URL(location.href);
+    const fields = viewQueryFields().filter(field => queryFieldName(field) !== null);
+    url.search = fields.length ? "?" + fields.join("&") : "";
+    return url;
+  }
+
+  function updateChartLinks() {
+    const current = viewQueryFields().map(field => ({field, key: queryFieldName(field)}));
+    for (const panel of document.querySelectorAll(".panel[data-panel]")) {
+      const name = panel.dataset.panel;
+      const prefix = "p." + name + ".";
+      const keys = [...rangeKeys, "refresh", ...panelRangeKeys.map(key => prefix + key), prefix + "series"];
+      const fields = [new URLSearchParams({panel: name}).toString()];
+      for (const {field, key} of current) {
+        if (keys.includes(key)) fields.push(field);
+      }
+      panel.querySelector(".chart-open").href = "/chart?" + fields.join("&");
+    }
+  }
+
+  function writeViewHistory(url, editedKeys, replace = false) {
+    // Use the order produced by the URL edits and restore the raw bytes
+    // of untouched fields. The editable URL omits non-UTF-8 names.
+    const untouched = new Map();
+    const invalidNames = [];
+    viewQueryFields().forEach((field, index) => {
+      const key = queryFieldName(field);
+      if (key === null) {
+        invalidNames.push({field, index});
+      } else if (!editedKeys.includes(key)) {
+        if (!untouched.has(key)) untouched.set(key, []);
+        untouched.get(key).push(field);
+      }
+    });
+    const fields = url.search.slice(1).split("&").filter(Boolean)
+      .map(field => untouched.get(queryFieldName(field))?.shift() ?? field);
+    for (const {field, index} of invalidNames) fields.splice(index, 0, field);
+    url.search = fields.length ? "?" + fields.join("&") : "";
+    if (replace) history.replaceState(history.state, "", url);
+    else history.pushState(null, "", url);
+    updateChartLinks();
+  }
+
   function toggleSeries(event, button) {
     const panel = button.closest(".panel");
     const legend = button.closest(".legend");
     const key = "p." + panel.dataset.panel + ".series";
-    const url = new URL(location.href);
+    const url = readViewURL();
 
     const names = Array.from(legend.querySelectorAll("button[data-series]"), chip => chip.dataset.series);
     // Read selection from the current URL: several clicks can arrive before
@@ -196,7 +265,7 @@
         if (visible.has(member)) url.searchParams.append(key, member);
       }
     }
-    history.pushState(null, "", url);
+    writeViewHistory(url, [key]);
     redrawPanel(panel);
   }
 
@@ -218,10 +287,12 @@
   }
 
   function applyZoom(panel, chart, from, to) {
-    const url = new URL(location.href);
+    const url = readViewURL();
     const prefix = "p." + panel.dataset.panel + ".";
+    const editedKeys = rangeKeys.map(key => prefix + key);
+    const backupKey = prefix + "zoomBack";
     const previous = panel.querySelector(".panel-range").value;
-    if (previous !== "fixed" || !url.searchParams.has(prefix + "zoomBack")) {
+    if (previous !== "fixed" || !url.searchParams.has(backupKey)) {
       const backup = new URLSearchParams();
       if (previous === "fixed") {
         backup.set("from", chart.dataset.from);
@@ -229,12 +300,13 @@
       } else if (previous !== "inherit") {
         backup.set("range", previous);
       }
-      url.searchParams.set(prefix + "zoomBack", backup.toString());
+      url.searchParams.set(backupKey, backup.toString());
+      editedKeys.push(backupKey);
     }
     url.searchParams.delete(prefix + "range");
     url.searchParams.set(prefix + "from", from);
     url.searchParams.set(prefix + "to", to);
-    history.pushState(null, "", url);
+    writeViewHistory(url, editedKeys);
     setPanelPicker(panel, "fixed");
     const body = panel.querySelector(".panel-body");
     const snapshot = zoomSnapshots.get(body);
@@ -255,11 +327,12 @@
   }
 
   function resetZoom(panel) {
-    const url = new URL(location.href);
+    const url = readViewURL();
     const prefix = "p." + panel.dataset.panel + ".";
     const backups = url.searchParams.getAll(prefix + "zoomBack");
     const backup = new URLSearchParams(backups.length === 1 ? backups[0] : "");
-    for (const key of ["range", "from", "to", "zoomBack"]) url.searchParams.delete(prefix + key);
+    const editedKeys = panelRangeKeys.map(key => prefix + key);
+    for (const key of editedKeys) url.searchParams.delete(key);
     let value = "inherit";
     const preset = backup.get("range");
     const options = panel.querySelector(".panel-range").options;
@@ -276,7 +349,7 @@
         url.searchParams.set(prefix + "to", backup.get("to"));
       }
     }
-    history.pushState(null, "", url);
+    writeViewHistory(url, editedKeys);
     setPanelPicker(panel, value);
     redrawPanel(panel);
   }
@@ -312,7 +385,7 @@
     pointer = {panel, x: event.clientX, y: event.clientY};
     htmx.trigger(body, "htmx:abort");
     clear(panel);
-    chart.appendChild(selection);
+    plotSurface(chart).appendChild(selection);
     chart.setPointerCapture(event.pointerId);
     event.preventDefault();
   });
@@ -440,10 +513,10 @@
     }
 
     function applyCadence(value, interval, useDefault = false) {
-      const url = new URL(location.href);
+      const url = readViewURL();
       if (useDefault) url.searchParams.delete("refresh");
       else url.searchParams.set("refresh", value);
-      history.replaceState(history.state, "", url);
+      writeViewHistory(url, ["refresh"], true);
       ensureChoice(value);
       select.value = value;
       form.hidden = true;
@@ -489,8 +562,8 @@
     };
   }
 
-  function applyRangeChange(url, panel) {
-    history.pushState(null, "", url);
+  function applyRangeChange(url, editedKeys, panel) {
+    writeViewHistory(url, editedKeys);
     const panels = panel ? [panel] : document.querySelectorAll(".panel");
     for (const target of panels) {
       if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
@@ -646,12 +719,12 @@
       }
       form.hidden = true;
       if (value === appliedSelection) return;
-      const url = new URL(location.href);
+      const url = readViewURL();
       url.searchParams.delete("from");
       url.searchParams.delete("to");
       url.searchParams.set("range", value);
       setRangePicker(picker, value);
-      applyRangeChange(url);
+      applyRangeChange(url, rangeKeys);
       appliedSelection = value;
     });
 
@@ -679,20 +752,33 @@
         invalidate(end.input, "This period is too long. Choose an end time closer to the start.");
         return;
       }
-      const url = new URL(location.href);
+      const url = readViewURL();
       url.searchParams.delete("range");
       url.searchParams.set("from", from.timestamp);
       url.searchParams.set("to", to.timestamp);
       setRangePicker(picker, "fixed", picker.firstElementChild);
-      applyRangeChange(url);
+      applyRangeChange(url, rangeKeys);
       appliedSelection = "fixed";
       start.rememberApplied(from.timestamp);
       end.rememberApplied(to.timestamp);
     });
   }
 
+  // HTML normalizes line endings in attributes. The server's encoded link
+  // preserves the exact configured name used by panel controls and refresh.
+  for (const panel of document.querySelectorAll(".panel[data-panel]")) {
+    const link = panel.querySelector(".chart-open");
+    panel.dataset.panel = new URLSearchParams(link.search).get("panel");
+  }
   setupAbsoluteRange(setupRefresh());
+  updateChartLinks();
   localizeCharts(document);
+  chartLayout?.refresh(document);
+  chartLayout?.observe(body => {
+    if (drag?.body === body) cancelDrag();
+    chartLayout.refresh(body);
+    restore();
+  });
   document.querySelectorAll(".panel-body").forEach(installSnapshot);
   for (const type of ["htmx:responseError", "htmx:sendError", "htmx:timeout"]) {
     document.addEventListener(type, event => zoomSnapshots.delete(event.detail.target));
@@ -710,11 +796,12 @@
     if (!select.matches(".panel-range")) return;
     const panel = select.closest(".panel");
     const prefix = "p." + panel.dataset.panel + ".";
-    const url = new URL(location.href);
-    for (const key of ["range", "from", "to", "zoomBack"]) url.searchParams.delete(prefix + key);
+    const url = readViewURL();
+    const editedKeys = panelRangeKeys.map(key => prefix + key);
+    for (const key of editedKeys) url.searchParams.delete(key);
     setPanelPicker(panel, select.value);
     if (select.value !== "inherit") url.searchParams.set(prefix + "range", select.value);
-    applyRangeChange(url, panel);
+    applyRangeChange(url, editedKeys, panel);
   });
   window.addEventListener("popstate", () => location.reload());
   for (const panel of document.querySelectorAll(".panel")) {
