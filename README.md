@@ -185,6 +185,32 @@ inherits that range until you choose a panel override. Clearing the override
 restores the dashboard selection. A relative range advances with each poll.
 The URL records your choices so you can share a view or revisit it with Back.
 
+In **Dashboard range**, choose **Custom period** below **Last 24h** to enter
+a **Start** and **End** to the second in the displayed browser timezone.
+Choosing **Custom period** sets **Auto-refresh** to **Off** and stops polling.
+The menu shows **Custom period** while you edit. The current chart range
+stays applied until you select **Apply**. A successful Apply refreshes inheriting
+panels and keeps their series selections and all panel overrides. Automatic
+and manual refreshes reuse the fixed bounds. Choose a dashboard preset to
+resume a rolling range and hide the calendar. Choose **Custom period** again
+to reopen the calendar with its draft still filled in. Choosing the already
+applied preset closes the calendar without refreshing the charts. Auto-refresh
+stays Off after Apply or a preset change until you choose a cadence. **Refresh
+now** is available while paused.
+
+If a clock change skips a local time, choose another time. When a time
+occurs twice, choose the occurrence by its UTC offset and timestamp. The
+chosen end instant must follow the start instant. The form shows any error
+beside the fields and keeps the current view in place.
+
+If the browser timezone changes while you edit the period, the form shows
+the current timezone and asks you to reload. Reload the dashboard and review
+both times before applying. The current applied period stays in the URL.
+
+A shared fixed link shows the same period in the viewer's browser timezone.
+Reapplying an unchanged bound preserves its exact timestamp, including any
+fractional seconds.
+
 | Example query | Result |
 | --- | --- |
 | `?range=3h` | All panels show the last three hours. |
@@ -199,6 +225,37 @@ At twelve hours and above, ticks include the local date. For dense series,
 each chart draws up to 1,000 representative samples per series. The visible
 curve retains bucket extrema and the first and last readings; the legend
 and vertical scale use all in-range samples.
+
+### Open a chart in its own tab
+
+Select the new-tab icon beside the range controls in a panel header to open
+that chart in its own tab. When **Reset** is visible, the icon sits immediately
+to its right. You can also copy the link to share the chart with its applied
+range, visible series, compact Y-axis setting, auto-refresh cadence and zoom
+Reset destination.
+Rolling ranges advance with each refresh, and fixed periods keep their exact
+timestamps.
+
+The plot uses the available viewport space while keeping axis labels the same
+size. The legend stays visible on ordinary desktop screens, and shorter views
+can scroll when the controls and plot need more room. The chart tab has its own
+range, series, zoom and refresh controls. Its changes apply only to that tab,
+and its refresh requests fetch only the chart's visible series. Edits to
+calendar fields enter the link when you select **Apply**.
+
+### Compact Y-axis labels
+
+Select the inward-arrows button labeled **Compact Y-axis labels** in a
+panel header to shorten its Y-axis captions with suffixes such as **K**
+for thousands and **M** for millions. An orange border shows when compact
+labels are active. The control defaults to off and changes the captions
+immediately without fetching metric data. Tooltips and legends keep full
+decimal values, and the chart keeps its current scale and range.
+
+The setting belongs to the panel and is saved in the URL as
+`p.<graph name>.compact=1`. Switching it off removes that field. Reload,
+browser history and links to individual charts restore the setting from
+their URLs. Graph YAML requires no changes.
 
 ### Series visibility
 
@@ -221,11 +278,17 @@ show all series. Selection survives polling, zoom, reset and browser history.
 ### Drag to zoom
 
 Drag horizontally inside a chart with the mouse to inspect a smaller period.
-The selected panel fetches that fixed period again and fits its scale to the
-readings. A short enough period shows every sample within the 1,000-point
-budget. Other panels keep their selections.
+The selected panel fits its scale and summaries to the original readings
+inside both selected bounds. When the latest successful response contains
+every original reading for every visible series across that period, zoom
+redraws immediately using those samples and keeps the last successful fetch
+time. A covered period without readings shows “No data”. Each series can
+carry up to 1,000 original samples. If a visible series exceeded that budget,
+its coverage is incomplete, or the coverage information is missing or invalid,
+the panel fetches the selected period. Other panels keep their selections.
 
-Use **Reset** to restore the panel's range before zooming, or choose a preset
+Use **Reset** to fetch fresh data for the panel's range before zooming.
+A restored rolling range ends at the new request time. Choose a preset
 to return to a rolling range. Zoom and Reset update browser history and can
 be shared by URL. Nested zooms keep the original reset destination in
 `p.<graph name>.zoomBack`. Automatic and manual refresh retain zoomed bounds.
@@ -360,6 +423,31 @@ make lint     # go vet + gofmt check
 make css      # optional: recompile the dashboard CSS (Tailwind standalone CLI)
 make clean    # remove build artifacts
 ```
+
+### Dashboard browser checks
+
+From the repository root, install the development browser tools in a temporary
+directory and run the chart tab, zoom, calendar and compact axis checks
+against the built dashboard.
+
+```sh
+make build
+browser_tools=$(mktemp -d)
+npm install --prefix "$browser_tools" playwright
+"$browser_tools/node_modules/.bin/playwright" install chromium
+export PLAYWRIGHT_MODULE="$browser_tools/node_modules/playwright"
+node --test internal/web/server/testdata/chart_tab.cjs
+node --test internal/web/server/testdata/reuse_samples_on_zoom.cjs
+node --test internal/web/server/testdata/date_time_picker.cjs
+node --test internal/web/server/testdata/compact_axis_labels.cjs
+node --test internal/web/server/testdata/compact_axis_toggle.cjs
+```
+
+Set `YAMA_WEB_BINARY` to use a different built executable, `PLAYWRIGHT_MODULE`
+to use Playwright from another location, or `CHROME_PATH` to use an installed
+Chrome or Chromium executable. The checks run the built dashboard against a
+temporary loopback agent fixture. The dashboard itself runs from the Go
+binary with embedded assets.
 
 ### After cloning to a new computer
 

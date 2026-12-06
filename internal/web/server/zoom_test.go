@@ -4,13 +4,159 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/web/config"
 )
+
+func TestZoomAssetDelivery(t *testing.T) {
+	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"a"}}})
+	page := get(t, ts.URL+"/")
+	previous := -1
+	for _, path := range []string{"/static/htmx.min.js", "/static/zoom.js", "/static/app.js"} {
+		t.Run(path, func(t *testing.T) {
+			resp, err := http.Get(ts.URL + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/javascript; charset=utf-8" {
+				t.Errorf("GET %s: %s, %s", path, resp.Status, resp.Header.Get("Content-Type"))
+			}
+			position := strings.Index(page, `<script src="`+path+`" defer></script>`)
+			if position <= previous {
+				t.Errorf("missing or out-of-order deferred script %s", path)
+			}
+			previous = position
+		})
+	}
+}
+
+func TestPanelZoomSnapshot(t *testing.T) {
+	const (
+		from         = "2026-01-01T00:00:00.123456789Z"
+		to           = "2026-01-01T01:00:00.987654321Z"
+		overrideFrom = "2026-01-01T00:15:00.234567891Z"
+		overrideTo   = "2026-01-01T00:45:00.345678912Z"
+		hidden       = "hidden</script>&\u2028\u2029"
+	)
+	type observation struct {
+		Timestamp string  `json:"timestamp"`
+		Value     float64 `json:"value"`
+	}
+	type coverage struct {
+		Index    int
+		Name     string
+		Hidden   bool
+		Complete bool
+		Points   []observation
+	}
+	samples := []observation{{Timestamp: "2026-01-01T00:30:00.456789123Z", Value: -1.23456789}}
+	empty := []observation{}
+	metadata := regexp.MustCompile(`(?s)<div data-updated-at="([^"]+)">\s*<script class="zoom-data" type="application/json">(.*?)</script>`)
+
+	for _, route := range []struct{ name, path string }{{"dashboard", "/"}, {"fragment", "/panels/Queries"}} {
+		for _, tc := range []struct {
+			name, wantFrom, wantTo string
+			state                  string
+			points                 []observation
+			failed                 bool
+		}{
+			{"chart", from, to, `class="chart"`, samples, false},
+			{"empty", from, to, `class="state nodata"`, empty, false},
+			{"override", overrideFrom, overrideTo, `class="chart"`, samples, false},
+			{"failed", from, to, `class="state error"`, empty, true},
+		} {
+			t.Run(route.name+"/"+tc.name, func(t *testing.T) {
+				var mu sync.Mutex
+				seen := map[string][]url.Values{}
+				ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+					mu.Lock()
+					seen[r.URL.Path] = append(seen[r.URL.Path], r.URL.Query())
+					mu.Unlock()
+					var points []observation
+					switch r.URL.Path {
+					case "/api/v1/metrics/loaded/data":
+						points = tc.points
+					case "/api/v1/metrics/secondary/data":
+						if tc.failed {
+							w.WriteHeader(http.StatusServiceUnavailable)
+							return
+						}
+						points = empty
+					default:
+						http.NotFound(w, r)
+						return
+					}
+					if err := json.NewEncoder(w).Encode(points); err != nil {
+						t.Errorf("encode fixture samples: %v", err)
+					}
+				}, []config.Graph{{Name: "Queries", Metric: config.MetricList{"loaded", hidden, "secondary"}}})
+				query := url.Values{"from": {from}, "to": {to}, "p.Queries.series": {"loaded", "secondary"}}
+				if tc.wantFrom != from {
+					query.Set("p.Queries.from", tc.wantFrom)
+					query.Set("p.Queries.to", tc.wantTo)
+				}
+				body := get(t, ts.URL+route.path+"?"+query.Encode())
+				mu.Lock()
+				if len(seen) != 2 || len(seen["/api/v1/metrics/loaded/data"]) != 1 || len(seen["/api/v1/metrics/secondary/data"]) != 1 {
+					t.Errorf("agent requests = %v, want exactly one request per visible series", seen)
+				}
+				for path, requests := range seen {
+					for _, request := range requests {
+						if request.Get("from") != tc.wantFrom || request.Get("to") != tc.wantTo {
+							t.Errorf("agent %s received bounds %v, want [%s, %s]", path, request, tc.wantFrom, tc.wantTo)
+						}
+					}
+				}
+				mu.Unlock()
+				if !strings.Contains(body, tc.state) {
+					t.Fatalf("response missing expected panel state %s", tc.state)
+				}
+				if tc.failed {
+					if strings.Contains(body, `class="zoom-data"`) || strings.Contains(body, `data-updated-at=`) {
+						t.Error("failed panel exposes a reusable payload or successful fetch timestamp")
+					}
+					return
+				}
+				match := metadata.FindStringSubmatch(body)
+				if match == nil {
+					t.Fatal("missing zoom coverage metadata inside the successful panel root")
+				}
+				if _, err := time.Parse(time.RFC3339Nano, match[1]); err != nil {
+					t.Errorf("invalid successful fetch timestamp %q: %v", match[1], err)
+				}
+				if strings.ContainsAny(match[2], "<>&\u2028\u2029") {
+					t.Error("zoom coverage metadata includes unescaped markup-sensitive text")
+				}
+				var snapshot struct {
+					Version, MaxPoints int
+					Panel, From, To    string
+					Series             []coverage
+				}
+				if err := json.Unmarshal([]byte(match[2]), &snapshot); err != nil {
+					t.Fatalf("decode zoom coverage metadata: %v", err)
+				}
+				if snapshot.Version != 1 || snapshot.MaxPoints != 1000 || snapshot.Panel != "Queries" || snapshot.From != tc.wantFrom || snapshot.To != tc.wantTo {
+					t.Errorf("incorrect metadata header: %+v", snapshot)
+				}
+				wantSeries := []coverage{
+					{Index: 0, Name: "loaded", Complete: true, Points: tc.points},
+					{Index: 1, Name: hidden, Hidden: true},
+					{Index: 2, Name: "secondary", Complete: true, Points: empty},
+				}
+				if !reflect.DeepEqual(snapshot.Series, wantSeries) {
+					t.Errorf("metadata series = %+v, want %+v", snapshot.Series, wantSeries)
+				}
+			})
+		}
+	}
+}
 
 // Drive the real frontend and its HTTP agent client. The fake agent returns
 // only observations inside the requested window, including both endpoints.

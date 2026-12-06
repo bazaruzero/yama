@@ -12,7 +12,7 @@ The vertical chart domain SHALL reserve at least eight percent of the observed v
 - **THEN** its upper tick is above 2 and its reported maximum remains 2
 
 ### Requirement: Decimal chart summaries and range mean
-Chart values SHALL display large numbers in full decimal notation. Each visible series with readings SHALL show its arithmetic mean over all observations within that panel's effective range, before rendering decimation. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL be rounded to the nearest whole number, with half values rounded away from zero. Hidden series and out-of-range observations SHALL NOT contribute.
+Tooltip and legend values SHALL display large numbers in full decimal notation, preserving their existing precision. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible series with readings SHALL show its arithmetic mean over all observations within that panel's effective range, before rendering decimation. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL be rounded to the nearest whole number, with half values rounded away from zero. Hidden series and out-of-range observations SHALL NOT contribute.
 
 #### Scenario: Large current value
 - **WHEN** a visible series has a current value of 1809010
@@ -21,6 +21,10 @@ Chart values SHALL display large numbers in full decimal notation. Each visible 
 #### Scenario: Mean across a selected period
 - **WHEN** a selected window contains readings 2 and 4
 - **THEN** that series shows mean 3, including when other ranges contain different readings or the parent chart is decimated
+
+#### Scenario: Compact captions preserve full readings
+- **WHEN** compact mode displays a tick for 12000 as 12K
+- **THEN** a sample of 12000 retains its existing full decimal tooltip and legend formatting, with unchanged numeric domain and original sample positions
 
 ### Requirement: Dashboard page from graphs config
 The system SHALL serve a single dashboard page in HTML at the root path on the configured listen address, rendering one panel per graph defined in the graphs config, ordered as configured — regardless of how many series a graph references. Each panel SHALL show the graph's title and description and a line chart of its metric series: a single line when the graph references one series, and one line per referenced series when it references several. Multi-series charts SHALL assign each series a distinct color from a fixed repeating palette and SHALL show a per-series legend (series name and current value) below the chart; single-series charts SHALL show the existing min/max/current legend. All series in one panel SHALL share one absolute y-axis (no normalization). The page SHALL use a light warm color theme, panels SHALL be laid out at most two per row (stacking to one on narrow screens). All page assets (styles and scripts) SHALL be served by the frontend itself, with no requests to external hosts. The frontend SHALL start and serve the page even when the agent is unreachable.
@@ -65,7 +69,7 @@ The dashboard SHALL query the existing read-only agent endpoint server-side once
 - **THEN** both requests use the same inclusive timestamps
 
 ### Requirement: Automatic refresh without reload
-The dashboard SHALL refresh using the URL-selected cadence or configured default without reloading the page. It SHALL offer Off, 5s, 10s, 30s, 1m, 5m and custom whole minute or hour intervals from one minute to 24 hours. Invalid selections SHALL use the configured default. Cadence changes SHALL replace URL history.
+The dashboard SHALL refresh using the URL-selected cadence or configured default without reloading the page. It SHALL offer Off, 5s, 10s, 30s, 1m, 5m and custom whole minute or hour intervals from one minute to 24 hours. Invalid selections SHALL use the configured default. Cadence changes SHALL replace URL history. Choosing **Custom period** SHALL set **Auto-refresh** to **Off** and pause panel and banner polling before Apply.
 
 #### Scenario: New point appears automatically
 - **WHEN** automatic refresh is enabled and a new point is collected
@@ -78,6 +82,16 @@ The dashboard SHALL refresh using the URL-selected cadence or configured default
 #### Scenario: Fixed period
 - **WHEN** a fixed period refreshes
 - **THEN** the original bounds are reused
+
+#### Scenario: Choosing Custom period pauses polling
+- **WHEN** the operator chooses **Custom period** with polling enabled
+- **THEN** **Auto-refresh** switches to **Off** and the current history entry records `refresh=off` while retaining the other URL parameters
+- **AND** opening issues no request, and scheduled panel and banner polling stop
+- **AND** applying the period or selecting a standard preset keeps Off in effect unless the operator explicitly selects a cadence
+
+#### Scenario: Loading a shared fixed link retains its cadence
+- **WHEN** a viewer loads a fixed period URL with an explicit refresh cadence
+- **THEN** the calendar opens and the dashboard refreshes at the URL-selected cadence
 
 ### Requirement: Panel no-data state
 A panel with no readings in its selected interval SHALL show an empty-state message for that interval while other panels remain available.
@@ -132,7 +146,7 @@ The dashboard SHALL display axis labels and inspected sample times in the viewin
 - **THEN** each timestamp uses the offset applicable at its own instant
 
 ### Requirement: Shareable time range selection
-The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Each valid panel selection SHALL override the global selection. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Invalid selections SHALL fall back to the enclosing scope or the one-hour default. The URL SHALL reproduce the current selections across navigation, sharing and reload.
+The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Each valid panel selection SHALL override the global selection. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Invalid URL selections SHALL fall back to the enclosing scope or the one-hour default. The dashboard SHALL also offer an absolute calendar form that applies both fixed bounds in one action. Invalid form submissions SHALL preserve the last applied range and URL. The URL SHALL reproduce the current selections across navigation, sharing and reload.
 
 #### Scenario: Rolling override
 - **WHEN** the dashboard uses three hours and one panel overrides it with fifteen minutes
@@ -141,6 +155,30 @@ The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets glob
 #### Scenario: Browser history
 - **WHEN** the viewer navigates back after changing the selected window
 - **THEN** the previous selection and its panels are restored
+
+#### Scenario: Fixed period and refresh
+- **WHEN** the operator applies an absolute dashboard period and an automatic or manual refresh occurs
+- **THEN** inheriting panels fetch the same fixed bounds and panels with overrides retain their own effective ranges
+
+#### Scenario: Return to a rolling period
+- **WHEN** the operator chooses the 1h preset after applying a fixed dashboard period
+- **THEN** the global fixed bounds are removed from the URL and inheriting panels fetch a rolling one-hour window on subsequent refreshes
+
+#### Scenario: Standard preset hides the custom period calendar
+- **WHEN** the operator switches to any predefined **Dashboard range** preset while the calendar is open
+- **THEN** the dashboard applies that preset and hides the custom period calendar while retaining its draft
+- **AND** selecting **Custom period** again reopens the calendar with those draft values
+
+#### Scenario: Choosing the already applied preset hides the calendar
+- **WHEN** the operator selects the already applied standard preset while the calendar is open
+- **THEN** the calendar closes without changing the applied range, charts, URL, or history or issuing a request
+
+#### Scenario: Open the custom period form from Dashboard range
+- **WHEN** the operator chooses the enabled **Custom period** entry immediately after **Last 24h** in **Dashboard range**
+- **THEN** the dashboard opens or keeps open the form and shows **Custom period** in the menu while retaining the applied range and charts
+- **AND** if polling was enabled, entering it replaces only the refresh cadence in the current URL with `refresh=off`; if already Off, the URL remains unchanged
+- **AND** entering it adds no history entry and issues no request
+- **AND** the entry remains available in the same position after Apply and preset changes, and panel range selectors retain their existing options
 
 ### Requirement: Dense and long-range chart display
 The dashboard SHALL bound rendered points per series while retaining first, last and bucket extrema and computing the scale and legend from all in-range readings. Windows of twelve hours or longer SHALL include the local calendar date on axis labels.
@@ -157,19 +195,53 @@ The dashboard SHALL display the local timestamp of successful updates. Failed re
 - **THEN** the last successful timestamp stays visible
 
 ### Requirement: Panel-local drag zoom
-The dashboard SHALL allow a desktop mouse drag inside a chart plot to select a fixed sub-period and immediately re-fetch and re-render that panel. The selected bounds SHALL persist in the URL and browser history. Other panel selections SHALL remain intact. Accidental drags shorter than eight screen pixels and releases outside the plot SHALL leave the view unchanged. A refresh SHALL NOT replace the plot during a gesture.
+The dashboard SHALL allow a desktop mouse drag inside a chart plot to select a fixed sub-period and immediately re-render that panel. It SHALL reuse loaded original samples without a request when every visible series has explicit complete coverage of the selected inclusive period. Completeness SHALL identify the interval for which all original samples were loaded; the first and last sample timestamps alone SHALL NOT establish it. If any visible series was downsampled, has only partial coverage, or has unknown or invalid coverage, the panel SHALL fetch the selected period through the existing frontend path.
+
+Local rendering SHALL calculate the scale and summaries from all original samples within the selected period and preserve original sample timestamps and hover readings. A completely covered period with zero readings SHALL show the usual no-data state without fetching. A local redraw SHALL preserve the last successful fetch timestamp. Reset SHALL fetch the restored original range; manual and automatic refresh SHALL continue retrieving data for the currently selected bounds.
+
+The selected bounds SHALL persist in the URL and browser history. Other panel selections and series visibility SHALL remain intact. Accidental drags shorter than eight screen pixels and releases outside the plot SHALL leave the view unchanged. A refresh SHALL NOT replace the plot during a gesture, and a superseded response SHALL NOT overwrite a completed local zoom.
 
 #### Scenario: Precise drill-down
 - **WHEN** a viewer drags over five minutes within a day of second-resolution readings
 - **THEN** that panel renders the selected five-minute fixed period with all approximately 300 readings and its re-fitted vertical scale
 
+#### Scenario: Complete hour reused without polling
+- **WHEN** polling is paused and a viewer selects five minutes within an hour for which all visible series have complete original samples
+- **THEN** the panel redraws with zero network requests, the same scale and summaries as rendering those original samples for the selected bounds, and hover identifies the original sample time and value
+- **AND** the selected bounds create one history entry while other panel ranges and series selections remain intact
+
+#### Scenario: Incomplete visible series
+- **WHEN** any visible series was downsampled, is only partially covered, or has unknown, missing, or invalid coverage for the selection
+- **THEN** the panel fetches the selected period instead of inventing missing observations or mixing local and fetched series
+
+#### Scenario: Covered empty period
+- **WHEN** every visible series has complete coverage of the selected period but none has a reading in it
+- **THEN** the panel shows the usual no-data state without a request and retains the last successful fetch timestamp
+
+#### Scenario: Repeated local zoom
+- **WHEN** a viewer makes another valid selection inside the original loaded coverage without an intervening fetch
+- **THEN** the panel can reuse that source response again and includes only the original observations within the new inclusive bounds
+
+#### Scenario: Inclusive original readings
+- **WHEN** a complete selection contains readings exactly at its bounds, including sub-millisecond timestamps or multiple readings at one instant
+- **THEN** local rendering retains those original readings and computes summaries without rounding timestamp comparisons to milliseconds
+
 #### Scenario: Reset and history
 - **WHEN** the viewer resets a zoomed panel
-- **THEN** the panel returns to its prior range and Back can restore the zoomed period
+- **THEN** the panel returns to its prior range and fetches it, evaluating a restored rolling range at the new request time, and Back can restore the zoomed period
+
+#### Scenario: Refresh after local zoom
+- **WHEN** a manual or scheduled refresh follows a local zoom
+- **THEN** the panel fetches the selected fixed bounds and a successful response updates its observations and successful fetch timestamp normally
+- **AND** the local redraw itself did not advance that timestamp
 
 #### Scenario: Zoom while refreshing
 - **WHEN** a zoomed panel refreshes in a non-UTC browser
 - **THEN** it retains fixed bounds, correct local-time labels and hover inspection
+
+#### Scenario: Superseded response
+- **WHEN** a viewer completes an eligible local zoom while an older panel request is interrupted
+- **THEN** the older response cannot replace the zoomed chart or cause an additional immediate fetch
 
 #### Scenario: Cancelled gesture
 - **WHEN** a drag is too small or ends outside the plot
@@ -193,3 +265,167 @@ On multi-series panels, a plain legend-chip click SHALL isolate that series, and
 #### Scenario: Composed view
 - **WHEN** a zoomed panel with a series selection refreshes in a non-UTC browser
 - **THEN** it retains the selected metrics, colors, fixed bounds and local timestamps
+
+### Requirement: Absolute calendar time selection
+The dashboard SHALL provide labeled calendar and time inputs for the start and end of an absolute dashboard period, supporting one-second precision and displaying the browser timezone beside the inputs. Draft edits SHALL leave the applied charts and URL unchanged. A successful Apply SHALL record the resolved instants in the existing RFC 3339 `from` and `to` URL parameters, create one browser history entry, and immediately refresh only inheriting panels. Existing panel overrides, series selections, zoom reset state, refresh cadence, and unrelated URL parameters SHALL be preserved. A fixed URL SHALL populate the inputs in the viewing browser's local time. Leaving a populated bound unchanged SHALL preserve its exact original instant, including fractional seconds.
+
+If the absolute period form detects a change to the browser's IANA timezone while editing or applying a draft, it SHALL display the current browser timezone and inline reload guidance. It SHALL reject Apply until reload, even if the browser returns to the previous timezone. Rejected submissions SHALL preserve the applied range, URL, history, and charts and issue no requests.
+
+#### Scenario: Incident in Moscow
+- **WHEN** an operator in Europe/Moscow applies January 1, 2026 at 12:00:01 through January 3, 2026 at 14:00:02
+- **THEN** inheriting panels request `2026-01-01T09:00:01Z` through `2026-01-03T11:00:02Z` and the URL identifies those same instants
+
+#### Scenario: Shared link in another timezone
+- **WHEN** a UTC viewer opens the Moscow incident link
+- **THEN** the start and end inputs show January 1 at 09:00:01 and January 3 at 11:00:02 and the requested readings have the same bounds as the Moscow view
+
+#### Scenario: Non-whole-hour timezone
+- **WHEN** an operator in Asia/Kolkata applies January 1, 2026 at 12:00:01 through 13:00:02
+- **THEN** inheriting panels request `2026-01-01T06:30:01Z` through `2026-01-01T07:30:02Z`
+
+#### Scenario: Browser timezone changes while editing
+- **WHEN** an operator enters a start in UTC and the browser switches to America/New_York before they finish entering the period
+- **THEN** the form shows America/New_York and asks the operator to reload, and Apply preserves the current charts and URL without adding history or issuing requests
+- **AND** switching back to UTC after the form detects the change still requires reload before applying
+
+#### Scenario: Draft and panel overrides
+- **WHEN** the operator edits both calendar fields and then applies a valid period while another panel has its own range and series selection
+- **THEN** draft editing issues no requests, Apply adds one history entry, and the overridden panel retains its range and series selection without a redraw caused by Apply
+
+#### Scenario: Missing or non-increasing bounds
+- **WHEN** either bound is missing, is not a valid calendar time, or resolves to an end instant at or before the start
+- **THEN** an accessible message by the inputs identifies the invalid selection and the last applied range, charts, URL, and history remain unchanged with no request caused by the invalid submission
+
+#### Scenario: Local time skipped by daylight saving
+- **WHEN** an America/New_York operator enters March 8, 2026 at 02:30:00 for either bound
+- **THEN** validation identifies that bound as a local time that does not exist in America/New_York and Apply leaves the current view and URL unchanged
+
+#### Scenario: Repeated local time requires a choice
+- **WHEN** an America/New_York operator enters November 1, 2026 at 01:30:00 for a new bound
+- **THEN** that bound requires an explicit choice between `UTC-04:00` at `2026-11-01T05:30:00Z` and `UTC-05:00` at `2026-11-01T06:30:00Z` before Apply can succeed
+
+#### Scenario: Period within the repeated hour
+- **WHEN** the operator chooses the earlier occurrence of November 1, 2026 at 01:30:00 as the start and the later occurrence of 01:15:00 as the end in America/New_York
+- **THEN** Apply succeeds with bounds `2026-11-01T05:30:00Z` and `2026-11-01T06:15:00Z` because ordering uses the chosen instants
+
+#### Scenario: Half-hour daylight saving transition
+- **WHEN** an Australia/Lord_Howe operator enters April 5, 2026 at 01:45:00 for a new bound
+- **THEN** the occurrence choices distinguish `UTC+11:00` at `2026-04-04T14:45:00Z` and `UTC+10:30` at `2026-04-04T15:15:00Z`
+
+#### Scenario: Reload and Back
+- **WHEN** the operator switches from 1h to a fixed period, reloads, and navigates Back
+- **THEN** reload restores the fixed period and populated local inputs, and Back restores the previous 1h selection
+
+#### Scenario: Preserve a precise shared period
+- **WHEN** a viewer opens a valid fixed URL with fractional-second bounds, leaves its populated local fields and occurrences unchanged, and applies the form
+- **THEN** both requested bounds retain the exact original instants and fractional precision
+
+#### Scenario: Restore an overlap occurrence from a link
+- **WHEN** an America/New_York viewer opens a link whose start is `2026-11-01T06:30:00Z`
+- **THEN** the start input shows November 1 at 01:30:00 with the `UTC-05:00` occurrence selected and an unchanged Apply preserves `2026-11-01T06:30:00Z`
+
+### Requirement: Standalone chart view
+Each panel SHALL provide an accessible native link that opens its chart in a new tab. The link SHALL identify the panel and reproduce its effective range, visible series, cadence and zoom-reset context without access to the source tab. It SHALL follow the existing dashboard/panel range precedence, invalid-selection fallback, precision and series-selection rules. Rolling ranges SHALL remain rolling; fixed bounds SHALL retain their exact instants.
+
+The link SHALL be an icon-only new-tab control immediately after Reset, with matching button styling, a descriptive accessible name and a tooltip. The standalone page SHALL render only the selected panel in the available viewport width and height with the existing controls. On ordinary desktop viewports, the whole chart and visible legend SHALL fit without page scrolling. Axis labels SHALL retain a readable screen font size and plot strokes SHALL retain their weight as the plot geometry adapts. Very short viewports or expanded controls MAY require page scrolling to preserve usable controls and a readable minimum plot; content SHALL NOT be clipped to force a fit.
+
+Its requests SHALL retrieve only that panel's visible series. Range, series, zoom, Reset and cadence changes SHALL update that page's URL and chart under the existing rules without altering the source tab's URL or selections. Link addresses SHALL reflect applied state changes before activation or copying, including local zoom without a fetch. Unapplied drafts SHALL NOT alter the linked range. Initial server-rendered links SHALL also be usable before JavaScript initialization. Resizing SHALL NOT fetch metrics or change the applied URL, bounds, samples or series. Hover and zoom SHALL use the adapted plot coordinates for fetched and locally rendered charts.
+
+#### Scenario: Rolling override and inheritance
+- **WHEN** the dashboard selects 3h, one panel overrides it with 15m, and another inherits
+- **THEN** their links open rolling 15m and 3h windows respectively, each showing only its selected panel
+
+#### Scenario: Zoomed selected series
+- **WHEN** the operator zooms to fixed fractional-second bounds and selects one series before copying its link
+- **THEN** opening and reloading the link restores those exact instants and that series, and refreshing retains the fixed window
+
+#### Scenario: Updated link without activation
+- **WHEN** the applied period, series, zoom, Reset or cadence changes, including an eligible local zoom
+- **THEN** the native link already contains the current selected view and can be copied without a preceding click or additional fetch
+
+#### Scenario: Unapplied calendar draft
+- **WHEN** the operator edits calendar fields without applying them
+- **THEN** the link retains the applied range, while any explicitly changed cadence remains reflected normally
+
+#### Scenario: Independent investigation
+- **WHEN** the operator opens a chart tab and changes its panel range, series or cadence
+- **THEN** only that tab's selections and URL change, and returning to the original tab shows its original panel and range selections
+
+#### Scenario: Larger chart and existing interactions
+- **WHEN** the chart opens on a wide screen
+- **THEN** it occupies the available one-column viewport area, its browser title identifies the chart, and the existing calendar, refresh, legend, hover, zoom and Reset controls remain usable
+- **AND** the page remains usable on a narrow screen
+
+#### Scenario: Icon beside Reset
+- **WHEN** the operator views panel controls with Reset visible
+- **THEN** an icon-only new-tab link appears immediately to its right with matching button styling, a descriptive accessible name and tooltip, and no visible Open chart text
+- **AND** native keyboard activation, copying and new-tab behavior remain available
+
+#### Scenario: Viewport fit and readable axes
+- **WHEN** a selected chart is viewed at 1280x720 or 1920x900 with ordinary controls and its visible legend
+- **THEN** the full chart and legend fit the page height, axis labels remain at a stable readable screen size, and plot paths use the available area with stable stroke weights
+- **AND** narrow layouts or expanded calendar controls retain usable content without horizontal overflow or hidden controls
+- **AND** very long decimal axis values retain a usable plot and drag zoom; compact axis display text may be used without changing sample values, tooltips or summaries
+
+#### Scenario: Resize without changing the investigation
+- **WHEN** a focused chart is resized, including after a local zoom or a fetched refresh
+- **THEN** its geometry, hover hit targets and crosshair remain aligned, and a later drag zoom selects the corresponding instants
+- **AND** resizing itself makes no metric request or URL/history/selection change, including for a dense response without reusable samples
+- **AND** a drag interrupted by a changed viewport is cancelled rather than applying bounds from mismatched coordinates
+
+#### Scenario: Direct link before JavaScript
+- **WHEN** the browser has received the dashboard HTML but its scripts have not initialized
+- **THEN** each native chart link still opens the selected view, including configured names containing spaces, Unicode or path punctuation
+
+#### Scenario: Invalid chart identifier
+- **WHEN** a direct request has a missing, empty, ambiguous or unknown panel identifier
+- **THEN** it returns an appropriate client error without fetching metric data or displaying unrelated panels
+
+#### Scenario: Selected chart without data or backend connectivity
+- **WHEN** the selected panel has no data or the agent is unreachable
+- **THEN** the standalone page shows the existing corresponding state while retaining its chart identity and controls
+
+### Requirement: Per-panel compact Y-axis view
+Each dashboard and standalone panel SHALL have a default-off square compact-label toggle with a centered inward-arrow icon before the Reset/new-tab pair. It SHALL use the existing orange active styling when enabled, without a checkmark or reserved checkmark space, and provide an accessible pressed state, English name/tooltip and keyboard operation. Each panel SHALL be independent. There SHALL be no new graph configuration fields, unit captions or unit conversion.
+
+Exactly one `p.<graph name>.compact=1` value SHALL enable the mode; absence, invalid or repeated values SHALL disable it. Toggling Off SHALL remove that parameter. The selected mode SHALL survive reload, history and copied/new-tab URLs, with unrelated panel state excluded from the selected chart's link. Existing raw-query and exact-name behavior SHALL remain intact.
+
+Changing mode SHALL update the current captions and view history without a metric request or change to cadence, selected period, series, source coverage, samples, domain, paths or legend values. Existing interrupted-request recovery remains valid when cancelling an invalidated drag. The choice SHALL persist through no-data/error states, successful refreshes, pending responses and local zoom. Exact raw tick values SHALL remain available independently of visible captions and accessible when abbreviated.
+
+Compact captions SHALL use decimal K/M/B/T suffixes at 10^3/10^6/10^9/10^12, with fractions below 1000 retained in decimal form and zero normalized to 0. Signs SHALL be preserved. Initial scaled precision SHALL be at most two fractional digits, with half-away-from-zero rounding, trimmed zeroes and suffix promotion. Common precision SHALL increase as needed to distinguish neighboring distinct ticks; round-trip fallback SHALL prevent unresolved collisions. Values at 10^15 and above SHALL use canonical scientific captions. Go and browser renderers SHALL agree, including threshold and negative cases. Caption fitting in standalone pages SHALL use raw values and preserve usable hover/zoom geometry.
+
+#### Scenario: Independent default-off controls
+- **WHEN** two graphs display identical data and only one toggle is activated
+- **THEN** only that graph has orange active styling and compact captions; the other retains current display and state
+
+#### Scenario: Zero, fractions, signs and thresholds
+- **WHEN** ticks include 0, 0.25, 999.5, 1000, 12000 and -12000
+- **THEN** compact captions include 0, 0.25, 999.5, 1K, 12K and -12K respectively
+
+#### Scenario: Rounding and distinguishable neighbors
+- **WHEN** scaled captions round across a suffix boundary or large neighboring ticks initially collide
+- **THEN** suffix promotion and additional precision retain meaningful distinct labels; 1125 displays 1.13K and 1000000/1000001 remain distinguishable
+
+#### Scenario: Immediate display-only action
+- **WHEN** an operator toggles a paused chart, including a dense chart without reusable sample arrays
+- **THEN** captions, active styling and its URL update without browser/agent metric requests, while original readings, paths, selection, cadence and summaries remain unchanged
+
+#### Scenario: Reload, history and native chart links
+- **WHEN** compact state is selected and the view is reloaded, restored through history, copied or opened using the native chart link
+- **THEN** that URL restores its selected mode and exact panel identity, with no mode inherited from unrelated panels
+
+#### Scenario: Pending response and local zoom
+- **WHEN** mode changes while a response is pending, or a local/fetched zoom redraws the panel
+- **THEN** the current URL's mode is applied to the replacement and the button remains consistent without losing reusable source coverage
+
+#### Scenario: Narrow standalone layout and held drag
+- **WHEN** a standalone chart is resized or compact mode changes during a held drag
+- **THEN** labels retain the selected display, raw values and usable plot width, hover remains aligned, and an invalidated gesture is cancelled rather than committing mismatched bounds
+
+#### Scenario: Recovery and invalid selections
+- **WHEN** a no-data/unavailable panel recovers, or its URL contains invalid/duplicate compact values
+- **THEN** recovery uses the retained valid mode and invalid selections fall back to Off without altering other view state
+
+#### Scenario: Existing configuration stays strict
+- **WHEN** existing graphs YAML is loaded or unsupported compact/unit fields are supplied
+- **THEN** existing configuration behavior is preserved and unsupported fields remain rejected

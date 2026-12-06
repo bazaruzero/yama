@@ -5,6 +5,10 @@
   let pointer;
   let drag;
   const legendFocus = new WeakMap();
+  const zoomSnapshots = new WeakMap();
+  const chartLayout = window.YamaChartLayout;
+  // The server stores range durations in a signed 64-bit count of nanoseconds.
+  const maxRangeNanoseconds = (1n << 63n) - 1n;
 
   function localDate(timestamp) {
     // RFC3339Nano can exceed Date's millisecond precision. Let the browser
@@ -18,6 +22,12 @@
 
   function clockTime(date) {
     return twoDigits(date.getHours()) + ":" + twoDigits(date.getMinutes());
+  }
+
+  function localCalendarTime(date) {
+    const day = [String(date.getFullYear()).padStart(4, "0"),
+      twoDigits(date.getMonth() + 1), twoDigits(date.getDate())].join("-");
+    return day + "T" + clockTime(date) + ":" + twoDigits(date.getSeconds());
   }
 
   function readingTime(timestamp) {
@@ -113,12 +123,16 @@
   }
 
   function plotPosition(chart, event) {
-    const matrix = chart.getScreenCTM();
+    const matrix = plotSurface(chart).getScreenCTM();
     if (!matrix) return null;
     const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     const {plotLeft, plotRight, plotTop, plotBottom} = chart.dataset;
     return point.x >= Number(plotLeft) && point.x <= Number(plotRight)
       && point.y >= Number(plotTop) && point.y <= Number(plotBottom) ? point.x : null;
+  }
+
+  function plotSurface(chart) {
+    return chartLayout ? chartLayout.surface(chart) : chart;
   }
 
   function redrawPanel(panel) {
@@ -127,20 +141,131 @@
     htmx.trigger(body, "rangeChanged");
   }
 
+  function selectedSeries(url, key, names) {
+    const requested = url.searchParams.getAll(key);
+    const selected = new Set(requested);
+    if (!selected.size || selected.size !== requested.length || requested.some(name => !names.includes(name))) {
+      return new Set(names);
+    }
+    return selected;
+  }
+
+  function installSnapshot(body) {
+    const snapshot = window.YamaZoom?.read(body, body.closest(".panel").dataset.panel, epochNanos);
+    if (snapshot) zoomSnapshots.set(body, snapshot);
+    else zoomSnapshots.delete(body);
+  }
+
+  function rememberLegendFocus(body) {
+    const active = document.activeElement;
+    if (body.contains(active) && active.matches(".legend button")) {
+      legendFocus.set(body, active.dataset.series ?? null);
+    }
+  }
+
+  function restorePanelView(body) {
+    if (body.matches(".panel-body")) {
+      const panel = body.closest(".panel");
+      // A request may have started before the latest display preference.
+      const compact = compactMode(readViewURL(), panel.dataset.panel);
+      panel.querySelector(".compact-toggle").setAttribute("aria-pressed", String(compact));
+      window.YamaAxis.apply(body, compact);
+    }
+    localizeCharts(body);
+    chartLayout?.refresh(body);
+    if (pointer?.panel.contains(body)) restore();
+    if (!legendFocus.has(body)) return;
+    const member = legendFocus.get(body);
+    legendFocus.delete(body);
+    if (document.activeElement === document.body) {
+      const buttons = body.querySelectorAll(".legend button");
+      const replacement = Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
+      replacement?.focus({preventScroll: true});
+    }
+  }
+
+  const rangeKeys = ["range", "from", "to"];
+  const panelRangeKeys = [...rangeKeys, "zoomBack"];
+
+  function compactKey(name) {
+    return "p." + name + ".compact";
+  }
+
+  function compactMode(url, name) {
+    const values = url.searchParams.getAll(compactKey(name));
+    return values.length === 1 && values[0] === "1";
+  }
+
+  function viewQueryFields() {
+    // Go discards whole fields with a literal semicolon or invalid percent escape.
+    return location.search.slice(1).split("&").filter(field => field && !/;|%(?![0-9a-f]{2})/i.test(field));
+  }
+
+  function queryFieldName(field) {
+    const [name] = field.split("=", 1);
+    try {
+      return decodeURIComponent(name.replaceAll("+", " "));
+    } catch {
+      // An invalid UTF-8 key cannot match a supported name. Keep its raw field
+      // available for history, where an unrelated key does not need decoding.
+      return null;
+    }
+  }
+
+  function readViewURL() {
+    const url = new URL(location.href);
+    const fields = viewQueryFields().filter(field => queryFieldName(field) !== null);
+    url.search = fields.length ? "?" + fields.join("&") : "";
+    return url;
+  }
+
+  function updateChartLinks() {
+    const current = viewQueryFields().map(field => ({field, key: queryFieldName(field)}));
+    for (const panel of document.querySelectorAll(".panel[data-panel]")) {
+      const name = panel.dataset.panel;
+      const prefix = "p." + name + ".";
+      const keys = [...rangeKeys, "refresh", ...panelRangeKeys.map(key => prefix + key), prefix + "series", compactKey(name)];
+      const fields = [new URLSearchParams({panel: name}).toString()];
+      for (const {field, key} of current) {
+        if (keys.includes(key)) fields.push(field);
+      }
+      panel.querySelector(".chart-open").href = "/chart?" + fields.join("&");
+    }
+  }
+
+  function writeViewHistory(url, editedKeys, replace = false) {
+    // Use the order produced by the URL edits and restore the raw bytes
+    // of untouched fields. The editable URL omits non-UTF-8 names.
+    const untouched = new Map();
+    const invalidNames = [];
+    viewQueryFields().forEach((field, index) => {
+      const key = queryFieldName(field);
+      if (key === null) {
+        invalidNames.push({field, index});
+      } else if (!editedKeys.includes(key)) {
+        if (!untouched.has(key)) untouched.set(key, []);
+        untouched.get(key).push(field);
+      }
+    });
+    const fields = url.search.slice(1).split("&").filter(Boolean)
+      .map(field => untouched.get(queryFieldName(field))?.shift() ?? field);
+    for (const {field, index} of invalidNames) fields.splice(index, 0, field);
+    url.search = fields.length ? "?" + fields.join("&") : "";
+    if (replace) history.replaceState(history.state, "", url);
+    else history.pushState(null, "", url);
+    updateChartLinks();
+  }
+
   function toggleSeries(event, button) {
     const panel = button.closest(".panel");
     const legend = button.closest(".legend");
     const key = "p." + panel.dataset.panel + ".series";
-    const url = new URL(location.href);
-    const requested = url.searchParams.getAll(key);
+    const url = readViewURL();
 
     const names = Array.from(legend.querySelectorAll("button[data-series]"), chip => chip.dataset.series);
     // Read selection from the current URL: several clicks can arrive before
     // the first server-rendered replacement. The DOM supplies identities only.
-    let visible = new Set(requested);
-    if (!visible.size || visible.size !== requested.length || requested.some(name => !names.includes(name))) {
-      visible = new Set(names);
-    }
+    let visible = selectedSeries(url, key, names);
     const name = button.dataset.series;
     if (event.ctrlKey || event.metaKey) {
       if (visible.has(name)) visible.delete(name);
@@ -156,29 +281,46 @@
         if (visible.has(member)) url.searchParams.append(key, member);
       }
     }
-    history.pushState(null, "", url);
+    writeViewHistory(url, [key]);
     redrawPanel(panel);
   }
 
-  function setPanelPicker(panel, value) {
-    const select = panel.querySelector(".panel-range");
+  function toggleCompact(panel) {
+    const name = panel.dataset.panel;
+    const key = compactKey(name);
+    const url = readViewURL();
+    if (compactMode(url, name)) url.searchParams.delete(key);
+    else url.searchParams.set(key, "1");
+    writeViewHistory(url, [key]);
+    const body = panel.querySelector(".panel-body");
+    if (drag?.body === body) cancelDrag();
+    restorePanelView(body);
+  }
+
+  function setRangePicker(select, value, before = null) {
     const fixed = select.querySelector('[value="fixed"]');
     if (value === "fixed" && !fixed) {
       const option = new Option("Fixed period", "fixed");
       option.disabled = true;
-      select.add(option);
+      select.add(option, before);
     } else if (value !== "fixed") {
       fixed?.remove();
     }
     select.value = value;
+  }
+
+  function setPanelPicker(panel, value) {
+    setRangePicker(panel.querySelector(".panel-range"), value);
     panel.querySelector(".zoom-reset").hidden = value !== "fixed";
   }
 
   function applyZoom(panel, chart, from, to) {
-    const url = new URL(location.href);
+    const url = readViewURL();
     const prefix = "p." + panel.dataset.panel + ".";
+    const editedKeys = rangeKeys.map(key => prefix + key);
+    const backupKey = prefix + "zoomBack";
     const previous = panel.querySelector(".panel-range").value;
-    if (previous !== "fixed" || !url.searchParams.has(prefix + "zoomBack")) {
+    if (previous !== "fixed" || !url.searchParams.has(backupKey)) {
       const backup = new URLSearchParams();
       if (previous === "fixed") {
         backup.set("from", chart.dataset.from);
@@ -186,22 +328,39 @@
       } else if (previous !== "inherit") {
         backup.set("range", previous);
       }
-      url.searchParams.set(prefix + "zoomBack", backup.toString());
+      url.searchParams.set(backupKey, backup.toString());
+      editedKeys.push(backupKey);
     }
     url.searchParams.delete(prefix + "range");
     url.searchParams.set(prefix + "from", from);
     url.searchParams.set(prefix + "to", to);
-    history.pushState(null, "", url);
+    writeViewHistory(url, editedKeys);
     setPanelPicker(panel, "fixed");
+    const body = panel.querySelector(".panel-body");
+    const snapshot = zoomSnapshots.get(body);
+    if (snapshot) {
+      const names = Array.from(body.querySelectorAll(".legend-chip"), chip => chip.dataset.series);
+      const visible = selectedSeries(url, prefix + "series", names);
+      const root = window.YamaZoom.render(snapshot, from, to, visible, epochNanos, compactMode(url, panel.dataset.panel));
+      if (root) {
+        // A legend action can start an old-range request after pointerdown.
+        htmx.trigger(body, "htmx:abort");
+        rememberLegendFocus(body);
+        body.replaceChildren(root);
+        restorePanelView(body);
+        return;
+      }
+    }
     redrawPanel(panel);
   }
 
   function resetZoom(panel) {
-    const url = new URL(location.href);
+    const url = readViewURL();
     const prefix = "p." + panel.dataset.panel + ".";
     const backups = url.searchParams.getAll(prefix + "zoomBack");
     const backup = new URLSearchParams(backups.length === 1 ? backups[0] : "");
-    for (const key of ["range", "from", "to", "zoomBack"]) url.searchParams.delete(prefix + key);
+    const editedKeys = panelRangeKeys.map(key => prefix + key);
+    for (const key of editedKeys) url.searchParams.delete(key);
     let value = "inherit";
     const preset = backup.get("range");
     const options = panel.querySelector(".panel-range").options;
@@ -212,13 +371,13 @@
     } else if (backup.size === 2 && backup.has("from") && backup.has("to")) {
       const from = epochNanos(backup.get("from"));
       const to = epochNanos(backup.get("to"));
-      if (from !== null && to !== null && to > from && to - from <= (1n << 63n) - 1n) {
+      if (from !== null && to !== null && to > from && to - from <= maxRangeNanoseconds) {
         value = "fixed";
         url.searchParams.set(prefix + "from", backup.get("from"));
         url.searchParams.set(prefix + "to", backup.get("to"));
       }
     }
-    history.pushState(null, "", url);
+    writeViewHistory(url, editedKeys);
     setPanelPicker(panel, value);
     redrawPanel(panel);
   }
@@ -254,7 +413,7 @@
     pointer = {panel, x: event.clientX, y: event.clientY};
     htmx.trigger(body, "htmx:abort");
     clear(panel);
-    chart.appendChild(selection);
+    plotSurface(chart).appendChild(selection);
     chart.setPointerCapture(event.pointerId);
     event.preventDefault();
   });
@@ -297,14 +456,14 @@
   });
   document.addEventListener("htmx:beforeSwap", event => {
     const body = event.detail.target;
+    // HTMX processes a completed 204 here and keeps the old panel in the DOM.
+    if (event.detail.xhr.status === 204) zoomSnapshots.delete(body);
     if (drag?.body === body) event.detail.shouldSwap = false;
-    const active = document.activeElement;
-    if (event.detail.shouldSwap && body.matches(".panel-body") && body.contains(active)
-        && active.matches(".legend button")) {
-      legendFocus.set(body, active.dataset.series ?? null);
-    }
+    if (event.detail.shouldSwap && body.matches(".panel-body")) rememberLegendFocus(body);
   });
   document.addEventListener("click", event => {
+    const compact = event.target.closest(".compact-toggle");
+    if (compact) toggleCompact(compact.closest(".panel"));
     const reset = event.target.closest(".zoom-reset");
     if (reset) resetZoom(reset.closest(".panel"));
     const chip = event.target.closest(".legend button[data-series]");
@@ -384,10 +543,10 @@
     }
 
     function applyCadence(value, interval, useDefault = false) {
-      const url = new URL(location.href);
+      const url = readViewURL();
       if (useDefault) url.searchParams.delete("refresh");
       else url.searchParams.set("refresh", value);
-      history.replaceState(history.state, "", url);
+      writeViewHistory(url, ["refresh"], true);
       ensureChoice(value);
       select.value = value;
       form.hidden = true;
@@ -427,10 +586,234 @@
     });
     document.getElementById("refresh-now").addEventListener("click", () => refresh(false));
     resetTimer();
+    return () => {
+      feedback.textContent = "";
+      if (seconds !== 0 || select.value !== "off") applyCadence("off", 0);
+    };
   }
 
-  setupRefresh();
-  localizeCharts(document);
+  function applyRangeChange(url, editedKeys, panel) {
+    writeViewHistory(url, editedKeys);
+    const panels = panel ? [panel] : document.querySelectorAll(".panel");
+    for (const target of panels) {
+      if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
+      if (target === drag?.panel) cancelDrag(false);
+      redrawPanel(target);
+    }
+  }
+
+  // Interpret a Date's local fields on the UTC calendar, without applying
+  // another timezone conversion or losing historical sub-minute offsets.
+  function localFieldsAsUTC(date) {
+    const wallTime = new Date(0);
+    wallTime.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+    return wallTime.setUTCHours(date.getHours(), date.getMinutes(), date.getSeconds(), 0);
+  }
+
+  function localTimeCandidates(wallTime) {
+    const offsets = new Set();
+    const hour = 3600000;
+    // Probe both sides of nearby transitions. The wall-clock timestamp is an
+    // offset away from the real instant, so include more than a day each way.
+    for (let probe = wallTime - 36 * hour; probe <= wallTime + 36 * hour; probe += hour) {
+      offsets.add(localFieldsAsUTC(new Date(probe)) - probe);
+    }
+    return Array.from(offsets, offset => wallTime - offset)
+      .filter(instant => localFieldsAsUTC(new Date(instant)) === wallTime)
+      .sort((first, second) => first - second);
+  }
+
+  function wholeSecondISO(instant) {
+    return new Date(instant).toISOString().replace(/\.000Z$/, "Z");
+  }
+
+  function offsetLabel(offset) {
+    const seconds = Math.abs(offset) / 1000;
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    const remainder = seconds % 60;
+    return "UTC" + (offset < 0 ? "-" : "+") + twoDigits(hours) + ":" + twoDigits(minutes)
+      + (remainder ? ":" + twoDigits(remainder) : "");
+  }
+
+  function setupAbsoluteRange(pauseRefresh) {
+    const form = document.getElementById("absolute-range");
+    if (!form) return;
+    const picker = document.getElementById("dashboard-range");
+    const feedback = document.getElementById("absolute-feedback");
+    const timezoneLabel = document.getElementById("absolute-timezone");
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    timezoneLabel.textContent = "Timezone: " + timezone;
+    let appliedSelection = picker.value;
+    let timezoneChanged = false;
+    let invalidControl;
+
+    function clearValidation() {
+      if (!invalidControl) return;
+      invalidControl.removeAttribute("aria-invalid");
+      invalidControl = undefined;
+      feedback.textContent = "";
+    }
+
+    function checkTimezone() {
+      const current = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (!timezoneChanged && current === timezone) return true;
+      const label = "Timezone: " + current;
+      if (timezoneLabel.textContent !== label) timezoneLabel.textContent = label;
+      if (!timezoneChanged) {
+        // Keep the draft blocked even if the browser returns to the first zone.
+        timezoneChanged = true;
+        clearValidation();
+        feedback.textContent = "Browser timezone changed. Reload the dashboard and review both times before applying.";
+      }
+      return false;
+    }
+
+    function invalidate(control, message) {
+      invalidControl = control;
+      control.setAttribute("aria-invalid", "true");
+      feedback.textContent = message;
+      control.focus();
+      return null;
+    }
+
+    function setupBound(key, label) {
+      const input = document.getElementById("absolute-" + key);
+      const occurrence = document.getElementById("absolute-" + key + "-occurrence");
+      let appliedTimestamp = form.dataset[key];
+      let displayedValue;
+      let candidates = [];
+
+      function updateChoices() {
+        if (!checkTimezone()) return false;
+        if (input.value === displayedValue) return true;
+        displayedValue = input.value;
+        const wallTime = input.valueAsNumber;
+        candidates = input.validity.valid && Number.isFinite(wallTime) ? localTimeCandidates(wallTime) : [];
+        occurrence.parentElement.hidden = candidates.length < 2;
+        occurrence.required = candidates.length > 1;
+        occurrence.replaceChildren(new Option("Choose an occurrence", ""));
+        for (const candidate of candidates) {
+          const iso = wholeSecondISO(candidate);
+          occurrence.add(new Option(offsetLabel(wallTime - candidate) + " · " + iso, iso));
+        }
+        return true;
+      }
+
+      if (appliedTimestamp) input.value = localCalendarTime(localDate(appliedTimestamp));
+      updateChoices();
+      if (appliedTimestamp && candidates.length > 1) occurrence.value = wholeSecondISO(localDate(appliedTimestamp));
+      input.addEventListener("input", () => {
+        if (input.value !== displayedValue) appliedTimestamp = undefined;
+        updateChoices();
+      });
+
+      function read() {
+        if (!updateChoices()) return null;
+        if (!input.validity.valid) {
+          return invalidate(input, "Enter a valid " + label.toLowerCase() + " time to the second.");
+        }
+        if (!candidates.length) {
+          return invalidate(input, label + " time does not exist in " + timezone + ".");
+        }
+        const instant = candidates.length === 1 ? wholeSecondISO(candidates[0]) : occurrence.value;
+        if (!instant) {
+          return invalidate(occurrence, "Choose an occurrence for the repeated " + label.toLowerCase() + " time.");
+        }
+        const timestamp = appliedTimestamp && wholeSecondISO(localDate(appliedTimestamp)) === instant
+          ? appliedTimestamp : instant;
+        const nanos = epochNanos(timestamp);
+        if (nanos === null) return invalidate(input, label + " UTC time is outside the supported year range.");
+        return {timestamp, nanos};
+      }
+      function rememberApplied(timestamp) {
+        appliedTimestamp = timestamp;
+      }
+      return {input, read, rememberApplied};
+    }
+
+    const start = setupBound("from", "Start");
+    const end = setupBound("to", "End");
+    function openForm() {
+      form.hidden = false;
+      checkTimezone();
+    }
+    if (appliedSelection === "fixed") openForm();
+
+    picker.addEventListener("change", () => {
+      const value = picker.value;
+      if (value === "custom") {
+        pauseRefresh();
+        openForm();
+        return;
+      }
+      form.hidden = true;
+      if (value === appliedSelection) return;
+      const url = readViewURL();
+      url.searchParams.delete("from");
+      url.searchParams.delete("to");
+      url.searchParams.set("range", value);
+      setRangePicker(picker, value);
+      applyRangeChange(url, rangeKeys);
+      appliedSelection = value;
+    });
+
+    function checkVisibleTimezone() {
+      if (!form.hidden && !document.hidden) checkTimezone();
+    }
+    window.addEventListener("focus", checkVisibleTimezone);
+    document.addEventListener("visibilitychange", checkVisibleTimezone);
+    form.addEventListener("input", () => {
+      if (checkTimezone()) clearValidation();
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!checkTimezone()) return;
+      clearValidation();
+      const from = start.read();
+      if (!from) return;
+      const to = end.read();
+      if (!to) return;
+      if (to.nanos <= from.nanos) {
+        invalidate(end.input, "End must be after start.");
+        return;
+      }
+      if (to.nanos - from.nanos > maxRangeNanoseconds) {
+        invalidate(end.input, "This period is too long. Choose an end time closer to the start.");
+        return;
+      }
+      const url = readViewURL();
+      url.searchParams.delete("range");
+      url.searchParams.set("from", from.timestamp);
+      url.searchParams.set("to", to.timestamp);
+      setRangePicker(picker, "fixed", picker.firstElementChild);
+      applyRangeChange(url, rangeKeys);
+      appliedSelection = "fixed";
+      start.rememberApplied(from.timestamp);
+      end.rememberApplied(to.timestamp);
+    });
+  }
+
+  // HTML normalizes line endings in attributes. The server's encoded link
+  // preserves the exact configured name used by panel controls and refresh.
+  for (const panel of document.querySelectorAll(".panel[data-panel]")) {
+    const link = panel.querySelector(".chart-open");
+    panel.dataset.panel = new URLSearchParams(link.search).get("panel");
+  }
+  setupAbsoluteRange(setupRefresh());
+  updateChartLinks();
+  for (const body of document.querySelectorAll(".panel-body")) {
+    restorePanelView(body);
+    installSnapshot(body);
+  }
+  chartLayout?.observe(body => {
+    if (drag?.body === body) cancelDrag();
+    chartLayout.refresh(body);
+    restore();
+  });
+  for (const type of ["htmx:responseError", "htmx:sendError", "htmx:timeout"]) {
+    document.addEventListener(type, event => zoomSnapshots.delete(event.detail.target));
+  }
   // Polls and immediate redraws read the same URL, including after a panel
   // switches from a fixed period back to an inherited rolling range.
   document.addEventListener("htmx:configRequest", event => {
@@ -441,23 +824,15 @@
   });
   document.addEventListener("change", event => {
     const select = event.target;
-    if (!select.matches("#dashboard-range, .panel-range")) return;
+    if (!select.matches(".panel-range")) return;
     const panel = select.closest(".panel");
-    const prefix = panel ? "p." + panel.dataset.panel + "." : "";
-    const url = new URL(location.href);
-    for (const key of ["range", "from", "to"]) url.searchParams.delete(prefix + key);
-    if (panel) {
-      url.searchParams.delete(prefix + "zoomBack");
-      setPanelPicker(panel, select.value);
-    }
+    const prefix = "p." + panel.dataset.panel + ".";
+    const url = readViewURL();
+    const editedKeys = panelRangeKeys.map(key => prefix + key);
+    for (const key of editedKeys) url.searchParams.delete(key);
+    setPanelPicker(panel, select.value);
     if (select.value !== "inherit") url.searchParams.set(prefix + "range", select.value);
-    history.pushState(null, "", url);
-    const panels = panel ? [panel] : document.querySelectorAll(".panel");
-    for (const target of panels) {
-      if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
-      if (target === drag?.panel) cancelDrag(false);
-      redrawPanel(target);
-    }
+    applyRangeChange(url, editedKeys, panel);
   });
   window.addEventListener("popstate", () => location.reload());
   for (const panel of document.querySelectorAll(".panel")) {
@@ -473,17 +848,8 @@
   }
   document.addEventListener("htmx:afterSwap", event => {
     const body = event.detail.target;
-    localizeCharts(body);
-    if (pointer?.panel.contains(body)) restore();
-    if (legendFocus.has(body)) {
-      const member = legendFocus.get(body);
-      legendFocus.delete(body);
-      if (document.activeElement === document.body) {
-        const buttons = body.querySelectorAll(".legend button");
-        const replacement = Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
-        replacement?.focus({preventScroll: true});
-      }
-    }
+    if (body.matches(".panel-body")) installSnapshot(body);
+    restorePanelView(body);
   });
   window.addEventListener("resize", restore);
   document.addEventListener("scroll", restore, {capture: true, passive: true});

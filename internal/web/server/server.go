@@ -84,6 +84,7 @@ func NewServer(cfg config.SystemConfig, graphs []config.Graph, client *agent.Cli
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleDashboard)
+	mux.HandleFunc("GET /chart", s.handleChart)
 	mux.HandleFunc("GET /panels/{name}", s.handlePanel)
 	mux.HandleFunc("GET /banner", s.handleBanner)
 	mux.Handle("GET /static/", staticHandler())
@@ -97,9 +98,12 @@ type panelView struct {
 	RangeValue, WindowLabel string
 	Graph                   config.Graph
 	PanelURL                string
+	ChartURL                string
 	Interval                string
 	State                   string
+	Compact                 bool
 	Chart                   template.HTML
+	ZoomData                template.JS
 }
 
 type dashboardView struct {
@@ -107,29 +111,42 @@ type dashboardView struct {
 	RefreshSeconds, DefaultRefreshSeconds   float64
 	Presets                                 []string
 	RangeValue                              string
+	RangeFrom, RangeTo                      string
 	Interval                                string
 	BackendDown                             bool
 	Panels                                  []panelView
+	SingleChart                             bool
+	PageTitle                               string
 }
 
-// handleDashboard renders the full page with the initial panel content,
-// fetched concurrently so a slow agent cannot serialize page delivery.
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	interval := refreshInterval(r.URL.Query(), s.cfg.Refresh.EffectiveInterval())
+	s.renderDashboard(w, r, s.graphs, false)
+}
+
+// renderDashboard fetches initial panel content concurrently so a slow
+// agent cannot serialize the page's data requests.
+func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs []config.Graph, singleChart bool) {
 	q := r.URL.Query()
+	interval := refreshInterval(q, s.cfg.Refresh.EffectiveInterval())
 	global := dashboardRange(q)
 	now := s.now().UTC()
-	views := make([]panelView, len(s.graphs))
+	views := make([]panelView, len(graphs))
 	var wg sync.WaitGroup
-	for i, g := range s.graphs {
+	for i, g := range graphs {
 		wg.Add(1)
 		go func(i int, g config.Graph) {
 			defer wg.Done()
 			views[i] = s.fetchPanel(r.Context(), g, interval, q, global, now)
+			views[i].ChartURL = chartViewURL(g.Name, q)
 		}(i, g)
 	}
 	wg.Wait()
 
+	title := "YAMA Dashboard"
+	if singleChart {
+		views[0].PanelURL = views[0].ChartURL
+		title = graphs[0].Name + " — YAMA"
+	}
 	down := false
 	for _, v := range views {
 		if v.State == stateError {
@@ -137,6 +154,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.conn.set(!down)
+	var from, to string
+	if global.preset == "" {
+		from = global.from.Format(time.RFC3339Nano)
+		to = global.to.Format(time.RFC3339Nano)
+	}
 	s.render(w, http.StatusOK, "dashboard.tmpl", dashboardView{
 		Interval:     interval.String(),
 		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
@@ -144,7 +166,11 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		BackendDown: down,
 		Presets:     presets,
 		RangeValue:  global.value(),
+		RangeFrom:   from,
+		RangeTo:     to,
 		Panels:      views,
+		SingleChart: singleChart,
+		PageTitle:   title,
 	})
 }
 
@@ -158,6 +184,10 @@ func (s *Server) handlePanel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown panel", http.StatusNotFound)
 		return
 	}
+	s.renderPanel(w, r, g)
+}
+
+func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, g config.Graph) {
 	q := r.URL.Query()
 	view := s.fetchPanel(r.Context(), g, s.cfg.Refresh.EffectiveInterval(), q, dashboardRange(q), s.now().UTC())
 	s.conn.set(view.State != stateError)
@@ -188,6 +218,7 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 		WindowLabel: selected.label(),
 		Interval:    interval.String(),
 		State:       stateError,
+		Compact:     compactMode(q, g.Name),
 	}
 	from, to := selected.bounds(now)
 
@@ -221,7 +252,13 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 	}
 
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
-	window := chart.Options{From: from, To: to, Panel: g.Name}
+	window := chart.Options{From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact}
+	if snapshot, err := chart.ZoomSnapshot(series, window); err != nil {
+		s.log.Warn("panel zoom snapshot encoding failed", "graph", g.Name, "from", from, "to", to, "error", err)
+	} else {
+		// ZoomSnapshot marshals JSON with markup escapes for the script element.
+		view.ZoomData = template.JS(snapshot)
+	}
 	if markup := chart.Render(series, window); markup != "" {
 		view.State = stateChart
 		view.Chart = template.HTML(markup)
