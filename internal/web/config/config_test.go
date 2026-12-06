@@ -246,6 +246,11 @@ func TestLoadGraphsRejections(t *testing.T) {
 			wantErr: "unit",
 		},
 		{
+			name:    "unsupported compact axis field",
+			content: "graphs:\n  - name: A\n    metric: m1\n    compact_y_axis: true\n",
+			wantErr: "compact_y_axis",
+		},
+		{
 			name:    "empty metric list",
 			content: "graphs:\n  - name: A\n    metric: []\n",
 			wantErr: `graph "A" is missing a metric`,

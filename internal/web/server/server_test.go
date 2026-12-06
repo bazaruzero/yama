@@ -31,6 +31,7 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/app.css", "text/css", "--space-"},
 		{"/static/app.css", "text/css", ".chart .coverage-note"},
 		{"/static/app.css", "text/css", ".legend-current"},
+		{"/static/axis-labels.js", "text/javascript", "YamaAxis"},
 		{"/static/chart-layout.js", "text/javascript", "YamaChartLayout"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
 	} {
@@ -161,20 +162,28 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js"`, `href="/static/app.css?v=chart-tab-2"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js"`, `href="/static/app.css?v=compact-axis-3"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
 }
 
-func TestFocusedChartLoadsLayoutBeforeApp(t *testing.T) {
+func TestChartScriptOrder(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
-	page := get(t, ts.URL+"/chart?panel=A")
-	layout := strings.Index(page, `src="/static/chart-layout.js" defer`)
-	app := strings.Index(page, `src="/static/app.js" defer`)
-	if layout < 0 || app < 0 || layout >= app {
-		t.Errorf("focused chart must load the layout adapter before the app (layout@%d, app@%d)", layout, app)
+	for path, scripts := range map[string][]string{
+		"/":              {"axis-labels", "zoom", "app"},
+		"/chart?panel=A": {"axis-labels", "zoom", "chart-layout", "app"},
+	} {
+		page := get(t, ts.URL+path)
+		last := -1
+		for _, script := range scripts {
+			index := strings.Index(page, `src="/static/`+script+`.js" defer`)
+			if index <= last {
+				t.Errorf("%s: missing or out-of-order script %s", path, script)
+			}
+			last = index
+		}
 	}
 }
 

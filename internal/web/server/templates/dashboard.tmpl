@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=chart-tab-2">
+  <link rel="stylesheet" href="/static/app.css?v=compact-axis-3">
   <script src="/static/htmx.min.js" defer></script>
+  <script src="/static/axis-labels.js" defer></script>
   <script src="/static/zoom.js" defer></script>
   {{if .SingleChart}}<script src="/static/chart-layout.js" defer></script>{{end}}
   <script src="/static/app.js" defer></script>
@@ -83,6 +84,7 @@
             </select>
           </label>
           <div class="panel-actions">
+            <button type="button" class="compact-toggle" aria-pressed="{{.Compact}}" aria-label="Compact Y-axis labels" title="Compact Y-axis labels"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10h6m-3-3 3 3-3 3M18 10h-6m3-3-3 3 3 3"/></svg></button>
             <button type="button" class="zoom-reset"{{if ne .RangeValue "fixed"}} hidden{{end}} aria-label="Reset time range for {{.Graph.Name}}">Reset</button>
             <a class="chart-open" href="{{.ChartURL}}" target="_blank" rel="noopener" aria-label="Open chart {{.Graph.Name}} in a new tab" title="Open chart {{.Graph.Name}} in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></a>
           </div>

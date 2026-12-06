@@ -164,6 +164,13 @@
   }
 
   function restorePanelView(body) {
+    if (body.matches(".panel-body")) {
+      const panel = body.closest(".panel");
+      // A request may have started before the latest display preference.
+      const compact = compactMode(readViewURL(), panel.dataset.panel);
+      panel.querySelector(".compact-toggle").setAttribute("aria-pressed", String(compact));
+      window.YamaAxis.apply(body, compact);
+    }
     localizeCharts(body);
     chartLayout?.refresh(body);
     if (pointer?.panel.contains(body)) restore();
@@ -179,6 +186,15 @@
 
   const rangeKeys = ["range", "from", "to"];
   const panelRangeKeys = [...rangeKeys, "zoomBack"];
+
+  function compactKey(name) {
+    return "p." + name + ".compact";
+  }
+
+  function compactMode(url, name) {
+    const values = url.searchParams.getAll(compactKey(name));
+    return values.length === 1 && values[0] === "1";
+  }
 
   function viewQueryFields() {
     // Go discards whole fields with a literal semicolon or invalid percent escape.
@@ -208,7 +224,7 @@
     for (const panel of document.querySelectorAll(".panel[data-panel]")) {
       const name = panel.dataset.panel;
       const prefix = "p." + name + ".";
-      const keys = [...rangeKeys, "refresh", ...panelRangeKeys.map(key => prefix + key), prefix + "series"];
+      const keys = [...rangeKeys, "refresh", ...panelRangeKeys.map(key => prefix + key), prefix + "series", compactKey(name)];
       const fields = [new URLSearchParams({panel: name}).toString()];
       for (const {field, key} of current) {
         if (keys.includes(key)) fields.push(field);
@@ -269,6 +285,18 @@
     redrawPanel(panel);
   }
 
+  function toggleCompact(panel) {
+    const name = panel.dataset.panel;
+    const key = compactKey(name);
+    const url = readViewURL();
+    if (compactMode(url, name)) url.searchParams.delete(key);
+    else url.searchParams.set(key, "1");
+    writeViewHistory(url, [key]);
+    const body = panel.querySelector(".panel-body");
+    if (drag?.body === body) cancelDrag();
+    restorePanelView(body);
+  }
+
   function setRangePicker(select, value, before = null) {
     const fixed = select.querySelector('[value="fixed"]');
     if (value === "fixed" && !fixed) {
@@ -313,7 +341,7 @@
     if (snapshot) {
       const names = Array.from(body.querySelectorAll(".legend-chip"), chip => chip.dataset.series);
       const visible = selectedSeries(url, prefix + "series", names);
-      const root = window.YamaZoom.render(snapshot, from, to, visible, epochNanos);
+      const root = window.YamaZoom.render(snapshot, from, to, visible, epochNanos, compactMode(url, panel.dataset.panel));
       if (root) {
         // A legend action can start an old-range request after pointerdown.
         htmx.trigger(body, "htmx:abort");
@@ -434,6 +462,8 @@
     if (event.detail.shouldSwap && body.matches(".panel-body")) rememberLegendFocus(body);
   });
   document.addEventListener("click", event => {
+    const compact = event.target.closest(".compact-toggle");
+    if (compact) toggleCompact(compact.closest(".panel"));
     const reset = event.target.closest(".zoom-reset");
     if (reset) resetZoom(reset.closest(".panel"));
     const chip = event.target.closest(".legend button[data-series]");
@@ -772,14 +802,15 @@
   }
   setupAbsoluteRange(setupRefresh());
   updateChartLinks();
-  localizeCharts(document);
-  chartLayout?.refresh(document);
+  for (const body of document.querySelectorAll(".panel-body")) {
+    restorePanelView(body);
+    installSnapshot(body);
+  }
   chartLayout?.observe(body => {
     if (drag?.body === body) cancelDrag();
     chartLayout.refresh(body);
     restore();
   });
-  document.querySelectorAll(".panel-body").forEach(installSnapshot);
   for (const type of ["htmx:responseError", "htmx:sendError", "htmx:timeout"]) {
     document.addEventListener(type, event => zoomSnapshots.delete(event.detail.target));
   }

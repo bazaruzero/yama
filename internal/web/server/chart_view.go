@@ -9,13 +9,14 @@ import (
 )
 
 // chartViewURL keeps the selected panel's state and shared settings intact.
-// The existing range and series resolvers interpret those values on arrival.
+// The view state resolvers interpret those values on arrival.
 func chartViewURL(name string, q url.Values) string {
 	selected := url.Values{"panel": {name}}
 	prefix := "p." + name + "."
 	for _, key := range []string{
 		"range", "from", "to", "refresh",
 		prefix + "range", prefix + "from", prefix + "to", prefix + "series", prefix + "zoomBack",
+		prefix + "compact",
 	} {
 		if values, ok := q[key]; ok {
 			selected[key] = values

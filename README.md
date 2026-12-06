@@ -231,7 +231,8 @@ and vertical scale use all in-range samples.
 Select the new-tab icon beside the range controls in a panel header to open
 that chart in its own tab. When **Reset** is visible, the icon sits immediately
 to its right. You can also copy the link to share the chart with its applied
-range, visible series, auto-refresh cadence and zoom Reset destination.
+range, visible series, compact Y-axis setting, auto-refresh cadence and zoom
+Reset destination.
 Rolling ranges advance with each refresh, and fixed periods keep their exact
 timestamps.
 
@@ -241,6 +242,20 @@ can scroll when the controls and plot need more room. The chart tab has its own
 range, series, zoom and refresh controls. Its changes apply only to that tab,
 and its refresh requests fetch only the chart's visible series. Edits to
 calendar fields enter the link when you select **Apply**.
+
+### Compact Y-axis labels
+
+Select the inward-arrows button labeled **Compact Y-axis labels** in a
+panel header to shorten its Y-axis captions with suffixes such as **K**
+for thousands and **M** for millions. An orange border shows when compact
+labels are active. The control defaults to off and changes the captions
+immediately without fetching metric data. Tooltips and legends keep full
+decimal values, and the chart keeps its current scale and range.
+
+The setting belongs to the panel and is saved in the URL as
+`p.<graph name>.compact=1`. Switching it off removes that field. Reload,
+browser history and links to individual charts restore the setting from
+their URLs. Graph YAML requires no changes.
 
 ### Series visibility
 
@@ -412,8 +427,8 @@ make clean    # remove build artifacts
 ### Dashboard browser checks
 
 From the repository root, install the development browser tools in a temporary
-directory and run the chart tab, zoom and calendar checks against the built
-dashboard.
+directory and run the chart tab, zoom, calendar and compact axis checks
+against the built dashboard.
 
 ```sh
 make build
@@ -424,6 +439,8 @@ export PLAYWRIGHT_MODULE="$browser_tools/node_modules/playwright"
 node --test internal/web/server/testdata/chart_tab.cjs
 node --test internal/web/server/testdata/reuse_samples_on_zoom.cjs
 node --test internal/web/server/testdata/date_time_picker.cjs
+node --test internal/web/server/testdata/compact_axis_labels.cjs
+node --test internal/web/server/testdata/compact_axis_toggle.cjs
 ```
 
 Set `YAMA_WEB_BINARY` to use a different built executable, `PLAYWRIGHT_MODULE`

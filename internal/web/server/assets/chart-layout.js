@@ -1,6 +1,7 @@
 // Reflow the server and local SVGs without changing their plot coordinates.
 (() => {
   const layouts = new WeakMap();
+  const axis = window.YamaAxis;
 
   function labels(chart, selector) {
     return Array.from(chart.querySelectorAll(selector), node => ({
@@ -10,7 +11,7 @@
 
   function prepare(chart) {
     const plot = document.createElementNS(chart.namespaceURI, "g");
-    const vertical = labels(chart, ".label-y").map(label => ({...label, value: label.node.textContent}));
+    const vertical = labels(chart, ".label-y").map(label => ({...label, value: label.node.dataset.value}));
     const time = labels(chart, ".label-x");
     const notes = labels(chart, ".coverage-note");
     // Keep definitions and labels in the SVG's pixel coordinate system.
@@ -26,8 +27,7 @@
     node.setAttribute("y", y);
   }
 
-  function scientificCaptions(ticks) {
-    const values = ticks.map(({value}) => Number(value));
+  function scientificCaptions(values) {
     const distinct = new Set(values).size;
     let digits = 2;
     while (true) {
@@ -38,30 +38,24 @@
     }
   }
 
-  function valueAxisGutter(ticks, right) {
+  function valueAxisGutter(ticks, right, compact) {
     const padding = 10;
     const gutterLimit = Math.max(16, right - Math.min(96, right / 2));
     const captionLimit = gutterLimit - padding;
-    for (const {node, value} of ticks) {
+    const values = ticks.map(({value}) => Number(value));
+    const preferred = axis.labels(values, compact);
+    ticks.forEach(({node, value}, index) => {
       node.removeAttribute("textLength");
       node.removeAttribute("lengthAdjust");
-      node.removeAttribute("role");
-      node.removeAttribute("aria-label");
-      if (node.firstElementChild || node.textContent !== value) node.textContent = value;
-    }
+      axis.setCaption(node, preferred[index], value);
+    });
     const widest = Math.max(0, ...ticks.map(({node}) => node.getComputedTextLength()));
     if (widest <= captionLimit) return Math.max(16, widest + padding);
 
-    const captions = scientificCaptions(ticks);
+    const captions = scientificCaptions(values);
     let width = 0;
     ticks.forEach(({node, value}, index) => {
-      const caption = document.createElementNS(node.namespaceURI, "tspan");
-      caption.textContent = captions[index];
-      caption.setAttribute("aria-hidden", "true");
-      node.replaceChildren(caption);
-      // Name the graphic with the exact value when its rendered text is abbreviated.
-      node.setAttribute("role", "img");
-      node.setAttribute("aria-label", value);
+      axis.setCaption(node, captions[index], value);
       const advance = node.getComputedTextLength();
       if (advance > captionLimit) {
         // Preserve both the caption and the plot in unusually small canvases.
@@ -103,7 +97,7 @@
     const top = 14, right = width - 12, bottom = height - 26;
     if (right <= 16 || bottom <= top || originalRight <= originalLeft || originalBottom <= originalTop) return;
     const {plot, vertical, time, notes} = layouts.get(chart) ?? prepare(chart);
-    const left = valueAxisGutter(vertical, right);
+    const left = valueAxisGutter(vertical, right, chart.dataset.compact === "true");
 
     const sx = (right - left) / (originalRight - originalLeft);
     const sy = (bottom - top) / (originalBottom - originalTop);

@@ -101,6 +101,7 @@ type panelView struct {
 	ChartURL                string
 	Interval                string
 	State                   string
+	Compact                 bool
 	Chart                   template.HTML
 	ZoomData                template.JS
 }
@@ -217,6 +218,7 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 		WindowLabel: selected.label(),
 		Interval:    interval.String(),
 		State:       stateError,
+		Compact:     compactMode(q, g.Name),
 	}
 	from, to := selected.bounds(now)
 
@@ -250,7 +252,7 @@ func (s *Server) fetchPanel(ctx context.Context, g config.Graph, interval time.D
 	}
 
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
-	window := chart.Options{From: from, To: to, Panel: g.Name}
+	window := chart.Options{From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact}
 	if snapshot, err := chart.ZoomSnapshot(series, window); err != nil {
 		s.log.Warn("panel zoom snapshot encoding failed", "graph", g.Name, "from", from, "to", to, "error", err)
 	} else {

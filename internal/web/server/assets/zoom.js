@@ -4,6 +4,7 @@
   const palette = ["#d97d45", "#3f72af", "#5aa469", "#8e6bbf", "#c44e52", "#4c9a9f"];
   const svgNS = "http://www.w3.org/2000/svg";
   const top = 14, right = 788, bottom = 230;
+  const {decimal, labels, setCaption} = window.YamaAxis;
 
   function read(body, panelName, parseInstant) {
     const root = body.firstElementChild;
@@ -51,17 +52,6 @@
     if (text !== undefined) el.textContent = text;
     parent.append(el);
     return el;
-  }
-
-  function decimal(value) {
-    if (Object.is(value, -0)) return "-0";
-    const [digits, exp] = String(Math.abs(value)).split("e");
-    if (exp === undefined) return String(value);
-    const whole = digits.replace(".", "");
-    const place = Number(exp) + 1;
-    const text = place <= 0 ? "0." + "0".repeat(-place) + whole :
-      place >= whole.length ? whole.padEnd(place, "0") : whole.slice(0, place) + "." + whole.slice(place);
-    return (value < 0 ? "-" : "") + text;
   }
 
   const round = value => Math.sign(value) * Math.round(Math.abs(value));
@@ -142,9 +132,9 @@
     for (let k = 0; k <= round(last - first); k++) {
       const value = (first + k) * step * scale;
       if (!Number.isFinite(value)) continue;
-      const label = decimal(value || 0);
-      left = Math.max(left, Math.ceil(12.5 * label.length + 8));
-      ticks.push({label, y: round(y(value))});
+      const full = decimal(value || 0);
+      left = Math.max(left, Math.ceil(12.5 * full.length + 8));
+      ticks.push({value, full, y: round(y(value))});
     }
     return {ticks, left, y};
   }
@@ -156,11 +146,14 @@
     return second + (fraction ? "." + fraction : "") + "Z";
   }
 
-  function axes(svg, axis, start, span, x, earliest) {
-    for (const {y, label} of axis.ticks) {
+  function axes(svg, axis, start, span, x, earliest, compact) {
+    const captions = compact ? labels(axis.ticks.map(tick => tick.value), true) : null;
+    axis.ticks.forEach(({y, full}, index) => {
       element(svg, "line", {class: "grid", x1: axis.left, y1: y, x2: right, y2: y});
-      element(svg, "text", {class: "label label-y", x: axis.left - 6, y: y + 4, "text-anchor": "end"}, label);
-    }
+      const node = element(svg, "text", {class: "label label-y", x: axis.left - 6, y: y + 4,
+        "text-anchor": "end", "data-value": full});
+      setCaption(node, captions?.[index] ?? full, full);
+    });
     const long = span >= 43200000000000n, divisions = long ? 2 : 6;
     for (let k = 0; k <= divisions; k++) {
       const time = start + BigInt(Math.trunc(Number(span) * k / divisions));
@@ -226,7 +219,7 @@
     element(svg, "line", {class: "crosshair", visibility: "hidden", "pointer-events": "none", y1: top, y2: bottom});
   }
 
-  function render(snapshot, from, to, visibleNames, parseInstant) {
+  function render(snapshot, from, to, visibleNames, parseInstant, compact = false) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || start < snapshot.start || end > snapshot.end) return null;
     const visible = new Set(visibleNames);
@@ -251,8 +244,8 @@
     const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
     const svg = element(root, "svg", {class: "chart", viewBox: "0 0 800 260", xmlns: svgNS, role: "group",
       "aria-label": "Metric chart, UTC", "data-from": from, "data-to": to, "data-plot-left": axis.left,
-      "data-plot-right": right, "data-plot-top": top, "data-plot-bottom": bottom});
-    axes(svg, axis, start, span, x, earliest);
+      "data-plot-right": right, "data-plot-top": top, "data-plot-bottom": bottom, "data-compact": compact});
+    axes(svg, axis, start, span, x, earliest, compact);
     const panelID = btoa(Array.from(new TextEncoder().encode(snapshot.panel), b => String.fromCharCode(b)).join(""))
       .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
     const hits = [];

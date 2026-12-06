@@ -40,6 +40,8 @@ type Options struct {
 	From, To time.Time
 	// Panel identifies this plot within the dashboard document.
 	Panel string
+	// CompactYAxis abbreviates the display of Y-axis values.
+	CompactYAxis bool
 }
 
 // Series is one named metric series rendered as a single line.
@@ -139,34 +141,39 @@ func Render(series []Series, opts Options) string {
 	// Count intervals separately: incrementing a large tick index by one
 	// can fail to advance at float64 precision.
 	intervals := int(math.Round(highTick - lowTick))
-	type tick struct {
-		value float64
-		label string
-	}
-	ticks := make([]tick, 0, intervals+1)
-	left := padL
+	ticks := make([]float64, 0, intervals+1)
 	for i := 0; i <= intervals; i++ {
 		value := (lowTick + float64(i)) * step * scale
 		if math.IsInf(value, 0) {
 			continue
 		}
-		if value == 0 {
-			value = 0
-		} // Suppress negative zero in axis labels.
-		label := decimalValue(value)
-		ticks = append(ticks, tick{value, label})
+		ticks = append(ticks, value)
+	}
+	fullLabels := axisLabels(ticks, false)
+	left := padL
+	for _, label := range fullLabels {
 		// The narrow layout uses 20-unit tabular labels. Allow for a
 		// digit's advance and a small gap on each side of the text.
 		left = math.Max(left, math.Ceil(12.5*float64(len(label))+8))
+	}
+	labels := fullLabels
+	if opts.CompactYAxis {
+		labels = axisLabels(ticks, true)
 	}
 	plotRight, plotBottom := width-padR, height-padBot
 	xOf := func(ts time.Time) float64 { return left + float64(ts.Sub(from))/float64(to.Sub(from))*(plotRight-left) }
 	yOf := func(value float64) float64 { return plotBottom - (value/scale-ymin)/(ymax-ymin)*(plotBottom-padTop) }
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Metric chart, UTC" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g">`, width, height, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), left, plotRight, padTop, plotBottom)
-	for _, t := range ticks {
-		y := math.Round(yOf(t.value))
-		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/><text class="label label-y" x="%g" y="%g" text-anchor="end">%s</text>`, left, y, plotRight, y, left-6, y+4, t.label)
+	fmt.Fprintf(&b, `<svg class="chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Metric chart, UTC" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g" data-compact="%t">`, width, height, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), left, plotRight, padTop, plotBottom, opts.CompactYAxis)
+	for i, value := range ticks {
+		y := math.Round(yOf(value))
+		full, caption := fullLabels[i], labels[i]
+		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/><text class="label label-y" x="%g" y="%g" text-anchor="end" data-value="%s"`, left, y, plotRight, y, left-6, y+4, full)
+		if caption == full {
+			fmt.Fprintf(&b, `>%s</text>`, full)
+			continue
+		}
+		fmt.Fprintf(&b, ` role="img" aria-label="%s"><tspan aria-hidden="true">%s</tspan></text>`, full, caption)
 	}
 	layout, formatAttr, divisions := "15:04", "", 6
 	if to.Sub(from) >= 12*time.Hour {
