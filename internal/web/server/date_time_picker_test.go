@@ -88,7 +88,7 @@ func TestAbsoluteDashboardRequestBounds(t *testing.T) {
 	} {
 		for _, path := range []string{"/", "/panels/Queries"} {
 			t.Run(tc.name+path, func(t *testing.T) {
-				get(t, ts.URL+path+base+tc.params)
+				getBound(t, ts.URL+path+base+tc.params)
 				var query url.Values
 				select {
 				case query = <-received:

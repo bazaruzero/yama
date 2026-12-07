@@ -14,7 +14,7 @@ func chartViewURL(name string, q url.Values) string {
 	selected := url.Values{"panel": {name}}
 	prefix := "p." + name + "."
 	for _, key := range []string{
-		"range", "from", "to", "refresh",
+		"range", "from", "to", "refresh", "source",
 		prefix + "range", prefix + "from", prefix + "to", prefix + "series", prefix + "zoomBack",
 		prefix + "compact",
 	} {
@@ -26,6 +26,7 @@ func chartViewURL(name string, q url.Values) string {
 }
 
 func (s *Server) handleChart(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	// Query discards malformed pairs. Count panel keys before validating
 	// the remaining value so a malformed duplicate cannot hide a name.
 	var panelFields int

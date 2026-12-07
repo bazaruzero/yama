@@ -6,16 +6,42 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/store"
 )
 
 // fixedNow is the clock for deterministic tests.
 var fixedNow = time.Date(2026, 9, 15, 15, 0, 0, 0, time.UTC)
 
-func newTestServer(t *testing.T, st store.Store) *Server {
+func scope(t *testing.T, db *store.BadgerStore, host string) *store.ScopedStore {
+	t.Helper()
+	desc, err := source.New(host, 5432, "metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped, err := db.ForSource(desc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return scoped
+}
+
+func newTestDB(t *testing.T) *store.BadgerStore {
+	t.Helper()
+	db, err := store.OpenBadgerInMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func newTestServer(t *testing.T, st metricReader) *Server {
 	t.Helper()
 	s := NewServer(st, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.now = func() time.Time { return fixedNow }
@@ -53,11 +79,7 @@ func getData(t *testing.T, s *Server, url string) (int, []dataPoint) {
 }
 
 func TestMetricDataExplicitRange(t *testing.T) {
-	st, err := store.OpenBadgerInMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := scope(t, newTestDB(t), "db-a")
 	seed(t, st)
 	s := newTestServer(t, st)
 
@@ -76,11 +98,11 @@ func TestMetricDataExplicitRange(t *testing.T) {
 }
 
 func TestMetricDataDefaultWindow(t *testing.T) {
-	st, err := store.OpenBadgerInMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	db := newTestDB(t)
+	st := scope(t, db, "db-a")
+	other := scope(t, db, "db-b")
+	seed(t, db)
+	seed(t, other)
 	seed(t, st)
 	s := newTestServer(t, st)
 
@@ -99,11 +121,7 @@ func TestMetricDataDefaultWindow(t *testing.T) {
 }
 
 func TestMetricDataStartOnlyDefaultsEndToNow(t *testing.T) {
-	st, err := store.OpenBadgerInMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := scope(t, newTestDB(t), "db-a")
 	seed(t, st)
 	s := newTestServer(t, st)
 
@@ -119,15 +137,11 @@ func TestMetricDataStartOnlyDefaultsEndToNow(t *testing.T) {
 }
 
 func TestMetricDataEmptyResultIsEmptyArray(t *testing.T) {
-	st, err := store.OpenBadgerInMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := scope(t, newTestDB(t), "db-a")
 	s := newTestServer(t, st)
 
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/metrics/nothing/data", nil))
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/metrics/nothing/data?source="+st.Source().ID, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", rec.Code)
 	}
@@ -135,14 +149,11 @@ func TestMetricDataEmptyResultIsEmptyArray(t *testing.T) {
 	if body != "[]\n" {
 		t.Errorf("body = %q, want empty JSON array", body)
 	}
+	assertSourceHeader(t, rec, st.Source().ID)
 }
 
 func TestMetricDataInvalidTimeParam(t *testing.T) {
-	st, err := store.OpenBadgerInMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := scope(t, newTestDB(t), "db-a")
 	s := newTestServer(t, st)
 
 	for _, url := range []string{
@@ -165,11 +176,7 @@ func TestMetricDataInvalidTimeParam(t *testing.T) {
 }
 
 func TestMetricDataMethodNotAllowed(t *testing.T) {
-	st, err := store.OpenBadgerInMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
+	st := scope(t, newTestDB(t), "db-a")
 	s := newTestServer(t, st)
 
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
@@ -178,5 +185,126 @@ func TestMetricDataMethodNotAllowed(t *testing.T) {
 		if rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s: status %d, want 405", method, rec.Code)
 		}
+	}
+}
+
+func assertSourceHeader(t *testing.T, rec *httptest.ResponseRecorder, id string) {
+	t.Helper()
+	if got := rec.Header().Values("Yama-Source-ID"); !slices.Equal(got, []string{id}) {
+		t.Errorf("Yama-Source-ID = %q, want one value %q", got, id)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+}
+
+func TestSourceDiscoveryBeforeFirstPoint(t *testing.T) {
+	st := &countingQueryStore{ScopedStore: scope(t, newTestDB(t), "db-a")}
+	rec := httptest.NewRecorder()
+	newTestServer(t, st).Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/source", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"source_id": st.Source().ID, "host": "db-a", "port": float64(5432), "database": "metrics"}
+	if !reflect.DeepEqual(body, want) {
+		t.Errorf("descriptor = %v, want %v", body, want)
+	}
+	if st.queries != 0 {
+		t.Errorf("discovery queried point storage %d times", st.queries)
+	}
+}
+
+func TestSourceDiscoveryRejectsWriteMethods(t *testing.T) {
+	handler := newTestServer(t, scope(t, newTestDB(t), "db-a")).Handler()
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(method, "/api/v1/source", nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s status = %d, want 405", method, rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s Cache-Control = %q, want no-store", method, got)
+		}
+	}
+}
+
+type countingQueryStore struct {
+	*store.ScopedStore
+	queries int
+}
+
+func (s *countingQueryStore) Query(name string, from, to time.Time) ([]store.Point, error) {
+	s.queries++
+	return s.ScopedStore.Query(name, from, to)
+}
+
+func TestMetricDataSourceSelection(t *testing.T) {
+	db := newTestDB(t)
+	current := &countingQueryStore{ScopedStore: scope(t, db, "db-a")}
+	other := scope(t, db, "db-b")
+	point := store.Point{Name: "orders", Type: "gauge", Value: 3.5, Timestamp: fixedNow.Add(-1234)}
+	if err := current.Write(point); err != nil {
+		t.Fatal(err)
+	}
+	point.Value = 8
+	if err := other.Write(point); err != nil {
+		t.Fatal(err)
+	}
+	point.Value = 13
+	if err := db.Write(point); err != nil {
+		t.Fatal(err)
+	}
+
+	const path = "/api/v1/metrics/orders/data"
+	gotID, otherID := current.Source().ID, other.Source().ID
+	handler := newTestServer(t, current).Handler()
+	for _, tc := range []struct {
+		name   string
+		query  string
+		status int
+	}{
+		{"omitted", "", http.StatusOK},
+		{"matching", "?source=" + gotID, http.StatusOK},
+		{"different", "?source=" + otherID, http.StatusConflict},
+		{"empty", "?source=", http.StatusBadRequest},
+		{"bad escape", "?source=%zz", http.StatusBadRequest},
+		{"duplicate with bad escape", "?source=" + gotID + "&%73ource=%zz", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := current.queries
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path+tc.query, nil))
+			if tc.status != http.StatusOK && current.queries != before {
+				t.Error("rejected selector performed a point query")
+			}
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
+			}
+			if tc.status == http.StatusOK || tc.status == http.StatusConflict {
+				assertSourceHeader(t, rec, gotID)
+			}
+			if tc.status != http.StatusOK {
+				var failure map[string]string
+				if err := json.Unmarshal(rec.Body.Bytes(), &failure); err != nil || failure["error"] == "" || len(failure) != 1 {
+					t.Errorf("response = %q, want a JSON error without observations", rec.Body)
+				}
+				return
+			}
+			var points []dataPoint
+			if err := json.Unmarshal(rec.Body.Bytes(), &points); err != nil {
+				t.Fatal(err)
+			}
+			want := []dataPoint{{Timestamp: "2026-09-15T14:59:59.999998766Z", Value: 3.5}}
+			if !slices.Equal(points, want) {
+				t.Errorf("points = %+v, want %+v", points, want)
+			}
+		})
 	}
 }

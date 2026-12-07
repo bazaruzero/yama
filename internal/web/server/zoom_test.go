@@ -18,7 +18,7 @@ func TestZoomAssetDelivery(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"a"}}})
 	page := get(t, ts.URL+"/")
 	previous := -1
-	for _, path := range []string{"/static/htmx.min.js", "/static/zoom.js", "/static/app.js"} {
+	for _, path := range []string{"/static/htmx.min.js", "/static/zoom.js?v=source-history-1", "/static/app.js?v=source-history-2"} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(ts.URL + path)
 			if err != nil {
@@ -102,7 +102,7 @@ func TestPanelZoomSnapshot(t *testing.T) {
 					query.Set("p.Queries.from", tc.wantFrom)
 					query.Set("p.Queries.to", tc.wantTo)
 				}
-				body := get(t, ts.URL+route.path+"?"+query.Encode())
+				body := getBound(t, ts.URL+route.path+"?"+query.Encode())
 				mu.Lock()
 				if len(seen) != 2 || len(seen["/api/v1/metrics/loaded/data"]) != 1 || len(seen["/api/v1/metrics/secondary/data"]) != 1 {
 					t.Errorf("agent requests = %v, want exactly one request per visible series", seen)
@@ -135,14 +135,14 @@ func TestPanelZoomSnapshot(t *testing.T) {
 					t.Error("zoom coverage metadata includes unescaped markup-sensitive text")
 				}
 				var snapshot struct {
-					Version, MaxPoints int
-					Panel, From, To    string
-					Series             []coverage
+					Version, MaxPoints        int
+					Panel, From, To, SourceID string
+					Series                    []coverage
 				}
 				if err := json.Unmarshal([]byte(match[2]), &snapshot); err != nil {
 					t.Fatalf("decode zoom coverage metadata: %v", err)
 				}
-				if snapshot.Version != 1 || snapshot.MaxPoints != 1000 || snapshot.Panel != "Queries" || snapshot.From != tc.wantFrom || snapshot.To != tc.wantTo {
+				if snapshot.Version != 2 || snapshot.SourceID != fixtureSource(t).ID || snapshot.MaxPoints != 1000 || snapshot.Panel != "Queries" || snapshot.From != tc.wantFrom || snapshot.To != tc.wantTo {
 					t.Errorf("incorrect metadata header: %+v", snapshot)
 				}
 				wantSeries := []coverage{
@@ -194,7 +194,7 @@ func TestZoomRefetchesDetailAndRefitsAxis(t *testing.T) {
 	query := url.Values{"from": {start.Format(time.RFC3339Nano)}, "to": {end.Format(time.RFC3339Nano)}, "refresh": {"off"}}
 	panel := func(from, to time.Time) string {
 		t.Helper()
-		body := get(t, ts.URL+"/panels/A?"+query.Encode())
+		body := getBound(t, ts.URL+"/panels/A?"+query.Encode())
 		seen := <-requests
 		if seen.Get("from") != from.Format(time.RFC3339Nano) || seen.Get("to") != to.Format(time.RFC3339Nano) {
 			t.Fatalf("agent received incorrect window %v", seen)

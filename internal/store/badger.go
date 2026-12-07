@@ -5,20 +5,20 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	badger "github.com/dgraph-io/badger/v4"
 )
 
-// BadgerStore implements Store on top of an embedded BadgerDB database.
+// BadgerStore owns the embedded BadgerDB database and exposes legacy point operations.
 //
-// Key layout: <metric-name> 0x00 <8-byte big-endian unix-nano timestamp>.
-// Big-endian timestamps make lexicographic key order equal chronological
-// order, so prefix scans return points in ascending time order directly.
-// Values are 1 byte of metric type ('c' counter, 'g' gauge) followed by
-// 8-byte big-endian float64 — the key alone cannot recover the type.
+// Legacy keys are <metric-name> 0x00 <8-byte big-endian Unix-nano timestamp>.
+// Both legacy and scoped points store a type byte ('c' counter, 'g' gauge)
+// followed by an 8-byte big-endian float64.
 type BadgerStore struct {
-	db *badger.DB
+	db             *badger.DB
+	registrationMu sync.Mutex
 }
 
 var _ Store = (*BadgerStore)(nil)
@@ -46,17 +46,24 @@ func keyPrefix(name string) []byte {
 	return []byte(name + "\x00")
 }
 
-func keyFor(name string, ts time.Time) []byte {
-	k := make([]byte, 0, len(name)+1+8)
-	k = append(k, keyPrefix(name)...)
-	var buf [8]byte
-	binary.BigEndian.PutUint64(buf[:], uint64(ts.UnixNano()))
-	return append(k, buf[:]...)
+func pointKey(prefix []byte, ts time.Time, signMask uint64) []byte {
+	// Force a fresh allocation so the prefix can be reused for both range keys.
+	return binary.BigEndian.AppendUint64(prefix[:len(prefix):len(prefix)], uint64(ts.UnixNano())^signMask)
 }
 
-// Write persists a single data point.
+// Write persists a legacy data point.
 func (s *BadgerStore) Write(p Point) error {
-	key := keyFor(p.Name, p.Timestamp)
+	val, err := encodePointValue(p)
+	if err != nil {
+		return err
+	}
+	key := pointKey(keyPrefix(p.Name), p.Timestamp, 0)
+	return s.db.Update(func(txn *badger.Txn) error {
+		return txn.Set(key, val)
+	})
+}
+
+func encodePointValue(p Point) ([]byte, error) {
 	val := make([]byte, 0, 9)
 	switch p.Type {
 	case "counter":
@@ -64,68 +71,19 @@ func (s *BadgerStore) Write(p Point) error {
 	case "gauge":
 		val = append(val, 'g')
 	default:
-		return fmt.Errorf("unknown metric type %q", p.Type)
+		return nil, fmt.Errorf("unknown metric type %q", p.Type)
 	}
-	var bits [8]byte
-	binary.BigEndian.PutUint64(bits[:], math.Float64bits(p.Value))
-	val = append(val, bits[:]...)
-	return s.db.Update(func(txn *badger.Txn) error {
-		return txn.Set(key, val)
-	})
+	return binary.BigEndian.AppendUint64(val, math.Float64bits(p.Value)), nil
 }
 
-// Query returns stored points for name within [from, to] inclusive,
+// Query returns legacy points for name within [from, to] inclusive,
 // ordered by timestamp ascending.
 func (s *BadgerStore) Query(name string, from, to time.Time) ([]Point, error) {
-	points := []Point{}
-	prefix := keyPrefix(name)
-	start := keyFor(name, from)
-	end := keyFor(name, to)
-
+	var points []Point
 	err := s.db.View(func(txn *badger.Txn) error {
-		opts := badger.DefaultIteratorOptions
-		opts.Prefix = prefix
-		it := txn.NewIterator(opts)
-		defer it.Close()
-		for it.Seek(start); it.ValidForPrefix(prefix); it.Next() {
-			item := it.Item()
-			if bytes.Compare(item.Key(), end) > 0 {
-				break // past the inclusive end of the window
-			}
-			var tsNano uint64
-			var value float64
-			var typ string
-			key := item.KeyCopy(nil)
-			if len(key) != len(prefix)+8 {
-				continue // defensive: skip malformed keys
-			}
-			tsNano = binary.BigEndian.Uint64(key[len(prefix):])
-			err := item.Value(func(v []byte) error {
-				if len(v) != 9 {
-					return fmt.Errorf("corrupt value for key %q: %d bytes", key, len(v))
-				}
-				switch v[0] {
-				case 'c':
-					typ = "counter"
-				case 'g':
-					typ = "gauge"
-				default:
-					return fmt.Errorf("corrupt type tag for key %q: %q", key, v[0])
-				}
-				value = math.Float64frombits(binary.BigEndian.Uint64(v[1:]))
-				return nil
-			})
-			if err != nil {
-				return err
-			}
-			points = append(points, Point{
-				Name:      name,
-				Type:      typ,
-				Value:     value,
-				Timestamp: time.Unix(0, int64(tsNano)).UTC(),
-			})
-		}
-		return nil
+		var err error
+		points, err = queryPoints(txn, name, keyPrefix(name), from, to, 0)
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("query metric %q: %w", name, err)
@@ -133,7 +91,58 @@ func (s *BadgerStore) Query(name string, from, to time.Time) ([]Point, error) {
 	return points, nil
 }
 
+func queryPoints(txn *badger.Txn, name string, prefix []byte, from, to time.Time, signMask uint64) ([]Point, error) {
+	points := []Point{}
+	start := pointKey(prefix, from, signMask)
+	end := pointKey(prefix, to, signMask)
+
+	opts := badger.DefaultIteratorOptions
+	opts.Prefix = prefix
+	it := txn.NewIterator(opts)
+	defer it.Close()
+	for it.Seek(start); it.ValidForPrefix(prefix); it.Next() {
+		item := it.Item()
+		if bytes.Compare(item.Key(), end) > 0 {
+			break // past the inclusive end of the window
+		}
+		var value float64
+		var typ string
+		key := item.KeyCopy(nil)
+		if len(key) != len(prefix)+8 {
+			continue // defensive: skip malformed keys
+		}
+		tsNano := binary.BigEndian.Uint64(key[len(prefix):]) ^ signMask
+		err := item.Value(func(v []byte) error {
+			if len(v) != 9 {
+				return fmt.Errorf("corrupt value for key %q: %d bytes", key, len(v))
+			}
+			switch v[0] {
+			case 'c':
+				typ = "counter"
+			case 'g':
+				typ = "gauge"
+			default:
+				return fmt.Errorf("corrupt type tag for key %q: %q", key, v[0])
+			}
+			value = math.Float64frombits(binary.BigEndian.Uint64(v[1:]))
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		points = append(points, Point{
+			Name:      name,
+			Type:      typ,
+			Value:     value,
+			Timestamp: time.Unix(0, int64(tsNano)).UTC(),
+		})
+	}
+	return points, nil
+}
+
 // Close cleanly closes the underlying database, flushing pending writes.
 func (s *BadgerStore) Close() error {
+	s.registrationMu.Lock()
+	defer s.registrationMu.Unlock()
 	return s.db.Close()
 }

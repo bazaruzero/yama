@@ -18,6 +18,7 @@ import (
 	"github.com/bazaruzero/yama/internal/collect"
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/postgres"
+	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/store"
 )
 
@@ -46,17 +47,25 @@ func run() error {
 	if err := config.ValidateQueryTimeouts(cfg, mcfg); err != nil {
 		return err
 	}
+	desc, err := source.New(cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
+	if err != nil {
+		return fmt.Errorf("postgres: invalid connection config: %w", err)
+	}
 
-	st, err := store.OpenBadger(cfg.Storage.DataDir)
+	db, err := store.OpenBadger(cfg.Storage.DataDir)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if cerr := st.Close(); cerr != nil {
+		if cerr := db.Close(); cerr != nil {
 			log.Error("storage close failed", "error", cerr)
 		}
 	}()
 	log.Info("storage opened", "data_dir", cfg.Storage.DataDir)
+	st, err := db.ForSource(desc)
+	if err != nil {
+		return err
+	}
 
 	pool, err := postgres.Open(context.Background(), cfg.Postgres, cfg.Collector.QueryTimeout.Duration)
 	if err != nil {

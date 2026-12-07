@@ -28,7 +28,7 @@ func TestSeriesSelectionFetchesOnlyVisible(t *testing.T) {
 		mu.Lock()
 		fetched = nil
 		mu.Unlock()
-		page := get(t, ts.URL+"/panels/DB?"+tc.query)
+		page := getBound(t, ts.URL+"/panels/DB?"+tc.query)
 		mu.Lock()
 		n := len(fetched)
 		onlyReads := n == 1 && strings.Contains(fetched[0], "/db.reads/data")

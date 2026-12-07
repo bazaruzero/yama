@@ -1,9 +1,14 @@
 package postgres
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bazaruzero/yama/internal/config"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -38,6 +43,29 @@ func TestPoolConfigSatisfiesPgxParse(t *testing.T) {
 	}
 	if !strings.EqualFold(cfg.ConnConfig.Host, "localhost") || cfg.ConnConfig.Port != 5415 {
 		t.Errorf("parsed config wrong: %+v", cfg.ConnConfig)
+	}
+}
+
+func TestOpenParsesExactDatabaseName(t *testing.T) {
+	// An empty temporary socket directory ensures the connection cannot succeed.
+	cfg := config.PostgresConfig{
+		Host:     t.TempDir(),
+		Port:     5432,
+		User:     "monitor",
+		Database: "reporting team's db",
+		SSLMode:  "disable",
+	}
+	pool, err := Open(context.Background(), cfg, time.Second)
+	if err == nil {
+		pool.Close()
+		t.Fatal("unexpected connection to an empty socket directory")
+	}
+	var connectErr *pgconn.ConnectError
+	if !errors.As(err, &connectErr) {
+		t.Fatalf("expected parsed config to reach the connection attempt: %v", err)
+	}
+	if got := connectErr.Config.Database; got != cfg.Database {
+		t.Errorf("parsed database = %q, want %q", got, cfg.Database)
 	}
 }
 
