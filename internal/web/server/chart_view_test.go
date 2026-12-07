@@ -77,6 +77,9 @@ func TestChartView(t *testing.T) {
 			query, status := tc.query, tc.status
 			if status == 0 {
 				query = "panel=Queries&range=3h&p.Queries.series=reads" + query
+				if tc.hx {
+					query += "&source=" + fixtureSource(t).ID
+				}
 				status = http.StatusOK
 			}
 			gotStatus, header, body := requestChartView(t, ts.URL+"/chart?"+query, tc.hx)
@@ -164,6 +167,7 @@ func TestChartViewURL(t *testing.T) {
 			}
 			ts := newTestServer(t, okAgent, []config.Graph{{Name: name, Metric: config.MetricList{"reads", "writes"}}})
 			page := get(t, ts.URL+"/?"+q.Encode())
+			want.Set("source", fixtureSource(t).ID)
 			link := regexp.MustCompile(`<a class="chart-open" href="([^"]+)"[^>]*>`).FindStringSubmatch(page)
 			if len(link) == 0 {
 				t.Fatal("dashboard did not render the native chart link")

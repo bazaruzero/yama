@@ -10,6 +10,8 @@ const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
+const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
+
 const host = '127.0.0.1';
 const hour = ['2026-01-01T00:00:00.123456789Z', '2026-01-01T01:00:00.123456789Z'];
 const exactName = 'DB 查询/path\rName';
@@ -39,6 +41,8 @@ async function listen(server) {
 before(async () => {
   agent = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://' + host);
+    if (serveSource(url, response)) return;
+    assert.equal(url.searchParams.get('source'), fixtureSource.source_id);
     const metric = /^\/api\/v1\/metrics\/([^/]+)\/data$/.exec(url.pathname)?.[1];
     if (!['reads', 'writes', 'dense'].includes(metric)) return response.writeHead(404).end();
     const from = url.searchParams.get('from'), to = url.searchParams.get('to');
@@ -52,7 +56,7 @@ before(async () => {
     if (metric === 'reads' && readsState === 'error') return response.writeHead(503).end();
     const samples = metric === 'reads' && readsState === 'empty' ? [] : metric === 'dense' ? dense : points;
     const start = nanos(from), end = nanos(to);
-    response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(
+    response.writeHead(200, pointHeaders()).end(JSON.stringify(
       samples.filter(point => nanos(point.timestamp) >= start && nanos(point.timestamp) <= end)));
   });
   const agentPort = await listen(agent);
@@ -223,7 +227,7 @@ test('history, reload, and copied or opened native links restore independent exa
   assert.deepEqual(query(page).getAll(key(exactName)), ['1']);
   const address = new URL(await link(named).getAttribute('href'), page.url());
   assert.deepEqual([...address.searchParams], [
-    ['panel', exactName], ['from', hour[0]], ['to', hour[1]], ['refresh', 'off'], [key(exactName), '1'],
+    ['panel', exactName], ['from', hour[0]], ['to', hour[1]], ['refresh', 'off'], ['source', fixtureSource.source_id], [key(exactName), '1'],
   ]);
   const [popup] = await Promise.all([page.context().waitForEvent('page'), link(named).press('Enter')]);
   await popup.waitForLoadState();
@@ -270,7 +274,7 @@ test('actual compact Go markup equals the detached local renderer for identical 
   const page = await newPage(t);
   await open(page, '/', {[key('Metrics')]: '1'});
   const bounds = [points[15].timestamp, points[20].timestamp];
-  const params = new URLSearchParams({...fixed, [key('Metrics')]: '1', 'p.Metrics.from': bounds[0], 'p.Metrics.to': bounds[1]});
+  const params = new URLSearchParams({...fixed, [key('Metrics')]: '1', 'p.Metrics.from': bounds[0], 'p.Metrics.to': bounds[1], source: fixtureSource.source_id});
   const reference = await fetch(origin + '/panels/Metrics?' + params).then(response => {
     assert.equal(response.status, 200);
     return response.text();
@@ -282,7 +286,7 @@ test('actual compact Go markup equals the detached local renderer for identical 
     };
     const server = new DOMParser().parseFromString(reference, 'text/html').body.firstElementChild;
     const source = document.querySelector('[data-panel="Metrics"] .panel-body');
-    const snapshot = window.YamaZoom.read(source, 'Metrics', parse);
+    const snapshot = window.YamaZoom.read(source, 'Metrics', parse, document.getElementById('dashboard').dataset.sourceId);
     const local = window.YamaZoom.render(snapshot, ...bounds, new Set(['reads']), parse, true);
     const describe = node => [node.localName, Object.fromEntries([...node.attributes].map(a => [a.name, a.value])),
       node.children.length ? [...node.children].map(describe) : node.textContent];

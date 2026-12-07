@@ -10,6 +10,8 @@ const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
+const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
+
 const host = '127.0.0.1';
 const requests = [];
 const moscowBounds = ['2026-01-01T09:00:01Z', '2026-01-03T11:00:02Z'];
@@ -28,6 +30,8 @@ async function listen(server) {
 before(async () => {
   agent = http.createServer((request, response) => {
     const url = new URL(request.url, 'http://' + host);
+    if (serveSource(url, response)) return;
+    assert.equal(url.searchParams.get('source'), fixtureSource.source_id);
     const metric = /^\/api\/v1\/metrics\/([^/]+)\/data$/.exec(url.pathname)?.[1];
     if (!['reads', 'writes', 'commits', 'rollbacks'].includes(metric)) {
       response.writeHead(404).end();
@@ -39,7 +43,7 @@ before(async () => {
     const start = Date.parse(from);
     const end = Date.parse(to);
     const sample = ratio => new Date(start + ratio * (end - start)).toISOString();
-    response.writeHead(200, {'Content-Type': 'application/json'});
+    response.writeHead(200, pointHeaders());
     response.end(JSON.stringify([{timestamp: sample(0.25), value: 1}, {timestamp: sample(0.75), value: 3}]));
   });
   const agentPort = await listen(agent);

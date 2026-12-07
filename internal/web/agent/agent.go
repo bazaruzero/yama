@@ -5,10 +5,17 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/bazaruzero/yama/internal/source"
 )
 
 // Point is one collected metric data point.
@@ -17,8 +24,7 @@ type Point struct {
 	Value     float64
 }
 
-// Error is the single error type for any failure to obtain data from the
-// agent: unreachable host, timeout, non-2xx response, or unparseable body.
+// Error reports a failure to obtain metric data from the agent.
 type Error struct {
 	Metric string
 	Err    error
@@ -31,34 +37,85 @@ func (e *Error) Error() string {
 // Unwrap allows errors.Is/As to inspect the underlying cause.
 func (e *Error) Unwrap() error { return e.Err }
 
+// SourceConflict reports the verified current ID when it differs from the
+// requested source. Use discovery to obtain the descriptor for that ID.
+type SourceConflict struct {
+	CurrentID string
+}
+
+func (e *SourceConflict) Error() string {
+	return fmt.Sprintf("agent current source changed to %s", e.CurrentID)
+}
+
 // Client talks to a YAMA agent's metric API. It is safe for concurrent use.
 type Client struct {
 	baseURL string
 	hc      *http.Client
 }
 
+// FormatEndpoint joins a configured host and port for display or a URL authority.
+func FormatEndpoint(host string, port int) string {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && strings.Contains(host, ":") {
+		host = host[1 : len(host)-1]
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 // NewClient returns a client for the agent at host:port with the given
 // per-request timeout.
 func NewClient(host string, port int, timeout time.Duration) *Client {
+	base := url.URL{Scheme: "http", Host: FormatEndpoint(host, port)}
 	return &Client{
-		baseURL: fmt.Sprintf("http://%s:%d", host, port),
-		hc:      &http.Client{Timeout: timeout},
+		baseURL: base.String(),
+		hc: &http.Client{
+			Timeout: timeout,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
 type rawPoint struct {
-	Timestamp string  `json:"timestamp"`
-	Value     float64 `json:"value"`
+	Timestamp string   `json:"timestamp"`
+	Value     *float64 `json:"value"`
 }
 
-// Points fetches the metric's data points in [from, to] from the agent,
-// ordered by timestamp ascending as the agent returns them. An empty
-// result means the metric has no data in the window.
-func (c *Client) Points(ctx context.Context, name string, from, to time.Time) ([]Point, error) {
+// CurrentSource discovers and validates the agent's configured source.
+func (c *Client) CurrentSource(ctx context.Context) (source.Descriptor, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/source", nil)
+	if err != nil {
+		return source.Descriptor{}, fmt.Errorf("request agent source: %w", err)
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return source.Descriptor{}, fmt.Errorf("request agent source: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return source.Descriptor{}, fmt.Errorf("agent source discovery returned status %s", resp.Status)
+	}
+	var descriptor source.Descriptor
+	if err := decodeResponse(resp.Body, &descriptor); err != nil {
+		return source.Descriptor{}, fmt.Errorf("decode agent source: %w", err)
+	}
+	if err := descriptor.Validate(); err != nil {
+		return source.Descriptor{}, fmt.Errorf("invalid agent source descriptor: %w", err)
+	}
+	return descriptor, nil
+}
+
+// SourcePoints fetches an ascending point array for the inclusive bounds and
+// verifies its source ID. An empty array means there are no observations.
+func (c *Client) SourcePoints(ctx context.Context, sourceID, name string, from, to time.Time) ([]Point, error) {
+	if !source.ValidID(sourceID) {
+		return nil, &Error{Metric: name, Err: errors.New("invalid source ID")}
+	}
 	u := fmt.Sprintf("%s/api/v1/metrics/%s/data", c.baseURL, url.PathEscape(name))
 	q := url.Values{}
 	q.Set("from", from.Format(time.RFC3339Nano))
 	q.Set("to", to.Format(time.RFC3339Nano))
+	q.Set("source", sourceID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+q.Encode(), nil)
 	if err != nil {
 		return nil, &Error{Metric: name, Err: err}
@@ -68,12 +125,18 @@ func (c *Client) Points(ctx context.Context, name string, from, to time.Time) ([
 		return nil, &Error{Metric: name, Err: err}
 	}
 	defer resp.Body.Close()
+	if err := verifyResponseSource(resp, sourceID); err != nil {
+		return nil, &Error{Metric: name, Err: err}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, &Error{Metric: name, Err: fmt.Errorf("agent returned status %s", resp.Status)}
 	}
 	var raw []rawPoint
-	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+	if err := decodeResponse(resp.Body, &raw); err != nil {
 		return nil, &Error{Metric: name, Err: fmt.Errorf("decode agent response: %w", err)}
+	}
+	if raw == nil {
+		return nil, &Error{Metric: name, Err: errors.New("agent response must contain a point array")}
 	}
 	points := make([]Point, 0, len(raw))
 	for _, p := range raw {
@@ -81,7 +144,41 @@ func (c *Client) Points(ctx context.Context, name string, from, to time.Time) ([
 		if err != nil {
 			return nil, &Error{Metric: name, Err: fmt.Errorf("decode point timestamp %q: %w", p.Timestamp, err)}
 		}
-		points = append(points, Point{Timestamp: ts, Value: p.Value})
+		if p.Value == nil {
+			return nil, &Error{Metric: name, Err: fmt.Errorf("missing numeric value for point at %q", p.Timestamp)}
+		}
+		points = append(points, Point{Timestamp: ts, Value: *p.Value})
 	}
 	return points, nil
+}
+
+func verifyResponseSource(resp *http.Response, requestedID string) error {
+	ids := resp.Header.Values(source.IDHeader)
+	switch resp.StatusCode {
+	case http.StatusOK:
+		if len(ids) != 1 || ids[0] != requestedID {
+			return errors.New("agent response lacks a matching source ID")
+		}
+	case http.StatusConflict:
+		if len(ids) != 1 || !source.ValidID(ids[0]) || ids[0] == requestedID {
+			return errors.New("agent conflict response lacks a valid differing source ID")
+		}
+		return &SourceConflict{CurrentID: ids[0]}
+	}
+	return nil
+}
+
+func decodeResponse(body io.Reader, target any) error {
+	decoder := json.NewDecoder(body)
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	_, err := decoder.Token()
+	if err == io.EOF {
+		return nil
+	}
+	if err == nil {
+		return errors.New("unexpected content after JSON response")
+	}
+	return err
 }

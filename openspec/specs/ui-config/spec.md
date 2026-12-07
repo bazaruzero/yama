@@ -73,3 +73,14 @@ The system SHALL load a separate graphs configuration file in YAML format defini
 #### Scenario: Mixed series in one graph accepted
 - **WHEN** a graph definition's `metric` list mixes a multi-metric sub-series name with an unrelated plain metric name
 - **THEN** the frontend starts and the graph is registered with all listed series
+
+### Requirement: Configured agent endpoint for display
+The frontend SHALL use its effective `agent.host` and `agent.port` as the displayed agent endpoint. These fields identify the API destination. The frontend SHALL obtain the monitored PostgreSQL source via that API without requiring access to the agent's configuration file.
+
+#### Scenario: Agent on a different machine
+- **WHEN** `webui.yaml` selects a remote agent endpoint
+- **THEN** the displayed agent endpoint uses that host and port, and source discovery is performed against that endpoint
+
+#### Scenario: Default agent endpoint
+- **WHEN** both agent address fields are omitted
+- **THEN** the frontend displays `localhost:8080` as the agent endpoint

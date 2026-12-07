@@ -19,6 +19,7 @@ A minimal PostgreSQL metrics collector with a companion web dashboard. Single st
 - Per-metric enable/disable and collection interval overrides
 - Embedded BadgerDB storage — no external database server
 - REST API for querying collected data points
+- Independent metric history for each configured PostgreSQL source
 - Web dashboard (`yama-web`): live auto-refreshing panels served by a standalone binary
 - Graceful shutdown on SIGTERM/SIGINT
 - Static binaries, pure Go: copy and run
@@ -65,9 +66,10 @@ export PG_PASSWORD="your-password"
 
 ### 4. Query collected data
 
-All requests return a JSON array of `{"timestamp":"...","value":...}` points
-ordered by timestamp ascending; a metric with no points in the window
-returns `[]`.
+Metric requests return a JSON array of `{"timestamp":"...","value":...}`
+points from the current PostgreSQL source, ordered by timestamp. A metric
+with no points in the window returns `[]`. Successful responses identify
+the source in the `Yama-Source-ID` header.
 
 Last 3 hours up to now (the default window):
 
@@ -99,6 +101,26 @@ Example response:
 
 Unparseable `from`/`to` values return `400 Bad Request` with a JSON error
 naming the invalid parameter; non-GET methods return `405 Method Not Allowed`.
+
+Discover the effective PostgreSQL host, port, database, and source ID
+with this request.
+
+```sh
+curl "http://localhost:8080/api/v1/source"
+```
+
+Pass the returned `source_id` as `source` to require that specific source.
+
+```sh
+source_id='paste the returned source_id here'
+curl -i --get --data-urlencode "source=$source_id" \
+  "http://localhost:8080/api/v1/metrics/select_1/data"
+```
+
+An empty, malformed, or repeated `source` returns `400 Bad Request`. A
+well-formed ID for a different source returns `409 Conflict` and the current
+ID in `Yama-Source-ID`. Once the agent is running, source discovery reports
+the configured target without testing PostgreSQL connectivity.
 
 ### 5. Stop
 
@@ -177,6 +199,42 @@ Then open `http://localhost:8081`.
 - The page uses a light warm theme; all assets (including the vendored
   htmx) are embedded in the binary and served by the frontend itself — no
   CDN, no external requests, no Node/npm toolchain.
+
+### Source context and shared links
+
+The dashboard and standalone chart headers show **Web UI** (the hostname
+reported by the frontend process), **Agent** (its configured API endpoint),
+and **Metrics source** (the PostgreSQL host, port, and database that own
+the readings). In a container, the Web UI hostname can be the container
+name. Configure the web client with the agent endpoint that serves
+discovery and metric requests directly.
+
+The source ID depends on the effective values of `postgres.host`,
+`postgres.port`, and `postgres.database`. Returning to the same tuple
+resumes its attributed history. A different tuple has its own history.
+Changing the physical cluster behind the same configured address keeps
+the same ID.
+
+A live dashboard follows a detected change on refresh and displays a
+source-change notice. Use **Refresh now** to check with polling off.
+Reloading or opening a source-bound link verifies the requested source.
+If the agent has moved to a different source, choose **Use current
+source** to reopen the view for that target.
+
+### Upgrade and rollback
+
+Stop the existing processes and back up the inactive Badger directory.
+Start the upgraded `yama` on the existing directory, then start the upgraded
+`yama-web` and reload open dashboard tabs. The existing config files still
+apply. The upgraded agent writes attributed samples alongside legacy
+records. Previously collected rows without source information remain
+preserved outside current-source charts, so the visible history can
+initially be shorter.
+
+The new dashboard requires the upgraded agent to verify readings. For
+rollback to the prior pair of binaries, use a separate copy of the
+pre-upgrade backup and keep the upgraded data directory for recovery.
+The prior agent reads the legacy layout with its original data semantics.
 
 ### Chart time ranges
 
@@ -441,6 +499,7 @@ node --test internal/web/server/testdata/reuse_samples_on_zoom.cjs
 node --test internal/web/server/testdata/date_time_picker.cjs
 node --test internal/web/server/testdata/compact_axis_labels.cjs
 node --test internal/web/server/testdata/compact_axis_toggle.cjs
+node --test internal/web/server/testdata/source_history.cjs
 ```
 
 Set `YAMA_WEB_BINARY` to use a different built executable, `PLAYWRIGHT_MODULE`

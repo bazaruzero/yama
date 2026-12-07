@@ -10,6 +10,8 @@ const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
+const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
+
 const host = '127.0.0.1';
 const hour = ['2026-01-01T00:00:00.123456789Z', '2026-01-01T01:00:00.123456789Z'];
 const five = ['2026-01-01T00:15:00.123456789Z', '2026-01-01T00:20:00.123456789Z'];
@@ -35,6 +37,8 @@ async function listen(server) {
 before(async () => {
   agent = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://' + host);
+    if (serveSource(url, response)) return;
+    assert.equal(url.searchParams.get('source'), fixtureSource.source_id);
     const metric = /^\/api\/v1\/metrics\/([^/]+)\/data$/.exec(url.pathname)?.[1];
     if (!stored[metric]) return response.writeHead(404).end();
     const from = url.searchParams.get('from'), to = url.searchParams.get('to');
@@ -47,7 +51,7 @@ before(async () => {
     }
     const samples = stored[metric].filter(p => nanos(p.timestamp) >= nanos(from) && nanos(p.timestamp) <= nanos(to));
     const json = JSON.stringify(samples, (_, value) => Object.is(value, -0) ? 'negative-zero' : value);
-    response.writeHead(200, {'Content-Type': 'application/json'}).end(json.replaceAll('"negative-zero"', '-0'));
+    response.writeHead(200, pointHeaders()).end(json.replaceAll('"negative-zero"', '-0'));
   });
   const agentPort = await listen(agent);
   const reservation = http.createServer();
@@ -147,7 +151,7 @@ test('paused five-minute zoom reuses original readings without a request', async
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
   assert.equal(await focusedSeries.evaluate(button => button === document.activeElement), true,
     'local redraw should restore the focused legend series');
-  const expected = new URLSearchParams({...fixed, 'p.Metrics.zoomBack': '', 'p.Metrics.from': five[0], 'p.Metrics.to': five[1]});
+  const expected = new URLSearchParams({...fixed, 'p.Metrics.zoomBack': '', 'p.Metrics.from': five[0], 'p.Metrics.to': five[1], source: fixtureSource.source_id});
   assert.deepEqual([...new URL(page.url()).searchParams].sort(), [...expected].sort());
   assert.equal(await page.evaluate(() => history.length), previous + 1);
   assert.equal(await sibling.innerHTML(), otherHTML);
@@ -181,7 +185,7 @@ test('detached renderer agrees with Go on identical selected observations', asyn
       originalData(t, 'reads', [{timestamp: five[0].replace('789Z', '788Z'), value: 10},
         ...samples, {timestamp: five[1].replace('789Z', '790Z'), value: 12}]);
       const page = await dashboard(t);
-      const selected = new URLSearchParams({...fixed, 'p.Metrics.from': five[0], 'p.Metrics.to': five[1]});
+      const selected = new URLSearchParams({...fixed, 'p.Metrics.from': five[0], 'p.Metrics.to': five[1], source: fixtureSource.source_id});
       const reference = await fetch(origin + '/panels/Metrics?' + selected).then(r => r.text());
       const result = await page.evaluate(({reference, five}) => {
         const parse = text => {
@@ -190,7 +194,7 @@ test('detached renderer agrees with Go on identical selected observations', asyn
         };
         const server = new DOMParser().parseFromString(reference, 'text/html').body.firstElementChild;
         const source = document.querySelector('[data-panel="Metrics"] .panel-body');
-        const snapshot = window.YamaZoom?.read(source, 'Metrics', parse);
+        const snapshot = window.YamaZoom?.read(source, 'Metrics', parse, document.getElementById('dashboard').dataset.sourceId);
         const local = snapshot && window.YamaZoom.render(snapshot, ...five, new Set(['reads']), parse);
         function describe(node) {
           return [node.localName, Object.fromEntries(Array.from(node.attributes, a => [a.name,a.value])),

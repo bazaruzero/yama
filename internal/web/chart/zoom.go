@@ -7,6 +7,7 @@ import (
 
 type zoomSnapshot struct {
 	Version   int          `json:"version"`
+	SourceID  string       `json:"sourceId"`
 	Panel     string       `json:"panel"`
 	From      time.Time    `json:"from"`
 	To        time.Time    `json:"to"`
@@ -30,9 +31,10 @@ type zoomPoint struct {
 // ZoomSnapshot encodes panel coverage after all visible series have fetched
 // successfully for opts. A series is complete across the inclusive request
 // bounds when every original in-window point fits the plotting budget.
-func ZoomSnapshot(series []Series, opts Options) ([]byte, error) {
+func ZoomSnapshot(series []Series, opts Options, sourceID string) ([]byte, error) {
 	snapshot := zoomSnapshot{
-		Version:   1,
+		Version:   2,
+		SourceID:  sourceID,
 		Panel:     opts.Panel,
 		From:      opts.From.UTC(),
 		To:        opts.To.UTC(),

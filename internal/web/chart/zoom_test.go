@@ -11,6 +11,7 @@ import (
 )
 
 func TestZoomSnapshot(t *testing.T) {
+	const sourceID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	const unsafeName = "</script>&\u2028\u2029"
 	offset := time.FixedZone("offset", 3*60*60)
 	opts := Options{
@@ -49,7 +50,7 @@ func TestZoomSnapshot(t *testing.T) {
 			series[i] = Series{Name: tc.name, Hidden: tc.hidden, Points: points}
 		}
 
-		data, err := ZoomSnapshot(series, opts)
+		data, err := ZoomSnapshot(series, opts, sourceID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,9 +58,9 @@ func TestZoomSnapshot(t *testing.T) {
 			t.Error("snapshot contains unescaped markup-sensitive text")
 		}
 		var snapshot struct {
-			Version, MaxPoints int
-			Panel, From, To    string
-			Series             []struct {
+			Version, MaxPoints        int
+			Panel, From, To, SourceID string
+			Series                    []struct {
 				Index            int
 				Name             string
 				Hidden, Complete *bool
@@ -69,7 +70,7 @@ func TestZoomSnapshot(t *testing.T) {
 		if err := json.Unmarshal(data, &snapshot); err != nil {
 			t.Fatalf("decode snapshot: %v", err)
 		}
-		if snapshot.Version != 1 || snapshot.MaxPoints != 1000 || snapshot.Panel != opts.Panel ||
+		if snapshot.Version != 2 || snapshot.SourceID != sourceID || snapshot.MaxPoints != 1000 || snapshot.Panel != opts.Panel ||
 			snapshot.From != "2026-01-01T00:00:00.123456789Z" || snapshot.To != "2026-01-01T01:00:00.987654321Z" {
 			t.Errorf("incorrect header: version=%d maxPoints=%d panel=%q from=%q to=%q",
 				snapshot.Version, snapshot.MaxPoints, snapshot.Panel, snapshot.From, snapshot.To)
@@ -118,7 +119,7 @@ func TestZoomSnapshot(t *testing.T) {
 	}{{"NaN", math.NaN()}, {"positive infinity", math.Inf(1)}, {"negative infinity", math.Inf(-1)}} {
 		t.Run(tc.name, func(t *testing.T) {
 			series := []Series{{Name: "invalid", Points: []agent.Point{{Timestamp: opts.From, Value: tc.value}}}}
-			if data, err := ZoomSnapshot(series, opts); err == nil || len(data) != 0 {
+			if data, err := ZoomSnapshot(series, opts, sourceID); err == nil || len(data) != 0 {
 				t.Errorf("unencodable sample yielded data %q and error %v, want no data and an error", data, err)
 			}
 		})

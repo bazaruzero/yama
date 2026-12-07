@@ -95,6 +95,7 @@ func TestCompactAxisHTTPView(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantLink := url.Values{"panel": {name}, "from": {chartTestFrom}, "to": {chartTestTo}, "refresh": {"off"}, prefix + "series": {"reads"}}
+			wantLink.Set("source", fixtureSource(t).ID)
 			if tc.values != nil {
 				wantLink[prefix+"compact"] = tc.values
 			}
@@ -109,7 +110,7 @@ func TestCompactAxisHTTPView(t *testing.T) {
 			}
 			assertMode(fragment, false)
 			assertRequests(read)
-			assertMode(get(t, ts.URL+"/panels/"+url.PathEscape(name)+query), false)
+			assertMode(getBound(t, ts.URL+"/panels/"+url.PathEscape(name)+query), false)
 			assertRequests(read)
 		})
 	}

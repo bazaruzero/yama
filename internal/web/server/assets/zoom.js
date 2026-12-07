@@ -6,13 +6,13 @@
   const top = 14, right = 788, bottom = 230;
   const {decimal, labels, setCaption} = window.YamaAxis;
 
-  function read(body, panelName, parseInstant) {
+  function read(body, panelName, parseInstant, sourceId) {
     const root = body.firstElementChild;
     const payload = root?.querySelector(':scope > script.zoom-data[type="application/json"]');
     if (!payload || !root.dataset.updatedAt || root.querySelector(".state.error")) return null;
     let data;
     try { data = JSON.parse(payload.textContent); } catch { return null; }
-    if (!data || data.version !== 1 || data.maxPoints !== 1000 || data.panel !== panelName ||
+    if (!sourceId || !data || data.version !== 2 || data.sourceId !== sourceId || data.maxPoints !== 1000 || data.panel !== panelName ||
         !Array.isArray(data.series) || !data.series.length) return null;
     const instant = text => typeof text === "string" && text.endsWith("Z") ? parseInstant(text) : null;
     const start = instant(data.from), end = instant(data.to);
@@ -42,7 +42,7 @@
         previous = p.time;
       }
     }
-    return {panel: data.panel, series: data.series, start, end, updatedAt: root.dataset.updatedAt};
+    return {sourceId, panel: data.panel, series: data.series, start, end, updatedAt: root.dataset.updatedAt};
   }
 
   function element(parent, tag, attrs = {}, text) {

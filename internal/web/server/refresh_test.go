@@ -23,12 +23,12 @@ func TestRefreshPageAndSuccessfulTimestamp(t *testing.T) {
 	if !strings.Contains(page, `data-refresh-seconds="0"`) {
 		t.Error("Off cadence not exposed")
 	}
-	success := get(t, ts.URL+"/panels/A")
+	success := getBound(t, ts.URL+"/panels/A")
 	if !strings.Contains(success, `data-updated-at="20`) {
 		t.Error("missing successful update")
 	}
 	fail = true
-	failure := get(t, ts.URL+"/panels/A")
+	failure := getBound(t, ts.URL+"/panels/A")
 	if strings.Contains(failure, `data-updated-at="20`) {
 		t.Error("failure advances timestamp")
 	}

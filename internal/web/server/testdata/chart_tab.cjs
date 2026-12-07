@@ -10,6 +10,8 @@ const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
+const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
+
 const host = '127.0.0.1';
 const punctuation = 'db/queries?x';
 const carriageReturnName = 'First\rSecond';
@@ -36,6 +38,8 @@ async function listen(server) {
 before(async () => {
   agent = http.createServer((request, response) => {
     const url = new URL(request.url, 'http://' + host);
+    if (serveSource(url, response)) return;
+    assert.equal(url.searchParams.get('source'), fixtureSource.source_id);
     const metric = /^\/api\/v1\/metrics\/([^/]+)\/data$/.exec(url.pathname)?.[1];
     if (!metric) return response.writeHead(404).end();
     const from = url.searchParams.get('from'), to = url.searchParams.get('to');
@@ -50,7 +54,7 @@ before(async () => {
     if (denseReads && metric === 'reads') {
       data = Array.from({length: 1001}, (_, i) => data[Math.floor(i * data.length / 1001)]);
     }
-    response.writeHead(200, {'Content-Type': 'application/json'}).end(JSON.stringify(data));
+    response.writeHead(200, pointHeaders()).end(JSON.stringify(data));
   });
   const agentPort = await listen(agent);
   const reservation = http.createServer();
@@ -172,6 +176,7 @@ test('a native chart link reflects a new panel preset and series before activati
   assert.equal(copied.searchParams.get('p.Queries.range'), '30m', 'copied link must reflect the currently applied panel range');
   assert.deepEqual([...copied.searchParams].sort(), [
     ['p.Queries.range', '30m'], ['p.Queries.series', 'reads'], ['panel', 'Queries'], ['range', '3h'], ['refresh', 'off'],
+    ['source', fixtureSource.source_id],
   ]);
 });
 
@@ -556,6 +561,7 @@ test('native opening and copied fixed links preserve exact bounds and independen
   assert.deepEqual([...copied.searchParams].sort(), [
     ['p.Queries.from', fixed[0]], ['p.Queries.series', 'reads'], ['p.Queries.to', fixed[1]],
     ['p.Queries.zoomBack', 'range=15m'], ['panel', 'Queries'], ['range', '3h'], ['refresh', 'off'],
+    ['source', fixtureSource.source_id],
   ]);
   let mark = observed.length;
   const focus = await openChart(source);
@@ -656,7 +662,7 @@ test('direct views keep existing invalid-state fallback and error rendering', as
   assert.equal(observed.length, mark);
   assert.equal((await page.goto(origin + '/chart?panel=Offline&refresh=off')).status(), 200);
   assert.deepEqual(await page.locator('.panel h2').allTextContents(), ['Offline']);
-  assert.match(await page.locator('.state.error').innerText(), /backend unreachable/);
+  assert.equal(await page.locator('.state.error').innerText(), 'Data unavailable');
   assert.equal(await panel(page, 'Offline').locator('.panel-range').inputValue(), 'inherit');
 });
 

@@ -64,17 +64,23 @@ func (r timeRange) label() string {
 	}
 }
 
-func (r timeRange) panelURL(name string) string {
+func (r timeRange) panelURL(name, sourceID string) string {
 	path := "/panels/" + url.PathEscape(name)
-	if r.preset == "1h" {
-		return path
-	}
 	q := url.Values{}
-	if r.preset != "" {
-		q.Set("range", r.preset)
-	} else {
+	switch r.preset {
+	case "1h":
+		// The default range needs no query fields.
+	case "":
 		q.Set("from", r.from.Format(time.RFC3339Nano))
 		q.Set("to", r.to.Format(time.RFC3339Nano))
+	default:
+		q.Set("range", r.preset)
+	}
+	if sourceID != "" {
+		q.Set("source", sourceID)
+	}
+	if len(q) == 0 {
+		return path
 	}
 	return path + "?" + q.Encode()
 }

@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=compact-axis-3">
+  <link rel="stylesheet" href="/static/app.css?v=source-history-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js" defer></script>
-  <script src="/static/zoom.js" defer></script>
+  <script src="/static/zoom.js?v=source-history-1" defer></script>
   {{if .SingleChart}}<script src="/static/chart-layout.js" defer></script>{{end}}
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v=source-history-2" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
-  <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}">
+  <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}">
   <header class="dashboard-header">
     <h1>YAMA</h1>
     <div class="dashboard-controls">
@@ -43,6 +43,11 @@
     <button type="button" id="refresh-now">Refresh now</button>
     <span id="refresh-feedback" role="status"></span>
     </div>
+    <dl class="deployment-context" aria-label="Deployment context">
+      <div><dt>Web UI</dt><dd>{{.WebHost}}</dd></div>
+      <div><dt>Agent</dt><dd>{{.AgentHost}}</dd></div>
+      <div><dt>Metrics source</dt><dd id="metrics-source">{{.Source.Endpoint}}</dd></div>
+    </dl>
     <form id="absolute-range" class="absolute-range" aria-label="Custom period"{{if .RangeFrom}} data-from="{{.RangeFrom}}" data-to="{{.RangeTo}}"{{end}} novalidate hidden>
       <span id="absolute-timezone"></span>
       <div class="absolute-fields">
@@ -68,7 +73,7 @@
     </form>
   </header>
   <p id="last-updated">Last updated <time>Awaiting data</time></p>
-  <div id="banner" hx-get="/banner" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .BackendDown}}</div>
+  <div id="banner" hx-get="/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
   <main class="grid{{if .SingleChart}} grid-single-chart{{end}}">
     {{range .Panels}}<section class="panel" data-panel="{{.Graph.Name}}">
       <header class="panel-header">
@@ -86,7 +91,7 @@
           <div class="panel-actions">
             <button type="button" class="compact-toggle" aria-pressed="{{.Compact}}" aria-label="Compact Y-axis labels" title="Compact Y-axis labels"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10h6m-3-3 3 3-3 3M18 10h-6m3-3-3 3 3 3"/></svg></button>
             <button type="button" class="zoom-reset"{{if ne .RangeValue "fixed"}} hidden{{end}} aria-label="Reset time range for {{.Graph.Name}}">Reset</button>
-            <a class="chart-open" href="{{.ChartURL}}" target="_blank" rel="noopener" aria-label="Open chart {{.Graph.Name}} in a new tab" title="Open chart {{.Graph.Name}} in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></a>
+            <a class="chart-open" href="{{.ChartURL}}"{{if not $.Source.ID}} hidden{{end}} target="_blank" rel="noopener" aria-label="Open chart {{.Graph.Name}} in a new tab" title="Open chart {{.Graph.Name}} in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></a>
           </div>
         </div>
       </header>

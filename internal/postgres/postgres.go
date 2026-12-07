@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -36,7 +37,7 @@ func buildPoolConfig(connStr string, maxConns int) (*pgxpool.Config, error) {
 // connectivity with a ping bounded by timeout.
 func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration) (*Pool, error) {
 	connStr := fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s",
-		cfg.Host, cfg.Port, cfg.User, cfg.Database, cfg.SSLMode)
+		quoteConnValue(cfg.Host), cfg.Port, quoteConnValue(cfg.User), quoteConnValue(cfg.Database), quoteConnValue(cfg.SSLMode))
 	if cfg.Password != "" {
 		connStr += " password=" + quoteConnValue(cfg.Password)
 	}
@@ -52,7 +53,7 @@ func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration)
 	defer cancel()
 	if err := pool.Ping(pingCtx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("postgres: cannot connect to %s:%d/%s: %w", cfg.Host, cfg.Port, cfg.Database, err)
+		return nil, fmt.Errorf("postgres: cannot connect to %s/%s: %w", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.Database, err)
 	}
 	return &Pool{pool: pool}, nil
 }

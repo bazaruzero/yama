@@ -31,7 +31,7 @@ func TestPanelRequestBounds(t *testing.T) {
 		{"range=3h&p.A.B.range=15m&p.A.B.from=x", 3 * time.Hour},
 		{"range=24h&p.A.B.from=2026-10-02T00:00:00Z&p.A.B.to=2026-10-01T00:00:00Z", 24 * time.Hour},
 	} {
-		get(t, ts.URL+"/panels/A.B?"+tc.query)
+		getBound(t, ts.URL+"/panels/A.B?"+tc.query)
 		q := <-received
 		from, e1 := time.Parse(time.RFC3339Nano, q.Get("from"))
 		to, e2 := time.Parse(time.RFC3339Nano, q.Get("to"))
@@ -41,7 +41,7 @@ func TestPanelRequestBounds(t *testing.T) {
 	}
 	q := url.Values{"range": {"3h"}, "p.A.B.from": {"2026-10-01T00:00:00.123456789Z"}, "p.A.B.to": {"2026-10-02T00:00:00.987654321Z"}}
 	for _, path := range []string{"/", "/panels/A.B"} {
-		get(t, ts.URL+path+"?"+q.Encode())
+		getBound(t, ts.URL+path+"?"+q.Encode())
 		seen := <-received
 		if seen.Get("from") != q.Get("p.A.B.from") || seen.Get("to") != q.Get("p.A.B.to") {
 			t.Errorf("%s lost fixed bounds: %v", path, seen)

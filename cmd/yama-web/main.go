@@ -43,8 +43,8 @@ func run() error {
 		return err
 	}
 
-	// The agent is contacted only when panels are fetched, so an
-	// unreachable agent is a degraded state, not a startup failure.
+	// The dashboard discovers the source on demand and can serve a page
+	// while the configured agent is unavailable.
 	client := webagent.NewClient(cfg.Agent.Host, cfg.Agent.Port, cfg.Agent.EffectiveTimeout())
 	srv, err := webserver.NewServer(*cfg, graphs.Graphs, client, log)
 	if err != nil {
@@ -57,7 +57,7 @@ func run() error {
 	}
 	log.Info("dashboard listening",
 		"address", cfg.UI.Listen,
-		"agent", fmt.Sprintf("%s:%d", cfg.Agent.Host, cfg.Agent.Port),
+		"agent", webagent.FormatEndpoint(cfg.Agent.Host, cfg.Agent.Port),
 		"refresh_interval", cfg.Refresh.EffectiveInterval(),
 		"panels", len(graphs.Graphs))
 

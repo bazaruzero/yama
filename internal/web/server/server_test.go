@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/config"
 )
@@ -66,6 +68,43 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 }
 
 func newTestServer(t *testing.T, agentHandler http.HandlerFunc, graphs []config.Graph) *httptest.Server {
+	t.Helper()
+	desc := fixtureSource(t)
+	return newRawTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/source" {
+			json.NewEncoder(w).Encode(desc)
+			return
+		}
+		if id := r.URL.Query().Get("source"); id != desc.ID {
+			t.Errorf("metric request %s used source %q, want %q", r.URL.Path, id, desc.ID)
+			http.Error(w, "incorrect source", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set(source.IDHeader, desc.ID)
+		agentHandler(w, r)
+	}, graphs)
+}
+
+func fixtureSource(t *testing.T) source.Descriptor {
+	t.Helper()
+	return testSource(t, "test-db", "test-metrics")
+}
+
+func boundFixtureURL(t *testing.T, address string) string {
+	t.Helper()
+	sep := "?"
+	if strings.Contains(address, "?") {
+		sep = "&"
+	}
+	return address + sep + "source=" + fixtureSource(t).ID
+}
+
+func getBound(t *testing.T, address string) string {
+	t.Helper()
+	return get(t, boundFixtureURL(t, address))
+}
+
+func newRawTestServer(t *testing.T, agentHandler http.HandlerFunc, graphs []config.Graph) *httptest.Server {
 	t.Helper()
 	agentTS := httptest.NewServer(agentHandler)
 	t.Cleanup(agentTS.Close)
@@ -129,7 +168,8 @@ func TestDashboardRendersPanelsInConfigOrder(t *testing.T) {
 	if i, j := strings.Index(page, "<h2>Zeta</h2>"), strings.Index(page, "<h2>Alpha</h2>"); i > j || i < 0 || j < 0 {
 		t.Errorf("panels not in config order (Zeta@%d, Alpha@%d)", i, j)
 	}
-	if !strings.Contains(page, `hx-get="/panels/Zeta"`) || !strings.Contains(page, `hx-get="/panels/Alpha"`) {
+	if !strings.Contains(page, `hx-get="`+boundFixtureURL(t, "/panels/Zeta")+`"`) ||
+		!strings.Contains(page, `hx-get="`+boundFixtureURL(t, "/panels/Alpha")+`"`) {
 		t.Errorf("missing panel polling URLs:\n%s", page)
 	}
 	if !strings.Contains(page, `data-refresh-seconds="3"`) || strings.Contains(page, `hx-trigger="every`) {
@@ -162,7 +202,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js"`, `href="/static/app.css?v=compact-axis-3"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=source-history-2"`, `href="/static/app.css?v=source-history-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -178,7 +218,13 @@ func TestChartScriptOrder(t *testing.T) {
 		page := get(t, ts.URL+path)
 		last := -1
 		for _, script := range scripts {
-			index := strings.Index(page, `src="/static/`+script+`.js" defer`)
+			asset := script + ".js"
+			if script == "zoom" {
+				asset += "?v=source-history-1"
+			} else if script == "app" {
+				asset += "?v=source-history-2"
+			}
+			index := strings.Index(page, `src="/static/`+asset+`" defer`)
 			if index <= last {
 				t.Errorf("%s: missing or out-of-order script %s", path, script)
 			}
@@ -191,12 +237,12 @@ func TestPanelFragmentChart(t *testing.T) {
 	graphs := []config.Graph{{Name: "My Panel", Metric: config.MetricList{"m1"}}}
 	ts := newTestServer(t, okAgent, graphs)
 
-	frag := get(t, ts.URL+"/panels/My%20Panel")
+	frag := getBound(t, ts.URL+"/panels/My%20Panel")
 	if !strings.Contains(frag, "<svg") || !strings.Contains(frag, `class="line"`) {
 		t.Errorf("fragment missing chart:\n%s", frag)
 	}
 	page := get(t, ts.URL+"/")
-	for _, want := range []string{`hx-get="/panels/My%20Panel"`, `hx-trigger="refreshTick, rangeChanged"`, `hx-swap="innerHTML"`, `role="tooltip"`} {
+	for _, want := range []string{`hx-get="` + boundFixtureURL(t, "/panels/My%20Panel") + `"`, `hx-trigger="refreshTick, rangeChanged"`, `hx-swap="innerHTML"`, `role="tooltip"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("initial page missing %s", want)
 		}
@@ -216,12 +262,12 @@ func TestPanelFragmentNoData(t *testing.T) {
 	}
 	ts := newTestServer(t, agentHandler, []config.Graph{{Name: "Empty", Metric: config.MetricList{"empty_metric"}}, {Name: "Full", Metric: config.MetricList{"m"}}})
 
-	frag := get(t, ts.URL+"/panels/Empty")
+	frag := getBound(t, ts.URL+"/panels/Empty")
 	if !strings.Contains(frag, "No data in the last hour") {
 		t.Errorf("missing no-data state:\n%s", frag)
 	}
 	// A no-data panel is not a backend failure: the banner must stay clear.
-	if banner := get(t, ts.URL+"/banner"); strings.Contains(banner, "unreachable") {
+	if banner := getBound(t, ts.URL+"/banner"); strings.Contains(banner, "unreachable") {
 		t.Errorf("banner down for no-data metric:\n%s", banner)
 	}
 }
@@ -248,11 +294,11 @@ func TestEmptyPanelRecoversOnNextPoll(t *testing.T) {
 		fmt.Fprint(w, "[]")
 	}, []config.Graph{{Name: "Recover", Metric: config.MetricList{"m"}}})
 	page := get(t, ts.URL+"/")
-	if !strings.Contains(page, "No data in the last hour") || !strings.Contains(page, `hx-get="/panels/Recover"`) {
+	if !strings.Contains(page, "No data in the last hour") || !strings.Contains(page, `hx-get="`+boundFixtureURL(t, "/panels/Recover")+`"`) {
 		t.Fatal("empty panel must keep polling")
 	}
 	populated.Store(true)
-	frag := get(t, ts.URL+"/panels/Recover")
+	frag := getBound(t, ts.URL+"/panels/Recover")
 	if !strings.Contains(frag, `class="hit"`) || strings.Contains(frag, "No data in the last hour") {
 		t.Fatal("next poll must restore the inspectable chart")
 	}
@@ -291,7 +337,7 @@ func TestMultiSeriesGraphWithEmptySeriesStillRenders(t *testing.T) {
 		{Name: "Mixed", Metric: config.MetricList{"m", "empty_metric"}},
 	})
 
-	frag := get(t, ts.URL+"/panels/Mixed")
+	frag := getBound(t, ts.URL+"/panels/Mixed")
 	if !strings.Contains(frag, "<svg") {
 		t.Errorf("panel must render a chart when any series has data:\n%s", frag)
 	}
@@ -321,14 +367,12 @@ func TestMultiSeriesOneSeriesFailureIsErrorState(t *testing.T) {
 		{Name: "Frag", Metric: config.MetricList{"m", "bad_metric"}},
 	})
 
-	frag := get(t, ts.URL+"/panels/Frag")
+	frag := getBound(t, ts.URL+"/panels/Frag")
 	if !strings.Contains(frag, "Data unavailable") {
 		t.Errorf("panel must show error state when any series fetch fails:\n%s", frag)
 	}
-	if strings.Contains(frag, "<svg") {
-		t.Errorf("panel must not render a half-chart on partial failure:\n%s", frag)
-	}
-	if banner := get(t, ts.URL+"/banner"); !strings.Contains(banner, "unreachable") {
+	assertNoSourceReadings(t, frag)
+	if banner := getBound(t, ts.URL+"/banner"); !strings.Contains(banner, "unreachable") {
 		t.Errorf("banner must be down when a series fetch fails:\n%s", banner)
 	}
 }
@@ -345,20 +389,20 @@ func TestBannerShowsAndClearsOnAgentFailureAndRecovery(t *testing.T) {
 	}
 	ts := newTestServer(t, agentHandler, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
 
-	if frag := get(t, ts.URL+"/panels/A"); !strings.Contains(frag, "<svg") {
+	if frag := getBound(t, ts.URL+"/panels/A"); !strings.Contains(frag, "<svg") {
 		t.Fatalf("healthy agent: fragment missing chart:\n%s", frag)
 	}
-	if banner := get(t, ts.URL+"/banner"); strings.Contains(banner, "unreachable") {
+	if banner := getBound(t, ts.URL+"/banner"); strings.Contains(banner, "unreachable") {
 		t.Fatalf("banner down while healthy:\n%s", banner)
 	}
 
 	// Agent goes down: panel fragment errors and the banner appears.
 	healthy.Store(false)
-	frag := get(t, ts.URL+"/panels/A")
+	frag := getBound(t, ts.URL+"/panels/A")
 	if !strings.Contains(frag, "Data unavailable") {
 		t.Errorf("missing error state:\n%s", frag)
 	}
-	banner := get(t, ts.URL+"/banner")
+	banner := getBound(t, ts.URL+"/banner")
 	if !strings.Contains(banner, "unreachable") {
 		t.Errorf("missing down banner:\n%s", banner)
 	}
@@ -366,10 +410,10 @@ func TestBannerShowsAndClearsOnAgentFailureAndRecovery(t *testing.T) {
 	// Agent recovers: without restarting the frontend, data resumes and the
 	// banner clears.
 	healthy.Store(true)
-	if frag := get(t, ts.URL+"/panels/A"); !strings.Contains(frag, "<svg") {
+	if frag := getBound(t, ts.URL+"/panels/A"); !strings.Contains(frag, "<svg") {
 		t.Errorf("recovered fragment missing chart:\n%s", frag)
 	}
-	if banner := get(t, ts.URL+"/banner"); strings.Contains(banner, "unreachable") {
+	if banner := getBound(t, ts.URL+"/banner"); strings.Contains(banner, "unreachable") {
 		t.Errorf("banner still down after recovery:\n%s", banner)
 	}
 }

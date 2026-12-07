@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/store"
 )
 
@@ -15,28 +16,40 @@ import (
 // is omitted: the last 3 hours up to now.
 const defaultWindow = 3 * time.Hour
 
+type metricReader interface {
+	Query(name string, from, to time.Time) ([]store.Point, error)
+	Source() source.Descriptor
+}
+
 // Server serves the metric data REST API.
 type Server struct {
-	store store.Store
+	store metricReader
 	log   *slog.Logger
 	// now supplies the current time; injectable for tests.
 	now func() time.Time
 }
 
 // NewServer creates the API server.
-func NewServer(st store.Store, log *slog.Logger) *Server {
+func NewServer(st metricReader, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Server{store: st, log: log, now: func() time.Time { return time.Now().UTC() }}
 }
 
-// Handler returns the routed HTTP handler. Non-GET requests on the metric
-// data endpoint receive 405 Method Not Allowed from the method pattern.
+// Handler returns the routed HTTP handler for the read-only API.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/source", s.handleSource)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/data", s.handleMetricData)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleSource(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.store.Source())
 }
 
 type dataPoint struct {
@@ -45,6 +58,18 @@ type dataPoint struct {
 }
 
 func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
+	selectedID, present, err := source.ParseSelector(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	currentID := s.store.Source().ID
+	if present && selectedID != currentID {
+		w.Header().Set(source.IDHeader, currentID)
+		writeError(w, http.StatusConflict, "requested source differs from the current source")
+		return
+	}
+
 	name := r.PathValue("name")
 	now := s.now()
 
@@ -73,6 +98,7 @@ func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
 			Value:     p.Value,
 		})
 	}
+	w.Header().Set(source.IDHeader, currentID)
 	writeJSON(w, http.StatusOK, resp)
 }
 

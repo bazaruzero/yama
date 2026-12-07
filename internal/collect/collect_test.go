@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
+	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/store"
 )
 
@@ -98,6 +99,72 @@ func (f *fakeQuerier) maxConcurrent() int {
 
 func metric(name string, typ config.MetricType) config.Metric {
 	return config.Metric{Name: name, Query: "SELECT 1", Type: typ}
+}
+
+func TestSourceBoundCollection(t *testing.T) {
+	db, err := store.OpenBadgerInMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	bind := func(host string) *store.ScopedStore {
+		t.Helper()
+		desc, err := source.New(host, 5432, "postgres")
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := db.ForSource(desc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	current := bind("db-a")
+	other := bind("db-b")
+	q := &fakeQuerier{value: 42, rowResult: map[string]float64{"commits": 12, "hit_ratio": 0.5}}
+	c := NewCollector(q, current, time.Second)
+	metrics := []config.Metric{
+		metric("sessions", config.MetricTypeGauge),
+		metric("rows", config.MetricTypeCounter),
+		{
+			Name:  "db_stats",
+			Query: "SELECT 12 AS commits, 0.5 AS hit_ratio",
+			Type:  config.MetricTypeMulti,
+			Columns: map[string]config.MetricType{
+				"commits":   config.MetricTypeCounter,
+				"hit_ratio": config.MetricTypeGauge,
+			},
+		},
+	}
+	ts := time.Date(2026, 11, 16, 12, 5, 0, 123456789, time.UTC)
+	for _, m := range metrics {
+		if err := c.CollectOnce(context.Background(), m, ts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []store.Point{
+		{Name: "sessions", Type: "gauge", Value: 42, Timestamp: ts},
+		{Name: "rows", Type: "counter", Value: 42, Timestamp: ts},
+		{Name: "db_stats.commits", Type: "counter", Value: 12, Timestamp: ts},
+		{Name: "db_stats.hit_ratio", Type: "gauge", Value: 0.5, Timestamp: ts},
+	} {
+		points, err := current.Query(want.Name, ts, ts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(points) != 1 || points[0] != want {
+			t.Errorf("current source: got %+v, want %+v", points, want)
+		}
+		for _, st := range []store.Store{other, db} {
+			points, err := st.Query(want.Name, ts, ts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(points) != 0 {
+				t.Errorf("found attributed point outside collecting source: %+v", points)
+			}
+		}
+	}
 }
 
 // TestCollectOnceMulti verifies the multi-metric explosion: one query, one
