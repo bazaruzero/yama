@@ -7,6 +7,7 @@ A minimal PostgreSQL metrics collector with a companion web dashboard. Single st
 - [Features](#features)
 - [Prerequisites](#prerequisites)
 - [Quick Start](#quick-start)
+- [Configuration reference](#configuration-reference)
 - [Web Dashboard (yama-web)](#web-dashboard-yama-web)
 - [How collection is scheduled](#how-collection-is-scheduled)
 - [Adding Metrics](#adding-metrics)
@@ -29,6 +30,7 @@ A minimal PostgreSQL metrics collector with a companion web dashboard. Single st
 
 - A running PostgreSQL instance
 - Writable filesystem for the data directory
+- Go as specified in `go.mod` and `make` when building from source
 
 ## Quick Start
 
@@ -48,9 +50,10 @@ cp configs/config.yaml.example ./config.yaml
 cp configs/metrics.yaml.example ./metrics.yaml
 ```
 
-Edit `config.yaml` — set at minimum `postgres.host` and `postgres.user`.
-The password can be left empty and supplied via the `PG_PASSWORD`
-environment variable.
+Set `postgres.host` and `postgres.user` in `config.yaml`. Supply the password
+in the file or via `PG_PASSWORD` when the file value is empty. The copied
+metrics file collects only `select_1`. Optional examples can be enabled
+together with their matching dashboard panels.
 
 By default the agent uses at most **1** concurrent PostgreSQL connection
 (`postgres.max_db_connections`, minimum 1): all metric collections run
@@ -139,21 +142,58 @@ zero rows. A category with `value: 0` is a reported reading.
 
 Family reads support the same `from`, `to`, and `source` parameters. A range
 over 100,000 snapshots, 500,000 observations, 512 categories, or 32 MiB of
-encoded data returns `422` with `dynamic_range_too_large`. A busy agent can
-return `503` with `dynamic_history_busy`.
+encoded data returns `422` with `dynamic_range_too_large`. The agent serves
+up to two family history requests concurrently and can return `503` with
+`dynamic_history_busy` when busy. The dashboard has its own plot limits
+described under [Chart time ranges](#chart-time-ranges).
 
 ### 5. Stop
 
 `Ctrl+C` or `kill -TERM <pid>` — the agent drains and exits cleanly.
 
+## Configuration reference
+
+The binaries load their YAML files at startup. Paths default to the process
+working directory. Use spaces for indentation. Unknown configuration fields
+are rejected.
+
+| File | Template | Reload by restarting |
+| --- | --- | --- |
+| `config.yaml` | [Agent settings](configs/config.yaml.example) | `yama` |
+| `metrics.yaml` | [Metric definitions](configs/metrics.yaml.example) | `yama` |
+| `webui.yaml` | [Dashboard settings](configs/webui.yaml.example) | `yama-web` |
+| `graphs.yaml` | [Panel definitions](configs/graphs.yaml.example) | `yama-web` |
+
+`sandbox/run.sh` resets its sandbox data and logs before launching both
+binaries. Restart the affected binary directly when keeping existing history.
+
+### Agent settings
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `postgres.host` | Required | Monitored PostgreSQL host |
+| `postgres.port` | `5432` | PostgreSQL port |
+| `postgres.database` | `postgres` | Database used for collection |
+| `postgres.user` | Required | Role with permission to execute the configured queries |
+| `postgres.password` | `PG_PASSWORD` if empty or omitted | Connection password |
+| `postgres.sslmode` | `prefer` | PostgreSQL connection SSL mode |
+| `postgres.max_db_connections` | `1` | Maximum concurrent PostgreSQL connections, integer at least 1 |
+| `collector.interval` | `10s` | Default collection interval |
+| `collector.query_timeout` | `3s` | Default timeout per metric query |
+| `storage.data_dir` | `./data` | Writable Badger directory, relative to the working directory |
+| `api.listen` | `:8080` | HTTP listen address for the agent |
+
+Use duration strings such as `5s` or integer seconds. A metric's effective
+`query_timeout` must be at most its effective `interval`, after applying
+any overrides. For example, use `interval: 1s` and `query_timeout: 1s`
+together when the global timeout is `3s`.
+
 ## Web Dashboard (yama-web)
 
-`yama-web` is an independent dashboard binary: point it at any running,
-**unmodified** agent and it serves a Grafana-style page of that agent's
-metrics — no SSH, no `curl`, no Grafana server to install. It talks to the
-agent's read-only API server-side (the browser only ever talks to the
-frontend), so it can run on your laptop against a remote agent with just
-the agent's HTTP port reachable.
+`yama-web` serves a dashboard for a YAMA agent with the source-aware API.
+Use matching releases for both binaries. The dashboard queries the read-only
+agent API from the server. It can run on your laptop as long as it can reach
+the agent's HTTP port. The browser connects to the dashboard.
 
 ### 1. Configure
 
@@ -162,7 +202,7 @@ cp configs/webui.yaml.example ./webui.yaml
 cp configs/graphs.yaml.example ./graphs.yaml
 ```
 
-`webui.yaml` (system settings):
+The following settings go in `webui.yaml`.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -172,30 +212,80 @@ cp configs/graphs.yaml.example ./graphs.yaml
 | `ui.listen` | `:8081` | Dashboard listen address |
 | `refresh.interval` | `10s` | Automatic panel refresh interval |
 
-`graphs.yaml` defines the panels — one per graph, in file order (at most
-two per row):
+Set `agent.host` and `agent.port` to the agent endpoint. The monitored
+PostgreSQL address comes from source discovery. Both durations accept strings
+such as `5s` or integer seconds and must be positive. Use **Auto-refresh Off**
+on the dashboard to pause polling.
+
+#### Graph settings
+
+`graphs.yaml` defines one panel per entry in file order, with at most two
+panels per row. The [graph example](configs/graphs.yaml.example) includes
+optional panels for the metrics in [metrics.yaml.example](configs/metrics.yaml.example).
+Use `graphs: []` for a dashboard with no panels.
 
 ```yaml
 graphs:
-  - name: "Active sessions"
-    metric: pg_active_sessions
-    description: "count(*) from pg_stat_activity"
-  - name: "Database activity"
-    metric: [db_stats.commits, db_stats.reads]
-    description: "several series in one panel"
+  - name: "Active Sessions"
+    metric: active_sessions
+    color_hex: "#3EA31C"
+  - name: "Wait Event Types"
+    column_chart: true
+    metric:
+      - name: we.CPU
+        color_hex: "#3EA31C"
+      - "we.IO"
+      - name: we.Lock
+        color_hex: "#F72107"
+  - name: "Wait Activity"
+    family: wait_activity
 ```
 
-`name` is the panel title. `metric` accepts one name or a list of names
-from the agent, including multi-metric sub-series. Each graph occupies one
-panel and `description` is optional. A graph with `family` displays one
-dynamic family.
+| Field | Rule |
+| --- | --- |
+| `name` | Required unique panel title |
+| `description` | Optional text below the title |
+| `metric` | One exact series name or a nonempty ordered list of distinct series |
+| `family` | One dynamic metric name. Choose either `metric` or `family` for each graph |
+| `color_hex` | Optional `"#RRGGBB"` for a named series |
+| `column_chart` | YAML boolean, defaults to `false` |
+| `chart` | Legacy family-only setting. Accepts `stacked_bar` or `stacked_area`. An explicit `column_chart` takes precedence |
 
-`column_chart` is optional and defaults to `false`. Named metrics use line
-charts by default, and dynamic families use stacked areas. Set
-`column_chart: true` on a panel to show named metrics as side-by-side
-columns or dynamic categories as stacked columns. Older preview configs
-can still use `chart: stacked_bar` or `chart: stacked_area` on family panels.
-An explicit `column_chart` takes precedence.
+For a scalar `metric`, an optional `color_hex` belongs at the graph level.
+In a metric list, each entry is a plain name or an object with `name` and
+optional `color_hex`.
+This includes lists with just one entry. The plain form
+`metric: [db_stats.commits, db_stats.rollbacks]` uses the default palette.
+Quote every color string so YAML parses the leading `#`. Both uppercase
+and lowercase hex letters are accepted. A series without an override keeps
+its original position in the six-color palette when others are hidden,
+missing, or colored.
+The same series can have a different color on another graph. Family graphs
+assign category colors automatically and reject `color_hex`.
+
+Metric names and SQL aliases match exactly. For `AS "CPU"` in the `we`
+query, use `we.CPU` or `"we.CPU"` in the graph. The value `we."CPU"`
+contains literal quotes and queries a different series. The frontend validates
+graph structure on startup and can start while the agent is down. It does
+not check whether a named series or family exists on the agent at startup.
+Enable the matching agent metric and allow it to collect before expecting data.
+
+| Graph | `column_chart: false` | `column_chart: true` |
+| --- | --- | --- |
+| Single named series | Line | One column per timestamp |
+| Independent or mixed named series | Lines | Adjacent columns on a shared zero baseline |
+| Named multi group such as `[we.CPU, we.IO, we.Lock]` | Lines | One stack per timestamp. The YAML order goes from bottom to top |
+| Dynamic `family` | Stacked area | One stack per timestamp. Larger reported values start at the bottom |
+
+The named column layout uses the naming convention. A list with at least two
+series stacks when all names have the same nonempty parent before their last
+dot and each has a nonempty suffix. The full list determines the layout,
+including hidden or empty series. Keep independent names in different groups
+when their columns should appear side by side. In both stacked column modes,
+only positive readings paint a shape. A recorded zero stays available in the
+tooltip and summaries. An absent reading contributes no segment or tooltip
+value. A negative visible value or non-finite total shows a panel message.
+Named lines and adjacent columns support signed readings.
 
 ### 2. Run
 
@@ -215,7 +305,8 @@ Then open `http://localhost:8081`.
   With JavaScript disabled, the axis shows UTC. The crosshair
   and tooltip follow the pointer and stay visible during automatic refresh.
   A single-series legend shows the minimum, maximum and current value.
-  Multi-series legends show each metric's current value in its configured color.
+  Multi-series legends show each metric's current value in its configured
+  color. Visible series also show the mean in the selected range.
 - An empty panel identifies the window that has no readings.
 - If the agent becomes unreachable, a visible banner appears and panels
   switch to an error state; when the agent comes back, everything recovers
@@ -259,8 +350,7 @@ initially be shorter.
 The new dashboard requires the upgraded agent to verify readings. For
 rollback to the prior pair of binaries, use a separate copy of the
 pre-upgrade backup and keep the upgraded data directory for recovery.
-Restore the previous YAML files or remove the dynamic metric and graph
-definitions before starting the prior binaries.
+Use YAML files compatible with the prior binaries when rolling back.
 The prior agent reads the legacy layout with its original data semantics.
 
 ### Chart time ranges
@@ -306,10 +396,12 @@ Use either `range` or a complete, increasing RFC3339 `from` and `to` pair.
 Prefix any of these keys with `p.<graph name>.` for one panel. URL-encode
 graph names and timestamp offsets. Invalid or conflicting panel selections
 inherit the dashboard range; an invalid dashboard range defaults to one hour.
-At twelve hours and above, ticks include the local date. For dense series,
-each chart draws up to 1,000 representative samples per series. The visible
-curve retains bucket extrema and the first and last readings; the legend
-and vertical scale use all in-range samples.
+At twelve hours and above, ticks include the local date. Named lines and
+adjacent columns draw up to 1,000 representative samples per series. Stacks
+use a shared set of up to 1,000 timestamps and 16,000 observations per chart.
+If required transitions and extrema exceed the plot budget, select a shorter
+range. Where a plot can be drawn, the legend and vertical scale use the full
+verified range before the drawing is reduced.
 
 ### Open a chart in its own tab
 
@@ -356,9 +448,10 @@ the complete graph. Dimmed chips remain available for selection.
 
 The server fetches only selected metrics and fits the scale and summaries
 to them. Each metric retains its configured color. Selection is shared by
-repeated URL fields such as `p.Database.series=db_stats.commits` and
-`p.Database.series=db_stats.reads`. Invalid names or duplicate selections
-show all series. Selection survives polling, zoom, reset and browser history.
+repeated URL fields such as `p.Database%20Transactions.series=db_stats.commits`
+and `p.Database%20Transactions.series=db_stats.rollbacks`. Invalid names
+or duplicate selections show all series. Selection survives polling, zoom,
+reset and browser history.
 
 ### Drag to zoom
 
@@ -367,10 +460,11 @@ The selected panel fits its scale and summaries to the original readings
 inside both selected bounds. When the latest successful response contains
 every original reading for every visible series across that period, zoom
 redraws immediately using those samples and keeps the last successful fetch
-time. A covered period without readings shows “No data”. Each series can
-carry up to 1,000 original samples. If a visible series exceeded that budget,
-its coverage is incomplete, or the coverage information is missing or invalid,
-the panel fetches the selected period. Other panels keep their selections.
+time. A covered period without readings shows “No data”. Each named series can
+carry up to 1,000 original samples for local zoom. A local stack also needs
+complete data within the shared stack budgets. The panel fetches the selected
+period when the required coverage is incomplete or invalid. Other panels keep
+their selections.
 
 Use **Reset** to fetch fresh data for the panel's range before zooming.
 A restored rolling range ends at the new request time. Choose a preset
@@ -406,8 +500,10 @@ the tokens shared by panels, legends, tooltips and dashboard controls.
 | Spacing scale | `--space-1`, `--space-2`, `--space-3`, `--space-4`, `--space-6` |
 | Corner radii and floating tooltip shadow | `--radius-sm`, `--radius-panel`, `--shadow-float` |
 
-The chart renderer assigns palette colors by position in the graph's
-configured metric list. The matching legend chip receives `--series-color`.
+The chart renderer uses the configured `color_hex` when present and falls
+back to the palette at the series' position in the graph's metric list.
+The matching legend chip receives `--series-color`, which also colors its
+tooltip marker.
 
 ## How collection is scheduled
 
@@ -422,11 +518,9 @@ drain.
 
 Per-metric intervals interact with cycles as follows:
 
-- The scheduler wakes exactly when the earliest metric is next due (a timer
-  set to `last collection + effective interval`), so each metric is
-  collected at approximately its own cadence. A **shorter** per-metric
-  interval (e.g. 1s inside a 5s global) is collected every ~1s while global
-  metrics stay on the 5s cadence.
+- The scheduler sets its timer for the earliest due metric. A metric with
+  `interval: 1s` and a timeout of at most `1s` is due about every second,
+  even when other metrics inherit a longer global interval.
 - A **longer** per-metric interval (e.g. 30s inside a 5s global) collects
   only when due — every 30s — with no redundant work.
 - If a metric's previous collection is still running when it comes due
@@ -435,17 +529,23 @@ Per-metric intervals interact with cycles as follows:
 
 ## Adding Metrics
 
-Edit `metrics.yaml` — no code changes required:
+Edit `metrics.yaml` to add queries. Each definition needs a unique `name`,
+a SQL `query`, and a `type`. Set `enabled: false` to skip collection.
+Omit `interval` and `query_timeout` to use the agent defaults. Overrides use
+the same duration syntax as the agent config and are validated even for
+disabled metrics. Restart `yama` to apply the file.
 
 ```yaml
 metrics:
-  - name: pg_active_sessions
-    query: "SELECT count(*) FROM pg_stat_activity WHERE state = 'active'"
+  - name: active_sessions
     type: gauge
     interval: 5s
+    query_timeout: 2s
+    query: |
+      SELECT count(*) FROM pg_stat_activity
+      WHERE state = 'active' AND backend_type = 'client backend'
+        AND pid <> pg_backend_pid()
 ```
-
-Restart YAMA to apply changes.
 
 ### Metric types
 
@@ -454,16 +554,16 @@ Each metric declares one of four types via the `type` field.
 | Type | Meaning | Typical use |
 |---|---|---|
 | `gauge` | A point-in-time value that can go up or down | session counts, table sizes, replication lag |
-| `counter` | A cumulative, monotonically increasing value | `pg_stat_*` totals such as transactions or tuples read |
+| `counter` | A cumulative value that may reset | `pg_stat_*` totals such as transactions or tuples read |
 | `multi` | One query producing several named series | several `pg_stat_*` values from a single scan |
 | `dynamic` | One query producing a snapshot of category and value rows | sampled session counts grouped by wait category |
 
 Notes:
 
 - A `gauge` or `counter` query MUST return exactly **one row with one
-  numeric column** — that value is stored as the data point (raw, for both
-  types; rate/delta computation over counters is not performed by the
-  agent).
+  numeric column**. Return a non-NULL value of type `integer`, `bigint`,
+  `real`, `double precision`, or `numeric`. Both types store the reported
+  reading. YAMA does not convert counter data to rates.
 - Every point of one collection cycle shares the cycle timestamp (see
   [How collection is scheduled](#how-collection-is-scheduled)), regardless
   of metric type.
@@ -471,8 +571,9 @@ Notes:
 ### Multi metrics
 
 A `multi` metric runs **one query per collection** that returns exactly one
-row with one or more numeric columns; each column becomes its own stored
-series named `<metric>.<column>`, typed per the `columns` map:
+row with one or more columns of the same supported numeric types. Use unique
+aliases and non-NULL values. Each column becomes a stored series named
+`<metric>.<column>`, typed per the `columns` map.
 
 ```yaml
 metrics:
@@ -495,6 +596,10 @@ metrics:
 - The sub-series (`db_stats.commits`, `db_stats.reads`, ...) are ordinary
   series: they appear in the agent API like any metric and can be mixed
   freely with other metrics in dashboard graphs.
+- Match SQL aliases exactly, including case. The `we` example in
+  [metrics.yaml.example](configs/metrics.yaml.example) uses quoted aliases
+  and always returns one row. A quiet period produces recorded zero counts
+  for the chosen categories.
 - Configured names must not collide: a declared metric named
   `db_stats.commits` alongside the multi metric above is rejected at
   startup.
@@ -506,27 +611,32 @@ from [the metrics example](configs/metrics.yaml.example) to `metrics.yaml`
 and enable the matching [graph example](configs/graphs.yaml.example) in
 `graphs.yaml`. Upgrade both binaries before using these entries.
 
-Set `type: dynamic`, `value_type: gauge` or `counter`, and the exact
-`key_column` and `value_column` aliases. The query returns those two columns
-in either order. Each result accepts up to 256 distinct text keys of up to
-256 UTF-8 bytes, each paired with a finite numeric value. Invalid rows fail
-the whole collection. The query uses the existing metric schedule and
-timeout. Its complete results are stored in the current PostgreSQL source's
-history.
+Set `type: dynamic`, `value_type: gauge` or `counter`, and distinct
+`key_column` and `value_column` aliases matching the SQL result. The query
+returns exactly those two columns in either order. Supported key types are
+`text`, `varchar`, `char(n)`, and `name`. Supported value types are
+`smallint`, `integer`, `bigint`, `real`, `double precision`, and `numeric`.
+Each result can contain up to 256 rows. Keys must be unique, nonblank,
+valid UTF-8, free of NUL bytes, and at most 256 bytes. Values must be finite
+and both columns must be non-NULL. Invalid results fail that collection.
+Successful results, including empty ones, are stored in the current
+PostgreSQL source's history.
 
 A stack shows the categories reported at one sample time, with the largest
-reading at the bottom. When counts change, the categories can change position
-at the next sample and keep their colors. A successful empty
-snapshot leaves a gap. A measured zero has an inspectable mark. The legend
-shows **No observation** for categories absent at the latest snapshot. The
-chart uses non-negative readings of one base type per range. The API retains signed values and the
-recorded type of every snapshot. Narrow the range when the chart reports a
-type change or that its required snapshot detail exceeds the plot budget.
+reading at the bottom and ties in ascending category order. A category
+keeps its color when its position changes. An empty result leaves a gap.
+A recorded zero stays in hover and summaries. Stacked areas also mark
+recorded zeros on the plot. The legend shows **No observation** for
+categories absent at the latest successful snapshot. The chart uses
+nonnegative observations of one base type per range. The API retains signed
+values and the recorded type. Narrow the range if it includes a type
+change or exceeds the required plot detail.
 
 Click a legend category to isolate it. Ctrl or Cmd click toggles visibility.
 The category selection stays in the URL through refresh, zoom, and a separately
-opened chart. The `CPU` label in the example comes from the configured SQL
-classification of sampled sessions.
+opened chart. If a selection leaves no visible observations, use **Show all
+series** to restore the family. The example's SQL labels sampled sessions
+with no reported wait type as `CPU`. It counts sessions at sampling time.
 
 ## Development
 
@@ -589,8 +699,8 @@ but not the installed dependencies (`node_modules`, Go module cache).
    `superpowers-bridge` OpenSpec schema lives in
    `openspec/schemas/superpowers-bridge/` and needs no extra setup.
 
-3. **OpenSpec CLI** (optional) — install the `openspec` CLI if you plan
-   to create/validate changes (`openspec schema validate` etc.).
+3. **OpenSpec CLI** (optional) — install it for spec-driven work. Run
+   `openspec validate --all --strict` to check the active changes and specs.
 
 ## Project Structure
 

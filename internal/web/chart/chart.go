@@ -23,14 +23,8 @@ const (
 	padR   = 12.0
 )
 
-// palette is the fixed series color cycle for multi-series charts. Index 0
-// matches the stylesheet accent so a single-series chart keeps its look.
+// palette is the fixed fallback color cycle. Index 0 matches the stylesheet accent.
 var palette = []string{"#d97d45", "#3f72af", "#5aa469", "#8e6bbf", "#c44e52", "#4c9a9f"}
-
-// seriesColorAt returns the palette color for series index i, cycling.
-func seriesColorAt(i int) string {
-	return palette[i%len(palette)]
-}
 
 // Options controls the rendering of one chart.
 type Options struct {
@@ -43,14 +37,25 @@ type Options struct {
 	CompactYAxis bool
 	// Columns selects a column chart. Dynamic categories stack within each column.
 	Columns bool
+	// StackColumns records the shared column mode for a named multi graph.
+	StackColumns bool
 }
 
-// Series is one named metric series rendered as a single line.
+// Series is one named metric series rendered as a line or as columns.
 type Series struct {
 	// Hidden retains the configured palette position while excluding this series from the plot.
 	Hidden bool
 	Name   string
 	Points []agent.Point
+	// ColorHex is an optional #RRGGBB override validated by the graph loader.
+	ColorHex string
+}
+
+func (s Series) colorAt(index int) string {
+	if s.ColorHex != "" {
+		return s.ColorHex
+	}
+	return palette[index%len(palette)]
 }
 
 // Clip returns only the points that fall within the window in opts, in
@@ -74,9 +79,8 @@ func Clip(series []Series, opts Options) []Series {
 // Render returns an inline SVG line or column chart for the window in opts,
 // with UTC time and value axis labels and a legend below
 // the chart. All series share one absolute y-axis (no normalization).
-// A single series keeps the stylesheet accent color and shows a
-// min/max/current legend; multiple series get distinct palette colors and a
-// per-series legend (name and current value). It returns an empty string
+// A single series shows a min/max/current legend, and multiple series show a
+// legend with each series name and current value. It returns an empty string
 // when no series has points in the window; callers render a no-data state.
 func Render(series []Series, opts Options) string {
 	in := Clip(series, opts)
@@ -134,7 +138,7 @@ func Render(series []Series, opts Options) string {
 		if s.Hidden || len(s.Points) == 0 {
 			continue
 		}
-		color := seriesColorAt(i)
+		color := s.colorAt(i)
 		plotted := decimate(s.Points)
 		name := escapedIdentity(s.Name)
 		if opts.Columns {
@@ -190,7 +194,7 @@ func Legend(series []Series) string {
 	interactive := len(series) > 1
 	for i, s := range series {
 		name := escapedIdentity(s.Name)
-		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s">`, name, i, seriesColorAt(i))
+		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s">`, name, i, s.colorAt(i))
 		if interactive {
 			fmt.Fprintf(&b, `<button type="button" data-series="%s" aria-pressed="%t">`, name, !s.Hidden)
 		}

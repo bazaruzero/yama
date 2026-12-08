@@ -4,6 +4,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"strconv"
@@ -100,15 +101,32 @@ func LoadSystem(path string) (*SystemConfig, error) {
 }
 
 // Graph is a single panel definition from the graphs configuration file.
-// Metric references one or more stored series names: a scalar string or a
-// list of strings, freely mixable (plain metrics and multi-metric
-// sub-series alike). A dynamic graph refers to a Family instead.
+// Metric lists stored series names in configuration order.
+// MetricColors holds explicit color overrides by full series name.
+// A dynamic graph refers to a Family instead.
 type Graph struct {
-	Name        string     `yaml:"name"`
-	Metric      MetricList `yaml:"metric"`
-	Description string     `yaml:"description"`
-	Family      string     `yaml:"family"`
-	ColumnChart bool       `yaml:"column_chart"`
+	Name         string            `yaml:"name"`
+	Metric       MetricList        `yaml:"metric"`
+	MetricColors map[string]string `yaml:"-"`
+	Description  string            `yaml:"description"`
+	Family       string            `yaml:"family"`
+	ColumnChart  bool              `yaml:"column_chart"`
+}
+
+// StacksMetricColumns recognizes named series with the same multi parent.
+func (g Graph) StacksMetricColumns() bool {
+	if !g.ColumnChart || g.Family != "" || len(g.Metric) < 2 {
+		return false
+	}
+	var parent string
+	for i, name := range g.Metric {
+		prefix, column, ok := strings.CutLast(name, ".")
+		if !ok || prefix == "" || column == "" || (i > 0 && prefix != parent) {
+			return false
+		}
+		parent = prefix
+	}
+	return true
 }
 
 const (
@@ -152,6 +170,7 @@ type graphDefinition struct {
 	Name        string    `yaml:"name"`
 	Description string    `yaml:"description"`
 	Metric      yaml.Node `yaml:"metric"`
+	ColorHex    yaml.Node `yaml:"color_hex"`
 	Family      yaml.Node `yaml:"family"`
 	ColumnChart yaml.Node `yaml:"column_chart"`
 	Chart       yaml.Node `yaml:"chart"`
@@ -205,6 +224,21 @@ func (d graphDefinition) graph() (Graph, error) {
 			return Graph{}, fmt.Errorf("column_chart must be a boolean")
 		}
 	}
+	metric := &d.Metric
+	if metric.Kind == yaml.AliasNode {
+		metric = metric.Alias
+	}
+	if d.ColorHex.Kind != 0 {
+		name, scalar := graphString(metric)
+		if d.Family.Kind != 0 || !scalar {
+			return Graph{}, fmt.Errorf("color_hex requires a scalar metric")
+		}
+		color, err := graphColor(&d.ColorHex)
+		if err != nil {
+			return Graph{}, err
+		}
+		graph.MetricColors = map[string]string{name: color}
+	}
 	if d.Family.Kind != 0 {
 		if d.Metric.Kind != 0 {
 			return Graph{}, fmt.Errorf("cannot combine metric and family")
@@ -228,8 +262,12 @@ func (d graphDefinition) graph() (Graph, error) {
 	if d.Chart.Kind != 0 {
 		return Graph{}, fmt.Errorf("chart requires a family")
 	}
-	if d.Metric.Kind != 0 {
-		if err := d.Metric.Decode(&graph.Metric); err != nil {
+	if metric.Kind == yaml.SequenceNode {
+		if err := graph.loadMetricList(metric); err != nil {
+			return Graph{}, err
+		}
+	} else if metric.Kind != 0 {
+		if err := metric.Decode(&graph.Metric); err != nil {
 			return Graph{}, err
 		}
 	}
@@ -247,6 +285,75 @@ func (d graphDefinition) graph() (Graph, error) {
 		seriesSeen[series] = true
 	}
 	return graph, nil
+}
+
+func (g *Graph) loadMetricList(list *yaml.Node) error {
+	g.Metric = make(MetricList, 0, len(list.Content))
+	for i, entry := range list.Content {
+		switch {
+		case entry.Kind == yaml.ScalarNode && entry.Tag == "!!str":
+			g.Metric = append(g.Metric, entry.Value)
+		case entry.Kind == yaml.MappingNode:
+			name, color, err := graphMetricObject(entry)
+			if err != nil {
+				return fmt.Errorf("metric entry %d: %w", i+1, err)
+			}
+			g.Metric = append(g.Metric, name)
+			if color != "" {
+				if g.MetricColors == nil {
+					g.MetricColors = make(map[string]string)
+				}
+				g.MetricColors[name] = color
+			}
+		default:
+			return fmt.Errorf("metric entry %d must be a string or an object", i+1)
+		}
+	}
+	return nil
+}
+
+func graphMetricObject(entry *yaml.Node) (name, color string, err error) {
+	seen := make(map[string]bool, 2)
+	for i := 0; i < len(entry.Content); i += 2 {
+		key := entry.Content[i]
+		field, ok := graphString(key)
+		if !ok {
+			return "", "", fmt.Errorf("field name %q must be a string", key.Value)
+		}
+		if seen[field] {
+			return "", "", fmt.Errorf("duplicate field %q", field)
+		}
+		seen[field] = true
+		value := entry.Content[i+1]
+		switch field {
+		case "name":
+			name, ok = graphString(value)
+			if !ok || strings.TrimSpace(name) == "" {
+				return "", "", fmt.Errorf("name must be a nonblank string")
+			}
+		case "color_hex":
+			color, err = graphColor(value)
+			if err != nil {
+				return "", "", err
+			}
+		default:
+			return "", "", fmt.Errorf("unknown field %q", field)
+		}
+	}
+	if !seen["name"] {
+		return "", "", fmt.Errorf("missing name")
+	}
+	return name, color, nil
+}
+
+func graphColor(node *yaml.Node) (string, error) {
+	color, ok := graphString(node)
+	if ok && len(color) == 7 && color[0] == '#' {
+		if _, err := hex.DecodeString(color[1:]); err == nil {
+			return color, nil
+		}
+	}
+	return "", fmt.Errorf("color_hex must be a string with # followed by six hexadecimal digits")
 }
 
 func graphString(node *yaml.Node) (string, bool) {

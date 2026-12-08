@@ -1,11 +1,14 @@
-# Frontend (dashboard) configuration — copy to webui.yaml and edit.
+# Dashboard configuration. Copy to webui.yaml and edit the agent endpoint.
+# All settings below are optional and shown with their defaults.
+# Use positive durations such as 5s or integer seconds for timeout and interval.
+# Restart yama-web after changing this file or graphs.yaml.
 agent:
-  host: "localhost"   # host of the running YAMA agent to visualize
-  port: 8080          # the agent's api.listen port
-  # timeout: 5s       # per-request timeout for calls to the agent (default 5s)
+  host: "localhost"   # YAMA agent host, separate from the monitored PostgreSQL host
+  port: 8080           # port from the agent's api.listen
+  timeout: 5s          # deadline for a request to the agent
 
 ui:
-  listen: ":8081"     # dashboard listen address
+  listen: ":8081"      # browser-facing address, use 127.0.0.1:8081 for loopback
 
 refresh:
-  interval: 10s       # automatic panel refresh interval
+  interval: 10s       # default polling cadence, change or pause it from the dashboard

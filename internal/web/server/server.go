@@ -122,7 +122,7 @@ type panelView struct {
 	Chart                   template.HTML
 	ZoomData                template.JS
 	DynamicZoomData         template.JS
-	DynamicMessage          string
+	Message                 string
 	ShowAllDynamicSeries    bool
 	dynamicFilter           string
 }
@@ -289,7 +289,10 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 		return view
 	}
 	from, to := selected.bounds(now)
-	window := chart.Options{From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact, Columns: g.ColumnChart}
+	window := chart.Options{
+		From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact,
+		Columns: g.ColumnChart, StackColumns: g.StacksMetricColumns(),
+	}
 	if g.Family != "" {
 		return s.fetchDynamicPanel(ctx, cancel, view, filter, window, sourceID)
 	}
@@ -299,7 +302,7 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 	failed := make([]bool, len(g.Metric))
 	var wg sync.WaitGroup
 	for i, name := range g.Metric {
-		series[i] = chart.Series{Name: name, Hidden: !visible[i]}
+		series[i] = chart.Series{Name: name, Hidden: !visible[i], ColorHex: g.MetricColors[name]}
 		if !visible[i] {
 			continue
 		}
@@ -336,6 +339,17 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 	} else {
 		// ZoomSnapshot marshals JSON with markup escapes for the script element.
 		view.ZoomData = template.JS(snapshot)
+	}
+	if window.StackColumns {
+		stack := chart.RenderMetricStack(series, window)
+		view.State = stateNoData
+		view.Message = stack.Message
+		view.Legend = template.HTML(stack.Legend)
+		if stack.Chart != "" {
+			view.State = stateChart
+			view.Chart = template.HTML(stack.Chart)
+		}
+		return view
 	}
 	if markup := chart.Render(series, window); markup != "" {
 		view.State = stateChart

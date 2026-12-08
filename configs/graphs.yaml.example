@@ -1,19 +1,65 @@
-# Graphs configuration — copy to graphs.yaml and edit.
-# One dashboard panel per graph: name is the panel title, metric is the
-# metric name from the agent's metrics.yaml, description is optional.
-# metric accepts a single name or a list of names (any series mixable,
-# including multi-metric sub-series like db_stats.commits).
-# Set column_chart: true on a graph to display columns. The default is false.
+# Dashboard panels. Copy to graphs.yaml and edit. Restart yama-web to reload it.
+# Each panel needs a unique name and either metric or family. description is
+# optional. Enable the matching optional metrics in metrics.yaml first.
+# metric accepts a string or a nonempty ordered list of distinct series names.
+# A list can mix plain names and objects with name and optional color_hex.
+# Alias case is significant. Quote the entire series name if needed, as in
+# "we.CPU". The SQL alias AS "CPU" is exposed as we.CPU, without inner quotes.
+# Quote colors in "#RRGGBB" format. Top-level color_hex requires a scalar
+# metric. List overrides belong in the entries. Uncolored series use the
+# palette at their list position. family colors are assigned automatically.
+# column_chart accepts true or false. The default is false.
+# graphs: [] is valid when the dashboard should have no panels.
 graphs:
+  # With the copied metrics example this panel works immediately after collection.
   - name: "Connectivity"
     metric: select_1
+    # color_hex: "#3EA31C"
     description: "SELECT 1 connectivity check against the monitored database"
-  # - name: "Database activity"
-  #   metric: [db_stats.commits, db_stats.reads]
-  #   description: "two series from one multi-metric query in one panel"
 
-  # Enable after adding wait_activity to metrics.yaml. The default is a stacked area.
-  # - name: "Wait activity"
-  #   family: wait_activity
-  #   description: "Sampled sessions by wait category"
+  # Optional single-series line with an explicit color.
+  # - name: "Active Sessions"
+  #   metric: active_sessions
+  #   color_hex: "#3EA31C"
+  #   description: "Active client sessions"
+
+  # Optional named lines using the original list of names.
+  # - name: "Database Transactions"
+  #   metric: [db_stats.commits, db_stats.rollbacks]
+  #   description: "Cumulative transaction counts for the monitored database"
+
+  # Optional adjacent columns using metrics from different groups.
+  # Enable active_sessions and we in metrics.yaml.
+  # - name: "Activity Comparison"
+  #   metric: [active_sessions, we.CPU]
   #   column_chart: true
+  #   description: "Active client sessions and the subset with no reported wait"
+
+  # Optional named stack. All series share the parent before their last dot.
+# The first listed series starts at the bottom. The palette supplies we.IO's color.
+  # Recorded zeros stay in hover and statistics. Only positive segments are drawn.
+  # - name: "Wait Event Types"
+  #   column_chart: true
+  #   metric:
+  #     - name: we.CPU
+  #       color_hex: "#3EA31C"
+  #     - "we.IO"
+  #     - name: we.Lock
+  #       color_hex: "#F72107"
+  #   description: "Fixed wait categories from one multi query"
+
+  # Optional dynamic stacked area. Enable wait_activity in metrics.yaml.
+  # Dynamic stacks order the reported categories by descending value at each
+  # timestamp. Equal values use ascending category order.
+  # - name: "Wait Activity"
+  #   family: wait_activity
+  #   description: "Sampled active client sessions by observed wait category"
+
+  # Optional dynamic stacked columns. Both family panels can share one family.
+  # Stacks require nonnegative readings. A dynamic range requires one value type.
+  # - name: "Wait Activity Columns"
+  #   family: wait_activity
+  #   column_chart: true
+  #   description: "Sampled waits as stacked columns"
+  # Legacy family graphs accept chart: stacked_bar or chart: stacked_area.
+  # An explicit column_chart value takes precedence.

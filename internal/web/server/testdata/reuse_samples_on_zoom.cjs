@@ -60,7 +60,17 @@ before(async () => {
   const config = path.join(directory, 'webui.yaml'), graphs = path.join(directory, 'graphs.yaml');
   try {
     await writeFile(config, 'agent:\n  host: '+host+'\n  port: '+agentPort+'\nui:\n  listen: '+host+':'+port+'\nrefresh:\n  interval: 10s\n');
-    await writeFile(graphs, 'graphs:\n  - name: Metrics\n    metric: [writes, reads]\n  - name: Other\n    metric: commits\n');
+    await writeFile(graphs, `graphs:
+  - name: Metrics
+    metric:
+      - name: writes
+        color_hex: "#3EA31C"
+      - reads
+  - name: Other
+    metric: commits
+    color_hex: "#E53935"
+    column_chart: true
+`);
   } finally {
     await new Promise(resolve => reservation.close(resolve));
   }
@@ -106,10 +116,10 @@ async function dashboard(t, query = fixed, setup) {
 }
 
 const panel = page => page.locator('[data-panel="Metrics"]');
-async function startDrag(page, start = 180, end = 240) {
+async function startDrag(page, start = 180, end = 240, target = panel(page)) {
   // Give the plot 720 screen pixels (five seconds each in the one-hour fixture)
   // so real mouse gestures select independently known, exact time bounds.
-  const chart = panel(page).locator('svg.chart');
+  const chart = target.locator('svg.chart');
   await chart.evaluate(svg => {
     const {plotLeft, plotRight} = svg.dataset;
     svg.setAttribute('viewBox', plotLeft + ' 0 ' + (Number(plotRight) - Number(plotLeft)) + ' 260');
@@ -138,6 +148,44 @@ async function traffic(page, action) {
   } finally { page.off('request', watch); }
 }
 const quiet = {browser: [], agent: []};
+
+test('configured line color survives local zoom and refresh', async t => {
+  const page = await dashboard(t, {...fixed, 'p.Metrics.series': 'writes'});
+  const graph = panel(page);
+  async function checkColors() {
+    assert.equal(await graph.locator('path.line').getAttribute('style'), 'stroke:#3EA31C');
+    assert.deepEqual(await graph.locator('linearGradient stop').evaluateAll(stops =>
+      stops.map(stop => stop.getAttribute('stop-color'))), ['#3EA31C', '#3EA31C']);
+    assert.equal(await graph.locator('.legend-chip[data-series="writes"]').getAttribute('style'), '--series-color:#3EA31C');
+    assert.equal(await graph.locator('.legend-chip[data-series="reads"]').getAttribute('style'), '--series-color:#3f72af');
+    await graph.locator('.hit').nth(1).hover();
+    assert.equal(await graph.locator('.chart-tooltip .reading-row').evaluate(row =>
+      row.style.getPropertyValue('--series-color')), '#3EA31C');
+  }
+  await checkColors();
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  await checkColors();
+  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  assert.deepEqual(refresh.agent.filter(r => r.metric === 'writes'), expectedAgent(['writes'], five));
+  await checkColors();
+});
+
+test('configured column fill survives local zoom', async t => {
+  const query = {...fixed};
+  delete query['p.Other.from'];
+  delete query['p.Other.to'];
+  const page = await dashboard(t, query);
+  const graph = page.locator('[data-panel="Other"]');
+  const fills = () => graph.locator('.metric-bar').evaluateAll(bars =>
+    [...new Set(bars.map(bar => bar.getAttribute('fill')))]);
+  assert.deepEqual(await fills(), ['#E53935']);
+  assert.deepEqual(await traffic(page, async () => {
+    await startDrag(page, 180, 240, graph);
+    await page.mouse.up();
+  }), quiet);
+  assert.deepEqual(await fills(), ['#E53935']);
+  assert.equal(await graph.locator('.legend-chip').getAttribute('style'), '--series-color:#E53935');
+});
 
 test('paused five-minute zoom reuses original readings without a request', async t => {
   const page = await dashboard(t);
@@ -275,6 +323,8 @@ test('fallback requests exact bounds for missing, partial and malformed coverage
     ['invalid flag', d => { d.series[1].complete = 'true'; }],
     ['hidden claims complete', d => { d.series[0].complete = true; d.series[0].points = []; }],
     ['wrong hidden flag', d => { d.series[0].hidden = false; }],
+    ['missing color', d => { delete d.series[1].color; }],
+    ['invalid color', d => { d.series[1].color = 'red'; }],
     ['invalid date', d => { d.series[1].points[0].timestamp = '2026-02-30T00:00:00Z'; }],
     ['unordered', d => { d.series[1].points.reverse(); }],
     ['out of bounds', d => { d.series[1].points[0].timestamp = '1970-01-01T00:00:00Z'; }],

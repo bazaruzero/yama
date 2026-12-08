@@ -146,9 +146,9 @@ func RenderStacked(family string, snapshots []dynamic.Snapshot, visible func(str
 		}
 	}
 	if high == 0 {
-		high = 1 // A zero still has a visible mark on a nonnegative axis.
+		high = 1 // Keep the nonnegative axis usable for a zero-only range.
 	}
-	view.Chart = renderStackSVG(family, frames, earliest, high, opts)
+	view.Chart = renderStackSVG(family, frames, earliest, high, opts, decimalValue)
 	return view
 }
 
@@ -219,8 +219,10 @@ type stackRun struct{ start, end int }
 // reduceStack selects a common set of recorded times for the entire stack.
 func reduceStack(frames []stackFrame) []stackFrame {
 	observations := 0
+	widest := 0
 	for _, frame := range frames {
 		observations += len(frame.samples)
+		widest = max(widest, len(frame.samples))
 	}
 	if len(frames) <= maxPlottedPoints && observations <= maxStackedObservations {
 		return frames
@@ -237,7 +239,7 @@ func reduceStack(frames []stackFrame) []stackFrame {
 	mark(0)
 	mark(len(frames) - 1)
 	var runs []stackRun
-	var lows, highs [dynamic.MaxRows]int
+	lows, highs := make([]int, widest), make([]int, widest)
 	start := 0
 	finishRun := func(end int) {
 		for j := range frames[start].samples {

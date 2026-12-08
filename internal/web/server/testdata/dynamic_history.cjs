@@ -154,6 +154,66 @@ test('named columns share a timestamp without summing independently sampled seri
   await checkColumns(focused);
 });
 
+test('named multi columns keep one stack through zoom, refresh and focus', async t => {
+  const engine = await launch(t, family, {namedStack: true});
+  engine.useSnapshots([sample[0], snapshot(times[1], [['CPU', 2], ['IO', 0]]), ...sample.slice(2)]);
+  const page = await open(t, view, {}, engine);
+  const graph = current => current.locator('[data-panel="Wait Event Types"]');
+  const plot = current => graph(current).locator('svg.chart');
+  const check = async current => {
+    const columns = plot(current).locator('.stack-column');
+    assert.deepEqual(await columns.evaluateAll(groups => groups.map(group => group.dataset.time)),
+      [times[0], times[1], times[2], times[4]].map(format));
+    const axes = await columns.first().locator('.stack-bar').evaluateAll(bars => bars.map(bar => ({
+      name: bar.dataset.series, color: bar.getAttribute('fill'),
+      x: bar.x.baseVal.value, width: bar.width.baseVal.value,
+      y: bar.y.baseVal.value, height: bar.height.baseVal.value,
+    })));
+    assert.deepEqual(axes.map(bar => [bar.name, bar.color]),
+      [['we.CPU', '#3EA31C'], ['we.IO', '#264CC7'], ['we.Lock', '#F72107']]);
+    for (let i = 1; i < axes.length; i++) {
+      assert.equal(axes[i].x, axes[0].x);
+      assert.equal(axes[i].width, axes[0].width);
+      assert.ok(Math.abs(axes[i - 1].y - axes[i].y - axes[i].height) < 0.02);
+    }
+    assert.equal(await columns.nth(1).locator('[data-series="we.Lock"]').count(), 0);
+    assert.equal(await columns.nth(1).locator('[data-series="we.IO"]').count(), 0);
+    assert.equal(await columns.last().locator('rect, circle, line').count(), 0);
+    assert.equal(await plot(current).locator('.stack-zero').count(), 0);
+    await plot(current).locator(`.hit[data-time="${format(times[4])}"][data-series="we.CPU"]`).hover();
+    assert.equal(await graph(current).locator('.chart-tooltip .reading').innerText(), 'we.CPU · 0.00');
+    await plot(current).locator(`.hit[data-time="${format(times[0])}"][data-series="we.Lock"]`).hover();
+    assert.deepEqual(await graph(current).locator('.chart-tooltip .reading-row').allTextContents(),
+      ['we.CPU · 1.00', 'we.IO · 1.00', 'we.Lock · 8.00']);
+  };
+  await check(page);
+  const requests = engine.requests.length;
+  await drag(page, 0.08, 0.92, plot(page));
+  await check(page);
+  assert.equal(engine.requests.length, requests, 'complete named stacks zoom locally');
+
+  const opened = page.context().waitForEvent('page');
+  await graph(page).locator('.chart-open').click();
+  const focused = await opened;
+  await focused.waitForLoadState();
+  await check(focused);
+  const refreshed = nextPanel(focused, true);
+  await refresh(focused);
+  assert.ok((await refreshed).ok());
+  await check(focused);
+
+  await focused.route(url => url.pathname === '/chart', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('"stackColumns":true', '"stackColumns":false');
+    await route.fulfill({response, body});
+  }, {times: 1});
+  await focused.reload();
+  const fallback = nextPanel(focused, true);
+  await drag(focused, 0.08, 0.92, plot(focused));
+  assert.ok((await fallback).ok());
+  await check(focused);
+});
+
 test('opted-in stacked columns rank the visible categories independently at each timestamp', async t => {
   const rows = [
     snapshot(times[0], [['CPU', 3], ['IO', 5], ['Lock', 10]]),
@@ -184,11 +244,12 @@ test('opted-in stacked columns rank the visible categories independently at each
   ];
   assert.deepEqual(await columns(page), expected);
   assert.deepEqual(await observations(page), expectedObservations(rows));
-  assert.equal(await chart(page).locator('.stack-zero').count(), 1);
+  assert.equal(await chart(page).locator('.stack-zero').count(), 0);
   await checkLockReading(page);
   const requests = dynamicRequests().length;
   await drag(page, 0.08, 0.92);
   assert.deepEqual(await columns(page), expected);
+  assert.equal(await chart(page).locator('.stack-zero').count(), 0);
   assert.equal(dynamicRequests().length, requests);
   await checkLockReading(page);
 
@@ -239,12 +300,10 @@ test('dynamic hover highlights all selected readings from one actual sample', as
   assert.equal(await tip.isVisible(), false);
   assert.deepEqual(await highlighted(), []);
 
-  const marker = chart(page).locator('.stack-zero[data-series="CPU"]');
-  const radius = () => marker.evaluate(dot => Number.parseFloat(getComputedStyle(dot).r));
-  const baseRadius = await radius();
   await hover(4, 'CPU');
   assert.equal(await tip.locator('.reading').innerText(), 'CPU · 0');
-  assert.ok(await radius() > baseRadius, 'the zero-only column highlights its visible marker');
+  assert.deepEqual(await highlighted(), ['CPU']);
+  assert.equal(await chart(page).locator('.stack-column[data-inspected] :is(rect, circle, line)').count(), 0);
 });
 
 test('a scrollable shared tooltip can be reached from the chart', async t => {
@@ -337,7 +396,7 @@ test('T1–T5 expose original gaps, zero and category readings through local zoo
   const page = await open(t, view + '&' + raw);
   assert.deepEqual(await observations(page), expectedObservations(sample));
   assert.equal(await body(page).locator('.stack-layer[data-series=Lock]').count(), 2);
-  assert.equal(await body(page).locator('.stack-zero[data-series=CPU]').count(), 1);
+  assert.equal(await body(page).locator('.stack-zero[data-series=CPU]').count(), 0);
   assert.equal(await chip(page, 'CPU').locator('.legend-current').innerText(), '0');
   assert.equal(await chip(page, 'Lock').locator('.legend-current').innerText(), 'No observation');
   assert.equal(await chip(page, 'Lock').locator('.legend-mean').innerText(), 'mean 6.00');

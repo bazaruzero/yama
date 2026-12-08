@@ -87,7 +87,7 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.Agent.EffectiveTimeout())
 	defer cancel()
 	view.State = stateDynamicUnavailable
-	view.DynamicMessage = "Dynamic history is busy. Try again shortly."
+	view.Message = "Dynamic history is busy. Try again shortly."
 	select {
 	case s.dynamicSlots <- struct{}{}:
 		// Keep the admission through rendering and coverage encoding.
@@ -106,16 +106,16 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 		switch {
 		case errors.As(err, &conflict):
 			cancelSource(conflict)
-			view.DynamicMessage = "Data unavailable"
+			view.Message = "Data unavailable"
 		case errors.Is(err, agent.ErrDynamicRange):
 			view.State = stateDynamicNotice
-			view.DynamicMessage = "Dynamic history exceeds the range limit. Select a shorter range."
+			view.Message = "Dynamic history exceeds the range limit. Select a shorter range."
 		case errors.Is(err, agent.ErrDynamicBusy):
 			view.State = stateDynamicNotice
 		case errors.Is(err, agent.ErrDynamicUnsupported):
-			view.DynamicMessage = "Dynamic history is unavailable on this agent"
+			view.Message = "Dynamic history is unavailable on this agent"
 		default:
-			view.DynamicMessage = "Data unavailable"
+			view.Message = "Data unavailable"
 		}
 		s.log.Debug("dynamic panel fetch failed", "graph", view.Graph.Name, "family", family, "error", err)
 		return view
@@ -124,7 +124,7 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	rendered := chart.RenderStacked(family, snapshots, filter.visible, window)
 	view.State = stateNoData
-	view.DynamicMessage = rendered.Message
+	view.Message = rendered.Message
 	view.Legend = template.HTML(rendered.Legend)
 	if rendered.Chart != "" {
 		view.State = stateChart

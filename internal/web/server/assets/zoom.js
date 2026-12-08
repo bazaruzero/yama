@@ -1,7 +1,6 @@
 // A source response proves coverage across its entire request interval. SVG hit
 // targets describe plotted points only and never participate in that proof.
 (() => {
-  const palette = ["#d97d45", "#3f72af", "#5aa469", "#8e6bbf", "#c44e52", "#4c9a9f"];
   const svgNS = "http://www.w3.org/2000/svg";
   const top = 14, right = 788, bottom = 230;
   const {decimal, labels, setCaption} = window.YamaAxis;
@@ -14,16 +13,20 @@
     try { data = JSON.parse(payload.textContent); } catch { return null; }
     if (!sourceId || !data || data.version !== 2 || data.sourceId !== sourceId || data.maxPoints !== 1000 || data.panel !== panelName ||
         !Array.isArray(data.series) || !data.series.length) return null;
+    if (data.stackColumns !== undefined && typeof data.stackColumns !== "boolean") return null;
+    const stackColumns = data.stackColumns === true;
     const instant = text => typeof text === "string" && text.endsWith("Z") ? parseInstant(text) : null;
     const start = instant(data.from), end = instant(data.to);
     if (start === null || end === null || start >= end) return null;
     const chart = root.querySelector("svg.chart");
-    if (chart && (instant(chart.dataset.from) !== start || instant(chart.dataset.to) !== end)) return null;
+    if (chart && (instant(chart.dataset.from) !== start || instant(chart.dataset.to) !== end ||
+        Boolean(chart.querySelector(".stack-plot")) !== stackColumns)) return null;
     const chips = root.querySelectorAll(".legend-chip");
     if ((chart || data.series.length > 1) && chips.length !== data.series.length) return null;
     const names = new Set();
     for (const [index, s] of data.series.entries()) {
       if (!s || s.index !== index || typeof s.name !== "string" || !s.name || names.has(s.name) ||
+          typeof s.color !== "string" || s.color.length !== 7 || !/^#[0-9a-fA-F]{6}$/.test(s.color) ||
           typeof s.hidden !== "boolean" || typeof s.complete !== "boolean") return null;
       const chip = chips[index];
       if (chip && (chip.dataset.series !== s.name || chip.dataset.seriesIndex !== String(index))) return null;
@@ -42,7 +45,7 @@
         previous = p.time;
       }
     }
-    return {sourceId, panel: data.panel, series: data.series, start, end, updatedAt: root.dataset.updatedAt};
+    return {sourceId, panel: data.panel, series: data.series, stackColumns, start, end, updatedAt: root.dataset.updatedAt};
   }
 
   function element(parent, tag, attrs = {}, text) {
@@ -95,7 +98,7 @@
     const list = element(root, "ul", {class: "legend", "aria-label": "Series"});
     for (const s of series) {
       const chip = element(list, "li", {class: "legend-chip", "data-series": s.name,
-        "data-series-index": s.index, style: "--series-color:" + palette[s.index % palette.length]});
+        "data-series-index": s.index, style: "--series-color:" + s.color});
       const label = series.length === 1 ? chip : element(chip, "button", {type: "button",
         "data-series": s.name, "aria-pressed": !s.hidden});
       element(label, "span", {class: "legend-name"}, s.name);
@@ -288,10 +291,15 @@
     const visible = new Set(visibleNames);
     const selected = snapshot.series.filter(s => visible.has(s.name));
     if (!visible.size || selected.length !== visible.size || selected.some(s => !s.complete)) return null;
-    const series = snapshot.series.map(s => ({name: s.name, index: s.index, hidden: !visible.has(s.name),
+    const series = snapshot.series.map(s => ({name: s.name, index: s.index, color: s.color, hidden: !visible.has(s.name),
       points: visible.has(s.name) ? s.points.filter(p => p.time >= start && p.time <= end) : []}));
     const root = document.createElement("div");
     root.dataset.updatedAt = snapshot.updatedAt;
+    if (snapshot.stackColumns) {
+      if (!window.YamaStacked.drawNamedColumns(root, series, from, to, start, end, compact)) return null;
+      legend(root, series, visible.size);
+      return root;
+    }
     let low = Infinity, high = -Infinity, earliest = end;
     for (const s of series) for (const p of s.points) {
       low = Math.min(low, p.value);
@@ -313,7 +321,7 @@
     const hits = [];
     for (const s of series) {
       if (!s.points.length) continue;
-      const color = palette[s.index % palette.length];
+      const {color} = s;
       const vertices = s.points.map(point => ({x: x(point.time), y: axis.y(point.value), name: s.name, point, color}));
       hits.push(...vertices);
       if (columns) continue;
@@ -334,5 +342,5 @@
   }
 
   window.YamaZoom = {read, render};
-  window.YamaPlot = {palette, top, right, bottom, element, coord, mean, columnBounds, valueAxis, axes, timestamp, chartElement, crosshair};
+  window.YamaPlot = {top, right, bottom, element, coord, mean, reading, columnBounds, valueAxis, axes, timestamp, chartElement, crosshair};
 })();

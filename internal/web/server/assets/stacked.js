@@ -1,6 +1,6 @@
 // Complete source-bound snapshots retain original membership during local zoom.
 (() => {
-  const {top, right, bottom, element, coord, mean, columnBounds, valueAxis, axes, timestamp, chartElement, crosshair} = window.YamaPlot;
+  const {top, right, bottom, element, coord, mean, reading, columnBounds, valueAxis, axes, timestamp, chartElement, crosshair} = window.YamaPlot;
   const {decimal} = window.YamaAxis;
   const maxTimes = 1000, maxObservations = 16000, maxRows = 256, maxCategories = 512;
   const encoder = new TextEncoder();
@@ -151,8 +151,9 @@
       const collapsed = coord(left) === coord(edge);
       const column = element(plot, "g", {class: "chart-column stack-column", "data-time": frame.stamp});
       for (const sample of frame.samples) {
+        if (sample.value === 0) continue;
         const low = axis.y(sample.low), hi = axis.y(sample.hi), category = sample.category;
-        if (sample.value === 0 || low === hi) drawZero(column, category, at, hi);
+        if (low === hi) drawZero(column, category, at, hi);
         else if (collapsed) drawMark(column, category, at, low, hi);
         else element(column, "rect", {class: "stack-layer stack-bar", "data-series": category.key,
           x: left, y: hi, width: edge - left, height: low - hi, fill: category.color, "fill-opacity": 0.7});
@@ -160,10 +161,10 @@
     });
   }
 
-  function hitColumn(plot, frame, axis, left, edge, at, stackedArea) {
+  function hitColumn(plot, frame, axis, left, edge, at, stackedArea, format) {
     const time = frame.stamp, records = frame.samples;
     const writeHit = (sample, upper, lower) => {
-      const key = sample.category.key, value = decimal(sample.value);
+      const key = sample.category.key, value = format(sample.value);
       element(plot, "rect", {class: "hit", fill: "transparent", x: left, y: upper, width: edge - left, height: lower - upper,
         "data-x": coord(at), "data-series": key, "data-time": time, "data-value": value,
         role: "img", "aria-label": [key, time, value].join(" ")});
@@ -232,7 +233,7 @@
     }
   }
 
-  function draw(root, family, frames, categories, from, to, start, end, high, compact, columns) {
+  function draw(root, family, frames, categories, from, to, start, end, high, compact, columns, format = decimal) {
     const axis = valueAxis(0, high || 1, true), span = end - start;
     const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
     const svg = chartElement(root, from, to, axis.left, compact, family.replaceAll("\0", "\uFFFD"));
@@ -245,10 +246,59 @@
     frames.forEach((frame, index) => {
       const at = x(frame.time), next = frames[index + 1];
       const edge = next ? Math.max(left + 1e-6, Math.min(right - (frames.length - index - 1) * 1e-6, (at + x(next.time)) / 2)) : right;
-      if (frame.samples.length) hitColumn(plot, frame, axis, left, edge, at, !columns);
+      if (frame.samples.length) hitColumn(plot, frame, axis, left, edge, at, !columns, format);
       left = edge;
     });
     crosshair(svg);
+  }
+
+  function drawNamedColumns(root, series, from, to, start, end, compact) {
+    const byTime = new Map();
+    const state = message => element(root, "div", {class: "state nodata"}, message);
+    const invalid = reason => state(`Cannot stack ${reason}. Change the series selection or time range (${timestamp(start)} – ${timestamp(end)})`);
+    let observations = 0, negative = false;
+    for (const {name, color, points} of series) {
+      const category = {key: name, color};
+      observations += points.length;
+      if (observations > maxObservations) return false;
+      for (const {time, value} of points) {
+        negative ||= value < 0;
+        if (!byTime.has(time)) {
+          if (byTime.size === maxTimes) return false;
+          byTime.set(time, {time, stamp: timestamp(time), samples: []});
+        }
+        const {samples} = byTime.get(time);
+        const previous = samples.at(-1);
+        // Replace the last segment for this series while the legend keeps every reading.
+        if (previous?.category === category) previous.value = value;
+        else samples.push({category, value});
+      }
+    }
+    if (negative) {
+      invalid("negative values");
+      return true;
+    }
+    if (!byTime.size) {
+      state("No data in the selected period");
+      return true;
+    }
+    const frames = Array.from(byTime.values()).sort((a, b) => Number(a.time - b.time));
+    let high = 0;
+    for (const frame of frames) {
+      let total = 0;
+      for (const sample of frame.samples) {
+        sample.low = total;
+        total += sample.value;
+        sample.hi = total;
+      }
+      if (!Number.isFinite(total)) {
+        invalid("a non-finite total");
+        return true;
+      }
+      high = Math.max(high, total);
+    }
+    draw(root, "", frames, [], from, to, start, end, high, compact, true, reading);
+    return true;
   }
 
   function render({family, panel, snapshots, from, to, visible = () => true, parseInstant, compact = false, columns = false, updatedAt}) {
@@ -310,5 +360,5 @@
     return root;
   }
 
-  window.YamaStacked = {familyIdentity, read, render};
+  window.YamaStacked = {familyIdentity, read, render, drawNamedColumns};
 })();

@@ -1,19 +1,25 @@
-# Agent configuration — copy to config.yaml and edit.
+# Agent configuration. Copy to config.yaml and edit the PostgreSQL target.
+# Use spaces for YAML indentation. Restart yama after configuration changes.
 postgres:
-  host: "localhost"
-  port: 5432
-  database: "postgres"
-  user: "yama"
-  # password: ""        # or set PG_PASSWORD in the environment
-  sslmode: "prefer"
-  # max_db_connections: 1   # max concurrent connections to PostgreSQL (default 1, minimum 1)
+  host: "localhost"    # required
+  port: 5432           # default 5432
+  database: "postgres" # default postgres
+  user: "yama"         # required, with access to run the configured queries
+  # password: ""       # empty or omitted reads PG_PASSWORD
+  sslmode: "prefer"    # default prefer
+  # max_db_connections: 1  # connection ceiling, integer at least 1
 
+# Use duration strings or integer seconds. Omitted settings use these defaults.
+# A metric can override either value in metrics.yaml. Its effective timeout
+# must be at most its effective interval, including inherited values.
 collector:
-  interval: 10s         # global collection interval (per-metric override in metrics.yaml)
-  query_timeout: 3s     # global query timeout (per-metric override in metrics.yaml; must not exceed effective interval)
+  interval: 10s
+  query_timeout: 3s
 
 storage:
-  data_dir: "./data"
+  data_dir: "./data"   # writable Badger directory, relative to the process working directory
 
+# History is scoped to the effective postgres.host, port, and database above.
+# Use 127.0.0.1:8080 to serve a dashboard on the same host over loopback only.
 api:
-  listen: ":8080"
+  listen: ":8080"      # dashboard agent.port must match this port

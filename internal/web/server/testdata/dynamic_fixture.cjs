@@ -36,7 +36,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function launch(t, owner = family, {columns, namedColumns = false} = {}) {
+async function launch(t, owner = family, {columns, namedColumns = false, namedStack = false} = {}) {
   const requests = [];
   let current = first, frames = sample, processWeb;
   const agent = http.createServer({maxHeaderSize: 512 * 1024}, (req, res) => {
@@ -47,7 +47,8 @@ async function launch(t, owner = family, {columns, namedColumns = false} = {}) {
     }
     const dynamic = url.pathname === '/api/v1/dynamic/snapshots';
     const balance = url.pathname === '/api/v1/metrics/balance/data';
-    if (!dynamic && !balance && url.pathname !== '/api/v1/metrics/total/data') return res.writeHead(404).end();
+    const waitKey = namedStack && /^\/api\/v1\/metrics\/we\.(CPU|IO|Lock)\/data$/.exec(url.pathname)?.[1];
+    if (!dynamic && !balance && !waitKey && url.pathname !== '/api/v1/metrics/total/data') return res.writeHead(404).end();
     const source = url.searchParams.get('source');
     const from = url.searchParams.get('from'), to = url.searchParams.get('to');
     requests.push({kind: dynamic ? 'dynamic' : 'point', source, current: current.source_id, from, to,
@@ -57,11 +58,17 @@ async function launch(t, owner = family, {columns, namedColumns = false} = {}) {
     if (!Number.isFinite(lower) || !Number.isFinite(upper)) return res.writeHead(400).end();
     const inRange = frames.filter(s => Date.parse(s.timestamp) >= lower && Date.parse(s.timestamp) <= upper);
     const name = url.searchParams.get('family');
-    const points = balance
-      ? inRange.filter(s => s.timestamp === times[0] || s.timestamp === times[2])
-        .map(s => ({timestamp: s.timestamp, value: s.timestamp === times[0] ? -2 : -1.25}))
-      : inRange.map(s => ({timestamp: s.timestamp,
+    let points;
+    if (waitKey) {
+      points = inRange.flatMap(snap => snap.observations.filter(point => point.key === waitKey)
+        .map(point => ({timestamp: snap.timestamp, value: point.value})));
+    } else if (balance) {
+      points = inRange.filter(s => s.timestamp === times[0] || s.timestamp === times[2])
+        .map(s => ({timestamp: s.timestamp, value: s.timestamp === times[0] ? -2 : -1.25}));
+    } else {
+      points = inRange.map(s => ({timestamp: s.timestamp,
         value: s.observations.reduce((sum, point) => sum + point.value, 0)}));
+    }
     const payload = dynamic ? {family: name, snapshots: name === owner ? inRange : []} : points;
     res.writeHead(200, pointHeaders(current)).end(JSON.stringify(payload));
   });
@@ -86,8 +93,15 @@ async function launch(t, owner = family, {columns, namedColumns = false} = {}) {
       '\nui:\n  listen: ' + host + ':' + port + '\nrefresh:\n  interval: 5s\n');
     const mode = columns === undefined ? '' : '\n    column_chart: ' + columns;
     const named = namedColumns ? '[total, balance]\n    column_chart: true' : 'total';
+    const namedGraph = namedStack ? `  - name: Wait Event Types
+    column_chart: true
+    metric:
+      - {name: we.CPU, color_hex: "#3EA31C"}
+      - {name: we.IO, color_hex: "#264CC7"}
+      - {name: we.Lock, color_hex: "#F72107"}
+` : '  - name: Total\n    metric: ' + named + '\n';
     await writeFile(graphs, 'graphs:\n  - name: Wait activity\n    family: ' + JSON.stringify(owner) +
-      mode + '\n  - name: Total\n    metric: ' + named + '\n');
+      mode + '\n' + namedGraph);
   } finally {
     await new Promise(resolve => reservation.close(resolve));
   }

@@ -255,8 +255,15 @@ func TestStackedColumnsRankEachSnapshot(t *testing.T) {
 			level = y
 		}
 	}
-	if columns, zeros := stackedClass(chart, "stack-column"), stackedClass(chart, "stack-zero"); len(columns) != 4 || len(zeros) != 1 {
-		t.Fatalf("expected an empty gap and one zero marker, got %d columns and %d markers", len(columns), len(zeros))
+	if columns, zeros := stackedClass(chart, "stack-column"), stackedClass(chart, "stack-zero"); len(columns) != 4 || len(zeros) != 0 {
+		t.Fatalf("expected an empty gap and no visible zero marker, got %d columns and %d markers", len(columns), len(zeros))
+	}
+	zeroTime := utcTimestamp(f.Snapshots[4].Timestamp)
+	if !slices.ContainsFunc(stackedClass(chart, "hit"), func(hit stackedNode) bool {
+		return hit.attrs["data-time"] == zeroTime && hit.attrs["data-series"] == "CPU" &&
+			hit.attrs["data-value"] == "0" && stackedNumber(t, hit.attrs["height"]) > 0
+	}) {
+		t.Fatal("expected the zero measurement to remain inspectable")
 	}
 	// At value 9 the pointer is inside the Lock band near its upper edge.
 	point := stackedNumber(t, bars[0].attrs["y"]) + 0.1*stackedNumber(t, bars[0].attrs["height"])
@@ -381,7 +388,7 @@ func TestStackedStates(t *testing.T) {
 		{name: "timestamp budget", want: "shorter range", rows: boundaryRows},
 		{name: "observation budget", want: "shorter range", rows: wide},
 		{name: "unselected negative", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("A", 1), value("B", -20))}, visible: func(key string) bool { return key == "A" }},
-		{name: "literal key", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("А <\"&\r\n>😀", 0.00001234567), value("B", 0), value("C", 0))}},
+		{name: "literal key", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("Å <\"&\r\n>😀", 0.00001234567), value("B", 0), value("C", 0))}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			view := RenderStacked(f.Family, tc.rows, tc.visible, f.options())
@@ -409,7 +416,7 @@ func TestStackedStates(t *testing.T) {
 			if tc.name == "literal key" {
 				hits := stackedClass(nodes, "hit")
 				found := slices.ContainsFunc(hits, func(hit stackedNode) bool {
-					return hit.attrs["data-series"] == "А <\"&\r\n>😀" && hit.attrs["data-value"] == "0.00001234567"
+					return hit.attrs["data-series"] == "Å <\"&\r\n>😀" && hit.attrs["data-value"] == "0.00001234567"
 				})
 				if !found || strings.Contains(view.Chart+view.Legend, "<\"&") {
 					t.Error("literal key or exact small reading was altered or unescaped")

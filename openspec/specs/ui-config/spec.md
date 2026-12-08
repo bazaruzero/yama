@@ -28,7 +28,9 @@ The system SHALL load a frontend system configuration file in YAML format contai
 - **THEN** the frontend exits with a non-zero status and an error message identifying the file and parse problem
 
 ### Requirement: Graphs configuration file
-The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field accepts one series name or a non-empty list of distinct nonempty series names, mixing scalar series and multi children as needed. A family graph SHALL declare one nonempty dynamic family name. Either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The earlier family `chart` setting SHALL be accepted for compatibility with preview configurations. When `column_chart` is omitted, `chart: stacked_bar` selects columns and `chart: stacked_area` selects areas. An explicit `column_chart` value takes precedence over a valid preview setting. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
+The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field SHALL accept a single series name or a nonempty ordered list of entries. Each entry SHALL be either a string naming the series or an object with a nonblank string `name` and an optional `color_hex` field. The list SHALL accept any mixture of these forms, including plain metric names and multi children, and each series name SHALL occur at most once. A family graph SHALL declare one nonempty dynamic family name. Either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The earlier family `chart` setting SHALL be accepted for compatibility with preview configurations. When `column_chart` is omitted, `chart: stacked_bar` selects columns and `chart: stacked_area` selects areas. An explicit `column_chart` value takes precedence over a valid preview setting. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
+
+A graph-level `color_hex` SHALL be accepted only with a scalar string `metric`. In a list, each override SHALL occur in the object naming its series. A family graph SHALL reject `color_hex`. A supplied color SHALL be a YAML string consisting of a hash followed by exactly six hexadecimal digits, allowing either case. A null or malformed value SHALL cause startup to fail with an error identifying the file, graph, and color field. A missing name or a malformed, unknown, or duplicate object field SHALL be reported with the file, graph, and affected entry.
 
 The frontend SHALL validate local graph definitions without validating metric names or family names against the agent at startup.
 
@@ -65,7 +67,7 @@ The frontend SHALL validate local graph definitions without validating metric na
 - **THEN** the frontend exits with a non-zero status and an error naming the graph and the empty metric field
 
 #### Scenario: Duplicate metric names in one graph rejected
-- **WHEN** a graph definition's `metric` list contains the same series name twice
+- **WHEN** a graph definition's `metric` list contains the same series name twice, including once as a string and once as an object
 - **THEN** the frontend exits with a non-zero status and an error naming the graph and the duplicate series name
 
 #### Scenario: Non-scalar non-list metric rejected
@@ -75,6 +77,26 @@ The frontend SHALL validate local graph definitions without validating metric na
 #### Scenario: Mixed series in one graph accepted
 - **WHEN** a graph definition's `metric` list mixes a multi-metric sub-series name with an unrelated plain metric name
 - **THEN** the frontend starts and the graph is registered with all listed series
+
+#### Scenario: Scalar color accepted
+- **WHEN** a graph sets `metric: active_sessions` and `color_hex: "#3EA31C"`
+- **THEN** the frontend registers that color for the scalar series
+
+#### Scenario: Color and name can share a list entry
+- **WHEN** a metric list contains the object `{name: db_stats.commits, color_hex: "#3ea31c"}` and the string `db_stats.rollbacks`
+- **THEN** the frontend registers the two names in the same order with an override for commits only
+
+#### Scenario: Misplaced color rejected
+- **WHEN** a family graph or a graph with a metric list of any length has a graph-level `color_hex`
+- **THEN** the frontend exits with an error identifying the file, graph, and color field
+
+#### Scenario: Malformed color rejected
+- **WHEN** a graph supplies `color_hex` as null, a value of another YAML type, or a string outside six-digit hex syntax
+- **THEN** the frontend exits with an error identifying the file, graph, and color field
+
+#### Scenario: Invalid metric object rejected
+- **WHEN** a metric object has a missing or malformed name, an unknown field, or duplicate fields
+- **THEN** the frontend exits with an error identifying the file, graph, and entry
 
 #### Scenario: Dynamic family graph accepted
 - **WHEN** a graph names one `family` and omits both display settings
@@ -106,3 +128,14 @@ The frontend SHALL use its effective `agent.host` and `agent.port` as the displa
 #### Scenario: Default agent endpoint
 - **WHEN** both agent address fields are omitted
 - **THEN** the frontend displays `localhost:8080` as the agent endpoint
+
+### Requirement: Named multi group in column charts
+A named graph with `column_chart: true` and at least two series SHALL select stacked columns when each series name has nonempty parent and child parts separated by the last dot, and all parents are identical. The frontend SHALL check the full configured list, including hidden and empty series, without contacting the agent. This convention applies to both string and object metric entries. The list's configured order SHALL define the bottom-to-top order. Other named column graphs SHALL use adjacent columns.
+
+#### Scenario: Dotted parent names
+- **WHEN** a column graph lists `database.stats.commits` and `database.stats.rollbacks`
+- **THEN** it stacks those series as the `database.stats` group
+
+#### Scenario: Mixed or unrelated series
+- **WHEN** the graph also includes an undotted series or a child of another parent
+- **THEN** the graph keeps adjacent columns

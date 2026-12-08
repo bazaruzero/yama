@@ -220,12 +220,14 @@ func TestChartScriptOrder(t *testing.T) {
 		for _, script := range scripts {
 			asset := script + ".js"
 			switch script {
-			case "axis-labels", "zoom":
+			case "axis-labels":
 				asset += "?v=dynamic-series-2"
+			case "zoom":
+				asset += "?v=multi-columns-1"
+			case "stacked":
+				asset += "?v=multi-columns-2"
 			case "app":
 				asset += "?v=dynamic-series-5"
-			case "stacked":
-				asset += "?v=dynamic-series-6"
 			}
 			index := strings.Index(page, `src="/static/`+asset+`" defer`)
 			if index <= last {

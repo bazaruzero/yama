@@ -85,7 +85,7 @@ function browserVectors(fixture, source) {
     const overflow = sample(Number.MAX_VALUE);
     overflow.observations.push({key: 'B', value: Number.MAX_VALUE});
     const message = options => render(options).querySelector('.state')?.textContent;
-    const zeros = sample(0.00001234567, 'counter', 'А <"&\r\n>😀');
+    const zeros = sample(0.00001234567, 'counter', 'Å <"&\r\n>😀');
     zeros.observations.push({key: 'B', value: 0}, {key: 'C', value: 0});
     const zero = render({snapshots: [zeros]});
     const zhits = Array.from(zero.querySelectorAll('.hit'), h => [h.dataset.series, h.dataset.value, Number(h.getAttribute('height')) > 0]);
@@ -191,7 +191,7 @@ test('preserves escaped exact keys, coincident zeros, and large finite axis coor
   assert.ok(model.exactLegendKey);
   assert.equal(model.narrowMark, 'A', 'a positive sample remains visible when its interval collapses to one X coordinate');
   assert.equal(model.finiteRankedStack, true, 'the ranked total near the numeric limit fits');
-  assert.deepEqual(model.zhits.sort(), [['А <"&\r\n>😀', '0.00001234567', true], ['B', '0', true], ['C', '0', true]].sort());
+  assert.deepEqual(model.zhits.sort(), [['Å <"&\r\n>😀', '0.00001234567', true], ['B', '0', true], ['C', '0', true]].sort());
   for (const [state, pattern] of Object.entries({empty: /No data/, categoryless: /No categories observed/,
     filtered: /No selected categories/, negative: /negative/, mixed: /mixed value types/, overflow: /non-finite/})) {
     assert.match(model[state], pattern);
