@@ -18,7 +18,13 @@ func TestZoomAssetDelivery(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"a"}}})
 	page := get(t, ts.URL+"/")
 	previous := -1
-	for _, path := range []string{"/static/htmx.min.js", "/static/zoom.js?v=source-history-1", "/static/app.js?v=source-history-2"} {
+	for _, path := range []string{
+		"/static/htmx.min.js",
+		"/static/axis-labels.js?v=dynamic-series-2",
+		"/static/zoom.js?v=dynamic-series-2",
+		"/static/stacked.js?v=dynamic-series-6",
+		"/static/app.js?v=dynamic-series-5",
+	} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(ts.URL + path)
 			if err != nil {

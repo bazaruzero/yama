@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -101,12 +102,19 @@ func LoadSystem(path string) (*SystemConfig, error) {
 // Graph is a single panel definition from the graphs configuration file.
 // Metric references one or more stored series names: a scalar string or a
 // list of strings, freely mixable (plain metrics and multi-metric
-// sub-series alike).
+// sub-series alike). A dynamic graph refers to a Family instead.
 type Graph struct {
 	Name        string     `yaml:"name"`
 	Metric      MetricList `yaml:"metric"`
 	Description string     `yaml:"description"`
+	Family      string     `yaml:"family"`
+	ColumnChart bool       `yaml:"column_chart"`
 }
+
+const (
+	previewStackedBar  = "stacked_bar"
+	previewStackedArea = "stacked_area"
+)
 
 // MetricList is a graph's metric reference list. It unmarshals from either
 // a scalar string (one series) or a list of strings.
@@ -139,6 +147,16 @@ type GraphsConfig struct {
 	Graphs []Graph `yaml:"graphs"`
 }
 
+// Nodes distinguish omissions from explicit null and prevent YAML coercion.
+type graphDefinition struct {
+	Name        string    `yaml:"name"`
+	Description string    `yaml:"description"`
+	Metric      yaml.Node `yaml:"metric"`
+	Family      yaml.Node `yaml:"family"`
+	ColumnChart yaml.Node `yaml:"column_chart"`
+	Chart       yaml.Node `yaml:"chart"`
+}
+
 // LoadGraphs reads and validates the graphs configuration file. An empty
 // graphs list is accepted and renders an empty dashboard.
 func LoadGraphs(path string) (*GraphsConfig, error) {
@@ -146,36 +164,96 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read graphs config %q: %w", path, err)
 	}
-	var cfg GraphsConfig
+	var definitions struct {
+		Graphs []graphDefinition `yaml:"graphs"`
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
+	if err := dec.Decode(&definitions); err != nil {
 		return nil, fmt.Errorf("parse graphs config %q: %w", path, err)
 	}
-	seen := make(map[string]bool, len(cfg.Graphs))
-	for i, g := range cfg.Graphs {
-		if g.Name == "" {
+	var cfg GraphsConfig
+	if definitions.Graphs != nil {
+		cfg.Graphs = make([]Graph, 0, len(definitions.Graphs))
+	}
+	seen := make(map[string]bool, len(definitions.Graphs))
+	for i, definition := range definitions.Graphs {
+		if definition.Name == "" {
 			return nil, fmt.Errorf("graphs config %q: graph #%d is missing a name", path, i+1)
 		}
-		if seen[g.Name] {
-			return nil, fmt.Errorf("graphs config %q: duplicate graph name %q", path, g.Name)
+		if seen[definition.Name] {
+			return nil, fmt.Errorf("graphs config %q: duplicate graph name %q", path, definition.Name)
 		}
-		seen[g.Name] = true
-		if len(g.Metric) == 0 {
-			return nil, fmt.Errorf("graphs config %q: graph %q is missing a metric", path, g.Name)
+		seen[definition.Name] = true
+		graph, err := definition.graph()
+		if err != nil {
+			return nil, fmt.Errorf("graphs config %q: graph %q %w", path, definition.Name, err)
 		}
-		seriesSeen := make(map[string]bool, len(g.Metric))
-		for _, s := range g.Metric {
-			if s == "" {
-				return nil, fmt.Errorf("graphs config %q: graph %q has an empty metric name", path, g.Name)
-			}
-			if seriesSeen[s] {
-				return nil, fmt.Errorf("graphs config %q: graph %q has duplicate metric name %q", path, g.Name, s)
-			}
-			seriesSeen[s] = true
-		}
+		cfg.Graphs = append(cfg.Graphs, graph)
 	}
 	return &cfg, nil
+}
+
+func (d graphDefinition) graph() (Graph, error) {
+	graph := Graph{Name: d.Name, Description: d.Description}
+	if d.ColumnChart.Kind != 0 {
+		columns := &d.ColumnChart
+		if columns.Kind == yaml.AliasNode {
+			columns = columns.Alias
+		}
+		if columns.Kind != yaml.ScalarNode || columns.Tag != "!!bool" || columns.Decode(&graph.ColumnChart) != nil {
+			return Graph{}, fmt.Errorf("column_chart must be a boolean")
+		}
+	}
+	if d.Family.Kind != 0 {
+		if d.Metric.Kind != 0 {
+			return Graph{}, fmt.Errorf("cannot combine metric and family")
+		}
+		var ok bool
+		graph.Family, ok = graphString(&d.Family)
+		if !ok || strings.TrimSpace(graph.Family) == "" {
+			return Graph{}, fmt.Errorf("family must be a nonempty string")
+		}
+		if d.Chart.Kind != 0 {
+			mode, ok := graphString(&d.Chart)
+			if !ok || (mode != previewStackedBar && mode != previewStackedArea) {
+				return Graph{}, fmt.Errorf("chart must be stacked_bar or stacked_area for a family")
+			}
+			if d.ColumnChart.Kind == 0 {
+				graph.ColumnChart = mode == previewStackedBar
+			}
+		}
+		return graph, nil
+	}
+	if d.Chart.Kind != 0 {
+		return Graph{}, fmt.Errorf("chart requires a family")
+	}
+	if d.Metric.Kind != 0 {
+		if err := d.Metric.Decode(&graph.Metric); err != nil {
+			return Graph{}, err
+		}
+	}
+	if len(graph.Metric) == 0 {
+		return Graph{}, fmt.Errorf("is missing a metric")
+	}
+	seriesSeen := make(map[string]bool, len(graph.Metric))
+	for _, series := range graph.Metric {
+		if series == "" {
+			return Graph{}, fmt.Errorf("has an empty metric name")
+		}
+		if seriesSeen[series] {
+			return Graph{}, fmt.Errorf("has duplicate metric name %q", series)
+		}
+		seriesSeen[series] = true
+	}
+	return graph, nil
+}
+
+func graphString(node *yaml.Node) (string, bool) {
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	return node.Value, node.Kind == yaml.ScalarNode && node.Tag == "!!str"
 }
 
 // Duration is a time.Duration that unmarshals from either a duration string

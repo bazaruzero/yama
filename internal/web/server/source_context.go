@@ -41,7 +41,7 @@ func (s *Server) loadDashboardSource(r *http.Request, graphs []config.Graph, int
 				view.Banner.SourceError = "The selected metrics source does not match the agent’s current source."
 				break
 			}
-			panels, conflict := s.fetchPanels(r.Context(), graphs, interval, q, global, now, desc.ID)
+			panels, conflict := s.fetchPanels(r.Context(), graphs, interval, q, r.URL.RawQuery, global, now, desc.ID)
 			if conflict != nil {
 				continue
 			}
@@ -60,7 +60,7 @@ func (s *Server) loadDashboardSource(r *http.Request, graphs []config.Graph, int
 	} else {
 		view.Banner.SourceUnavailable = true
 	}
-	panels, _ := s.fetchPanels(r.Context(), graphs, interval, q, global, now, "")
+	panels, _ := s.fetchPanels(r.Context(), graphs, interval, q, r.URL.RawQuery, global, now, "")
 	return view, panels
 }
 

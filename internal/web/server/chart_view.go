@@ -10,7 +10,7 @@ import (
 
 // chartViewURL keeps the selected panel's state and shared settings intact.
 // The view state resolvers interpret those values on arrival.
-func chartViewURL(name string, q url.Values) string {
+func chartViewURL(name string, q url.Values, filter string) string {
 	selected := url.Values{"panel": {name}}
 	prefix := "p." + name + "."
 	for _, key := range []string{
@@ -21,6 +21,9 @@ func chartViewURL(name string, q url.Values) string {
 		if values, ok := q[key]; ok {
 			selected[key] = values
 		}
+	}
+	if filter != "" {
+		selected.Set(dynamicFilterKey(name), filter)
 	}
 	return "/chart?" + selected.Encode()
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
+	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/store"
 )
 
@@ -20,8 +21,16 @@ type Querier interface {
 	QueryRow(ctx context.Context, query string) (map[string]float64, error)
 }
 
+type dynamicQuerier interface {
+	QueryDynamic(ctx context.Context, query, keyColumn, valueColumn string) ([]dynamic.Observation, error)
+}
+
+type snapshotWriter interface {
+	WriteSnapshot(ctx context.Context, family string, snapshot dynamic.Snapshot) error
+}
+
 // Collector executes one metric query per run and persists the result.
-// A run only counts as successful once its point is stored.
+// A run only counts as successful once its result is stored.
 type Collector struct {
 	q             Querier
 	st            store.Store
@@ -34,16 +43,17 @@ func NewCollector(q Querier, st store.Store, globalTimeout time.Duration) *Colle
 	return &Collector{q: q, st: st, globalTimeout: globalTimeout}
 }
 
-// CollectOnce executes the metric's query once and stores the data point(s)
-// stamped with ts (the cycle start time shared by all metrics in a cycle).
-// The run is bounded by the metric's effective query timeout. A multi
-// metric's single row is exploded into one point per declared column, named
-// <metric>.<column>.
+// CollectOnce executes the metric's query once and stamps the result with
+// ts, the shared cycle start time. A multi metric stores one point per
+// declared column and a dynamic metric stores one complete snapshot.
 func (c *Collector) CollectOnce(ctx context.Context, m config.Metric, ts time.Time) error {
 	runCtx, cancel := context.WithTimeout(ctx, m.EffectiveQueryTimeout(c.globalTimeout))
 	defer cancel()
-	if m.Type == config.MetricTypeMulti {
+	switch m.Type {
+	case config.MetricTypeMulti:
 		return c.collectMulti(runCtx, m, ts)
+	case config.MetricTypeDynamic:
+		return c.collectDynamic(runCtx, m, ts)
 	}
 	v, err := c.q.QueryValue(runCtx, m.Query)
 	if err != nil {
@@ -56,6 +66,26 @@ func (c *Collector) CollectOnce(ctx context.Context, m config.Metric, ts time.Ti
 		Timestamp: ts.UTC(),
 	}
 	if err := c.st.Write(p); err != nil {
+		return fmt.Errorf("metric %q: store: %w", m.Name, err)
+	}
+	return nil
+}
+
+func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time.Time) error {
+	querier, canQuery := c.q.(dynamicQuerier)
+	writer, canWrite := c.st.(snapshotWriter)
+	if !canQuery || !canWrite {
+		return fmt.Errorf("metric %q: dynamic collection requires a dynamic querier and a snapshot writer", m.Name)
+	}
+	observations, err := querier.QueryDynamic(ctx, m.Query, m.KeyColumn, m.ValueColumn)
+	if err != nil {
+		return fmt.Errorf("metric %q: %w", m.Name, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("metric %q: %w", m.Name, err)
+	}
+	snapshot := dynamic.Snapshot{Timestamp: ts.UTC(), ValueType: m.ValueType, Observations: observations}
+	if err := writer.WriteSnapshot(ctx, m.Name, snapshot); err != nil {
 		return fmt.Errorf("metric %q: store: %w", m.Name, err)
 	}
 	return nil

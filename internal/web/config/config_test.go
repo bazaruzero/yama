@@ -315,3 +315,75 @@ func TestLoadGraphsMissingFile(t *testing.T) {
 		t.Fatal("want error for missing file")
 	}
 }
+
+func TestLoadDynamicGraphs(t *testing.T) {
+	const familyRef = "    family: 'pg/wait?実行'\n"
+	const dynamicGraph = familyRef + "    chart: stacked_area\n"
+	for _, tc := range []struct {
+		name, fields, wantField string
+		wantColumns             bool
+	}{
+		{name: "default area", fields: familyRef},
+		{name: "explicit area", fields: familyRef + "    column_chart: false\n"},
+		{name: "explicit columns", fields: familyRef + "    column_chart: true\n", wantColumns: true},
+		{name: "preview area", fields: dynamicGraph},
+		{name: "preview columns", fields: familyRef + "    chart: stacked_bar\n", wantColumns: true},
+		{name: "explicit false supersedes preview columns", fields: familyRef + "    chart: stacked_bar\n    column_chart: false\n"},
+		{name: "explicit true supersedes preview area", fields: dynamicGraph + "    column_chart: true\n", wantColumns: true},
+		{name: "mixed references", fields: dynamicGraph + "    metric: legacy\n", wantField: "metric"},
+		{name: "mixed empty metric", fields: dynamicGraph + "    metric: []\n", wantField: "metric"},
+		{name: "mixed null metric", fields: dynamicGraph + "    metric: null\n", wantField: "metric"},
+		{name: "chart without family", fields: "    metric: legacy\n    chart: stacked_area\n", wantField: "chart"},
+		{name: "empty chart on regular graph", fields: "    metric: legacy\n    chart: ''\n", wantField: "chart"},
+		{name: "unsupported chart", fields: familyRef + "    chart: line\n", wantField: "chart"},
+		{name: "null chart", fields: familyRef + "    chart: null\n", wantField: "chart"},
+		{name: "empty family", fields: "    family: '   '\n    chart: stacked_area\n", wantField: "family"},
+		{name: "null family", fields: "    family: null\n    chart: stacked_area\n", wantField: "family"},
+		{name: "numeric family", fields: "    family: 4\n    chart: stacked_area\n", wantField: "family"},
+		{name: "list family", fields: "    family: [waits]\n    chart: stacked_area\n", wantField: "family"},
+		{name: "malformed chart", fields: "    family: waits\n    chart: [stacked_area]\n", wantField: "chart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Waits\n"+tc.fields+"  - name: Legacy\n    metric: [one, two]\n")
+			cfg, err := LoadGraphs(path)
+			if tc.wantField != "" {
+				if err == nil || !strings.Contains(err.Error(), path) ||
+					!strings.Contains(err.Error(), "graph \"Waits\"") || !strings.Contains(err.Error(), tc.wantField) {
+					t.Fatalf("expected a named error for %s in %s, got %v", tc.wantField, path, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Graphs) != 2 || cfg.Graphs[0].Family != "pg/wait?実行" || cfg.Graphs[0].ColumnChart != tc.wantColumns ||
+				len(cfg.Graphs[0].Metric) != 0 || len(cfg.Graphs[1].Metric) != 2 || cfg.Graphs[1].Family != "" || cfg.Graphs[1].ColumnChart {
+				t.Fatalf("got malformed graph references: %+v", cfg.Graphs)
+			}
+		})
+	}
+}
+
+func TestColumnChartAcceptsOnlyYAMLBooleans(t *testing.T) {
+	for _, value := range []string{"true", "false", "'true'", "1", "null", "[true]"} {
+		t.Run(value, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Waits\n    family: waits\n    column_chart: "+value+"\n"+
+				"  - name: Sessions\n    metric: sessions\n    column_chart: "+value+"\n")
+			cfg, err := LoadGraphs(path)
+			if value == "true" || value == "false" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, graph := range cfg.Graphs {
+					if graph.ColumnChart != (value == "true") {
+						t.Errorf("%s: column_chart %t does not match %s", graph.Name, graph.ColumnChart, value)
+					}
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), `graph "Waits" column_chart must be a boolean`) {
+				t.Fatalf("expected an error identifying the malformed columns option, got %v", err)
+			}
+		})
+	}
+}

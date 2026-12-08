@@ -74,7 +74,7 @@ func TestRenderCompactAxisPreservesGeometryAndReadings(t *testing.T) {
 	}
 	if !strings.Contains(compact, `data-value="12000.00" role="img"`) ||
 		!strings.Contains(compact, `<strong class="legend-current">current 12000</strong>`) ||
-		!strings.Contains(compact, `<span class="legend-mean">mean 10000</span>`) {
+		!strings.Contains(compact, `<span class="legend-mean">mean 10000.00</span>`) {
 		t.Error("expected full sample and legend readings")
 	}
 	// Leave tick coordinates, raw values, gridlines, plot geometry, hits, and

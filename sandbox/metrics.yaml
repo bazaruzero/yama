@@ -22,3 +22,15 @@ metrics:
     columns:
       commits: counter
       rollbacks: counter
+
+  - name: wait_activity
+    type: dynamic
+    value_type: gauge
+    key_column: wa
+    value_column: sess_count
+    query: |
+      SELECT CASE WHEN wait_event IS NULL THEN 'CPU' ELSE wait_event_type END AS wa,
+             count(*) AS sess_count
+      FROM pg_stat_activity
+      WHERE state <> 'idle' AND pid <> pg_backend_pid()
+      GROUP BY 1

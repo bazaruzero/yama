@@ -28,7 +28,9 @@ The system SHALL load a frontend system configuration file in YAML format contai
 - **THEN** the frontend exits with a non-zero status and an error message identifying the file and parse problem
 
 ### Requirement: Graphs configuration file
-The system SHALL load a separate graphs configuration file in YAML format defining the dashboard panels. Each graph definition SHALL include: a unique display `name`, and the `metric` it visualizes from the backend — either a single metric name (scalar string) or a list of metric names (list of strings), referencing any stored series (plain metrics and multi-metric sub-series alike), which MAY be mixed freely within one graph. Each graph MAY include a `description` (default empty) shown in its panel. A graph definition with an empty or missing `name`, a missing or empty `metric` (neither scalar nor non-empty list), or a `metric` list containing duplicate names SHALL be rejected; the `metric` field with any other YAML type (e.g. mapping) SHALL be rejected; duplicate graph names SHALL be rejected; and unknown fields SHALL be rejected. Each rejection SHALL exit with a non-zero status and an error naming the offending graph and file. Graph metric names SHALL NOT be validated against the agent's metric set (the agent is remote and may be unreachable at startup).
+The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field accepts one series name or a non-empty list of distinct nonempty series names, mixing scalar series and multi children as needed. A family graph SHALL declare one nonempty dynamic family name. Either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The earlier family `chart` setting SHALL be accepted for compatibility with preview configurations. When `column_chart` is omitted, `chart: stacked_bar` selects columns and `chart: stacked_area` selects areas. An explicit `column_chart` value takes precedence over a valid preview setting. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
+
+The frontend SHALL validate local graph definitions without validating metric names or family names against the agent at startup.
 
 #### Scenario: Graph with all fields
 - **WHEN** the graphs config defines a graph with name, metric, and description
@@ -39,11 +41,11 @@ The system SHALL load a separate graphs configuration file in YAML format defini
 - **THEN** the frontend exits with a non-zero status and an error naming the duplicate
 
 #### Scenario: Missing metric rejected
-- **WHEN** a graph definition omits the metric field
+- **WHEN** a graph definition omits both the metric and family references
 - **THEN** the frontend exits with a non-zero status and an error naming the graph and the missing field
 
 #### Scenario: Unknown graph field rejected
-- **WHEN** a graph definition contains a field other than name, metric, or description
+- **WHEN** a graph definition contains a field outside the supported graph configuration fields
 - **THEN** the frontend exits with a non-zero status and a parse error identifying the unknown field
 
 #### Scenario: Empty graphs list accepted
@@ -73,6 +75,26 @@ The system SHALL load a separate graphs configuration file in YAML format defini
 #### Scenario: Mixed series in one graph accepted
 - **WHEN** a graph definition's `metric` list mixes a multi-metric sub-series name with an unrelated plain metric name
 - **THEN** the frontend starts and the graph is registered with all listed series
+
+#### Scenario: Dynamic family graph accepted
+- **WHEN** a graph names one `family` and omits both display settings
+- **THEN** the frontend registers a stacked area panel without requiring category declarations or an agent startup request
+
+#### Scenario: Columns are selected per graph
+- **WHEN** one graph sets `column_chart: true` and another sets `column_chart: false` or omits the setting
+- **THEN** the frontend uses columns for the first graph and the standard display for the other graph
+
+#### Scenario: Preview graph setting compatibility
+- **WHEN** a family graph sets `chart: stacked_bar` and also sets `column_chart: false`
+- **THEN** the frontend uses stacked areas
+
+#### Scenario: Malformed column chart option rejected
+- **WHEN** a graph supplies `column_chart` as a string, number, collection, or explicit null
+- **THEN** the frontend reports the invalid graph and field before serving
+
+#### Scenario: Conflicting graph forms rejected
+- **WHEN** a graph mixes `metric` and `family` or supplies an unsupported or inapplicable chart mode
+- **THEN** the frontend reports the invalid graph and configuration field before serving
 
 ### Requirement: Configured agent endpoint for display
 The frontend SHALL use its effective `agent.host` and `agent.port` as the displayed agent endpoint. These fields identify the API destination. The frontend SHALL obtain the monitored PostgreSQL source via that API without requiring access to the agent's configuration file.

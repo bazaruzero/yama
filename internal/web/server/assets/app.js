@@ -4,8 +4,11 @@
 (() => {
   let pointer;
   let drag;
+  let inspection;
   const legendFocus = new WeakMap();
+  const showAllFocus = Symbol();
   const zoomSnapshots = new WeakMap();
+  const dynamicShareWarning = new WeakSet();
   const chartLayout = window.YamaChartLayout;
   const dashboard = document.getElementById("dashboard");
   const sourceId = dashboard?.dataset.sourceId || "";
@@ -25,6 +28,7 @@
     stopRefresh();
     pointer = undefined;
     cancelDrag(false);
+    clearInspection();
     for (const body of document.querySelectorAll(".panel-body")) {
       zoomSnapshots.delete(body);
       legendFocus.delete(body);
@@ -100,9 +104,64 @@
     }
   }
 
+  function clearInspection() {
+    if (!inspection) return;
+    for (const node of inspection.highlighted) node.removeAttribute("data-inspected");
+    inspection = undefined;
+  }
+
   function clear(panel) {
     panel.querySelector(".chart-tooltip").hidden = true;
     panel.querySelector(".crosshair")?.setAttribute("visibility", "hidden");
+    if (inspection?.panel === panel) clearInspection();
+  }
+
+  function showReadings(panel, hit, tip) {
+    const chart = hit.ownerSVGElement;
+    const {series, time, x: sampleX} = hit.dataset;
+    const line = chart.querySelector(".crosshair");
+    line.setAttribute("x1", sampleX);
+    line.setAttribute("x2", sampleX);
+    line.setAttribute("visibility", "visible");
+
+    const stamp = tip.querySelector("time");
+    if (stamp.dateTime !== time) {
+      stamp.dateTime = time;
+      stamp.textContent = readingTime(time);
+    }
+    const timestamp = `[data-time="${CSS.escape(time)}"]`;
+    const readings = new Map();
+    for (const sample of chart.querySelectorAll("rect.hit" + timestamp)) {
+      if (!readings.has(sample.dataset.series)) readings.set(sample.dataset.series, sample);
+    }
+    // Preserve the pointed reading when an ordinary series has duplicate timestamps.
+    readings.set(series, hit);
+    const highlighted = [];
+    function highlight(node) {
+      node.setAttribute("data-inspected", "");
+      highlighted.push(node);
+    }
+    const rows = document.createDocumentFragment();
+    function addReading(sample, color) {
+      const row = document.createElement("span");
+      row.className = "reading-row";
+      row.toggleAttribute("data-hovered", sample === hit);
+      if (color) row.style.setProperty("--series-color", color);
+      row.textContent = sample.dataset.series + " · " + sample.dataset.value;
+      rows.append(row);
+    }
+    for (const chip of panel.querySelectorAll(".legend-chip[data-series]")) {
+      const name = chip.dataset.series, sample = readings.get(name);
+      if (!sample) continue;
+      addReading(sample, chip.style.getPropertyValue("--series-color"));
+      highlight(chip);
+      readings.delete(name);
+    }
+    for (const sample of readings.values()) addReading(sample);
+    const column = chart.querySelector(".chart-column" + timestamp);
+    if (column) highlight(column);
+    tip.querySelector(".reading").replaceChildren(rows);
+    inspection = {panel, hit, highlighted};
   }
 
   function inspect(target) {
@@ -112,31 +171,34 @@
       clear(panel);
       return;
     }
-    const {series, time, value, x: sampleX} = hit.dataset;
-    const line = hit.ownerSVGElement.querySelector(".crosshair");
-    line.setAttribute("x1", sampleX);
-    line.setAttribute("x2", sampleX);
-    line.setAttribute("visibility", "visible");
-
     const tip = panel.querySelector(".chart-tooltip");
-    const stamp = tip.querySelector("time");
-    if (stamp.dateTime !== time) {
-      stamp.dateTime = time;
-      stamp.textContent = readingTime(time);
+    if (inspection?.hit !== hit) {
+      if (inspection) clear(inspection.panel);
+      showReadings(panel, hit, tip);
     }
-    tip.querySelector(".reading").textContent = series + " · " + value;
     tip.hidden = false;
-    const gap = 12;
-    const left = x + gap + tip.offsetWidth <= document.documentElement.clientWidth
-      ? x + gap : x - gap - tip.offsetWidth;
-    const top = y + gap + tip.offsetHeight <= document.documentElement.clientHeight
-      ? y + gap : y - gap - tip.offsetHeight;
+    const readings = tip.querySelector(".reading");
+    const scrollable = readings.scrollHeight > readings.clientHeight;
+    tip.toggleAttribute("data-scrollable", scrollable);
+    const gap = scrollable ? 1 : 12;
+    const {offsetWidth: width, offsetHeight: height} = tip;
+    const {clientWidth, clientHeight} = document.documentElement;
+    const fitsRight = x + gap + width <= clientWidth;
+    const left = fitsRight ? x + gap : x - gap - width;
+    let top = y + gap + height <= clientHeight ? y + gap : y - gap - height;
+    if (scrollable) {
+      // Make the list reachable without covering the hovered point.
+      top = Math.min(y - height / 2, clientHeight - height);
+    }
     tip.style.left = Math.max(0, left) + "px";
     tip.style.top = Math.max(0, top) + "px";
   }
 
   function restore() {
-    if (pointer && !drag) inspect(document.elementFromPoint(pointer.x, pointer.y));
+    if (!pointer || drag) return;
+    const target = document.elementsFromPoint(pointer.x, pointer.y)
+      .find(element => !element.closest(".chart-tooltip"));
+    inspect(target);
   }
 
   // Date supplies calendar conversion; keep sub-millisecond precision for
@@ -195,14 +257,24 @@
   }
 
   function installSnapshot(body) {
-    const snapshot = window.YamaZoom?.read(body, body.closest(".panel").dataset.panel, epochNanos, sourceId);
+    const owner = body.closest(".panel");
+    const {panel} = owner.dataset;
+    const family = window.YamaStacked?.familyIdentity(owner);
+    const snapshot = family === undefined ? window.YamaZoom?.read(body, panel, epochNanos, sourceId) :
+      window.YamaStacked?.read(body, panel, family, epochNanos, sourceId);
+    if (snapshot && family !== undefined) {
+      snapshot.viewFrom = window.YamaPlot.timestamp(snapshot.start);
+      snapshot.viewTo = window.YamaPlot.timestamp(snapshot.end);
+    }
     if (snapshot) zoomSnapshots.set(body, snapshot);
     else zoomSnapshots.delete(body);
   }
 
   function rememberLegendFocus(body) {
     const active = document.activeElement;
-    if (body.contains(active) && active.matches(".legend button")) {
+    if (!body.contains(active)) return;
+    if (active.matches(".dynamic-show-all")) legendFocus.set(body, showAllFocus);
+    else if (active.matches(".legend button")) {
       legendFocus.set(body, active.dataset.series ?? null);
     }
   }
@@ -214,6 +286,7 @@
       const compact = compactMode(readViewURL(), panel.dataset.panel);
       panel.querySelector(".compact-toggle").setAttribute("aria-pressed", String(compact));
       window.YamaAxis.apply(body, compact);
+      if (dynamicShareWarning.has(body)) showDynamicShareWarning(body);
     }
     localizeCharts(body);
     chartLayout?.refresh(body);
@@ -223,13 +296,17 @@
     legendFocus.delete(body);
     if (document.activeElement === document.body) {
       const buttons = body.querySelectorAll(".legend button");
-      const replacement = Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
+      const replacement = member === showAllFocus ? body.querySelector(".dynamic-show-all") ?? buttons[0] :
+        Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
       replacement?.focus({preventScroll: true});
     }
   }
 
   const rangeKeys = ["range", "from", "to"];
   const panelRangeKeys = [...rangeKeys, "zoomBack"];
+  const maxRequestTargetBytes = 8192;
+  const utf8 = new TextEncoder();
+  const decodeUTF8 = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
 
   function compactKey(name) {
     return "p." + name + ".compact";
@@ -241,8 +318,17 @@
   }
 
   function viewQueryFields() {
+    return location.search.slice(1).split("&").filter(field => {
+      if (!field || validQueryField(field)) return Boolean(field);
+      // A malformed dynamic selector still counts toward the server's duplicate check.
+      const name = queryFieldName(field);
+      return name?.startsWith("p.") && name.endsWith(".dynamic_series");
+    });
+  }
+
+  function validQueryField(field) {
     // Go discards whole fields with a literal semicolon or invalid percent escape.
-    return location.search.slice(1).split("&").filter(field => field && !/;|%(?![0-9a-f]{2})/i.test(field));
+    return !/;|%(?![0-9a-f]{2})/i.test(field);
   }
 
   function queryFieldName(field) {
@@ -258,44 +344,97 @@
 
   function readViewURL() {
     const url = new URL(location.href);
-    const fields = viewQueryFields().filter(field => queryFieldName(field) !== null);
+    const fields = viewQueryFields().filter(field => validQueryField(field) && queryFieldName(field) !== null);
     url.search = fields.length ? "?" + fields.join("&") : "";
     return url;
   }
 
-  function updateChartLinks() {
-    if (!sourceId || suspended) return;
-    const current = viewQueryFields().map(field => ({field, key: queryFieldName(field)}));
-    for (const panel of document.querySelectorAll(".panel[data-panel]")) {
-      const name = panel.dataset.panel;
-      const prefix = "p." + name + ".";
-      const keys = [...rangeKeys, "refresh", "source", ...panelRangeKeys.map(key => prefix + key), prefix + "series", compactKey(name)];
-      const fields = [new URLSearchParams({panel: name}).toString()];
-      for (const {field, key} of current) {
-        if (keys.includes(key)) fields.push(field);
-      }
-      panel.querySelector(".chart-open").href = "/chart?" + fields.join("&");
+  function dynamicFilterKey(panel) {
+    return "p." + panel.dataset.panel + ".dynamic_series";
+  }
+
+  function encodeDynamicToken(value) {
+    return btoa(String.fromCharCode(...utf8.encode(value))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  }
+
+  function decodeDynamicToken(token) {
+    if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
+    try {
+      const binary = atob(token.replaceAll("-", "+").replaceAll("_", "/"));
+      const value = decodeUTF8.decode(Uint8Array.from(binary, character => character.charCodeAt(0)));
+      return encodeDynamicToken(value) === token ? value : null;
+    } catch {
+      return null;
     }
   }
 
-  function writeViewHistory(url, editedKeys, replace = false) {
-    if (suspended) return;
+  function readDynamicFilter(panel, fields) {
+    const name = dynamicFilterKey(panel);
+    const matching = fields.filter(field => queryFieldName(field) === name);
+    if (matching.length !== 1 || !validQueryField(matching[0])) return null;
+    const value = new URLSearchParams(matching[0]).get(name);
+    if (value.length > maxRequestTargetBytes) return null;
+    const parts = value.match(/^(include|exclude)\.([^.]+)\.([^.]+)$/);
+    const family = window.YamaStacked.familyIdentity(panel);
+    if (!family || !parts || decodeDynamicToken(parts[2]) !== family) return null;
+    const keys = new Set();
+    for (const token of parts[3].split(",")) {
+      const key = decodeDynamicToken(token);
+      if (!key || key.includes("\0") || /^\p{White_Space}+$/u.test(key) || utf8.encode(key).length > 256 || keys.has(key)) return null;
+      keys.add(key);
+    }
+    return {mode: parts[1], keys, field: matching[0]};
+  }
+
+  function dynamicVisible(filter, name) {
+    return !filter || filter.keys.has(name) === (filter.mode === "include");
+  }
+
+  function chartLink(panel, current) {
+    const name = panel.dataset.panel;
+    const prefix = "p." + name + ".";
+    const keys = [...rangeKeys, "refresh", "source", ...panelRangeKeys.map(key => prefix + key), prefix + "series", compactKey(name)];
+    const fields = [new URLSearchParams({panel: name}).toString()];
+    fields.push(...current.filter(field => keys.includes(queryFieldName(field))));
+    if (panel.hasAttribute("data-family")) {
+      const filter = readDynamicFilter(panel, current);
+      if (filter) fields.push(filter.field);
+    }
+    return "/chart?" + fields.join("&");
+  }
+
+  function updateChartLinks() {
+    if (!sourceId || suspended) return;
+    const current = viewQueryFields();
+    for (const panel of document.querySelectorAll(".panel[data-panel]")) {
+      panel.querySelector(".chart-open").href = chartLink(panel, current);
+    }
+  }
+
+  function editedViewFields(url, editedKeys) {
     // Use the order produced by the URL edits and restore the raw bytes
-    // of untouched fields. The editable URL omits non-UTF-8 names.
+    // of untouched fields, including fields the editable URL omits.
     const untouched = new Map();
-    const invalidNames = [];
+    const omitted = [];
     viewQueryFields().forEach((field, index) => {
       const key = queryFieldName(field);
-      if (key === null) {
-        invalidNames.push({field, index});
-      } else if (!editedKeys.includes(key)) {
+      if (editedKeys.includes(key)) return;
+      if (key === null || !validQueryField(field)) {
+        omitted.push({field, index});
+      } else {
         if (!untouched.has(key)) untouched.set(key, []);
         untouched.get(key).push(field);
       }
     });
     const fields = url.search.slice(1).split("&").filter(Boolean)
       .map(field => untouched.get(queryFieldName(field))?.shift() ?? field);
-    for (const {field, index} of invalidNames) fields.splice(index, 0, field);
+    for (const {field, index} of omitted) fields.splice(index, 0, field);
+    return fields;
+  }
+
+  function writeViewHistory(url, editedKeys, replace = false) {
+    if (suspended) return;
+    const fields = editedViewFields(url, editedKeys);
     url.search = fields.length ? "?" + fields.join("&") : "";
     if (replace) history.replaceState(history.state, "", url);
     else history.pushState(null, "", url);
@@ -331,6 +470,66 @@
     redrawPanel(panel);
   }
 
+  function addDynamicShowAll(root) {
+    if (!root.querySelector(".dynamic-show-all")) {
+      const button = document.createElement("button");
+      button.className = "dynamic-show-all";
+      button.type = "button";
+      button.textContent = "Show all series";
+      root.insertBefore(button, root.querySelector(".legend"));
+    }
+  }
+
+  function showDynamicShareWarning(body) {
+    dynamicShareWarning.add(body);
+    const root = body.firstElementChild;
+    if (!root || root.querySelector(".dynamic-share-feedback")) return;
+    const message = document.createElement("div");
+    message.className = "dynamic-share-feedback";
+    message.setAttribute("role", "status");
+    root.insertBefore(message, root.querySelector(".legend"));
+    message.textContent = "Selection is too large to share";
+    addDynamicShowAll(root);
+  }
+
+  function editDynamicFilter(panel, selection) {
+    const body = panel.querySelector(".panel-body");
+    const key = dynamicFilterKey(panel);
+    const url = readViewURL();
+    url.searchParams.delete(key);
+    if (selection?.keys.size) {
+      const family = window.YamaStacked.familyIdentity(panel);
+      if (!family) return;
+      if (family.length > maxRequestTargetBytes) return showDynamicShareWarning(body);
+      const {mode, keys} = selection;
+      const value = [mode, encodeDynamicToken(family), Array.from(keys, encodeDynamicToken).join(",")].join(".");
+      url.searchParams.set(key, value);
+      const fields = editedViewFields(url, [key]);
+      const target = url.pathname + "?" + fields.join("&");
+      if (utf8.encode(target).length > maxRequestTargetBytes || utf8.encode(chartLink(panel, fields)).length > maxRequestTargetBytes) {
+        return showDynamicShareWarning(body);
+      }
+    }
+    dynamicShareWarning.delete(body);
+    writeViewHistory(url, [key]);
+    if (!renderDynamic(panel)) redrawPanel(panel);
+  }
+
+  function toggleDynamicSeries(event, button) {
+    const panel = button.closest(".panel");
+    const name = button.dataset.series;
+    const filter = readDynamicFilter(panel, viewQueryFields());
+    if (event.ctrlKey || event.metaKey) {
+      const selection = filter ?? {mode: "exclude", keys: new Set()};
+      if (selection.keys.has(name)) selection.keys.delete(name);
+      else selection.keys.add(name);
+      editDynamicFilter(panel, selection);
+      return;
+    }
+    const restore = filter?.mode === "include" && filter.keys.size === 1 && filter.keys.has(name);
+    editDynamicFilter(panel, restore ? null : {mode: "include", keys: new Set([name])});
+  }
+
   function toggleCompact(panel) {
     const name = panel.dataset.panel;
     const key = compactKey(name);
@@ -360,6 +559,40 @@
     panel.querySelector(".zoom-reset").hidden = value !== "fixed";
   }
 
+  function replaceLocalPanel(body, root) {
+    // A view action can start another request while a zoom gesture is in progress.
+    htmx.trigger(body, "htmx:abort");
+    rememberLegendFocus(body);
+    body.replaceChildren(root);
+    restorePanelView(body);
+  }
+
+  function renderDynamic(panel, from, to) {
+    const body = panel.querySelector(".panel-body");
+    const snapshot = zoomSnapshots.get(body);
+    const name = panel.dataset.panel;
+    const family = window.YamaStacked.familyIdentity(panel);
+    if (!snapshot || snapshot.sourceId !== sourceId || snapshot.panel !== name || snapshot.family !== family) return false;
+    from ??= snapshot.viewFrom;
+    to ??= snapshot.viewTo;
+    const start = epochNanos(from), end = epochNanos(to);
+    if (start === null || end === null || start >= end || start < snapshot.start || end > snapshot.end) return false;
+
+    const filter = readDynamicFilter(panel, viewQueryFields());
+    const root = window.YamaStacked.render({family, panel: name, snapshots: snapshot.snapshots, from, to,
+      visible: key => dynamicVisible(filter, key), parseInstant: epochNanos,
+      compact: compactMode(readViewURL(), name), columns: panel.hasAttribute("data-column-chart"),
+      updatedAt: snapshot.updatedAt});
+    if (!root) return false;
+    if (filter && !root.querySelector('.legend button[aria-pressed="true"]')) addDynamicShowAll(root);
+    // Later zoom, Reset and filter edits still use this response's original coverage.
+    snapshot.viewFrom = from;
+    snapshot.viewTo = to;
+    if (drag?.body === body) cancelDrag(false);
+    replaceLocalPanel(body, root);
+    return true;
+  }
+
   function applyZoom(panel, chart, from, to) {
     if (suspended) return;
     const url = readViewURL();
@@ -383,18 +616,19 @@
     url.searchParams.set(prefix + "to", to);
     writeViewHistory(url, editedKeys);
     setPanelPicker(panel, "fixed");
+    if (panel.hasAttribute("data-family")) {
+      if (!renderDynamic(panel, from, to)) redrawPanel(panel);
+      return;
+    }
     const body = panel.querySelector(".panel-body");
     const snapshot = zoomSnapshots.get(body);
     if (snapshot?.sourceId === sourceId) {
       const names = Array.from(body.querySelectorAll(".legend-chip"), chip => chip.dataset.series);
       const visible = selectedSeries(url, prefix + "series", names);
-      const root = window.YamaZoom.render(snapshot, from, to, visible, epochNanos, compactMode(url, panel.dataset.panel));
+      const root = window.YamaZoom.render(snapshot, from, to, visible, epochNanos,
+        compactMode(url, panel.dataset.panel), panel.hasAttribute("data-column-chart"));
       if (root) {
-        // A legend action can start an old-range request after pointerdown.
-        htmx.trigger(body, "htmx:abort");
-        rememberLegendFocus(body);
-        body.replaceChildren(root);
-        restorePanelView(body);
+        replaceLocalPanel(body, root);
         return;
       }
     }
@@ -426,6 +660,14 @@
     }
     writeViewHistory(url, editedKeys);
     setPanelPicker(panel, value);
+    if (panel.hasAttribute("data-family")) {
+      const scope = value === "fixed" ? prefix : "";
+      if (value === "fixed" || (value === "inherit" && document.getElementById("dashboard-range").value === "fixed")) {
+        const from = url.searchParams.get(scope + "from"), to = url.searchParams.get(scope + "to");
+        if (from && to && renderDynamic(panel, from, to)) return;
+      }
+      zoomSnapshots.delete(panel.querySelector(".panel-body"));
+    }
     redrawPanel(panel);
   }
 
@@ -500,6 +742,7 @@
   window.addEventListener("blur", () => {
     pointer = undefined;
     cancelDrag();
+    if (inspection) clear(inspection.panel);
   });
   document.addEventListener("htmx:beforeSwap", event => {
     const body = event.detail.target;
@@ -526,8 +769,13 @@
     if (compact) toggleCompact(compact.closest(".panel"));
     const reset = event.target.closest(".zoom-reset");
     if (reset) resetZoom(reset.closest(".panel"));
+    const showAll = event.target.closest(".dynamic-show-all");
+    if (showAll) editDynamicFilter(showAll.closest(".panel"), null);
     const chip = event.target.closest(".legend button[data-series]");
-    if (chip) toggleSeries(event, chip);
+    if (chip) {
+      if (chip.closest(".panel").hasAttribute("data-family")) toggleDynamicSeries(event, chip);
+      else toggleSeries(event, chip);
+    }
   });
 
   function setupRefresh() {
@@ -662,6 +910,7 @@
     for (const target of panels) {
       if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
       if (target === drag?.panel) cancelDrag(false);
+      if (target.hasAttribute("data-family")) zoomSnapshots.delete(target.querySelector(".panel-body"));
       redrawPanel(target);
     }
   }
@@ -926,7 +1175,7 @@
   });
   for (const panel of document.querySelectorAll(".panel")) {
     panel.addEventListener("pointermove", event => {
-      if (suspended || event.pointerType === "touch" || drag) return;
+      if (suspended || event.pointerType === "touch" || drag || event.target.closest(".chart-tooltip")) return;
       pointer = {panel, x: event.clientX, y: event.clientY};
       inspect(event.target);
     });

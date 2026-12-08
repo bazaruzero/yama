@@ -57,7 +57,7 @@ When a metric's collection from a previous cycle is still queued or executing at
 - **THEN** no duplicate collection is enqueued for that metric, and its following collection occurs on a subsequent due cycle
 
 ### Requirement: Data point production
-Each successful query execution SHALL produce data point(s) containing: the metric name, the metric type, the numeric value(s) returned by the query, and the collection timestamp in UTC.
+Each successful scalar or multi query execution SHALL produce data point(s) containing: the metric name, the metric type, the numeric value(s) returned by the query, and the collection timestamp in UTC.
 
 A metric of type `counter` or `gauge` MUST return exactly one row with one numeric column to produce a data point, producing a single data point carrying the metric's name and type.
 
@@ -72,7 +72,7 @@ A metric of type `multi` MUST return exactly one row with one or more numeric co
 - **THEN** the failure is logged with the metric name and reason, no data point is produced for that run, and future scheduled executions of that and other metrics continue
 
 #### Scenario: Unexpected result shape
-- **WHEN** a metric query returns zero rows, multiple rows, or a non-numeric value
+- **WHEN** a scalar metric query returns zero rows, multiple rows, or a non-numeric value
 - **THEN** the run is treated as a query failure for that metric
 
 #### Scenario: Successful multi-metric collection
@@ -133,7 +133,7 @@ Each metric query execution SHALL be bounded by that metric's effective query ti
 - **THEN** the connectivity check is bounded by the global `collector.query_timeout`, not by any per-metric value
 
 ### Requirement: Source attribution at collection time
-Every new observation SHALL be bound to the source of the collecting agent's PostgreSQL connection. This applies to scalar gauges, counters, and each multi-metric child. Collection SHALL preserve existing names, values, types, cycle timestamps, schedules, timeouts, and connection limits. A failed source-bound write SHALL count as a collection failure and SHALL follow existing failure reporting and subsequent scheduling behavior.
+Every new observation SHALL be bound to the source of the collecting agent's PostgreSQL connection. This applies to scalar gauges, counters, each multi-metric child, and complete dynamic snapshots including successful empty results. Collection SHALL preserve existing names, values, types, cycle timestamps, schedules, timeouts, and connection limits. A failed source-bound write SHALL count as a collection failure and SHALL follow existing failure reporting and subsequent scheduling behavior.
 
 #### Scenario: Multi and scalar measurements share a source
 - **WHEN** an agent collects a scalar metric and a multi metric in one cycle
@@ -142,3 +142,32 @@ Every new observation SHALL be bound to the source of the collecting agent's Pos
 #### Scenario: Agent target changes on restart
 - **WHEN** the agent is restarted with a different source tuple and the same data directory
 - **THEN** subsequent observations are bound to the new source and prior observations retain their stored attribution
+
+### Requirement: Dynamic snapshot collection
+One scheduled execution of a dynamic family SHALL use one query, one existing connection slot, its effective interval and timeout, and the shared UTC cycle timestamp. Its result SHALL have exactly the two distinct configured aliases in either column order. Category types SHALL be `text`, `varchar`, `char(n)`, or `name`. Value types SHALL be `smallint`, `integer`, `bigint`, `real`, `double precision`, or `numeric`. Each accepted row SHALL carry one exact, nonblank, valid UTF-8 category key of at most 256 bytes and a finite numeric value. Keys SHALL be NUL-free and unique within a snapshot. The query MAY return up to 256 rows including a valid empty result.
+
+All rows SHALL validate before publication. The snapshot SHALL record the execution's base type and only returned observations. A query, validation, cancellation before publication, or storage failure SHALL be logged for the family and SHALL allow subsequent scheduled collections to continue.
+
+#### Scenario: Variable membership and row order
+- **WHEN** consecutive successful queries change the set or order of returned categories
+- **THEN** the snapshots preserve the exact membership and values of each execution with stable family/category identity
+
+#### Scenario: Empty result and explicit zero
+- **WHEN** a valid query returns no rows and a later query returns a category with value zero
+- **THEN** one successful empty snapshot and one snapshot containing a numeric zero are passed for storage
+
+#### Scenario: Invalid shape rejected before publication
+- **WHEN** a result has a missing, duplicate or extra alias, or incompatible result types including on an empty result
+- **THEN** the entire run fails without publishing a snapshot
+
+#### Scenario: Invalid observation rejects the snapshot
+- **WHEN** any returned row has a null value, an invalid or repeated category key, an invalid numeric value, or violates the row or key-size limits
+- **THEN** none of that execution's rows are published and the reason is reported
+
+#### Scenario: Dynamic and scalar jobs share the cycle
+- **WHEN** the cycle runs a dynamic job and a scalar job
+- **THEN** both use the existing connection budget and timeout rules and persist the same UTC cycle timestamp
+
+#### Scenario: Final cursor or storage failure
+- **WHEN** the cursor reports failure after yielding rows or the complete snapshot fails to store
+- **THEN** the run reports failure rather than a successful empty or partial result, and future runs continue
