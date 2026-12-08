@@ -157,7 +157,7 @@ test('paused five-minute zoom reuses original readings without a request', async
   assert.equal(await sibling.innerHTML(), otherHTML);
   assert.equal(await target.locator('[data-updated-at]').getAttribute('data-updated-at'), stamp);
   assert.equal(await target.locator('.legend-current').innerText(), 'current 20');
-  assert.equal(await target.locator('.legend-mean').innerText(), 'mean 18');
+  assert.equal(await target.locator('.legend-mean').innerText(), 'mean 17.50');
   assert.equal(await target.locator('.hit').count(), 6);
   await target.locator('.hit').first().hover();
   assert.equal(await target.locator('.chart-tooltip time').innerText(), '2026-01-01 03:15:00.123456789 UTC+03:00');
@@ -169,6 +169,29 @@ function originalData(t, metric, samples) {
   stored[metric] = samples;
   t.after(() => { stored[metric] = before; });
 }
+
+test('named-series hover shows the readings at the same timestamp', async t => {
+  const query = {...fixed};
+  delete query['p.Metrics.series'];
+  originalData(t, 'writes', points.map((point, minute) => ({
+    timestamp: minute === 16 ? '2026-01-01T00:16:01.123456789Z' : point.timestamp,
+    value: point.value + 100,
+  })));
+  const page = await dashboard(t, query);
+  const graph = panel(page);
+  const tip = graph.locator('.chart-tooltip');
+  const hover = minute => graph.locator(`.hit[data-series="reads"][data-time="${points[minute].timestamp}"]`).hover();
+
+  await hover(15);
+  assert.deepEqual(await tip.locator('.reading-row').allTextContents(), ['writes · 115.00', 'reads · 15.00']);
+  assert.equal(await tip.locator('time').getAttribute('datetime'), points[15].timestamp);
+  await hover(16);
+  assert.equal(await tip.locator('.reading').innerText(), 'reads · 16.00');
+
+  const single = page.locator('[data-panel="Other"]');
+  await single.locator('.hit').first().hover();
+  assert.equal(await single.locator('.chart-tooltip .reading').innerText(), 'commits · 15.00');
+});
 
 // Compare the actual browser and Go renderers before timezone localization.
 // This also exercises magnitudes whose very wide decimal labels leave no room
@@ -293,7 +316,7 @@ test('1000 original observations remain eligible, including duplicate instants',
   const page = await dashboard(t);
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
   assert.equal(await panel(page).locator('.hit').count(), 1000);
-  assert.equal(await panel(page).locator('.legend-mean').innerText(), 'mean 500');
+  assert.equal(await panel(page).locator('.legend-mean').innerText(), 'mean 499.50');
 });
 
 test('nested local zoom uses original coverage and shows a covered empty period', async t => {
@@ -514,7 +537,8 @@ test('local multi-series curves, shared-time hit areas and date-time ticks agree
     const cross = svg.querySelector('.crosshair');
     for (const key of ['x1','x2','visibility']) cross.removeAttribute(key);
     function describe(node) {
-      return [node.localName, Object.fromEntries(Array.from(node.attributes, a => [a.name, a.value])),
+      const attrs = Array.from(node.attributes).filter(a => a.name !== 'data-inspected');
+      return [node.localName, Object.fromEntries(attrs.map(a => [a.name, a.value])),
         node.children.length ? Array.from(node.children, describe) : node.textContent];
     }
     return [describe(svg), describe(panel.querySelector('.legend'))];

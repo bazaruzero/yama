@@ -67,16 +67,28 @@
     return sign + magnitude.toFixed(2);
   }
 
-  function mean(values) {
+  function scaledMean(values) {
     const scale = Math.max(...values.map(Math.abs));
-    if (!scale) return "0";
+    if (!scale) return 0;
     let sum = 0, correction = 0;
     for (const raw of values) {
       const value = raw / scale - correction, next = sum + value;
       correction = (next - sum) - value;
       sum = next;
     }
-    return String(BigInt(round(Math.max(-1, Math.min(1, sum / values.length)) * scale)));
+    return Math.max(-1, Math.min(1, sum / values.length)) * scale;
+  }
+
+  function mean(values) {
+    const average = scaledMean(values);
+    const [whole, fraction = ""] = decimal(Math.abs(average)).split(".");
+    const digits = fraction.padEnd(3, "0");
+    let text = whole + "." + digits.slice(0, 2);
+    if (digits[2] >= "5") {
+      const cents = BigInt(whole + digits.slice(0, 2)) + 1n;
+      text = String(cents / 100n) + "." + String(cents % 100n).padStart(2, "0");
+    }
+    return average < 0 && text !== "0.00" ? "-" + text : text;
   }
 
   function legend(root, series, visible) {
@@ -116,7 +128,7 @@
     return 10 * base;
   }
 
-  function valueAxis(low, high) {
+  function valueAxis(low, high, fit = false) {
     const magnitude = Math.max(Math.abs(low), Math.abs(high));
     let scale = magnitude ? 2 ** Math.min(1023, Math.floor(Math.log2(magnitude))) : 1;
     if (magnitude && scale > magnitude) scale /= 2;
@@ -128,14 +140,14 @@
     const ymin = first * step, ymax = last * step;
     const y = value => bottom - (value / scale - ymin) / (ymax - ymin) * (bottom - top);
     const ticks = [];
-    let left = 48;
     for (let k = 0; k <= round(last - first); k++) {
       const value = (first + k) * step * scale;
       if (!Number.isFinite(value)) continue;
       const full = decimal(value || 0);
-      left = Math.max(left, Math.ceil(12.5 * full.length + 8));
       ticks.push({value, full, y: round(y(value))});
     }
+    const wide = fit ? labels(ticks.map(tick => tick.value), false, true) : ticks.map(tick => tick.full);
+    const left = Math.max(48, ...wide.map(label => Math.ceil(12.5 * label.length + 8)));
     return {ticks, left, y};
   }
 
@@ -146,8 +158,8 @@
     return second + (fraction ? "." + fraction : "") + "Z";
   }
 
-  function axes(svg, axis, start, span, x, earliest, compact) {
-    const captions = compact ? labels(axis.ticks.map(tick => tick.value), true) : null;
+  function axes(svg, axis, start, span, x, earliest, compact, fit = false) {
+    const captions = compact || fit ? labels(axis.ticks.map(tick => tick.value), compact, fit) : null;
     axis.ticks.forEach(({y, full}, index) => {
       element(svg, "line", {class: "grid", x1: axis.left, y1: y, x2: right, y2: y});
       const node = element(svg, "text", {class: "label label-y", x: axis.left - 6, y: y + 4,
@@ -207,19 +219,70 @@
       for (let j = i; j < end; j++) {
         const h = hits[j];
         const lower = j + 1 === end ? bottom : round((h.y + hits[j+1].y) * 50) / 100;
-        const value = reading(h.point.value), time = h.point.timestamp;
-        element(group, "rect", {class: "hit", x: coord(left), y: coord(upper), width: coord(edge-left),
-          height: coord(lower-upper), "data-x": coord(h.x), "data-series": h.name, "data-time": time,
-          "data-value": value, role: "img", "aria-label": [h.name, time, value].join(" ")});
+        writeHit(group, h, left, edge, upper, lower);
         upper = lower;
       }
       i = end;
       left = edge;
     }
+  }
+
+  function writeHit(group, hit, left, edge, upper, lower) {
+    const value = reading(hit.point.value), time = hit.point.timestamp;
+    element(group, "rect", {class: "hit", x: coord(left), y: coord(upper), width: coord(edge - left),
+      height: coord(lower - upper), "data-x": coord(hit.x), "data-series": hit.name, "data-time": time,
+      "data-value": value, role: "img", "aria-label": [hit.name, time, value].join(" ")});
+  }
+
+  function columnBounds(at, previous, next, left) {
+    const half = Math.min(12, 0.42 * (at - previous), 0.42 * (next - at));
+    return [Math.max(left, at - half), Math.min(right, at + half)];
+  }
+
+  function metricColumns(svg, hits, axis) {
+    hits.sort((a, b) => Number(a.point.time - b.point.time));
+    const baseline = axis.y(0);
+    let previous = -Infinity, hitLeft = axis.left;
+    for (let i = 0; i < hits.length;) {
+      const {point, x: at} = hits[i];
+      let end = i + 1;
+      while (end < hits.length && hits[end].point.time === point.time) end++;
+      const next = hits[end]?.x ?? Infinity;
+      const hitRight = end < hits.length ? (at + next) / 2 : right;
+      const [left, edge] = columnBounds(at, previous, next, axis.left);
+      const step = (edge - left) / (end - i);
+      const column = element(svg, "g", {class: "chart-column", "data-time": point.timestamp, fill: "transparent"});
+      for (let j = i; j < end; j++) {
+        const hit = hits[j], start = left + (j - i) * step;
+        let y = Math.min(baseline, hit.y), height = Math.abs(hit.y - baseline);
+        if (height < 1) {
+          y = Math.max(top, Math.min(bottom - 1, y - 0.5));
+          height = 1;
+        }
+        element(column, "rect", {class: "metric-bar", "data-series": hit.name, x: start, y, width: step,
+          height, fill: hit.color, "fill-opacity": 0.7});
+        const hitEdge = j + 1 === end ? hitRight : start + step;
+        writeHit(column, hit, hitLeft, hitEdge, top, bottom);
+        hitLeft = hitEdge;
+      }
+      previous = at;
+      i = end;
+    }
+  }
+
+  function crosshair(svg) {
     element(svg, "line", {class: "crosshair", visibility: "hidden", "pointer-events": "none", y1: top, y2: bottom});
   }
 
-  function render(snapshot, from, to, visibleNames, parseInstant, compact = false) {
+  function chartElement(root, from, to, left, compact, family) {
+    const attrs = {class: "chart", viewBox: "0 0 800 260", xmlns: svgNS, role: "group",
+      "aria-label": "Metric chart, UTC", "data-from": from, "data-to": to, "data-plot-left": left,
+      "data-plot-right": right, "data-plot-top": top, "data-plot-bottom": bottom, "data-compact": compact};
+    if (family) attrs["data-family"] = family;
+    return element(root, "svg", attrs);
+  }
+
+  function render(snapshot, from, to, visibleNames, parseInstant, compact = false, columns = false) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || start < snapshot.start || end > snapshot.end) return null;
     const visible = new Set(visibleNames);
@@ -240,32 +303,36 @@
       if (series.length > 1) legend(root, series, visible.size);
       return root;
     }
-    const axis = valueAxis(low, high), span = end - start;
+    const axis = columns ? valueAxis(Math.min(low, 0), Math.max(high, 0), true) : valueAxis(low, high);
+    const span = end - start;
     const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
-    const svg = element(root, "svg", {class: "chart", viewBox: "0 0 800 260", xmlns: svgNS, role: "group",
-      "aria-label": "Metric chart, UTC", "data-from": from, "data-to": to, "data-plot-left": axis.left,
-      "data-plot-right": right, "data-plot-top": top, "data-plot-bottom": bottom, "data-compact": compact});
-    axes(svg, axis, start, span, x, earliest, compact);
+    const svg = chartElement(root, from, to, axis.left, compact);
+    axes(svg, axis, start, span, x, earliest, compact, columns);
     const panelID = btoa(Array.from(new TextEncoder().encode(snapshot.panel), b => String.fromCharCode(b)).join(""))
       .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
     const hits = [];
     for (const s of series) {
       if (!s.points.length) continue;
-      const color = palette[s.index % palette.length], id = "area-" + panelID + "-" + s.index;
+      const color = palette[s.index % palette.length];
+      const vertices = s.points.map(point => ({x: x(point.time), y: axis.y(point.value), name: s.name, point, color}));
+      hits.push(...vertices);
+      if (columns) continue;
+      const id = "area-" + panelID + "-" + s.index;
       const gradient = element(element(svg, "defs"), "linearGradient", {id, x1: 0, y1: 0, x2: 0, y2: 1});
       element(gradient, "stop", {"stop-color": color, "stop-opacity": visible.size === 1 ? "0.18" : "0.09"});
       element(gradient, "stop", {offset: 1, "stop-color": color, "stop-opacity": 0});
-      const vertices = s.points.map(point => ({x: x(point.time), y: axis.y(point.value), name: s.name, point}));
-      hits.push(...vertices);
       const path = smoothPath(vertices);
       element(svg, "path", {class: "area", fill: "url(#" + id + ")", d: path + " V230 H" + coord(vertices[0].x) + " Z"});
       element(svg, "path", {class: "line", fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round",
         style: "stroke:" + color, d: path});
     }
-    hitAreas(svg, hits, axis.left);
+    if (columns) metricColumns(svg, hits, axis);
+    else hitAreas(svg, hits, axis.left);
+    crosshair(svg);
     legend(root, series, visible.size);
     return root;
   }
 
   window.YamaZoom = {read, render};
+  window.YamaPlot = {palette, top, right, bottom, element, coord, mean, columnBounds, valueAxis, axes, timestamp, chartElement, crosshair};
 })();

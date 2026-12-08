@@ -2,8 +2,8 @@
 # One dashboard panel per graph: name is the panel title, metric is the
 # metric name from the agent's metrics.yaml, description is optional.
 # metric accepts a single name or a list of names (any series mixable,
-# including multi-metric sub-series like db_stats.commits); a graph with
-# several metrics renders one panel with one line per series.
+# including multi-metric sub-series like db_stats.commits).
+# Set column_chart: true on a graph to display columns. The default is false.
 graphs:
   - name: "Connectivity"
     metric: select_1
@@ -11,3 +11,9 @@ graphs:
   # - name: "Database activity"
   #   metric: [db_stats.commits, db_stats.reads]
   #   description: "two series from one multi-metric query in one panel"
+
+  # Enable after adding wait_activity to metrics.yaml. The default is a stacked area.
+  # - name: "Wait activity"
+  #   family: wait_activity
+  #   description: "Sampled sessions by wait category"
+  #   column_chart: true

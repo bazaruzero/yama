@@ -418,7 +418,7 @@ test('pending refresh replacements use the latest mode and retain local zoom cov
     assert.deepEqual(await boundsOf(target), hour);
     await assertSample(target, 'reads', 30);
     assert.equal(await target.locator('.legend-current').textContent(), 'current 18000');
-    assert.equal(await target.locator('.legend-mean').textContent(), 'mean 15000');
+    assert.equal(await target.locator('.legend-mean').textContent(), 'mean 15000.00');
   }
   const beforeZoom = await stamp(target);
   assert.deepEqual(await traffic(page, () => drag(target)), quiet);

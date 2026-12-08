@@ -64,7 +64,7 @@ func (r timeRange) label() string {
 	}
 }
 
-func (r timeRange) panelURL(name, sourceID string) string {
+func (r timeRange) panelURL(name, sourceID, filter string) string {
 	path := "/panels/" + url.PathEscape(name)
 	q := url.Values{}
 	switch r.preset {
@@ -78,6 +78,9 @@ func (r timeRange) panelURL(name, sourceID string) string {
 	}
 	if sourceID != "" {
 		q.Set("source", sourceID)
+	}
+	if filter != "" {
+		q.Set(dynamicFilterKey(name), filter)
 	}
 	if len(q) == 0 {
 		return path

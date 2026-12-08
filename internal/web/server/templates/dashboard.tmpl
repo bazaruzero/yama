@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=source-history-1">
+  <link rel="stylesheet" href="/static/app.css?v=dynamic-series-3">
   <script src="/static/htmx.min.js" defer></script>
-  <script src="/static/axis-labels.js" defer></script>
-  <script src="/static/zoom.js?v=source-history-1" defer></script>
+  <script src="/static/axis-labels.js?v=dynamic-series-2" defer></script>
+  <script src="/static/zoom.js?v=dynamic-series-2" defer></script>
+  <script src="/static/stacked.js?v=dynamic-series-6" defer></script>
   {{if .SingleChart}}<script src="/static/chart-layout.js" defer></script>{{end}}
-  <script src="/static/app.js?v=source-history-2" defer></script>
+  <script src="/static/app.js?v=dynamic-series-5" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}">
@@ -75,7 +76,7 @@
   <p id="last-updated">Last updated <time>Awaiting data</time></p>
   <div id="banner" hx-get="/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
   <main class="grid{{if .SingleChart}} grid-single-chart{{end}}">
-    {{range .Panels}}<section class="panel" data-panel="{{.Graph.Name}}">
+    {{range .Panels}}<section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}>
       <header class="panel-header">
         <div>
           <h2>{{.Graph.Name}}</h2>

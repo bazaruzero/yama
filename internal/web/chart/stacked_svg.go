@@ -1,0 +1,231 @@
+package chart
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"time"
+)
+
+type stackVertex struct {
+	index                   int
+	x, left, right, low, hi float64
+	zero                    bool
+}
+
+func renderStackSVG(family string, frames []stackFrame, earliest time.Time, high float64, opts Options) string {
+	axis := makeValueAxis(0, high, opts.CompactYAxis, true)
+	from, to := opts.From, opts.To
+	elapsed := func(t time.Time) float64 {
+		return float64(t.Unix()-from.Unix())*1e9 + float64(t.Nanosecond()-from.Nanosecond())
+	}
+	span := elapsed(to)
+	x := func(t time.Time) float64 { return axis.left + elapsed(t)/span*(plotRight-axis.left) }
+	tickAt := func(k, divisions int) time.Time {
+		if k == divisions {
+			return to
+		}
+		offset := span * float64(k) / float64(divisions)
+		if offset < float64(math.MaxInt64) {
+			return from.Add(time.Duration(offset))
+		}
+		// Very wide calendar selections can exceed time.Duration.
+		seconds, fraction := math.Modf(offset / 1e9)
+		return time.Unix(from.Unix()+int64(seconds), int64(from.Nanosecond())+int64(fraction*1e9))
+	}
+	var b strings.Builder
+	writeChartStart(&b, from, to, axis.left, opts.CompactYAxis, family)
+	writeAxes(&b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest)
+	b.WriteString(`<g class="stack-plot">`)
+	if opts.Columns {
+		writeStackBars(&b, frames, axis, x)
+	} else {
+		writeStackArea(&b, frames, axis, x)
+	}
+	writeStackHits(&b, frames, axis, x, !opts.Columns)
+	b.WriteString(`</g>`)
+	writeChartEnd(&b)
+	return b.String()
+}
+
+func writeStackBars(b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64) {
+	for i, frame := range frames {
+		if len(frame.samples) == 0 {
+			continue
+		}
+		at := x(frame.time)
+		previous, next := math.Inf(-1), math.Inf(1)
+		if i > 0 {
+			previous = x(frames[i-1].time)
+		}
+		if i+1 < len(frames) {
+			next = x(frames[i+1].time)
+		}
+		left, right := columnBounds(at, previous, next, axis.left, plotRight)
+		collapsed := coord(left) == coord(right)
+		fmt.Fprintf(b, `<g class="chart-column stack-column" data-time="%s">`, utcTimestamp(frame.time))
+		for _, sample := range frame.samples {
+			category := sample.category
+			low, hi := axis.y(sample.lower), axis.y(sample.upper)
+			switch {
+			case sample.value == 0 || low == hi:
+				writeStackZero(b, category, at, hi)
+			case collapsed:
+				writeStackMark(b, category, at, low, hi)
+			default:
+				fmt.Fprintf(b, `<rect class="stack-layer stack-bar" data-series="%s" x="%g" y="%g" width="%g" height="%g" fill="%s" fill-opacity="0.7"/>`,
+					category.label, left, hi, right-left, low-hi, category.color)
+			}
+		}
+		b.WriteString(`</g>`)
+	}
+}
+
+func writeStackArea(b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64) {
+	vertices := make(map[*stackCategory][]stackVertex)
+	left := x(frames[0].time)
+	for i, frame := range frames {
+		at := x(frame.time)
+		right, nextLeft := at, at
+		if i+1 < len(frames) {
+			next := frames[i+1]
+			nextLeft = x(next.time)
+			if !sameStackMembers(frame, next) {
+				// Move every layer at one boundary when membership or rank changes.
+				right = (at + nextLeft) / 2
+				nextLeft = right
+			}
+		}
+		for _, sample := range frame.samples {
+			vertices[sample.category] = append(vertices[sample.category], stackVertex{
+				index: i, x: at, left: left, right: right, low: axis.y(sample.lower), hi: axis.y(sample.upper), zero: sample.value == 0,
+			})
+		}
+		left = nextLeft
+	}
+	for _, category := range slices.SortedFunc(maps.Keys(vertices), func(a, b *stackCategory) int { return cmp.Compare(a.key, b.key) }) {
+		points := vertices[category]
+		start := 0
+		for end := 1; end <= len(points); end++ {
+			if end == len(points) || points[end].index != points[end-1].index+1 {
+				writeStackSegment(b, category, points[start:end])
+				start = end
+			}
+		}
+	}
+}
+
+func writeStackSegment(b *strings.Builder, category *stackCategory, points []stackVertex) {
+	first := points[0]
+	// A single observation needs a mark if its band rounds to one SVG coordinate.
+	if len(points) > 1 || coord(first.left) != coord(first.right) {
+		fmt.Fprintf(b, `<path class="stack-layer" data-series="%s" fill="%s" fill-opacity="0.7" d="M %s %s`, category.label, category.color, coord(first.left), coord(first.hi))
+		for i, point := range points {
+			if i > 0 {
+				fmt.Fprintf(b, " L %s %s", coord(point.left), coord(point.hi))
+			}
+			if point.right > point.left {
+				fmt.Fprintf(b, " L %s %s", coord(point.right), coord(point.hi))
+			}
+		}
+		for i := len(points) - 1; i >= 0; i-- {
+			point := points[i]
+			if point.right > point.left {
+				fmt.Fprintf(b, " L %s %s", coord(point.right), coord(point.low))
+			}
+			fmt.Fprintf(b, " L %s %s", coord(point.left), coord(point.low))
+		}
+		b.WriteString(` Z"/>`)
+	} else if first.low != first.hi {
+		writeStackMark(b, category, first.x, first.low, first.hi)
+	}
+	for _, point := range points {
+		if point.zero || point.low == point.hi {
+			writeStackZero(b, category, point.x, point.hi)
+		}
+	}
+}
+
+func writeStackMark(b *strings.Builder, category *stackCategory, at, low, hi float64) {
+	fmt.Fprintf(b, `<line class="stack-mark" data-series="%s" x1="%s" x2="%s" y1="%s" y2="%s" stroke="%s" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`,
+		category.label, coord(at), coord(at), coord(low), coord(hi), category.color)
+}
+
+func writeStackZero(b *strings.Builder, category *stackCategory, at, y float64) {
+	fmt.Fprintf(b, `<circle class="stack-zero" data-series="%s" cx="%s" cy="%s" r="2.5" fill="%s"/>`, category.label, coord(at), coord(y), category.color)
+}
+
+func writeStackHits(b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64, stackedArea bool) {
+	left := axis.left
+	for i, frame := range frames {
+		at := x(frame.time)
+		edge := plotRight
+		if i+1 < len(frames) {
+			mid := (at + x(frames[i+1].time)) / 2
+			// Adjacent nanosecond samples can project to the same float64 x.
+			edge = max(left+1e-6, min(plotRight-float64(len(frames)-i-1)*1e-6, mid))
+		}
+		if len(frame.samples) > 0 {
+			writeStackColumn(b, frame, axis, left, edge, at, stackedArea)
+		}
+		// Empty snapshots reserve a column with no hit targets.
+		left = edge
+	}
+}
+
+func writeStackColumn(b *strings.Builder, frame stackFrame, axis valueAxis, left, right, at float64, stackedArea bool) {
+	stamp := utcTimestamp(frame.time)
+	writeHit := func(sample stackSample, upper, lower float64) {
+		value := decimalValue(sample.value)
+		label := sample.category.label
+		fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`,
+			left, upper, right-left, lower-upper, coord(at), label, stamp, value, label, stamp, value)
+	}
+	if !stackedArea {
+		writeBarHitRegions(frame.samples, axis, writeHit)
+		return
+	}
+	upper := padTop
+	minHeight := math.Min(2, (plotBottom-padTop)/float64(len(frame.samples)))
+	center := func(sample stackSample) float64 { return (axis.y(sample.lower) + axis.y(sample.upper)) / 2 }
+	for j := len(frame.samples) - 1; j >= 0; j-- {
+		sample := frame.samples[j]
+		lower := plotBottom
+		if j > 0 {
+			mid := (center(sample) + center(frame.samples[j-1])) / 2
+			// Preserve a distinct hit area even for coincident zero-height layers.
+			lower = max(upper+minHeight, min(plotBottom-float64(j)*minHeight, mid))
+		}
+		writeHit(sample, upper, lower)
+		upper = lower
+	}
+}
+
+func writeBarHitRegions(samples []stackSample, axis valueAxis, writeHit func(stackSample, float64, float64)) {
+	var marks []stackSample
+	for j := len(samples) - 1; j >= 0; j-- {
+		sample := samples[j]
+		upper, lower := axis.y(sample.upper), axis.y(sample.lower)
+		if upper == lower {
+			marks = append(marks, sample)
+			continue
+		}
+		if j == len(samples)-1 {
+			upper = padTop
+		}
+		writeHit(sample, upper, lower)
+	}
+	if len(marks) == 0 {
+		return
+	}
+	// Give coincident markers separate targets in the headroom above the stack.
+	headroom := axis.y(samples[len(samples)-1].upper) - padTop
+	for i, sample := range marks {
+		upper := padTop + headroom*float64(i)/float64(len(marks))
+		lower := padTop + headroom*float64(i+1)/float64(len(marks))
+		writeHit(sample, upper, lower)
+	}
+}

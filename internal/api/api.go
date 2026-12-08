@@ -2,12 +2,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/store"
 )
@@ -19,12 +21,14 @@ const defaultWindow = 3 * time.Hour
 type metricReader interface {
 	Query(name string, from, to time.Time) ([]store.Point, error)
 	Source() source.Descriptor
+	VisitSnapshots(ctx context.Context, family string, from, to time.Time, visit func(dynamic.Snapshot) error) error
 }
 
 // Server serves the metric data REST API.
 type Server struct {
-	store metricReader
-	log   *slog.Logger
+	store        metricReader
+	log          *slog.Logger
+	historySlots chan struct{}
 	// now supplies the current time; injectable for tests.
 	now func() time.Time
 }
@@ -34,7 +38,12 @@ func NewServer(st metricReader, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{store: st, log: log, now: func() time.Time { return time.Now().UTC() }}
+	return &Server{
+		store:        st,
+		log:          log,
+		historySlots: make(chan struct{}, dynamic.MaxConcurrentHistories),
+		now:          func() time.Time { return time.Now().UTC() },
+	}
 }
 
 // Handler returns the routed HTTP handler for the read-only API.
@@ -42,6 +51,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/source", s.handleSource)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/data", s.handleMetricData)
+	mux.HandleFunc("GET /api/v1/dynamic/snapshots", s.handleDynamicHistory)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)
@@ -58,15 +68,8 @@ type dataPoint struct {
 }
 
 func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
-	selectedID, present, err := source.ParseSelector(r.URL.RawQuery)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	currentID := s.store.Source().ID
-	if present && selectedID != currentID {
-		w.Header().Set(source.IDHeader, currentID)
-		writeError(w, http.StatusConflict, "requested source differs from the current source")
+	currentID, ok := s.selectSource(w, r)
+	if !ok {
 		return
 	}
 
@@ -100,6 +103,21 @@ func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set(source.IDHeader, currentID)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) selectSource(w http.ResponseWriter, r *http.Request) (string, bool) {
+	selectedID, present, err := source.ParseSelector(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return "", false
+	}
+	currentID := s.store.Source().ID
+	if present && selectedID != currentID {
+		w.Header().Set(source.IDHeader, currentID)
+		writeError(w, http.StatusConflict, "requested source differs from the current source")
+		return "", false
+	}
+	return currentID, true
 }
 
 // parseTimeParam parses an RFC3339 query parameter, returning def when the

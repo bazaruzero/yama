@@ -202,7 +202,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=source-history-2"`, `href="/static/app.css?v=source-history-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=dynamic-series-5"`, `href="/static/app.css?v=dynamic-series-3"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -212,17 +212,20 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 func TestChartScriptOrder(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
 	for path, scripts := range map[string][]string{
-		"/":              {"axis-labels", "zoom", "app"},
-		"/chart?panel=A": {"axis-labels", "zoom", "chart-layout", "app"},
+		"/":              {"axis-labels", "zoom", "stacked", "app"},
+		"/chart?panel=A": {"axis-labels", "zoom", "stacked", "chart-layout", "app"},
 	} {
 		page := get(t, ts.URL+path)
 		last := -1
 		for _, script := range scripts {
 			asset := script + ".js"
-			if script == "zoom" {
-				asset += "?v=source-history-1"
-			} else if script == "app" {
-				asset += "?v=source-history-2"
+			switch script {
+			case "axis-labels", "zoom":
+				asset += "?v=dynamic-series-2"
+			case "app":
+				asset += "?v=dynamic-series-5"
+			case "stacked":
+				asset += "?v=dynamic-series-6"
 			}
 			index := strings.Index(page, `src="/static/`+asset+`" defer`)
 			if index <= last {

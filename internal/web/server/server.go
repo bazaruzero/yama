@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/chart"
@@ -27,9 +28,11 @@ var templatesFS embed.FS
 
 // Panel body states.
 const (
-	stateChart  = "chart"
-	stateNoData = "nodata"
-	stateError  = "error"
+	stateChart              = "chart"
+	stateNoData             = "nodata"
+	stateError              = "error"
+	stateDynamicNotice      = "dynamic-notice"
+	stateDynamicUnavailable = "dynamic-unavailable"
 )
 
 // connectivity records the last metric load and its source for the banner.
@@ -55,15 +58,16 @@ func (c *connectivity) failed(sourceID string) bool {
 
 // Server renders the dashboard and proxies metric data from the agent.
 type Server struct {
-	cfg       config.SystemConfig
-	graphs    []config.Graph
-	client    *agent.Client
-	log       *slog.Logger
-	now       func() time.Time
-	conn      connectivity
-	tmpl      *template.Template
-	webHost   string
-	agentHost string
+	cfg          config.SystemConfig
+	graphs       []config.Graph
+	client       *agent.Client
+	log          *slog.Logger
+	now          func() time.Time
+	conn         connectivity
+	tmpl         *template.Template
+	webHost      string
+	agentHost    string
+	dynamicSlots chan struct{}
 }
 
 // NewServer creates the dashboard server. The agent client must be
@@ -81,14 +85,15 @@ func NewServer(cfg config.SystemConfig, graphs []config.Graph, client *agent.Cli
 		webHost = "Unknown"
 	}
 	return &Server{
-		cfg:       cfg,
-		graphs:    graphs,
-		client:    client,
-		log:       log,
-		now:       func() time.Time { return time.Now().UTC() },
-		tmpl:      tmpl,
-		webHost:   webHost,
-		agentHost: agent.FormatEndpoint(cfg.Agent.Host, cfg.Agent.Port),
+		cfg:          cfg,
+		graphs:       graphs,
+		client:       client,
+		log:          log,
+		now:          func() time.Time { return time.Now().UTC() },
+		tmpl:         tmpl,
+		webHost:      webHost,
+		agentHost:    agent.FormatEndpoint(cfg.Agent.Host, cfg.Agent.Port),
+		dynamicSlots: make(chan struct{}, dynamic.MaxConcurrentHistories),
 	}, nil
 }
 
@@ -116,6 +121,10 @@ type panelView struct {
 	Compact                 bool
 	Chart                   template.HTML
 	ZoomData                template.JS
+	DynamicZoomData         template.JS
+	DynamicMessage          string
+	ShowAllDynamicSeries    bool
+	dynamicFilter           string
 }
 
 type dashboardView struct {
@@ -154,7 +163,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		q.Set("source", scope.requestedID)
 	}
 	for i := range views {
-		views[i].ChartURL = chartViewURL(views[i].Graph.Name, q)
+		views[i].ChartURL = chartViewURL(views[i].Graph.Name, q, views[i].dynamicFilter)
 	}
 
 	title := "YAMA Dashboard"
@@ -163,7 +172,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		if scope.ID == "" {
 			// A discovery probe is unbound. Leave the browser URL pinned.
 			q.Del("source")
-			views[0].PanelURL = chartViewURL(graphs[0].Name, q)
+			views[0].PanelURL = chartViewURL(graphs[0].Name, q, views[0].dynamicFilter)
 		}
 		title = graphs[0].Name + " — YAMA"
 	}
@@ -209,12 +218,14 @@ func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, g config.Gr
 		return
 	}
 	q := r.URL.Query()
-	views, conflict := s.fetchPanels(r.Context(), []config.Graph{g}, s.cfg.Refresh.EffectiveInterval(), q, dashboardRange(q), s.now().UTC(), id)
+	views, conflict := s.fetchPanels(r.Context(), []config.Graph{g}, s.cfg.Refresh.EffectiveInterval(), q, r.URL.RawQuery, dashboardRange(q), s.now().UTC(), id)
 	if conflict != nil {
 		writeSourceConflict(w, conflict.CurrentID)
 		return
 	}
-	s.conn.set(id, views[0].State != stateError)
+	if views[0].State != stateDynamicUnavailable {
+		s.conn.set(id, views[0].State != stateError)
+	}
 	w.Header().Set(source.IDHeader, id)
 	s.render(w, http.StatusOK, "panelbody.tmpl", views[0])
 }
@@ -233,14 +244,14 @@ func (s *Server) handleBanner(w http.ResponseWriter, r *http.Request) {
 
 // fetchPanels shares one source and cancellation context across the load.
 // A verified conflict invalidates the entire set, even if a series succeeded.
-func (s *Server) fetchPanels(ctx context.Context, graphs []config.Graph, interval time.Duration, q url.Values, global timeRange, now time.Time, sourceID string) ([]panelView, *agent.SourceConflict) {
+func (s *Server) fetchPanels(ctx context.Context, graphs []config.Graph, interval time.Duration, q url.Values, rawQuery string, global timeRange, now time.Time, sourceID string) ([]panelView, *agent.SourceConflict) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	views := make([]panelView, len(graphs))
 	var wg sync.WaitGroup
 	for i, graph := range graphs {
 		wg.Go(func() {
-			views[i] = s.fetchPanel(ctx, cancel, graph, interval, q, global, now, sourceID)
+			views[i] = s.fetchPanel(ctx, cancel, graph, interval, q, rawQuery, global, now, sourceID)
 		})
 	}
 	wg.Wait()
@@ -253,26 +264,35 @@ func (s *Server) fetchPanels(ctx context.Context, graphs []config.Graph, interva
 // points for the effective display window from the agent concurrently. Any
 // series fetch failing marks the panel as error; a chart renders when at
 // least one series has data in the window.
-func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc, g config.Graph, interval time.Duration, q url.Values, selected timeRange, now time.Time, sourceID string) panelView {
+func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc, g config.Graph, interval time.Duration, q url.Values, rawQuery string, selected timeRange, now time.Time, sourceID string) panelView {
 	value := "inherit"
 	if override, ok := readRange(q, "p."+g.Name+"."); ok {
 		selected = override
 		value = selected.value()
 	}
+	var filter dynamicFilter
+	if g.Family != "" {
+		filter = readDynamicFilter(q, rawQuery, g.Name, g.Family)
+	}
 	view := panelView{
-		Graph:       g,
-		PanelURL:    selected.panelURL(g.Name, sourceID),
-		Presets:     presets,
-		RangeValue:  value,
-		WindowLabel: selected.label(),
-		Interval:    interval.String(),
-		State:       stateError,
-		Compact:     compactMode(q, g.Name),
+		Graph:         g,
+		PanelURL:      selected.panelURL(g.Name, sourceID, filter.value),
+		Presets:       presets,
+		RangeValue:    value,
+		WindowLabel:   selected.label(),
+		Interval:      interval.String(),
+		State:         stateError,
+		Compact:       compactMode(q, g.Name),
+		dynamicFilter: filter.value,
 	}
 	if sourceID == "" {
 		return view
 	}
 	from, to := selected.bounds(now)
+	window := chart.Options{From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact, Columns: g.ColumnChart}
+	if g.Family != "" {
+		return s.fetchDynamicPanel(ctx, cancel, view, filter, window, sourceID)
+	}
 
 	visible := visibleSeries(q, g.Name, g.Metric)
 	series := make([]chart.Series, len(g.Metric))
@@ -311,7 +331,6 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 	}
 
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
-	window := chart.Options{From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact}
 	if snapshot, err := chart.ZoomSnapshot(series, window, sourceID); err != nil {
 		s.log.Warn("panel zoom snapshot encoding failed", "graph", g.Name, "from", from, "to", to, "error", err)
 	} else {

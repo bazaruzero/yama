@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/dynamic"
 	"gopkg.in/yaml.v3"
 )
 
@@ -120,14 +122,15 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	return &cfg, nil
 }
 
-// MetricType is the kind of a metric: counter (cumulative), gauge (point
-// value), or multi (one query producing several named columns).
+// MetricType is the kind of a metric: counter, gauge, multi (named columns),
+// or dynamic (a variable set of category/value rows).
 type MetricType string
 
 const (
 	MetricTypeCounter MetricType = "counter"
 	MetricTypeGauge   MetricType = "gauge"
 	MetricTypeMulti   MetricType = "multi"
+	MetricTypeDynamic MetricType = "dynamic"
 )
 
 // Metric is a single metric definition from the metrics configuration file.
@@ -136,6 +139,9 @@ type Metric struct {
 	Query        string                `yaml:"query"`
 	Type         MetricType            `yaml:"type"`
 	Columns      map[string]MetricType `yaml:"columns"`
+	ValueType    dynamic.ValueType     `yaml:"value_type"`
+	KeyColumn    string                `yaml:"key_column"`
+	ValueColumn  string                `yaml:"value_column"`
 	Enabled      *bool                 `yaml:"enabled"`
 	Interval     Duration              `yaml:"interval"`
 	QueryTimeout Duration              `yaml:"query_timeout"`
@@ -167,6 +173,21 @@ func (m Metric) EffectiveQueryTimeout(global time.Duration) time.Duration {
 // MetricsConfig is the root of the metrics configuration file.
 type MetricsConfig struct {
 	Metrics []Metric `yaml:"metrics"`
+}
+
+// Keep type-specific YAML fields as nodes so null is distinguishable from
+// omission and errors can identify the metric and field.
+type metricDefinition struct {
+	Name         string     `yaml:"name"`
+	Query        string     `yaml:"query"`
+	Type         MetricType `yaml:"type"`
+	Enabled      *bool      `yaml:"enabled"`
+	Interval     Duration   `yaml:"interval"`
+	QueryTimeout Duration   `yaml:"query_timeout"`
+	Columns      yaml.Node  `yaml:"columns"`
+	ValueType    yaml.Node  `yaml:"value_type"`
+	KeyColumn    yaml.Node  `yaml:"key_column"`
+	ValueColumn  yaml.Node  `yaml:"value_column"`
 }
 
 // effectiveWithSource resolves a metric duration against its global fallback,
@@ -201,14 +222,24 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read metrics config %q: %w", path, err)
 	}
-	var cfg MetricsConfig
+	var file struct {
+		Metrics []metricDefinition `yaml:"metrics"`
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
+	if err := dec.Decode(&file); err != nil {
 		return nil, fmt.Errorf("parse metrics config %q: %w", path, err)
 	}
+	var cfg MetricsConfig
+	if file.Metrics != nil {
+		cfg.Metrics = make([]Metric, 0, len(file.Metrics))
+	}
 	seen := make(map[string]bool)
-	for i, m := range cfg.Metrics {
+	for i, raw := range file.Metrics {
+		m := Metric{
+			Name: raw.Name, Query: raw.Query, Type: raw.Type, Enabled: raw.Enabled,
+			Interval: raw.Interval, QueryTimeout: raw.QueryTimeout,
+		}
 		if m.Name == "" {
 			return nil, fmt.Errorf("metrics config %q: metric #%d is missing a name", path, i+1)
 		}
@@ -219,26 +250,13 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		if m.Query == "" {
 			return nil, fmt.Errorf("metrics config %q: metric %q is missing a query", path, m.Name)
 		}
-		switch m.Type {
-		case MetricTypeCounter, MetricTypeGauge:
-			if m.Columns != nil {
-				return nil, fmt.Errorf("metrics config %q: metric %q: columns is only valid for type multi", path, m.Name)
-			}
-		case MetricTypeMulti:
-			if len(m.Columns) == 0 {
-				return nil, fmt.Errorf("metrics config %q: metric %q of type multi requires a non-empty columns map", path, m.Name)
-			}
-			for col, colType := range m.Columns {
-				if colType != MetricTypeCounter && colType != MetricTypeGauge {
-					return nil, fmt.Errorf("metrics config %q: metric %q column %q has unknown type %q (must be counter or gauge)", path, m.Name, col, colType)
-				}
-			}
-		default:
-			return nil, fmt.Errorf("metrics config %q: metric %q has unknown type %q (must be counter, gauge, or multi)", path, m.Name, m.Type)
+		if err := raw.applyTypeFields(&m); err != nil {
+			return nil, fmt.Errorf("metrics config %q: %w", path, err)
 		}
 		if m.QueryTimeout.Duration < 0 {
 			return nil, fmt.Errorf("metrics config %q: metric %q has negative query_timeout %s", path, m.Name, m.QueryTimeout.Duration)
 		}
+		cfg.Metrics = append(cfg.Metrics, m)
 	}
 	// Sub-series names derived from multi metrics (<parent>.<column>) must
 	// not collide with any declared metric name or other sub-series name.
@@ -255,6 +273,74 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		}
 	}
 	return &cfg, nil
+}
+
+func (raw *metricDefinition) applyTypeFields(m *Metric) error {
+	if m.Type == MetricTypeDynamic {
+		if err := raw.applyDynamicFields(m); err != nil {
+			return fmt.Errorf("metric %q: %w", m.Name, err)
+		}
+		return nil
+	}
+	for _, field := range []struct {
+		name string
+		node *yaml.Node
+	}{
+		{"value_type", &raw.ValueType}, {"key_column", &raw.KeyColumn}, {"value_column", &raw.ValueColumn},
+	} {
+		if !field.node.IsZero() {
+			return fmt.Errorf("metric %q: %s is only valid for type dynamic", m.Name, field.name)
+		}
+	}
+	if err := raw.Columns.Decode(&m.Columns); err != nil {
+		return fmt.Errorf("metric %q: columns: %w", m.Name, err)
+	}
+	switch m.Type {
+	case MetricTypeCounter, MetricTypeGauge:
+		if m.Columns != nil {
+			return fmt.Errorf("metric %q: columns is only valid for type multi", m.Name)
+		}
+	case MetricTypeMulti:
+		if len(m.Columns) == 0 {
+			return fmt.Errorf("metric %q of type multi requires a non-empty columns map", m.Name)
+		}
+		for col, colType := range m.Columns {
+			if colType != MetricTypeCounter && colType != MetricTypeGauge {
+				return fmt.Errorf("metric %q column %q has unknown type %q (must be counter or gauge)", m.Name, col, colType)
+			}
+		}
+	default:
+		return fmt.Errorf("metric %q has unknown type %q (must be counter, gauge, multi, or dynamic)", m.Name, m.Type)
+	}
+	return nil
+}
+
+func (raw *metricDefinition) applyDynamicFields(m *Metric) error {
+	if !raw.Columns.IsZero() {
+		return fmt.Errorf("columns is only valid for type multi")
+	}
+	if err := raw.ValueType.Decode(&m.ValueType); err != nil {
+		return fmt.Errorf("value_type: %w", err)
+	}
+	if m.ValueType != dynamic.Counter && m.ValueType != dynamic.Gauge {
+		return fmt.Errorf("value_type must be counter or gauge, got %q", m.ValueType)
+	}
+	if err := raw.KeyColumn.Decode(&m.KeyColumn); err != nil {
+		return fmt.Errorf("key_column: %w", err)
+	}
+	if strings.TrimSpace(m.KeyColumn) == "" {
+		return fmt.Errorf("key_column must be a nonblank alias")
+	}
+	if err := raw.ValueColumn.Decode(&m.ValueColumn); err != nil {
+		return fmt.Errorf("value_column: %w", err)
+	}
+	if strings.TrimSpace(m.ValueColumn) == "" {
+		return fmt.Errorf("value_column must be a nonblank alias")
+	}
+	if m.KeyColumn == m.ValueColumn {
+		return fmt.Errorf("value_column must differ from key_column")
+	}
+	return nil
 }
 
 // Duration is a time.Duration that unmarshals from either a duration string

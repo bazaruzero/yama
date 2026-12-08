@@ -1,10 +1,9 @@
-// Package chart renders metric data points as server-side SVG line charts.
+// Package chart renders metric data points as server-side SVG charts.
 package chart
 
 import (
 	"encoding/base64"
 	"fmt"
-	"html"
 	"math"
 	"sort"
 	"strconv"
@@ -42,6 +41,8 @@ type Options struct {
 	Panel string
 	// CompactYAxis abbreviates the display of Y-axis values.
 	CompactYAxis bool
+	// Columns selects a column chart. Dynamic categories stack within each column.
+	Columns bool
 }
 
 // Series is one named metric series rendered as a single line.
@@ -70,8 +71,8 @@ func Clip(series []Series, opts Options) []Series {
 	return out
 }
 
-// Render returns an inline SVG line chart with one line per series for the
-// window in opts, with UTC time and value axis labels and a legend below
+// Render returns an inline SVG line or column chart for the window in opts,
+// with UTC time and value axis labels and a legend below
 // the chart. All series share one absolute y-axis (no normalization).
 // A single series keeps the stylesheet accent color and shows a
 // min/max/current legend; multiple series get distinct palette colors and a
@@ -115,103 +116,44 @@ func Render(series []Series, opts Options) string {
 		to = from.Add(time.Second)
 	}
 
-	// Scale before subtracting extrema so opposite-sign large values and
-	// subnormal ranges can share the same tick and projection arithmetic.
-	magnitude := math.Max(math.Abs(vmin), math.Abs(vmax))
-	scale := 1.0
-	if magnitude > 0 {
-		_, exponent := math.Frexp(magnitude)
-		scale = math.Ldexp(1, exponent-1)
+	if opts.Columns {
+		vmin, vmax = min(vmin, 0), max(vmax, 0)
 	}
-	lo, hi := vmin/scale, vmax/scale
-	// Around a constant value, reserve enough space for distinct readable
-	// ticks, even when neighboring samples differ by only one ULP.
-	if hi-lo < 1e-10 {
-		lo -= 0.5
-		hi += 0.5
-	}
-	step := niceStep((hi-lo)/4*scale) / scale
-	if step == 0 || math.IsInf(step, 0) {
-		step = math.Max((hi-lo)/4, math.SmallestNonzeroFloat64)
-	}
-	// Keep at least eight percent of the observed span above the peak,
-	// then round upward to a readable tick. Data and summaries stay exact.
-	lowTick, highTick := math.Floor(lo/step), math.Ceil((hi+(hi-lo)*0.08)/step)
-	ymin, ymax := lowTick*step, highTick*step
-	// Count intervals separately: incrementing a large tick index by one
-	// can fail to advance at float64 precision.
-	intervals := int(math.Round(highTick - lowTick))
-	ticks := make([]float64, 0, intervals+1)
-	for i := 0; i <= intervals; i++ {
-		value := (lowTick + float64(i)) * step * scale
-		if math.IsInf(value, 0) {
-			continue
-		}
-		ticks = append(ticks, value)
-	}
-	fullLabels := axisLabels(ticks, false)
-	left := padL
-	for _, label := range fullLabels {
-		// The narrow layout uses 20-unit tabular labels. Allow for a
-		// digit's advance and a small gap on each side of the text.
-		left = math.Max(left, math.Ceil(12.5*float64(len(label))+8))
-	}
-	labels := fullLabels
-	if opts.CompactYAxis {
-		labels = axisLabels(ticks, true)
-	}
-	plotRight, plotBottom := width-padR, height-padBot
-	xOf := func(ts time.Time) float64 { return left + float64(ts.Sub(from))/float64(to.Sub(from))*(plotRight-left) }
-	yOf := func(value float64) float64 { return plotBottom - (value/scale-ymin)/(ymax-ymin)*(plotBottom-padTop) }
+	axis := makeValueAxis(vmin, vmax, opts.CompactYAxis, opts.Columns)
+	left := axis.left
+	span := to.Sub(from)
+	xOf := func(ts time.Time) float64 { return left + float64(ts.Sub(from))/float64(span)*(plotRight-left) }
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Metric chart, UTC" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g" data-compact="%t">`, width, height, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano), left, plotRight, padTop, plotBottom, opts.CompactYAxis)
-	for i, value := range ticks {
-		y := math.Round(yOf(value))
-		full, caption := fullLabels[i], labels[i]
-		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/><text class="label label-y" x="%g" y="%g" text-anchor="end" data-value="%s"`, left, y, plotRight, y, left-6, y+4, full)
-		if caption == full {
-			fmt.Fprintf(&b, `>%s</text>`, full)
-			continue
-		}
-		fmt.Fprintf(&b, ` role="img" aria-label="%s"><tspan aria-hidden="true">%s</tspan></text>`, full, caption)
-	}
-	layout, formatAttr, divisions := "15:04", "", 6
-	if to.Sub(from) >= 12*time.Hour {
-		layout, formatAttr, divisions = "01-02 15:04", ` data-time-format="date-time"`, 2
-	}
-	for k := 0; k <= divisions; k++ {
-		ts := from.Add(time.Duration(float64(to.Sub(from)) * float64(k) / float64(divisions)))
-		anchor := "middle"
-		if k == 0 {
-			anchor = "start"
-		} else if k == divisions {
-			anchor = "end"
-		}
-		fmt.Fprintf(&b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s"%s data-time="%s">%s</text>`, math.Round(xOf(ts)), plotBottom+18, anchor, formatAttr, ts.UTC().Format(time.RFC3339Nano), ts.UTC().Format(layout))
-	}
-	if earliest.Sub(from) >= to.Sub(from)/2 {
-		fmt.Fprintf(&b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">No earlier samples</text>`, (left+xOf(earliest))/2, (padTop+plotBottom)/2)
-	}
+	writeChartStart(&b, from, to, left, opts.CompactYAxis, "")
+	writeAxes(&b, axis, xOf, func(k, divisions int) time.Time {
+		return from.Add(time.Duration(float64(span) * float64(k) / float64(divisions)))
+	}, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest)
 	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
 	var hits []hit
 	for i, s := range in {
 		if s.Hidden || len(s.Points) == 0 {
 			continue
 		}
-		id := fmt.Sprintf("area-%s-%d", panelID, i)
 		color := seriesColorAt(i)
+		plotted := decimate(s.Points)
+		name := escapedIdentity(s.Name)
+		if opts.Columns {
+			for _, p := range plotted {
+				hits = append(hits, hit{x: xOf(p.Timestamp), y: axis.y(p.Value), series: name, point: p, color: color})
+			}
+			continue
+		}
+		id := fmt.Sprintf("area-%s-%d", panelID, i)
 		opacity := "0.18"
 		if visible > 1 {
 			opacity = "0.09"
 		}
 		fmt.Fprintf(&b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
-		plotted := decimate(s.Points)
 		verts := make([][2]float64, len(plotted))
-		name := html.EscapeString(s.Name)
 		for j, p := range plotted {
-			x, y := xOf(p.Timestamp), yOf(p.Value)
+			x, y := xOf(p.Timestamp), axis.y(p.Value)
 			verts[j] = [2]float64{x, y}
-			hits = append(hits, hit{x, y, name, p})
+			hits = append(hits, hit{x: x, y: y, series: name, point: p})
 		}
 		path := smoothPath(verts)
 		// A short capped stroke marks an isolated observation.
@@ -221,10 +163,14 @@ func Render(series []Series, opts Options) string {
 		fmt.Fprintf(&b, `<path class="area" fill="url(#%s)" d="%s V%g H%s Z"/>`, id, path, plotBottom, coord(verts[0][0]))
 		fmt.Fprintf(&b, `<path class="line" fill="none" stroke-linejoin="round" stroke-linecap="round" style="stroke:%s" d="%s"/>`, color, path)
 	}
-	b.WriteString(`<g fill="transparent">`)
-	writeHits(&b, hits, left, plotRight, plotBottom)
-	b.WriteString("</g>")
-	fmt.Fprintf(&b, `<line class="crosshair" visibility="hidden" pointer-events="none" y1="%g" y2="%g"/></svg>`, padTop, plotBottom)
+	if opts.Columns {
+		writeMetricColumns(&b, hits, axis)
+	} else {
+		b.WriteString(`<g fill="transparent">`)
+		writeHits(&b, hits, left, plotRight, plotBottom)
+		b.WriteString("</g>")
+	}
+	writeChartEnd(&b)
 	b.WriteString(Legend(in))
 	return b.String()
 }
@@ -243,7 +189,7 @@ func Legend(series []Series) string {
 	b.WriteString(`<ul class="legend" aria-label="Series">`)
 	interactive := len(series) > 1
 	for i, s := range series {
-		name := html.EscapeString(s.Name)
+		name := escapedIdentity(s.Name)
 		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s">`, name, i, seriesColorAt(i))
 		if interactive {
 			fmt.Fprintf(&b, `<button type="button" data-series="%s" aria-pressed="%t">`, name, !s.Hidden)
@@ -285,26 +231,42 @@ func decimalValue(value float64) string {
 // meanValue uses all selected-window readings, before display decimation.
 // Scaling and compensated summation avoid overflow and reduce rounding loss.
 func meanValue(points []agent.Point) string {
+	return formatMean(scaledMean(points, func(point agent.Point) float64 { return point.Value }))
+}
+
+func formatMean(mean float64) string {
+	whole, fraction, _ := strings.Cut(decimalValue(math.Abs(mean)), ".")
+	fraction += "000"
+	text := whole + "." + fraction[:2]
+	if fraction[2] >= '5' {
+		// A float with fractional cents is small enough for a uint64 cent
+		// count. Use the decimal digits so 1.005 rounds to 1.01.
+		cents, _ := strconv.ParseUint(whole+fraction[:2], 10, 64)
+		cents++
+		text = fmt.Sprintf("%d.%02d", cents/100, cents%100)
+	}
+	if mean < 0 && text != "0.00" {
+		return "-" + text
+	}
+	return text
+}
+
+func scaledMean[T any](readings []T, number func(T) float64) float64 {
 	scale := 0.0
-	for _, point := range points {
-		scale = math.Max(scale, math.Abs(point.Value))
+	for _, reading := range readings {
+		scale = math.Max(scale, math.Abs(number(reading)))
 	}
 	if scale == 0 {
-		return "0"
+		return 0
 	}
 	sum, correction := 0.0, 0.0
-	for _, point := range points {
-		value := point.Value/scale - correction
+	for _, reading := range readings {
+		value := number(reading)/scale - correction
 		next := sum + value
 		correction = (next - sum) - value
 		sum = next
 	}
-	mean := math.Max(-1, math.Min(1, sum/float64(len(points)))) * scale
-	text := strconv.FormatFloat(math.Round(mean), 'f', 0, 64)
-	if text == "-0" {
-		return "0"
-	}
-	return text
+	return math.Max(-1, math.Min(1, sum/float64(len(readings)))) * scale
 }
 
 // decimate keeps the endpoints and the extrema in each occupied time bucket.
@@ -362,6 +324,7 @@ type hit struct {
 	x, y   float64
 	series string
 	point  agent.Point
+	color  string
 }
 
 // writeHits partitions time at adjacent sample midpoints. At shared times,
@@ -390,14 +353,18 @@ func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64) {
 			if j+1 < end {
 				lower = math.Round((h.y+hits[j+1].y)*50) / 100
 			}
-			ts := h.point.Timestamp.UTC().Format(time.RFC3339Nano)
-			value := fmtVal(h.point.Value)
-			fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`, coord(left), coord(top), coord(edge-left), coord(lower-top), coord(h.x), h.series, ts, value, h.series, ts, value)
+			writeHit(b, h, left, edge, top, lower)
 			top = lower
 		}
 		left = edge
 		i = end
 	}
+}
+
+func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64) {
+	ts := utcTimestamp(h.point.Timestamp)
+	value := fmtVal(h.point.Value)
+	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`, coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, value, h.series, ts, value)
 }
 
 // coord rounds geometry to hundredths of a view-box unit for compact SVG.

@@ -20,6 +20,7 @@ A minimal PostgreSQL metrics collector with a companion web dashboard. Single st
 - Embedded BadgerDB storage — no external database server
 - REST API for querying collected data points
 - Independent metric history for each configured PostgreSQL source
+- Dynamic metric families with stacked activity charts
 - Web dashboard (`yama-web`): live auto-refreshing panels served by a standalone binary
 - Graceful shutdown on SIGTERM/SIGINT
 - Static binaries, pure Go: copy and run
@@ -122,6 +123,25 @@ well-formed ID for a different source returns `409 Conflict` and the current
 ID in `Yama-Source-ID`. Once the agent is running, source discovery reports
 the configured target without testing PostgreSQL connectivity.
 
+To query a dynamic family, request its complete snapshots for the selected
+source and window.
+
+```sh
+curl -i --get --data-urlencode 'family=wait_activity' \
+  --data-urlencode "source=$source_id" \
+  'http://localhost:8080/api/v1/dynamic/snapshots'
+```
+
+The response includes `family` and `snapshots`. Each snapshot has a
+`timestamp`, `value_type`, and an `observations` array of `{key, value}`
+objects. An empty observations array records a successful collection with
+zero rows. A category with `value: 0` is a reported reading.
+
+Family reads support the same `from`, `to`, and `source` parameters. A range
+over 100,000 snapshots, 500,000 observations, 512 categories, or 32 MiB of
+encoded data returns `422` with `dynamic_range_too_large`. A busy agent can
+return `503` with `dynamic_history_busy`.
+
 ### 5. Stop
 
 `Ctrl+C` or `kill -TERM <pid>` — the agent drains and exits cleanly.
@@ -165,13 +185,17 @@ graphs:
     description: "several series in one panel"
 ```
 
-`name` is the panel title, `metric` is the metric name from the agent's
-`metrics.yaml` — either a single name or a list of names, freely mixable
-(any stored series, including multi-metric sub-series). A graph with
-several metrics renders **one panel with one line per series** (distinct
-colors, per-series legend); a single-metric graph keeps the
-min/max/current legend. `description` is optional. Graphs are defined
-exclusively in this file — there is no UI-side editing.
+`name` is the panel title. `metric` accepts one name or a list of names
+from the agent, including multi-metric sub-series. Each graph occupies one
+panel and `description` is optional. A graph with `family` displays one
+dynamic family.
+
+`column_chart` is optional and defaults to `false`. Named metrics use line
+charts by default, and dynamic families use stacked areas. Set
+`column_chart: true` on a panel to show named metrics as side-by-side
+columns or dynamic categories as stacked columns. Older preview configs
+can still use `chart: stacked_bar` or `chart: stacked_area` on family panels.
+An explicit `column_chart` takes precedence.
 
 ### 2. Run
 
@@ -184,7 +208,8 @@ Then open `http://localhost:8081`.
 ### Behavior
 
 - Each panel starts with the **last hour** of its metrics. Hover over the plot
-  to inspect the nearest sample's local date, time and value. Axis labels
+  to inspect the nearest sample's local date, time and visible readings. The
+  tooltip groups readings recorded at that timestamp in legend order. Axis labels
   and hover times use your browser's timezone, including daylight saving
   transitions. Each viewer sees their own local times after every refresh.
   With JavaScript disabled, the axis shows UTC. The crosshair
@@ -234,6 +259,8 @@ initially be shorter.
 The new dashboard requires the upgraded agent to verify readings. For
 rollback to the prior pair of binaries, use a separate copy of the
 pre-upgrade backup and keep the upgraded data directory for recovery.
+Restore the previous YAML files or remove the dynamic metric and graph
+definitions before starting the prior binaries.
 The prior agent reads the legacy layout with its original data semantics.
 
 ### Chart time ranges
@@ -320,7 +347,7 @@ their URLs. Graph YAML requires no changes.
 Chart summaries display full decimal values. Each visible series also shows
 its arithmetic **mean** over all readings in the panel's selected period,
 using its override or the inherited dashboard range. The mean uses the full
-data before rendering reduction and rounds to the nearest whole number.
+data before rendering reduction and displays two decimal places.
 
 On a multi-series panel, click a legend chip to isolate that metric.
 Ctrl+click (Cmd+click on macOS) adds or removes a series. Clicking
@@ -422,14 +449,14 @@ Restart YAMA to apply changes.
 
 ### Metric types
 
-Each metric declares one of three types via the `type` field (anything else
-is rejected at startup):
+Each metric declares one of four types via the `type` field.
 
 | Type | Meaning | Typical use |
 |---|---|---|
 | `gauge` | A point-in-time value that can go up or down | session counts, table sizes, replication lag |
 | `counter` | A cumulative, monotonically increasing value | `pg_stat_*` totals such as transactions or tuples read |
 | `multi` | One query producing several named series | several `pg_stat_*` values from a single scan |
+| `dynamic` | One query producing a snapshot of category and value rows | sampled session counts grouped by wait category |
 
 Notes:
 
@@ -472,6 +499,35 @@ metrics:
   `db_stats.commits` alongside the multi metric above is rejected at
   startup.
 
+### Dynamic metric families
+
+To display sampled PostgreSQL wait activity, add the `wait_activity` metric
+from [the metrics example](configs/metrics.yaml.example) to `metrics.yaml`
+and enable the matching [graph example](configs/graphs.yaml.example) in
+`graphs.yaml`. Upgrade both binaries before using these entries.
+
+Set `type: dynamic`, `value_type: gauge` or `counter`, and the exact
+`key_column` and `value_column` aliases. The query returns those two columns
+in either order. Each result accepts up to 256 distinct text keys of up to
+256 UTF-8 bytes, each paired with a finite numeric value. Invalid rows fail
+the whole collection. The query uses the existing metric schedule and
+timeout. Its complete results are stored in the current PostgreSQL source's
+history.
+
+A stack shows the categories reported at one sample time, with the largest
+reading at the bottom. When counts change, the categories can change position
+at the next sample and keep their colors. A successful empty
+snapshot leaves a gap. A measured zero has an inspectable mark. The legend
+shows **No observation** for categories absent at the latest snapshot. The
+chart uses non-negative readings of one base type per range. The API retains signed values and the
+recorded type of every snapshot. Narrow the range when the chart reports a
+type change or that its required snapshot detail exceeds the plot budget.
+
+Click a legend category to isolate it. Ctrl or Cmd click toggles visibility.
+The category selection stays in the URL through refresh, zoom, and a separately
+opened chart. The `CPU` label in the example comes from the configured SQL
+classification of sampled sessions.
+
 ## Development
 
 ```
@@ -500,6 +556,7 @@ node --test internal/web/server/testdata/date_time_picker.cjs
 node --test internal/web/server/testdata/compact_axis_labels.cjs
 node --test internal/web/server/testdata/compact_axis_toggle.cjs
 node --test internal/web/server/testdata/source_history.cjs
+node --test internal/web/server/testdata/dynamic_history.cjs
 ```
 
 Set `YAMA_WEB_BINARY` to use a different built executable, `PLAYWRIGHT_MODULE`

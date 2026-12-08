@@ -12,7 +12,12 @@
     return (value < 0 ? "-" : "") + text;
   }
 
-  function labels(values, compact) {
+  function labels(values, compact, fit = false) {
+    const captions = axisLabels(values, compact);
+    return fit ? captions.map((caption, index) => fitCaption(values[index], caption)) : captions;
+  }
+
+  function axisLabels(values, compact) {
     const full = values.map(value => decimal(value === 0 ? 0 : value));
     if (!compact) return full;
 
@@ -26,6 +31,10 @@
 
   function scientific(value) {
     return value.toExponential().replace("e+", "e");
+  }
+
+  function fitCaption(value, caption) {
+    return caption.length > 24 ? scientific(value) : caption;
   }
 
   function compactLabel(value, full, precision) {
@@ -70,7 +79,8 @@
     for (const chart of root.querySelectorAll("svg.chart")) {
       if (chart.dataset.compact === mode) continue;
       const ticks = Array.from(chart.querySelectorAll(".label-y[data-value]"));
-      const captions = labels(ticks.map(tick => Number(tick.dataset.value)), compact);
+      const fit = chart.hasAttribute("data-family") || !!chart.closest(".panel[data-column-chart]");
+      const captions = labels(ticks.map(tick => Number(tick.dataset.value)), compact, fit);
       ticks.forEach((tick, index) => setCaption(tick, captions[index], tick.dataset.value));
       chart.dataset.compact = mode;
     }

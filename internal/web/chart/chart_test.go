@@ -157,6 +157,18 @@ func TestRenderMultiSeries(t *testing.T) {
 
 // TestRenderMultiSeriesWithEmptySeries verifies a series with no in-window
 // points draws no path but still appears in the legend.
+func TestRenderPreservesSeriesLineEndingsInAttributes(t *testing.T) {
+	markup := Render([]Series{
+		{Name: "wait\rcount", Points: []agent.Point{{Timestamp: at(15, 0), Value: 1}}},
+		{Name: "wait\ncount", Points: []agent.Point{{Timestamp: at(15, 0), Value: 2}}},
+	}, Options{From: winFrom, To: winTo, Panel: "waits"})
+	for _, attr := range []string{`data-series="wait&#13;count"`, `data-series="wait&#10;count"`} {
+		if count := strings.Count(markup, attr); count != 3 {
+			t.Errorf("expected exact series attribute on hit, chip, and button: %s occurred %d times", attr, count)
+		}
+	}
+}
+
 func TestRenderMultiSeriesWithEmptySeries(t *testing.T) {
 	series := []Series{
 		{Name: "alive", Points: []agent.Point{
@@ -467,14 +479,32 @@ func TestWindowSummaryDecimalAndMean(t *testing.T) {
 	points[100].Value = 1809014
 	series := []Series{{Name: "commits", Points: append(points, agent.Point{Timestamp: winFrom.Add(-time.Second), Value: 999999999})}}
 	got := Render(series, Options{From: winFrom, To: winTo})
-	for _, want := range []string{">current 1809010<", ">min 1809010<", ">max 1809014<", ">mean 1809010<"} {
+	for _, want := range []string{">current 1809010<", ">min 1809010<", ">max 1809014<", ">mean 1809010.00<"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	multi := Render(append(series, Series{Name: "reads", Points: []agent.Point{{Timestamp: winFrom, Value: 2}, {Timestamp: winTo, Value: 4}}}), Options{From: winFrom, To: winTo})
-	if strings.Count(multi, "legend-mean") != 2 || !strings.Contains(multi, ">mean 3<") {
+	multi := Render(append(series, Series{Name: "reads", Points: []agent.Point{{Timestamp: winFrom, Value: 1}, {Timestamp: winTo, Value: 1.25}}}), Options{From: winFrom, To: winTo})
+	if strings.Count(multi, "legend-mean") != 2 || !strings.Contains(multi, ">mean 1.13<") {
 		t.Error("missing multi-series means")
+	}
+}
+
+func TestLegendRoundsSignedMeansToTwoPlaces(t *testing.T) {
+	for _, tc := range []struct {
+		value float64
+		mean  string
+	}{
+		{-1.125, "-1.13"},
+		{1.005, "1.01"},
+		{9.999, "10.00"},
+		{-0.001, "0.00"},
+		{1e21, "1000000000000000000000.00"},
+	} {
+		markup := Legend([]Series{{Name: "delta", Points: []agent.Point{{Value: tc.value}}}})
+		if !strings.Contains(markup, ">mean "+tc.mean+"<") {
+			t.Errorf("mean of %g should display %s: %s", tc.value, tc.mean, markup)
+		}
 	}
 }
 func TestChartPeakHasHeadroom(t *testing.T) {

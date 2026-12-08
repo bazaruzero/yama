@@ -153,17 +153,23 @@ func (c *Client) SourcePoints(ctx context.Context, sourceID, name string, from, 
 }
 
 func verifyResponseSource(resp *http.Response, requestedID string) error {
-	ids := resp.Header.Values(source.IDHeader)
 	switch resp.StatusCode {
 	case http.StatusOK:
-		if len(ids) != 1 || ids[0] != requestedID {
-			return errors.New("agent response lacks a matching source ID")
-		}
+		return verifyMatchingSource(resp, requestedID)
 	case http.StatusConflict:
+		ids := resp.Header.Values(source.IDHeader)
 		if len(ids) != 1 || !source.ValidID(ids[0]) || ids[0] == requestedID {
 			return errors.New("agent conflict response lacks a valid differing source ID")
 		}
 		return &SourceConflict{CurrentID: ids[0]}
+	}
+	return nil
+}
+
+func verifyMatchingSource(resp *http.Response, requestedID string) error {
+	ids := resp.Header.Values(source.IDHeader)
+	if len(ids) != 1 || ids[0] != requestedID {
+		return errors.New("agent response lacks a matching source ID")
 	}
 	return nil
 }
