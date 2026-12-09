@@ -9,6 +9,10 @@
 # Quote colors in "#RRGGBB" format. Top-level color_hex requires a scalar
 # metric. List overrides belong in the entries. Uncolored series use the
 # palette at their list position. family colors are assigned automatically.
+# Set transparency for a metric or family panel as an integer from 0 to 100.
+# At 0, marks are invisible and values stay inspectable. At 100, marks use
+# their full base color. Named line fills keep a light, scaled gradient.
+# Hover honors the setting. Omit it for the default appearance.
 # column_chart accepts true or false. The default is false.
 # graphs: [] is valid when the dashboard should have no panels.
 graphs:
@@ -22,6 +26,7 @@ graphs:
   # - name: "Active Sessions"
   #   metric: active_sessions
   #   color_hex: "#3EA31C"
+  #   transparency: 65
   #   description: "Active client sessions"
 
   # Optional named lines using the original list of names.
@@ -37,7 +42,7 @@ graphs:
   #   description: "Active client sessions and the subset with no reported wait"
 
   # Optional named stack. All series share the parent before their last dot.
-# The first listed series starts at the bottom. The palette supplies we.IO's color.
+  # The first listed series starts at the bottom. The palette supplies we.IO's color.
   # Recorded zeros stay in hover and statistics. Only positive segments are drawn.
   # - name: "Wait Event Types"
   #   column_chart: true
@@ -54,6 +59,7 @@ graphs:
   # timestamp. Equal values use ascending category order.
   # - name: "Wait Activity"
   #   family: wait_activity
+  #   transparency: 50
   #   description: "Sampled active client sessions by observed wait category"
 
   # Optional dynamic stacked columns. Both family panels can share one family.

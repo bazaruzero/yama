@@ -36,7 +36,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function launch(t, owner = family, {columns, namedColumns = false, namedStack = false} = {}) {
+async function launch(t, owner = family, {columns, namedColumns = false, namedStack = false, graphsYAML} = {}) {
   const requests = [];
   let current = first, frames = sample, processWeb;
   const agent = http.createServer({maxHeaderSize: 512 * 1024}, (req, res) => {
@@ -100,8 +100,8 @@ async function launch(t, owner = family, {columns, namedColumns = false, namedSt
       - {name: we.IO, color_hex: "#264CC7"}
       - {name: we.Lock, color_hex: "#F72107"}
 ` : '  - name: Total\n    metric: ' + named + '\n';
-    await writeFile(graphs, 'graphs:\n  - name: Wait activity\n    family: ' + JSON.stringify(owner) +
-      mode + '\n' + namedGraph);
+    await writeFile(graphs, graphsYAML ?? ('graphs:\n  - name: Wait activity\n    family: ' + JSON.stringify(owner) +
+      mode + '\n' + namedGraph));
   } finally {
     await new Promise(resolve => reservation.close(resolve));
   }

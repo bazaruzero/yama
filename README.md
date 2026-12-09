@@ -229,6 +229,7 @@ graphs:
   - name: "Active Sessions"
     metric: active_sessions
     color_hex: "#3EA31C"
+    transparency: 65
   - name: "Wait Event Types"
     column_chart: true
     metric:
@@ -239,6 +240,7 @@ graphs:
         color_hex: "#F72107"
   - name: "Wait Activity"
     family: wait_activity
+    transparency: 50
 ```
 
 | Field | Rule |
@@ -248,6 +250,7 @@ graphs:
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name. Choose either `metric` or `family` for each graph |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
+| `transparency` | Optional graph-level YAML integer from `0` through `100` |
 | `column_chart` | YAML boolean, defaults to `false` |
 | `chart` | Legacy family-only setting. Accepts `stacked_bar` or `stacked_area`. An explicit `column_chart` takes precedence |
 
@@ -262,6 +265,16 @@ its original position in the six-color palette when others are hidden,
 missing, or colored.
 The same series can have a different color on another graph. Family graphs
 assign category colors automatically and reject `color_hex`.
+
+`transparency` sets the opacity of plotted marks across the panel. It applies
+to named lines, columns, and stacks, as well as dynamic stacked areas and
+columns. At `0`, plotted marks are invisible and values remain inspectable in
+the tooltip and legend. At `100`, strokes, solid fills, and sample marks show
+the full base color from `color_hex` or the palette. Named line fills keep a
+light gradient that fades to zero at the baseline. The gradient peaks at 18%
+of the configured opacity with one visible series or 9% with several. Hover
+respects an explicit setting. If omitted, the chart uses its default appearance
+both at rest and during inspection.
 
 Metric names and SQL aliases match exactly. For `AS "CPU"` in the `we`
 query, use `we.CPU` or `"we.CPU"` in the graph. The value `we."CPU"`
@@ -652,8 +665,7 @@ make clean    # remove build artifacts
 ### Dashboard browser checks
 
 From the repository root, install the development browser tools in a temporary
-directory and run the chart tab, zoom, calendar and compact axis checks
-against the built dashboard.
+directory and run the checks against the built dashboard.
 
 ```sh
 make build
@@ -668,6 +680,7 @@ node --test internal/web/server/testdata/compact_axis_labels.cjs
 node --test internal/web/server/testdata/compact_axis_toggle.cjs
 node --test internal/web/server/testdata/source_history.cjs
 node --test internal/web/server/testdata/dynamic_history.cjs
+node --test internal/web/server/testdata/graph_transparency.cjs
 ```
 
 Set `YAMA_WEB_BINARY` to use a different built executable, `PLAYWRIGHT_MODULE`

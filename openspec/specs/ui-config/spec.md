@@ -34,6 +34,8 @@ A graph-level `color_hex` SHALL be accepted only with a scalar string `metric`. 
 
 The frontend SHALL validate local graph definitions without validating metric names or family names against the agent at startup.
 
+Either graph form MAY specify the graph-level field `transparency` as a YAML integer from 0 through 100 inclusive. Omission SHALL select the chart type's existing appearance. The field SHALL apply to the whole graph. A value outside the accepted range, a value of another YAML type including explicit null, or a `transparency` field inside a metric list entry SHALL cause startup to fail with an error identifying the file, graph, and field.
+
 #### Scenario: Graph with all fields
 - **WHEN** the graphs config defines a graph with name, metric, and description
 - **THEN** the dashboard renders one panel titled with that name, showing the configured metric and offering the description from the button beside the title
@@ -117,6 +119,14 @@ The frontend SHALL validate local graph definitions without validating metric na
 #### Scenario: Conflicting graph forms rejected
 - **WHEN** a graph mixes `metric` and `family` or supplies an unsupported or inapplicable chart mode
 - **THEN** the frontend reports the invalid graph and configuration field before serving
+
+#### Scenario: Graph transparency accepted for named and dynamic graphs
+- **WHEN** one graph with `metric` sets `transparency: 0` and another with `family` sets `transparency: 100`
+- **THEN** the frontend registers both values at graph level and keeps the current appearance for graphs with the field omitted
+
+#### Scenario: Invalid graph transparency rejected
+- **WHEN** `transparency` is out of range, a non-integer YAML value, explicit null, or supplied inside a metric list entry
+- **THEN** frontend startup fails with an error identifying the file, graph, and field
 
 ### Requirement: Configured agent endpoint for display
 The frontend SHALL use its effective `agent.host` and `agent.port` as the displayed agent endpoint. These fields identify the API destination. The frontend SHALL obtain the monitored PostgreSQL source via that API without requiring access to the agent's configuration file.

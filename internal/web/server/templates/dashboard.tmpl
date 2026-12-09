@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=graph-description-1">
+  <link rel="stylesheet" href="/static/app.css?v=graph-transparency-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=dynamic-series-2" defer></script>
   <script src="/static/zoom.js?v=multi-columns-1" defer></script>
@@ -77,7 +77,7 @@
   <p id="last-updated">Last updated <time>Awaiting data</time></p>
   <div id="banner" hx-get="/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
   <main class="grid{{if .SingleChart}} grid-single-chart{{end}}">
-    {{range $index, $panel := .Panels}}<section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}>
+    {{range $index, $panel := .Panels}}<section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}{{with .Graph.Transparency}} data-plot-opacity style="--plot-opacity:calc({{.}} / 100)"{{end}}>
       <header class="panel-header">
         <div class="panel-title">
           <h2>{{.Graph.Name}}</h2>

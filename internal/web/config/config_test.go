@@ -355,6 +355,78 @@ func TestLoadGraphsMetricColorRejections(t *testing.T) {
 	}
 }
 
+func TestLoadGraphsTransparency(t *testing.T) {
+	path := writeConfig(t, "graphs.yaml", `
+graphs:
+  - name: Default
+    metric: sessions
+  - name: Opaque
+    metric: sessions
+    transparency: 0
+  - name: Transactions
+    metric: [commits, rollbacks]
+    transparency: &half 50
+  - name: Waits
+    family: waits
+    transparency: 100
+  - name: Alias
+    metric: sessions
+    transparency: *half
+`)
+	cfg, err := LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Graphs) != 5 {
+		t.Fatalf("graphs = %d, want 5", len(cfg.Graphs))
+	}
+	if cfg.Graphs[0].Transparency != nil {
+		t.Errorf("%s: transparency = %d, want omission", cfg.Graphs[0].Name, *cfg.Graphs[0].Transparency)
+	}
+	for i, want := range []int{0, 50, 100, 50} {
+		graph := cfg.Graphs[i+1]
+		if graph.Transparency == nil {
+			t.Errorf("%s: transparency is nil, want %d", graph.Name, want)
+		} else if *graph.Transparency != want {
+			t.Errorf("%s: transparency = %d, want %d", graph.Name, *graph.Transparency, want)
+		}
+	}
+	if cfg.Graphs[2].Transparency == cfg.Graphs[4].Transparency {
+		t.Error("Transactions and Alias share transparency storage")
+	}
+}
+
+func TestLoadGraphsTransparencyRejections(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields string
+	}{
+		{"negative", "metric: m1\n    transparency: -1"},
+		{"above maximum", "metric: m1\n    transparency: 101"},
+		{"large integer", "metric: m1\n    transparency: 184467440737095516160"},
+		{"fractional", "metric: m1\n    transparency: 50.5"},
+		{"quoted integer", "metric: m1\n    transparency: '50'"},
+		{"boolean", "metric: m1\n    transparency: true"},
+		{"null", "metric: m1\n    transparency: null"},
+		{"collection", "metric: m1\n    transparency: [50]"},
+		{"metric entry", "metric: [{name: m1, transparency: 50}]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Activity\n    "+tt.fields+"\n")
+			_, err := LoadGraphs(path)
+			if err == nil {
+				t.Fatal("LoadGraphs succeeded, want a configuration error")
+			}
+			for _, want := range []string{path, `graph "Activity"`, "transparency"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestLoadGraphsRejections(t *testing.T) {
 	tests := []struct {
 		name    string

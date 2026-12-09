@@ -104,6 +104,7 @@ func LoadSystem(path string) (*SystemConfig, error) {
 // Metric lists stored series names in configuration order.
 // MetricColors holds explicit color overrides by full series name.
 // A dynamic graph refers to a Family instead.
+// A nil Transparency uses the chart type's default appearance.
 type Graph struct {
 	Name         string            `yaml:"name"`
 	Metric       MetricList        `yaml:"metric"`
@@ -111,6 +112,7 @@ type Graph struct {
 	Description  string            `yaml:"description"`
 	Family       string            `yaml:"family"`
 	ColumnChart  bool              `yaml:"column_chart"`
+	Transparency *int              `yaml:"transparency,omitempty"`
 }
 
 // StacksMetricColumns recognizes named series with the same multi parent.
@@ -167,13 +169,14 @@ type GraphsConfig struct {
 
 // Nodes distinguish omissions from explicit null and prevent YAML coercion.
 type graphDefinition struct {
-	Name        string    `yaml:"name"`
-	Description string    `yaml:"description"`
-	Metric      yaml.Node `yaml:"metric"`
-	ColorHex    yaml.Node `yaml:"color_hex"`
-	Family      yaml.Node `yaml:"family"`
-	ColumnChart yaml.Node `yaml:"column_chart"`
-	Chart       yaml.Node `yaml:"chart"`
+	Name         string    `yaml:"name"`
+	Description  string    `yaml:"description"`
+	Metric       yaml.Node `yaml:"metric"`
+	ColorHex     yaml.Node `yaml:"color_hex"`
+	Family       yaml.Node `yaml:"family"`
+	ColumnChart  yaml.Node `yaml:"column_chart"`
+	Transparency yaml.Node `yaml:"transparency"`
+	Chart        yaml.Node `yaml:"chart"`
 }
 
 // LoadGraphs reads and validates the graphs configuration file. An empty
@@ -223,6 +226,18 @@ func (d graphDefinition) graph() (Graph, error) {
 		if columns.Kind != yaml.ScalarNode || columns.Tag != "!!bool" || columns.Decode(&graph.ColumnChart) != nil {
 			return Graph{}, fmt.Errorf("column_chart must be a boolean")
 		}
+	}
+	if d.Transparency.Kind != 0 {
+		transparency := &d.Transparency
+		if transparency.Kind == yaml.AliasNode {
+			transparency = transparency.Alias
+		}
+		var percent int
+		if transparency.Kind != yaml.ScalarNode || transparency.Tag != "!!int" ||
+			transparency.Decode(&percent) != nil || percent < 0 || percent > 100 {
+			return Graph{}, fmt.Errorf("transparency must be an integer from 0 to 100")
+		}
+		graph.Transparency = &percent
 	}
 	metric := &d.Metric
 	if metric.Kind == yaml.AliasNode {

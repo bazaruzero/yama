@@ -318,7 +318,9 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   vector-effect: non-scaling-stroke;
 }
 .chart .hit { fill: transparent; pointer-events: all; cursor: crosshair; }
-.chart .chart-column[data-inspected] :is(.stack-bar, .metric-bar) { fill-opacity: 1; }
+.panel[data-plot-opacity] .chart :is(.metric-bar, .stack-layer) { fill-opacity: var(--plot-opacity); }
+.panel[data-plot-opacity] .chart :is(.line, .area, .stack-mark, .stack-zero) { opacity: var(--plot-opacity); }
+.chart .chart-column[data-inspected] :is(.stack-bar, .metric-bar) { fill-opacity: var(--plot-opacity, 1); }
 .chart .stack-column[data-inspected] .stack-zero { r: 4px; }
 .chart .stack-column[data-inspected] .stack-mark { stroke-width: 4px; }
 .chart .zoom-selection {
