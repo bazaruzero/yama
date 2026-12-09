@@ -1,6 +1,6 @@
 // Complete source-bound snapshots retain original membership during local zoom.
 (() => {
-  const {top, right, bottom, element, coord, mean, reading, columnBounds, valueAxis, axes, timestamp, chartElement, crosshair} = window.YamaPlot;
+  const {top, right, bottom, element, coord, mean, reading, columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair} = window.YamaPlot;
   const {decimal} = window.YamaAxis;
   const maxTimes = 1000, maxObservations = 16000, maxRows = 256, maxCategories = 512;
   const encoder = new TextEncoder();
@@ -236,12 +236,13 @@
     }
   }
 
-  function draw(root, family, frames, categories, from, to, start, end, high, compact, columns, format = decimal) {
-    const axis = valueAxis(0, high || 1, true), span = end - start;
+  function draw(root, family, frames, categories, from, to, start, end, peak, compact, columns, thresholds, format = decimal) {
+    const [low, high] = thresholdBounds(0, peak, thresholds);
+    const axis = valueAxis(low, low === 0 && high === 0 ? 1 : high, true), span = end - start;
     const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
     const svg = chartElement(root, from, to, axis.left, compact, family.replaceAll("\0", "\uFFFD"));
     if (family.includes("\0")) svg.dataset.familyIdentity = JSON.stringify(family);
-    axes(svg, axis, start, span, x, frames.find(frame => frame.samples.length).time, compact, true);
+    axes(svg, axis, start, span, x, frames.find(frame => frame.samples.length).time, compact);
     const plot = element(svg, "g", {class: "stack-plot"});
     if (columns) drawBars(plot, frames, axis, x);
     else drawArea(plot, frames, categories, axis, x);
@@ -252,10 +253,11 @@
       if (frame.samples.length) hitColumn(plot, frame, axis, left, edge, at, !columns, format);
       left = edge;
     });
+    drawThresholds(svg, axis, thresholds);
     crosshair(svg);
   }
 
-  function drawNamedColumns(root, series, from, to, start, end, compact) {
+  function drawNamedColumns(root, series, from, to, start, end, compact, thresholds) {
     const byTime = new Map();
     const state = message => element(root, "div", {class: "state nodata"}, message);
     const invalid = reason => state(`Cannot stack ${reason}. Change the series selection or time range (${timestamp(start)} – ${timestamp(end)})`);
@@ -300,11 +302,11 @@
       }
       high = Math.max(high, total);
     }
-    draw(root, "", frames, [], from, to, start, end, high, compact, true, reading);
+    draw(root, "", frames, [], from, to, start, end, high, compact, true, thresholds, reading);
     return true;
   }
 
-  function render({family, panel, snapshots, from, to, visible = () => true, parseInstant, compact = false, columns = false, updatedAt}) {
+  function render({family, panel, snapshots, from, to, visible = () => true, parseInstant, compact = false, columns = false, updatedAt, thresholds = []}) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || !family || !panel || !Array.isArray(snapshots)) return null;
     const root = document.createElement("div");
@@ -358,7 +360,7 @@
     else if (mixed) state("Cannot stack mixed value types. Select a shorter range");
     else if (negative) state("Cannot stack negative values. Change the category selection or time range");
     else if (overflow) state("Cannot stack a non-finite total. Change the category selection or time range");
-    else draw(root, family, frames, sorted, from, to, start, end, high, compact, columns);
+    else draw(root, family, frames, sorted, from, to, start, end, high, compact, columns, thresholds);
     if (sorted.length) legend(root, sorted);
     return root;
   }

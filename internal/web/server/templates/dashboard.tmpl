@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=graph-transparency-1">
+  <link rel="stylesheet" href="/static/app.css?v=graph-thresholds-1">
   <script src="/static/htmx.min.js" defer></script>
-  <script src="/static/axis-labels.js?v=dynamic-series-2" defer></script>
-  <script src="/static/zoom.js?v=multi-columns-1" defer></script>
-  <script src="/static/stacked.js?v=dynamic-legend-1" defer></script>
+  <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
+  <script src="/static/zoom.js?v=graph-thresholds-1" defer></script>
+  <script src="/static/stacked.js?v=graph-thresholds-1" defer></script>
   {{if .SingleChart}}<script src="/static/chart-layout.js" defer></script>{{end}}
   <script src="/static/panel-description.js?v=1" defer></script>
-  <script src="/static/app.js?v=dynamic-series-5" defer></script>
+  <script src="/static/app.js?v=graph-thresholds-1" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}">
@@ -105,10 +105,12 @@
           </div>
         </div>
       </header>
+      {{with .Graph.Thresholds}}<script type="application/json" class="graph-thresholds">{{.}}</script>{{end}}
       <div class="panel-body" hx-get="{{.PanelURL}}" hx-trigger="refreshTick, rangeChanged" hx-swap="innerHTML">{{template "panelbody.tmpl" .}}</div>
       <div class="chart-tooltip" role="tooltip" hidden>
         <time></time>
         <span class="reading"></span>
+        {{if .Graph.Thresholds}}<span class="threshold-details" hidden></span>{{end}}
       </div>
     </section>{{end}}
   </main>

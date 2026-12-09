@@ -17,7 +17,11 @@ type stackVertex struct {
 }
 
 func renderStackSVG(family string, frames []stackFrame, earliest time.Time, high float64, opts Options, formatValue func(float64) string) string {
-	axis := makeValueAxis(0, high, opts.CompactYAxis, true)
+	low, high := thresholdBounds(0, high, opts.Thresholds)
+	if low == 0 && high == 0 {
+		high = 1 // Keep the nonnegative axis usable when the entire range is zero.
+	}
+	axis := makeValueAxis(low, high, opts.CompactYAxis, true)
 	from, to := opts.From, opts.To
 	elapsed := func(t time.Time) float64 {
 		return float64(t.Unix()-from.Unix())*1e9 + float64(t.Nanosecond()-from.Nanosecond())
@@ -47,6 +51,7 @@ func renderStackSVG(family string, frames []stackFrame, earliest time.Time, high
 	}
 	writeStackHits(&b, frames, axis, x, !opts.Columns, formatValue)
 	b.WriteString(`</g>`)
+	writeThresholds(&b, axis, opts.Thresholds)
 	writeChartEnd(&b)
 	return b.String()
 }

@@ -419,12 +419,31 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   font-size: var(--font-detail);
   font-variant-numeric: tabular-nums;
 }
-.chart-tooltip time { display: block; color: var(--muted); }
-.chart-tooltip .reading {
+.chart-tooltip time:not([hidden]) { display: block; color: var(--muted); }
+.chart-tooltip .reading:not([hidden]) {
   display: block;
   max-height: calc(100dvh - 3.5rem);
   overflow-y: auto;
   font-weight: 600;
+}
+.chart-tooltip:has(> .threshold-details:not([hidden])):not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 1rem);
+}
+.chart-tooltip:has(> .threshold-details:not([hidden])) time {
+  flex-shrink: 0;
+}
+.chart-tooltip:has(> .threshold-details:not([hidden])) .reading:not([hidden]),
+.chart-tooltip .threshold-details:not([hidden]) {
+  min-height: 1lh;
+}
+.chart-tooltip .threshold-details {
+  white-space: pre-wrap;
+  overflow-y: auto;
+}
+.chart-tooltip .reading:not([hidden]) + .threshold-details:not([hidden]) {
+  margin-block-start: var(--space-2);
 }
 .chart-tooltip[data-scrollable] {
   max-width: calc(50vw - 0.75rem);

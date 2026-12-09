@@ -125,10 +125,10 @@ func TestZoomAssetDelivery(t *testing.T) {
 	previous := -1
 	for _, path := range []string{
 		"/static/htmx.min.js",
-		"/static/axis-labels.js?v=dynamic-series-2",
-		"/static/zoom.js?v=multi-columns-1",
-		"/static/stacked.js?v=dynamic-legend-1",
-		"/static/app.js?v=dynamic-series-5",
+		"/static/axis-labels.js?v=graph-thresholds-1",
+		"/static/zoom.js?v=graph-thresholds-1",
+		"/static/stacked.js?v=graph-thresholds-1",
+		"/static/app.js?v=graph-thresholds-1",
 	} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(ts.URL + path)

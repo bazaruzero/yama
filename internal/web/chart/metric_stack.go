@@ -70,9 +70,6 @@ func RenderMetricStack(series []Series, opts Options) StackedView {
 	if frames == nil {
 		return state("Too much detail to stack. Select a shorter range")
 	}
-	if high == 0 {
-		high = 1
-	}
 	opts.Columns = true
 	view.Chart = renderStackSVG("", frames, frames[0].time, high, opts, fmtVal)
 	return view

@@ -131,7 +131,15 @@
     return 10 * base;
   }
 
-  function valueAxis(low, high, fit = false) {
+  function thresholdBounds(low, high, thresholds) {
+    for (const {value} of thresholds) {
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+    return [low, high];
+  }
+
+  function valueAxis(low, high, fit) {
     const magnitude = Math.max(Math.abs(low), Math.abs(high));
     let scale = magnitude ? 2 ** Math.min(1023, Math.floor(Math.log2(magnitude))) : 1;
     if (magnitude && scale > magnitude) scale /= 2;
@@ -151,7 +159,7 @@
     }
     const wide = fit ? labels(ticks.map(tick => tick.value), false, true) : ticks.map(tick => tick.full);
     const left = Math.max(48, ...wide.map(label => Math.ceil(12.5 * label.length + 8)));
-    return {ticks, left, y};
+    return {ticks, left, y, fit};
   }
 
   function timestamp(time) {
@@ -161,8 +169,8 @@
     return second + (fraction ? "." + fraction : "") + "Z";
   }
 
-  function axes(svg, axis, start, span, x, earliest, compact, fit = false) {
-    const captions = compact || fit ? labels(axis.ticks.map(tick => tick.value), compact, fit) : null;
+  function axes(svg, axis, start, span, x, earliest, compact) {
+    const captions = compact || axis.fit ? labels(axis.ticks.map(tick => tick.value), compact, axis.fit) : null;
     axis.ticks.forEach(({y, full}, index) => {
       element(svg, "line", {class: "grid", x1: axis.left, y1: y, x2: right, y2: y});
       const node = element(svg, "text", {class: "label label-y", x: axis.left - 6, y: y + 4,
@@ -273,6 +281,21 @@
     }
   }
 
+  function drawThresholds(svg, axis, thresholds) {
+    if (!thresholds.length) return;
+    const group = element(svg, "g", {class: "threshold-lines"});
+    for (const {value, label, color_hex, line_style} of thresholds) {
+      // Match the browser's parsing of the server-rendered caption.
+      const caption = label ? label.replaceAll("\0", "\uFFFD") + " · " + decimal(value) : decimal(value);
+      const y = coord(axis.y(value));
+      const attrs = {class: "threshold-line", x1: axis.left, x2: right, y1: y, y2: y, stroke: color_hex,
+        "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", "pointer-events": "none",
+        tabindex: 0, role: "img", "aria-label": caption, "data-threshold-caption": caption};
+      if (line_style === "dashed") attrs["stroke-dasharray"] = "7 5";
+      element(group, "line", attrs);
+    }
+  }
+
   function crosshair(svg) {
     element(svg, "line", {class: "crosshair", visibility: "hidden", "pointer-events": "none", y1: top, y2: bottom});
   }
@@ -295,8 +318,9 @@
       points: visible.has(s.name) ? s.points.filter(p => p.time >= start && p.time <= end) : []}));
     const root = document.createElement("div");
     root.dataset.updatedAt = snapshot.updatedAt;
+    const thresholds = snapshot.thresholds ?? [];
     if (snapshot.stackColumns) {
-      if (!window.YamaStacked.drawNamedColumns(root, series, from, to, start, end, compact)) return null;
+      if (!window.YamaStacked.drawNamedColumns(root, series, from, to, start, end, compact, thresholds)) return null;
       legend(root, series, visible.size);
       return root;
     }
@@ -311,11 +335,16 @@
       if (series.length > 1) legend(root, series, visible.size);
       return root;
     }
-    const axis = columns ? valueAxis(Math.min(low, 0), Math.max(high, 0), true) : valueAxis(low, high);
+    if (columns) {
+      low = Math.min(low, 0);
+      high = Math.max(high, 0);
+    }
+    const [axisLow, axisHigh] = thresholdBounds(low, high, thresholds);
+    const axis = valueAxis(axisLow, axisHigh, columns || thresholds.length > 0);
     const span = end - start;
     const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
     const svg = chartElement(root, from, to, axis.left, compact);
-    axes(svg, axis, start, span, x, earliest, compact, columns);
+    axes(svg, axis, start, span, x, earliest, compact);
     const panelID = btoa(Array.from(new TextEncoder().encode(snapshot.panel), b => String.fromCharCode(b)).join(""))
       .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
     const hits = [];
@@ -336,11 +365,12 @@
     }
     if (columns) metricColumns(svg, hits, axis);
     else hitAreas(svg, hits, axis.left);
+    drawThresholds(svg, axis, thresholds);
     crosshair(svg);
     legend(root, series, visible.size);
     return root;
   }
 
   window.YamaZoom = {read, render};
-  window.YamaPlot = {top, right, bottom, element, coord, mean, reading, columnBounds, valueAxis, axes, timestamp, chartElement, crosshair};
+  window.YamaPlot = {top, right, bottom, element, coord, mean, reading, columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair};
 })();

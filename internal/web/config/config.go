@@ -105,6 +105,7 @@ func LoadSystem(path string) (*SystemConfig, error) {
 // MetricColors holds explicit color overrides by full series name.
 // A dynamic graph refers to a Family instead.
 // A nil Transparency uses the chart type's default appearance.
+// Thresholds define reference levels on the shared Y axis.
 type Graph struct {
 	Name         string            `yaml:"name"`
 	Metric       MetricList        `yaml:"metric"`
@@ -113,6 +114,7 @@ type Graph struct {
 	Family       string            `yaml:"family"`
 	ColumnChart  bool              `yaml:"column_chart"`
 	Transparency *int              `yaml:"transparency,omitempty"`
+	Thresholds   []Threshold       `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 }
 
 // StacksMetricColumns recognizes named series with the same multi parent.
@@ -176,6 +178,7 @@ type graphDefinition struct {
 	Family       yaml.Node `yaml:"family"`
 	ColumnChart  yaml.Node `yaml:"column_chart"`
 	Transparency yaml.Node `yaml:"transparency"`
+	Thresholds   yaml.Node `yaml:"thresholds"`
 	Chart        yaml.Node `yaml:"chart"`
 }
 
@@ -218,6 +221,11 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 
 func (d graphDefinition) graph() (Graph, error) {
 	graph := Graph{Name: d.Name, Description: d.Description}
+	thresholds, err := graphThresholds(&d.Thresholds)
+	if err != nil {
+		return Graph{}, err
+	}
+	graph.Thresholds = thresholds
 	if d.ColumnChart.Kind != 0 {
 		columns := &d.ColumnChart
 		if columns.Kind == yaml.AliasNode {

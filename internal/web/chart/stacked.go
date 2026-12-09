@@ -145,9 +145,6 @@ func RenderStacked(family string, snapshots []dynamic.Snapshot, visible func(str
 			sample.upper = total
 		}
 	}
-	if high == 0 {
-		high = 1 // Keep the nonnegative axis usable for a zero-only range.
-	}
 	view.Chart = renderStackSVG(family, frames, earliest, high, opts, decimalValue)
 	return view
 }

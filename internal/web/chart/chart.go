@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bazaruzero/yama/internal/web/agent"
+	"github.com/bazaruzero/yama/internal/web/config"
 )
 
 // SVG canvas dimensions.
@@ -39,6 +40,8 @@ type Options struct {
 	Columns bool
 	// StackColumns records the shared column mode for a named multi graph.
 	StackColumns bool
+	// Thresholds are graph-wide reference values in the same units as the data.
+	Thresholds []config.Threshold
 }
 
 // Series is one named metric series rendered as a line or as columns.
@@ -123,7 +126,7 @@ func Render(series []Series, opts Options) string {
 	if opts.Columns {
 		vmin, vmax = min(vmin, 0), max(vmax, 0)
 	}
-	axis := makeValueAxis(vmin, vmax, opts.CompactYAxis, opts.Columns)
+	axis := plotValueAxis(vmin, vmax, opts, opts.Columns)
 	left := axis.left
 	span := to.Sub(from)
 	xOf := func(ts time.Time) float64 { return left + float64(ts.Sub(from))/float64(span)*(plotRight-left) }
@@ -174,6 +177,7 @@ func Render(series []Series, opts Options) string {
 		writeHits(&b, hits, left, plotRight, plotBottom)
 		b.WriteString("</g>")
 	}
+	writeThresholds(&b, axis, opts.Thresholds)
 	writeChartEnd(&b)
 	b.WriteString(Legend(in))
 	return b.String()

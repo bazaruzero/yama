@@ -251,6 +251,7 @@ graphs:
 | `family` | One dynamic metric name. Choose either `metric` or `family` for each graph |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
+| `thresholds` | Optional list of horizontal reference lines for the graph |
 | `column_chart` | YAML boolean, defaults to `false` |
 | `chart` | Legacy family-only setting. Accepts `stacked_bar` or `stacked_area`. An explicit `column_chart` takes precedence |
 
@@ -264,7 +265,8 @@ and lowercase hex letters are accepted. A series without an override keeps
 its original position in the six-color palette when others are hidden,
 missing, or colored.
 The same series can have a different color on another graph. Family graphs
-assign category colors automatically and reject `color_hex`.
+assign category colors automatically. A threshold on either graph type can
+set its own `color_hex` within the `thresholds` list.
 
 `transparency` sets the opacity of plotted marks across the panel. It applies
 to named lines, columns, and stacks, as well as dynamic stacked areas and
@@ -275,6 +277,36 @@ light gradient that fades to zero at the baseline. The gradient peaks at 18%
 of the configured opacity with one visible series or 9% with several. Hover
 respects an explicit setting. If omitted, the chart uses its default appearance
 both at rest and during inspection.
+
+Define thresholds alongside `metric` or `family`. This example uses the
+`active_sessions` metric from `configs/metrics.yaml.example`.
+
+```yaml
+graphs:
+  - name: "Active Sessions"
+    metric: active_sessions
+    thresholds:
+      - value: 20
+        label: "Warning"
+        color_hex: "#B45309"
+        line_style: dashed
+      - value: 40
+        label: "Critical"
+        color_hex: "#C63D49"
+        line_style: solid
+```
+
+Only `value` is required. Use a finite number in the metric's plotted units.
+For a percentage-valued metric, `80` means 80%. For a metric reporting
+a ratio from 0 to 1, set the same level to `0.8`. The default is a gray
+dashed line. An omitted or blank `label` displays the value alone.
+
+Hover over a line, focus it with the keyboard, or tap it to read its
+level. The plot's vertical scale includes the thresholds whenever it shows
+readings, so quiet intervals can still show the distance to a limit. On a
+stacked chart, compare the top of the stack with the reference line. The
+lines keep their own colors at any `transparency` setting. Omit
+`thresholds` or use `thresholds: []` for the ordinary data-only scale.
 
 Metric names and SQL aliases match exactly. For `AS "CPU"` in the `we`
 query, use `we.CPU` or `"we.CPU"` in the graph. The value `we."CPU"`
@@ -681,6 +713,7 @@ node --test internal/web/server/testdata/compact_axis_toggle.cjs
 node --test internal/web/server/testdata/source_history.cjs
 node --test internal/web/server/testdata/dynamic_history.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
+node --test internal/web/server/testdata/graph_thresholds.cjs
 ```
 
 Set `YAMA_WEB_BINARY` to use a different built executable, `PLAYWRIGHT_MODULE`

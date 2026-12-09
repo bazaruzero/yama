@@ -681,3 +681,27 @@ Server reduction SHALL choose a shared set of timestamps, preserving the observe
 #### Scenario: Unsupported stack range
 - **WHEN** a visible sample is negative or a column total is non-finite
 - **THEN** the panel explains why the range cannot be stacked and keeps the series controls available
+
+### Requirement: Horizontal threshold lines
+For a graph that renders a plot with thresholds, the shared Y axis SHALL include the visible data and each configured value while preserving existing tick rounding, column baselines and headroom for data. For stacks, the visible data bounds SHALL account for the total height of the visible segments. Each threshold SHALL extend across the plot at the corresponding Y value with its configured or default color and line style. Its paint SHALL be independent of graph transparency and series colors. At rest, the line SHALL be the sole visual representation of each threshold. Series legend entries and summaries SHALL reflect observations. An empty threshold list SHALL use the ordinary chart scale, and empty or unavailable ranges SHALL use the corresponding panel message.
+
+Hovering near a threshold anywhere along its span SHALL show its label and numeric value, or just its value if unlabeled, near the pointer. A dashed gap SHALL support inspection. The tooltip SHALL display label content as plain text, fit the viewport and dismiss its threshold detail when the pointer leaves the line. At a shared location, the tooltip SHALL make the threshold and sample readings available together. Keyboard focus and touch SHALL provide access to threshold details. Escape SHALL dismiss the detail. Tapping elsewhere SHALL dismiss the touch detail. Thresholds SHALL allow ordinary drag zoom through their line locations.
+
+These behaviors SHALL apply to named lines, named single and adjacent columns, named stacked columns, and dynamic stacked areas and columns in the dashboard and standalone chart. Thresholds SHALL follow the plotted geometry after refresh, series visibility changes, browser-local and fetched redraws, and resizing.
+
+#### Scenario: Quiet period below both limits
+- **WHEN** a graph with a peak of 91 has thresholds at 80 and 95 and is zoomed into an interval with readings from 36 to 42
+- **THEN** both lines remain visible and the legend reports the actual range and its summaries
+
+#### Scenario: Inspect a dashed threshold
+- **WHEN** the pointer is over the gap of a dashed line labeled Warning at 80
+- **THEN** the tooltip shows Warning and 80 and the operator can inspect a sample at that location
+- **AND** the threshold detail clears when the pointer moves away
+
+#### Scenario: Thresholds with transparent data
+- **WHEN** a panel with `transparency: 0` has drawable data and a configured threshold
+- **THEN** the threshold retains its color and the original samples remain inspectable
+
+#### Scenario: Zero observations and empty range
+- **WHEN** the graph initially has recorded zeros and then changes to an interval without data
+- **THEN** the threshold is visible on the initial plot and the empty interval shows the ordinary no-data state
