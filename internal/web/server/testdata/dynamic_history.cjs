@@ -392,6 +392,19 @@ test('Client and Lock are distinguishable when LWLock sits between them', async 
   assert.equal(dynamicRequests().length, requests, 'zoom used the local renderer');
 });
 
+test('dynamic legend keeps the same halfway mean through local zoom and refresh', async t => {
+  fixture.useSnapshots([snapshot(times[1], [['CPU', 0.01]]), snapshot(times[2], [['CPU', 0.12]])]);
+  const page = await open(t);
+  const mean = chip(page, 'CPU').locator('.legend-mean');
+  assert.equal(await mean.innerText(), 'mean 0.07');
+  const count = dynamicRequests().length;
+  await drag(page, 0.24, 0.9);
+  assert.equal(dynamicRequests().length, count, 'the zoom reused complete raw coverage');
+  assert.equal(await mean.innerText(), 'mean 0.07');
+  await fetchPanel(page, () => refresh(page));
+  assert.equal(await mean.innerText(), 'mean 0.07');
+});
+
 test('T1–T5 expose original gaps, zero and category readings through local zoom and Reset', async t => {
   const page = await open(t, view + '&' + raw);
   assert.deepEqual(await observations(page), expectedObservations(sample));
@@ -450,6 +463,7 @@ test('local zoom ending on an empty snapshot omits all legend current values', a
   };
 
   await drag(page, 0.08, 0.73);
+  await page.waitForURL(url => url.searchParams.has(prefix + 'to'));
   assert.ok(Date.parse(bounds(page)[1]) >= Date.parse(times[3]));
   assert.ok(Date.parse(bounds(page)[1]) < Date.parse(times[4]));
   assert.deepEqual(await observations(page), expectedObservations(sample.slice(0, 4)));

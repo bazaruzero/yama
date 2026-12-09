@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 )
 
 func columnBounds(at, previous, next, left, right float64) (float64, float64) {
@@ -13,7 +14,7 @@ func columnBounds(at, previous, next, left, right float64) (float64, float64) {
 	return max(left, at-half), min(right, at+half)
 }
 
-func writeMetricColumns(b *strings.Builder, hits []hit, axis valueAxis) {
+func writeMetricColumns(b *strings.Builder, hits []hit, axis valueAxis, x func(time.Time) float64) {
 	sort.SliceStable(hits, func(i, j int) bool {
 		return hits[i].point.Timestamp.Before(hits[j].point.Timestamp)
 	})
@@ -31,8 +32,16 @@ func writeMetricColumns(b *strings.Builder, hits []hit, axis valueAxis) {
 			hitRight = (at + next) / 2
 		}
 		left, right := columnBounds(at, previous, next, axis.left, plotRight)
+		interval := hits[i].point.interval
+		if interval.present() {
+			hitLeft, hitRight = intervalEdges(interval, x)
+			inset := 0.08 * (hitRight - hitLeft)
+			left, right = hitLeft+inset, hitRight-inset
+		}
 		step := (right - left) / float64(end-i)
-		fmt.Fprintf(b, `<g class="chart-column" data-time="%s" fill="transparent">`, utcTimestamp(time))
+		b.WriteString(`<g class="chart-column" fill="transparent"`)
+		writePlotTime(b, time, interval)
+		b.WriteByte('>')
 		for j, reading := range hits[i:end] {
 			start := left + float64(j)*step
 			y, height := min(baseline, reading.y), math.Abs(reading.y-baseline)

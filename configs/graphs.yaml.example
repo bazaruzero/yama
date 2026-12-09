@@ -21,6 +21,8 @@
 # Thresholds keep their color at all data opacities. An omitted or empty
 # thresholds list uses the usual data-only scale.
 # column_chart accepts true or false. The default is false.
+# Every chart shows original readings through 3,000 time positions and 48,000
+# visible values. Denser ranges show interval means. Zoom in for raw readings.
 # graphs: [] is valid when the dashboard should have no panels.
 graphs:
   # With the copied metrics example this panel works immediately after collection.

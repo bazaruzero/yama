@@ -41,7 +41,7 @@ func TestRenderRawAxisValues(t *testing.T) {
 		{Timestamp: winTo, Value: 12000},
 	}}}
 	opts := Options{From: winFrom, To: winTo}
-	full := Render(series, opts)
+	full := renderMarkup(series, opts)
 	if !strings.Contains(full, `data-compact="false"`) {
 		t.Error("missing default full axis mode")
 	}
@@ -63,9 +63,9 @@ func TestRenderCompactAxisPreservesGeometryAndReadings(t *testing.T) {
 		{Timestamp: winTo, Value: 12000},
 	}}}
 	opts := Options{From: winFrom, To: winTo}
-	full := Render(series, opts)
+	full := renderMarkup(series, opts)
 	opts.CompactYAxis = true
-	compact := Render(series, opts)
+	compact := renderMarkup(series, opts)
 	if !strings.Contains(compact, `data-compact="true"`) {
 		t.Error("missing compact axis mode")
 	}

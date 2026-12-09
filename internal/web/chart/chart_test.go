@@ -20,24 +20,32 @@ func at(min, sec int) time.Time {
 	return time.Date(2026, 10, 2, 11, min, sec, 0, time.UTC)
 }
 
+func renderMarkup(series []Series, opts Options) string {
+	view := Render(series, opts)
+	if view.Chart == "" {
+		return ""
+	}
+	return view.Chart + view.Legend
+}
+
 func TestRenderEmpty(t *testing.T) {
-	if got := Render(nil, Options{From: winFrom, To: winTo}); got != "" {
-		t.Errorf("Render(nil) = %q, want empty string", got)
+	if got := renderMarkup(nil, Options{From: winFrom, To: winTo}); got != "" {
+		t.Errorf("renderMarkup(nil) = %q, want empty string", got)
 	}
 	empty := []Series{{Name: "a", Points: nil}}
-	if got := Render(empty, Options{From: winFrom, To: winTo}); got != "" {
-		t.Errorf("Render(no points) = %q, want empty string", got)
+	if got := renderMarkup(empty, Options{From: winFrom, To: winTo}); got != "" {
+		t.Errorf("renderMarkup(no points) = %q, want empty string", got)
 	}
 	out := []Series{{Name: "a", Points: []agent.Point{{Timestamp: winFrom.Add(-time.Hour), Value: 1}}}}
-	if got := Render(out, Options{From: winFrom, To: winTo}); got != "" {
-		t.Errorf("Render(out-of-window) = %q, want empty string", got)
+	if got := renderMarkup(out, Options{From: winFrom, To: winTo}); got != "" {
+		t.Errorf("renderMarkup(out-of-window) = %q, want empty string", got)
 	}
 	allEmpty := []Series{
 		{Name: "a", Points: []agent.Point{{Timestamp: winFrom.Add(-time.Hour), Value: 1}}},
 		{Name: "b", Points: nil},
 	}
-	if got := Render(allEmpty, Options{From: winFrom, To: winTo}); got != "" {
-		t.Errorf("Render(all-series-empty) = %q, want empty string", got)
+	if got := renderMarkup(allEmpty, Options{From: winFrom, To: winTo}); got != "" {
+		t.Errorf("renderMarkup(all-series-empty) = %q, want empty string", got)
 	}
 }
 
@@ -48,7 +56,7 @@ func TestRenderExcludesOutOfWindowPoints(t *testing.T) {
 		{Timestamp: at(20, 0), Value: 2},
 		{Timestamp: winTo.Add(time.Minute), Value: 98}, // after window
 	}}}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 	if strings.Count(got, `class="hit"`) != 2 {
 		t.Errorf("inspection targets = %d, want 2 (out-of-window points must be excluded)\n%s", strings.Count(got, `class="hit"`), got)
 	}
@@ -59,7 +67,7 @@ func TestRenderExcludesOutOfWindowPoints(t *testing.T) {
 
 func TestRenderSinglePoint(t *testing.T) {
 	series := []Series{{Name: "m", Points: []agent.Point{{Timestamp: at(30, 0), Value: 1}}}}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 	if !strings.Contains(got, "<svg") {
 		t.Errorf("missing svg element")
 	}
@@ -77,7 +85,7 @@ func TestRenderFlatSeries(t *testing.T) {
 		{Timestamp: at(20, 0), Value: 5},
 		{Timestamp: at(30, 0), Value: 5},
 	}}}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 	if !strings.Contains(got, `<path class="line"`) {
 		t.Errorf("missing line path")
 	}
@@ -95,7 +103,7 @@ func TestRenderLineIsSmoothedWithRoundJoins(t *testing.T) {
 		{Timestamp: at(30, 0), Value: 5},
 		{Timestamp: at(59, 0), Value: 1},
 	}}}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 	if !strings.Contains(got, `stroke-linejoin="round"`) || !strings.Contains(got, `stroke-linecap="round"`) {
 		t.Errorf("line missing round join/cap attributes:\n%s", got)
 	}
@@ -120,7 +128,7 @@ func TestRenderMultiSeries(t *testing.T) {
 			{Timestamp: at(30, 0), Value: 9},
 		}},
 	}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 
 	if n := strings.Count(got, `<path class="line"`); n != 2 {
 		t.Errorf("line paths = %d, want 2:\n%s", n, got)
@@ -158,7 +166,7 @@ func TestRenderMultiSeries(t *testing.T) {
 // TestRenderMultiSeriesWithEmptySeries verifies a series with no in-window
 // points draws no path but still appears in the legend.
 func TestRenderPreservesSeriesLineEndingsInAttributes(t *testing.T) {
-	markup := Render([]Series{
+	markup := renderMarkup([]Series{
 		{Name: "wait\rcount", Points: []agent.Point{{Timestamp: at(15, 0), Value: 1}}},
 		{Name: "wait\ncount", Points: []agent.Point{{Timestamp: at(15, 0), Value: 2}}},
 	}, Options{From: winFrom, To: winTo, Panel: "waits"})
@@ -176,7 +184,7 @@ func TestRenderMultiSeriesWithEmptySeries(t *testing.T) {
 		}},
 		{Name: "dead", Points: nil},
 	}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 
 	if n := strings.Count(got, `<path class="line"`); n != 1 {
 		t.Errorf("line paths = %d, want 1 (empty series draws nothing):\n%s", n, got)
@@ -198,7 +206,7 @@ func TestRenderPaletteCycles(t *testing.T) {
 			Points: []agent.Point{{Timestamp: at(10, 0), Value: float64(i)}},
 		})
 	}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 	strokes := regexp.MustCompile(`style="stroke:([^"]+)"`).FindAllStringSubmatch(got, -1)
 	if len(strokes) != 7 {
 		t.Fatalf("stroke styles = %d, want 7:\n%s", len(strokes), got)
@@ -270,7 +278,7 @@ func TestRenderLegendAxesAndScaling(t *testing.T) {
 		{Timestamp: at(30, 0), Value: 5},
 		{Timestamp: at(59, 0), Value: 1},
 	}}}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 
 	if !strings.Contains(got, `<strong class="legend-current">current 1</strong> <span class="legend-min">min 0</span> <span class="legend-max">max 5</span>`) {
 		t.Errorf("missing min/max/current legend:\n%s", got)
@@ -288,7 +296,7 @@ func TestDensePayload(t *testing.T) {
 	for i := 0; i < 360; i++ {
 		points = append(points, agent.Point{Timestamp: winFrom.Add(time.Duration(i) * 10 * time.Second), Value: math.Sin(float64(i) / 12)})
 	}
-	got := Render([]Series{{Name: "metric", Points: points}}, Options{From: winFrom, To: winTo})
+	got := renderMarkup([]Series{{Name: "metric", Points: points}}, Options{From: winFrom, To: winTo})
 	t.Logf("dense chart bytes: %d", len(got))
 	if strings.Count(got, `class="hit"`) != 360 || len(got) > 105*1024 {
 		t.Error("dense inspection payload exceeds budget or omits readings")
@@ -301,7 +309,7 @@ func TestSharedTimeHitRegionsAndIdentity(t *testing.T) {
 		{Name: "<high>", Points: []agent.Point{{Timestamp: at(30, 0), Value: 10}}},
 		{Name: "low", Points: []agent.Point{{Timestamp: at(30, 0), Value: 0}}},
 	}
-	got := Render(series, Options{From: winFrom, To: winTo, Panel: "my panel"})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo, Panel: "my panel"})
 	for _, want := range []string{
 		`class="hit" x="48" y="14" width="740" height="144" data-x="418" data-series="&lt;high&gt;"`,
 		`class="hit" x="48" y="158" width="740" height="72" data-x="418" data-series="low"`,
@@ -317,7 +325,7 @@ func TestSharedTimeHitRegionsAndIdentity(t *testing.T) {
 			t.Errorf("non-horizontal grid %s", line[0])
 		}
 	}
-	second := Render(series, Options{From: winFrom, To: winTo, Panel: "another panel"})
+	second := renderMarkup(series, Options{From: winFrom, To: winTo, Panel: "another panel"})
 	id := regexp.MustCompile(`<linearGradient id="([^"]+)"`).FindStringSubmatch(got)[1]
 	if strings.Contains(second, id) {
 		t.Errorf("gradient id %s reused across panels", id)
@@ -326,7 +334,7 @@ func TestSharedTimeHitRegionsAndIdentity(t *testing.T) {
 func TestAdjacentValuesAndWideTickGutter(t *testing.T) {
 	for _, v := range []float64{5, 1234567} {
 		points := []agent.Point{{Timestamp: winFrom, Value: v}, {Timestamp: winTo, Value: math.Nextafter(v, math.Inf(1))}}
-		got := Render([]Series{{Name: "m", Points: points}}, Options{From: winFrom, To: winTo})
+		got := renderMarkup([]Series{{Name: "m", Points: points}}, Options{From: winFrom, To: winTo})
 		if strings.Contains(got, "NaN") || strings.Contains(got, "Inf") {
 			t.Errorf("nonfinite geometry near %g", v)
 		}
@@ -352,7 +360,7 @@ func TestLeadingCoverageAndCompactAxis(t *testing.T) {
 		{"half covered", []Series{{Name: "m", Points: []agent.Point{{Timestamp: at(30, 0), Value: 1}}}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := Render(tc.data, Options{From: winFrom, To: winTo})
+			got := renderMarkup(tc.data, Options{From: winFrom, To: winTo})
 			if strings.Contains(got, ">No earlier samples</text>") != tc.note {
 				t.Errorf("coverage annotation mismatch")
 			}
@@ -380,53 +388,35 @@ func TestDayRenderingBudget(t *testing.T) {
 	points[2143].Value = -111
 	points[2144].Value = 999
 	points[len(points)-1].Value = 27
-	got := Render([]Series{{Name: "m", Points: points}}, Options{From: winFrom, To: winFrom.Add(24 * time.Hour)})
+	got := renderMarkup([]Series{{Name: "m", Points: points}}, Options{From: winFrom, To: winFrom.Add(24 * time.Hour)})
+
 	n := strings.Count(got, `class="hit"`)
 	t.Logf("86400 samples: %d inspection targets, %d bytes", n, len(got))
-	if n > 1000 {
-		t.Errorf("too many inspection targets: %d", n)
+	if n != 1728 {
+		t.Errorf("50-second means: got %d inspection targets, want 1728", n)
 	}
-	for _, want := range []string{"current 27<", "min -111<", "max 999<", ">1000<", `data-value="-111.00"`, `data-value="999.00"`} {
+	for _, want := range []string{"current 27<", "min -111<", "max 999<",
+		`data-interval-start="2026-10-02T11:00:00Z" data-interval-end="2026-10-02T11:00:50Z" data-value="24.5"`,
+		`data-time-format="date-time"`,
+	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	var previous int
-	for _, i := range []int{0, 2143, 2144, len(points) - 1} {
-		p := strings.Index(got, `data-series="m" data-time="`+points[i].Timestamp.Format(time.RFC3339Nano)+`"`)
-		if p <= previous {
-			t.Errorf("sample %d missing or not chronological", i)
-		}
-		previous = p
+	if strings.Contains(got, `data-value="999.00"`) {
+		t.Error("dense chart plotted an individual reading")
 	}
 }
 
 func TestAdaptiveTimeLabels(t *testing.T) {
 	series := []Series{{Name: "m", Points: []agent.Point{{Timestamp: winFrom, Value: 1}}}}
 	for _, span := range []time.Duration{12*time.Hour - time.Nanosecond, 12 * time.Hour, 24 * time.Hour} {
-		got := Render(series, Options{From: winFrom, To: winFrom.Add(span)})
+		got := renderMarkup(series, Options{From: winFrom, To: winFrom.Add(span)})
 		dateTicks := strings.Count(got, `data-time-format="date-time"`)
 		long := span >= 12*time.Hour
 		if (dateTicks > 0) != long || (long && (dateTicks > 5 || !strings.Contains(got, ">10-02 11:00<"))) {
 			t.Errorf("date ticks = %d for %s", dateTicks, span)
 		}
-	}
-}
-
-func TestDecimationThresholdAndCoincidentSamples(t *testing.T) {
-	points := make([]agent.Point, maxPlottedPoints+1)
-	for i := range points {
-		points[i] = agent.Point{Timestamp: winFrom, Value: 10}
-	}
-	points[30].Value = 42
-	points[31].Value = -20
-	got := decimate(points[:maxPlottedPoints])
-	if len(got) != maxPlottedPoints {
-		t.Errorf("within-budget points reduced to %d", len(got))
-	}
-	got = decimate(points)
-	if len(got) != 4 || got[0] != points[0] || got[1] != points[30] || got[2] != points[31] || got[3] != points[len(points)-1] {
-		t.Error("coincident samples lost ordered extremes or endpoints")
 	}
 }
 
@@ -439,7 +429,7 @@ func TestHiddenSeriesRefitsScaleAndPreservesPalette(t *testing.T) {
 	if !Clip(series, opts)[0].Hidden {
 		t.Fatal("clip lost hidden flag")
 	}
-	got := Render(series, opts)
+	got := renderMarkup(series, opts)
 	for _, want := range []string{`<button type="button" data-series="noise" aria-pressed="false"`, `<button type="button" data-series="db.reads" aria-pressed="true"`, `style="stroke:` + palette[1] + `"`, ">min 1<", ">max 3<", ">current 3<", ">3</text>"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s", want)
@@ -449,7 +439,7 @@ func TestHiddenSeriesRefitsScaleAndPreservesPalette(t *testing.T) {
 		t.Error("hidden samples rendered")
 	}
 	series[1].Points = nil
-	if Render(series, opts) != "" {
+	if renderMarkup(series, opts) != "" {
 		t.Error("hidden-only data should leave chart empty")
 	}
 	legend := Legend(series)
@@ -478,13 +468,13 @@ func TestWindowSummaryDecimalAndMean(t *testing.T) {
 	}
 	points[100].Value = 1809014
 	series := []Series{{Name: "commits", Points: append(points, agent.Point{Timestamp: winFrom.Add(-time.Second), Value: 999999999})}}
-	got := Render(series, Options{From: winFrom, To: winTo})
+	got := renderMarkup(series, Options{From: winFrom, To: winTo})
 	for _, want := range []string{">current 1809010<", ">min 1809010<", ">max 1809014<", ">mean 1809010.00<"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	multi := Render(append(series, Series{Name: "reads", Points: []agent.Point{{Timestamp: winFrom, Value: 1}, {Timestamp: winTo, Value: 1.25}}}), Options{From: winFrom, To: winTo})
+	multi := renderMarkup(append(series, Series{Name: "reads", Points: []agent.Point{{Timestamp: winFrom, Value: 1}, {Timestamp: winTo, Value: 1.25}}}), Options{From: winFrom, To: winTo})
 	if strings.Count(multi, "legend-mean") != 2 || !strings.Contains(multi, ">mean 1.13<") {
 		t.Error("missing multi-series means")
 	}
@@ -508,7 +498,7 @@ func TestLegendRoundsSignedMeansToTwoPlaces(t *testing.T) {
 	}
 }
 func TestChartPeakHasHeadroom(t *testing.T) {
-	got := Render([]Series{{Name: "sessions", Points: []agent.Point{
+	got := renderMarkup([]Series{{Name: "sessions", Points: []agent.Point{
 		{Timestamp: winFrom, Value: 1}, {Timestamp: winTo, Value: 2},
 	}}}, Options{From: winFrom, To: winTo})
 	if !strings.Contains(got, ">2.5</text>") {

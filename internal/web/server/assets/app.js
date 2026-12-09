@@ -94,6 +94,12 @@
     return day + " " + clockTime(date) + ":" + twoDigits(date.getSeconds()) + fraction + " " + zone;
   }
 
+  function intervalTime(start, end) {
+    return readingTime(start) + " – " + readingTime(end);
+  }
+
+  const localizedIntervals = new WeakSet();
+
   function localizeCharts(root) {
     for (const chart of root.querySelectorAll("svg.chart")) {
       for (const tick of chart.querySelectorAll(".label-x[data-time]")) {
@@ -104,7 +110,18 @@
       }
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (zone !== "UTC") {
-        chart.setAttribute("aria-label", "Metric chart, " + zone + " time axis. Sample descriptions in UTC.");
+        const intervals = chart.dataset.resolution === "interval";
+        chart.setAttribute("aria-label", "Metric chart, " + (intervals ? "interval means, " : "") + zone +
+          " time axis." + (intervals ? "" : " Sample descriptions in UTC."));
+        if (intervals && !localizedIntervals.has(chart)) {
+          const descriptions = new Map();
+          for (const hit of chart.querySelectorAll("rect.hit[data-interval-start]")) {
+            const {series, value, intervalStart, intervalEnd} = hit.dataset;
+            if (!descriptions.has(intervalStart)) descriptions.set(intervalStart, intervalTime(intervalStart, intervalEnd));
+            hit.setAttribute("aria-label", series + " mean " + value + ", " + descriptions.get(intervalStart));
+          }
+          localizedIntervals.add(chart);
+        }
       }
     }
   }
@@ -128,18 +145,23 @@
 
   function showReadings(panel, hit, tip) {
     const chart = hit.ownerSVGElement;
-    const {series, time, x: sampleX} = hit.dataset;
+    const {series, time, intervalStart, intervalEnd, x: sampleX} = hit.dataset;
     const line = chart.querySelector(".crosshair");
     line.setAttribute("x1", sampleX);
     line.setAttribute("x2", sampleX);
     line.setAttribute("visibility", "visible");
 
     const stamp = tip.querySelector("time");
-    if (stamp.dateTime !== time) {
-      stamp.dateTime = time;
-      stamp.textContent = readingTime(time);
+    const description = intervalStart
+      ? intervalTime(intervalStart, intervalEnd)
+      : readingTime(time);
+    if (stamp.textContent !== description) {
+      stamp.dateTime = intervalStart ?? time;
+      stamp.textContent = description;
     }
-    const timestamp = `[data-time="${CSS.escape(time)}"]`;
+    const timestamp = intervalStart
+      ? `[data-interval-start="${CSS.escape(intervalStart)}"]`
+      : `[data-time="${CSS.escape(time)}"]`;
     const readings = new Map();
     for (const sample of chart.querySelectorAll("rect.hit" + timestamp)) {
       if (!readings.has(sample.dataset.series)) readings.set(sample.dataset.series, sample);
@@ -157,7 +179,7 @@
       row.className = "reading-row";
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
-      row.textContent = sample.dataset.series + " · " + sample.dataset.value;
+      row.textContent = sample.dataset.series + " · " + (intervalStart ? "mean " : "") + sample.dataset.value;
       rows.append(row);
     }
     for (const chip of panel.querySelectorAll(".legend-chip[data-series]")) {

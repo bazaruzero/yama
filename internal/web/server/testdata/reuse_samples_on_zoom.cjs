@@ -20,6 +20,13 @@ const points = Array.from({length: 61}, (_, minute) => ({
   value: minute,
 }));
 const stored = {reads: points, writes: points, commits: points};
+
+function denseSeries(count, step, offset = 0) {
+  return Array.from({length: count}, (_, i) => ({
+    timestamp: new Date(Date.parse(hour[0]) + (offset + i * step) * 1000).toISOString().replace('.123Z', '.123456789Z'),
+    value: i % 6,
+  }));
+}
 const observed = [];
 let agent, processWeb, directory, browser, origin, hold;
 
@@ -103,8 +110,8 @@ after(async () => {
 
 const fixed = {from: hour[0], to: hour[1], refresh: 'off', 'p.Metrics.series': 'reads',
   'p.Other.from': five[0], 'p.Other.to': five[1], note: 'keep'};
-async function dashboard(t, query = fixed, setup) {
-  const context = await browser.newContext({timezoneId: 'Europe/Moscow', viewport: {width: 1280, height: 960}});
+async function dashboard(t, query = fixed, setup, timezoneId = 'Europe/Moscow') {
+  const context = await browser.newContext({timezoneId, viewport: {width: 1280, height: 960}});
   t.after(() => context.close());
   const page = await context.newPage();
   const errors = [];
@@ -120,11 +127,17 @@ async function startDrag(page, start = 180, end = 240, target = panel(page)) {
   // Give the plot 720 screen pixels (five seconds each in the one-hour fixture)
   // so real mouse gestures select independently known, exact time bounds.
   const chart = target.locator('svg.chart');
-  await chart.evaluate(svg => {
+  await chart.evaluate(async svg => {
+    svg.style.cssText = 'position:fixed;left:20px;top:300px;width:720px;height:260px;max-width:none;z-index:5';
+    const surface = window.YamaChartLayout?.surface(svg);
+    if (surface && surface !== svg) {
+      // Set the same exact test coordinate system after the focused view reflows.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      surface.removeAttribute('transform');
+    }
     const {plotLeft, plotRight} = svg.dataset;
     svg.setAttribute('viewBox', plotLeft + ' 0 ' + (Number(plotRight) - Number(plotLeft)) + ' 260');
     svg.setAttribute('preserveAspectRatio', 'none');
-    svg.style.cssText = 'position:fixed;left:20px;top:300px;width:720px;height:260px;max-width:none;z-index:5';
   });
   await page.mouse.move(20 + start, 400);
   await page.mouse.down();
@@ -248,6 +261,7 @@ test('detached renderer agrees with Go on identical selected observations', asyn
   for (const [name, values] of [
     ['large decimals and duplicate instants', [10000000000001.25, 10000000000001.375, 10000000000003.125]],
     ['negative half mean', [-2, -3]], ['flat negative zero', [-0, -0]],
+    ['small mean from signed readings', [1e20, 3, -1e20]],
     ['subnormal', [Number.MIN_VALUE, Number.MIN_VALUE * 2]], ['large magnitude', [1e300, -1e300]],
     ['exact binary ties', [0.125, 0.375, -0.625]], ['isolated observation', [2.5]],
   ]) {
@@ -290,9 +304,9 @@ function expectedAgent(metrics, [from, to]) {
   return metrics.map(metric => ({metric, from, to})).sort((a,b) => a.metric.localeCompare(b.metric));
 }
 
-async function expectFetch(page, action, metrics) {
+async function expectFetch(page, action, metrics, endpoint = '/panels/Metrics') {
   const actual = await traffic(page, action);
-  assert.deepEqual(actual.browser, ['/panels/Metrics']);
+  assert.deepEqual(actual.browser, [endpoint]);
   assert.deepEqual(actual.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(metrics, bounds(page)));
 }
 
@@ -316,7 +330,8 @@ test('fallback requests exact bounds for missing, partial and malformed coverage
   for (const [name, change] of [
     ['missing', () => null], ['malformed', () => '{'], ['version', d => { d.version++; }],
     ['partial', d => { d.to = '2026-01-01T00:18:00Z'; d.series[1].points = []; }],
-    ['wrong panel', d => { d.panel = 'Other'; }], ['wrong budget', d => { d.maxPoints++; }],
+    ['wrong panel', d => { d.panel = 'Other'; }], ['wrong time budget', d => { d.maxPoints++; }],
+    ['wrong value budget', d => { d.maxValues++; }],
     ['duplicate index', d => { d.series[0].index = 1; }], ['wrong name', d => { d.series[1].name = 'unknown'; }],
     ['duplicate name', d => { d.series[1].name = 'writes'; }],
     ['omitted series', d => { d.series.shift(); d.series[0].index = 0; }],
@@ -329,7 +344,7 @@ test('fallback requests exact bounds for missing, partial and malformed coverage
     ['unordered', d => { d.series[1].points.reverse(); }],
     ['out of bounds', d => { d.series[1].points[0].timestamp = '1970-01-01T00:00:00Z'; }],
     ['nonfinite', d => JSON.stringify(d).replace('"value":0', '"value":1e999')],
-    ['over budget', d => { d.series[1].points = Array(1001).fill(d.series[1].points[0]); }],
+    ['over budget', d => { d.series[1].points = denseSeries(3001, 1); }],
   ]) {
     await t.test(name, async t => {
       const page = await dashboard(t, fixed, modifyDocument(change));
@@ -341,7 +356,7 @@ test('fallback requests exact bounds for missing, partial and malformed coverage
 });
 
 test('mixed complete and dense visible series fetch, hidden dense series does not', async t => {
-  const dense = Array.from({length: 1001}, (_, i) => ({timestamp: points[Math.floor(i * 60 / 1000)].timestamp, value: i}));
+  const dense = denseSeries(3001, 1);
   originalData(t, 'writes', dense);
   const query = {...fixed};
   delete query['p.Metrics.series'];
@@ -367,6 +382,71 @@ test('1000 original observations remain eligible, including duplicate instants',
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
   assert.equal(await panel(page).locator('.hit').count(), 1000);
   assert.equal(await panel(page).locator('.legend-mean').innerText(), 'mean 499.50');
+});
+
+test('three thousand distinct positions still support local zoom', async t => {
+  originalData(t, 'reads', denseSeries(3000, 1));
+  const page = await dashboard(t);
+  assert.equal(await panel(page).locator('.hit[data-time]').count(), 3000);
+  assert.deepEqual(await traffic(page, () => drag(page)), quiet);
+  assert.equal(await panel(page).locator('.hit[data-time]').count(), 301);
+});
+
+test('wide chart shows interval means, zooms to raw and restores its original interval grid', async t => {
+  originalData(t, 'reads', denseSeries(17280, 5, 2));
+  const end = '2026-01-02T00:00:00.123456789Z';
+  for (const view of ['dashboard', 'standalone']) await t.test(view, async t => {
+    const page = await dashboard(t, {...fixed, to: end});
+    const endpoint = view === 'standalone' ? '/chart' : '/panels/Metrics';
+    if (view === 'standalone') {
+      const href = await panel(page).locator('.chart-open').getAttribute('href');
+      await page.goto(new URL(href, origin).href);
+    }
+    const current = panel(page);
+    const intervals = current.locator('.hit[data-interval-start]');
+    assert.equal(await intervals.count(), 1728);
+    assert.equal(await current.locator('script.zoom-data').count(), 0);
+
+    await expectFetch(page, () => drag(page, 90, 270), ['reads'], endpoint);
+    assert.deepEqual(bounds(page), ['2026-01-01T03:00:00.123456789Z', '2026-01-01T09:00:00.123456789Z']);
+    assert.equal(await intervals.count(), 2160);
+    const first = intervals.first();
+    assert.equal(await first.getAttribute('data-interval-start'), '2026-01-01T03:00:00.123456789Z');
+    assert.equal(await first.getAttribute('data-interval-end'), '2026-01-01T03:00:10.123456789Z');
+    assert.equal(await first.getAttribute('data-value'), '0.5');
+
+    const hitBox = await first.boundingBox();
+    assert.ok(hitBox);
+    await first.dispatchEvent('pointermove', {pointerType: 'mouse',
+      clientX: hitBox.x + hitBox.width / 2, clientY: hitBox.y + hitBox.height / 2});
+    const tip = current.locator('.chart-tooltip');
+    assert.equal(await tip.locator('time').innerText(), '2026-01-01 06:00:00.123456789 UTC+03:00 – 2026-01-01 06:00:10.123456789 UTC+03:00');
+    assert.equal(await tip.locator('.reading-row').innerText(), 'reads · mean 0.5');
+
+    await expectFetch(page, () => drag(page, 30, 60), ['reads'], endpoint);
+    assert.equal(await intervals.count(), 0);
+    const originals = current.locator('.hit[data-time]');
+    assert.equal(await originals.count(), 180);
+    assert.equal(await originals.first().getAttribute('data-time'), '2026-01-01T03:15:02.123456789Z');
+    assert.deepEqual(await traffic(page, () => drag(page, 120, 480)), quiet);
+    const reset = await traffic(page, () => current.locator('.zoom-reset').click());
+    assert.deepEqual(reset, {browser: [endpoint], agent: expectedAgent(['reads'], [hour[0], end])});
+    assert.equal(await intervals.count(), 1728);
+    assert.equal(new URL(page.url()).searchParams.get('refresh'), 'off');
+  });
+});
+
+test('interval accessibility uses the local offset at each endpoint', async t => {
+  const from = '2026-10-25T00:59:55Z', to = '2026-10-25T06:59:55Z';
+  originalData(t, 'reads', Array.from({length: 4320}, (_, i) => ({
+    timestamp: new Date(Date.parse(from) + i * 5000).toISOString().replace('.000Z', 'Z'),
+    value: i % 2,
+  })));
+  const page = await dashboard(t, {...fixed, from, to}, undefined, 'Europe/Berlin');
+  const first = panel(page).locator('.hit[data-interval-start]').first();
+  assert.equal(await first.getAttribute('data-interval-end'), '2026-10-25T01:00:05Z');
+  assert.equal(await first.getAttribute('aria-label'),
+    'reads mean 0.5, 2026-10-25 02:59:55 UTC+02:00 – 2026-10-25 02:00:05 UTC+01:00');
 });
 
 test('nested local zoom uses original coverage and shows a covered empty period', async t => {
@@ -410,7 +490,9 @@ test('visibility change finds no coverage for the newly requested series', async
 test('a later incomplete response replaces the old coverage', async t => {
   const page = await dashboard(t);
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
-  originalData(t, 'reads', Array.from({length: 1001}, (_, value) => ({timestamp: points[17].timestamp, value})));
+  originalData(t, 'reads', Array.from({length: 3001}, (_, value) => ({
+    timestamp: '2026-01-01T00:17:00.' + String(value).padStart(9, '0') + 'Z', value,
+  })));
   const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
   assert.deepEqual(refresh.agent.filter(r => r.metric === 'reads'), expectedAgent(['reads'], five));
   await expectFetch(page, () => drag(page, 120, 600), ['reads']);

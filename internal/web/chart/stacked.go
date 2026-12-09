@@ -2,6 +2,7 @@ package chart
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,21 +18,13 @@ import (
 	"github.com/bazaruzero/yama/internal/source"
 )
 
-const maxStackedObservations = 16_000
-
-// StackedView contains an SVG or a state message, plus any observed categories.
-type StackedView struct {
-	Chart   string
-	Legend  string
-	Message string
-}
+const nonFiniteStackMessage = "Cannot stack a non-finite total. Change the series selection or time range"
 
 type stackCategory struct {
 	key, label, color string
 	visible           bool
-	values            []float64
+	mean              valueMean
 	min, max          float64
-	latest            string
 }
 
 type stackSample struct {
@@ -41,112 +34,216 @@ type stackSample struct {
 }
 
 type stackFrame struct {
-	time    time.Time
-	samples []stackSample
-	total   float64
+	time     time.Time
+	interval plotInterval
+	samples  []stackSample
 }
 
-// RenderStacked draws the verified family snapshots in the inclusive window.
-// A nil visible predicate selects all observed categories.
-func RenderStacked(family string, snapshots []dynamic.Snapshot, visible func(string) bool, opts Options) StackedView {
-	var view StackedView
-	state := func(message string) StackedView {
-		view.Message = fmt.Sprintf("%s (%s – %s)", message, utcTimestamp(opts.From), utcTimestamp(opts.To))
-		return view
+// DynamicPlot collects verified snapshots over one panel window.
+type DynamicPlot struct {
+	family     string
+	opts       Options
+	visible    func(string) bool
+	plot       *plotAccumulator[*stackCategory]
+	categories map[string]*stackCategory
+	readings   []plotReading[*stackCategory]
+	latest     []dynamic.Observation
+	baseType   dynamic.ValueType
+
+	seen, selected, mixed, negative, overflow bool
+	originals                                 []dynamic.Snapshot
+	observed                                  int
+}
+
+// NewDynamicPlot starts a chart for the exact selected bounds. A nil
+// predicate selects all observed categories.
+func NewDynamicPlot(family string, visible func(string) bool, opts Options) *DynamicPlot {
+	return &DynamicPlot{
+		family: family, opts: opts, visible: visible,
+		plot:       newPlotAccumulator[*stackCategory](opts.From, opts.To),
+		categories: make(map[string]*stackCategory),
+		originals:  make([]dynamic.Snapshot, 0),
 	}
-	if !opts.From.Before(opts.To) {
-		return state("Invalid time range")
+}
+
+// Add appends a verified snapshot in ascending time order.
+func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
+	if snapshot.Timestamp.Before(p.opts.From) || snapshot.Timestamp.After(p.opts.To) {
+		return
 	}
-	frames := make([]stackFrame, 0, len(snapshots))
-	categories := make(map[string]*stackCategory)
-	stackValues := make([]float64, 0, dynamic.MaxRows)
-	var baseType dynamic.ValueType
-	var latest []dynamic.Observation
-	var mixed, negative, overflow, selected bool
-	var high float64
-	earliest := opts.To
-	for _, snapshot := range snapshots {
-		if snapshot.Timestamp.Before(opts.From) || snapshot.Timestamp.After(opts.To) {
-			continue
-		}
-		latest = snapshot.Observations
-		if len(snapshot.Observations) > 0 {
-			mixed = mixed || baseType != "" && baseType != snapshot.ValueType
-			baseType = snapshot.ValueType
-		}
-		frame := stackFrame{time: snapshot.Timestamp, samples: make([]stackSample, 0, len(snapshot.Observations))}
-		stackValues = stackValues[:0]
-		for _, observation := range sortedObservations(snapshot.Observations) {
-			category := categories[observation.Key]
-			if category == nil {
-				category = &stackCategory{
-					key: observation.Key, label: escapedIdentity(observation.Key), color: stackedColor(family, observation.Key),
-					visible: visible == nil || visible(observation.Key), min: observation.Value, max: observation.Value,
-				}
-				categories[observation.Key] = category
+	p.seen = true
+	p.latest = snapshot.Observations
+	if len(snapshot.Observations) > 0 {
+		p.mixed = p.mixed || p.baseType != "" && p.baseType != snapshot.ValueType
+		p.baseType = snapshot.ValueType
+	}
+	p.readings = p.readings[:0]
+	for _, observation := range snapshot.Observations {
+		category := p.categories[observation.Key]
+		if category == nil {
+			category = &stackCategory{
+				key: observation.Key, label: escapedIdentity(observation.Key), color: stackedColor(p.family, observation.Key),
+				visible: p.visible == nil || p.visible(observation.Key), min: observation.Value, max: observation.Value,
 			}
-			category.values = append(category.values, observation.Value)
-			category.min = math.Min(category.min, observation.Value)
-			category.max = math.Max(category.max, observation.Value)
-			if !category.visible {
-				continue
-			}
-			value := observation.Value
-			negative = negative || value < 0
-			frame.samples = append(frame.samples, stackSample{category: category, value: value})
-			stackValues = append(stackValues, value)
+			p.categories[observation.Key] = category
 		}
-		// Sum in drawing order while keeping the samples in key order for reduction.
-		slices.Sort(stackValues)
-		for i := len(stackValues) - 1; i >= 0; i-- {
-			frame.total += stackValues[i]
+		category.mean.add(observation.Value)
+		category.min = math.Min(category.min, observation.Value)
+		category.max = math.Max(category.max, observation.Value)
+		if category.visible {
+			p.negative = p.negative || observation.Value < 0
+			p.readings = append(p.readings, plotReading[*stackCategory]{key: category, value: observation.Value})
 		}
-		if len(frame.samples) > 0 && !selected {
-			earliest, selected = frame.time, true
+	}
+	p.selected = p.selected || len(p.readings) != 0
+	rankStack(p.readings)
+	p.overflow = p.overflow || !finiteStackTotal(p.readings)
+	p.plot.addFrame(snapshot.Timestamp, p.readings)
+
+	if p.originals != nil {
+		p.observed += len(snapshot.Observations)
+		if len(p.originals) == maxPlotTimes || p.observed > maxPlotValues || len(p.categories) > dynamic.MaxCategories {
+			p.originals = nil
+		} else {
+			p.originals = append(p.originals, snapshot)
 		}
-		overflow = overflow || math.IsInf(frame.total, 0)
-		high = math.Max(high, frame.total)
-		frames = append(frames, frame)
 	}
-	if len(frames) == 0 {
-		return state("No data in the selected period")
+}
+
+// HasSelectedReadings reports whether a visible category had an observation.
+func (p *DynamicPlot) HasSelectedReadings() bool { return p.selected }
+
+// ZoomSnapshot encodes bounded original coverage when it can be reused by the browser.
+func (p *DynamicPlot) ZoomSnapshot(ctx context.Context, sourceID string) ([]byte, error) {
+	if p.originals == nil {
+		return nil, nil
 	}
-	if len(categories) == 0 {
-		return state("No categories observed")
+	return stackedZoomSnapshot(ctx, p.family, p.originals, p.opts, sourceID)
+}
+
+// Render draws the visible snapshots for the original window and discards the
+// staged view on cancellation.
+func (p *DynamicPlot) Render(ctx context.Context) View {
+	if ctx.Err() != nil {
+		return View{}
 	}
-	for _, observation := range latest {
-		categories[observation.Key].latest = decimalValue(observation.Value)
-	}
-	view.Legend = stackedLegend(categories)
+	var view View
 	switch {
-	case !selected:
-		return state("No selected categories")
-	case mixed:
-		return state("Cannot stack mixed value types. Select a shorter range")
-	case negative:
-		return state("Cannot stack negative values. Change the category selection or time range")
-	case overflow:
-		return state("Cannot stack a non-finite total. Change the category selection or time range")
+	case !p.opts.From.Before(p.opts.To):
+		return chartState(view, "Invalid time range", p.opts)
+	case !p.seen:
+		return chartState(view, "No data in the selected period", p.opts)
+	case len(p.categories) == 0:
+		return chartState(view, "No categories observed", p.opts)
 	}
-	frames = reduceStack(frames)
-	if frames == nil {
-		return state("Too much detail to stack. Select a shorter range")
+	view.Legend = stackedLegend(ctx, p.categories, p.latest)
+	if ctx.Err() != nil {
+		return View{}
 	}
-	// Reduction compares categories in key order. Rank only the retained samples.
-	for i := range frames {
-		frame := &frames[i]
-		// Stable sorting keeps the exact key order for equal values.
-		slices.SortStableFunc(frame.samples, func(a, b stackSample) int { return cmp.Compare(b.value, a.value) })
-		var total float64
-		for j := range frame.samples {
-			sample := &frame.samples[j]
-			sample.lower = total
-			total += sample.value
-			sample.upper = total
+	switch {
+	case !p.selected:
+		return chartState(view, "No selected categories", p.opts)
+	case p.mixed:
+		return chartState(view, "Cannot stack mixed value types. Select a shorter range", p.opts)
+	case p.negative:
+		return chartState(view, "Cannot stack negative values. Change the category selection or time range", p.opts)
+	case p.overflow:
+		return chartState(view, nonFiniteStackMessage, p.opts)
+	}
+	frames, averaged, fits := p.plot.result()
+	if ctx.Err() != nil {
+		return View{}
+	}
+	if !fits {
+		return chartState(view, plotSeriesLimitMessage, p.opts)
+	}
+	if averaged {
+		for _, frame := range frames {
+			if ctx.Err() != nil {
+				return View{}
+			}
+			rankStack(frame.readings)
 		}
 	}
-	view.Chart = renderStackSVG(family, frames, earliest, high, opts, decimalValue)
+	stacks, earliest, high := prepareStack(ctx, frames, func(category *stackCategory) *stackCategory { return category })
+	if ctx.Err() != nil {
+		return View{}
+	}
+	if math.IsInf(high, 0) || math.IsNaN(high) {
+		return chartState(view, nonFiniteStackMessage, p.opts)
+	}
+	view.Chart = renderStackSVG(ctx, p.family, stacks, earliest, high, p.opts, decimalValue)
+	if ctx.Err() != nil {
+		return View{}
+	}
 	return view
+}
+
+func rankStack(readings []plotReading[*stackCategory]) {
+	slices.SortFunc(readings, func(a, b plotReading[*stackCategory]) int {
+		if order := cmp.Compare(b.value, a.value); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.key.key, b.key.key)
+	})
+}
+
+func finiteStackTotal[K comparable](readings []plotReading[K]) bool {
+	var total float64
+	for _, reading := range readings {
+		total += reading.value
+	}
+	return !math.IsInf(total, 0) && !math.IsNaN(total)
+}
+
+func prepareStack[K comparable](ctx context.Context, frames []plotFrame[K], category func(K) *stackCategory) ([]stackFrame, time.Time, float64) {
+	stacks := make([]stackFrame, len(frames))
+	var earliest time.Time
+	var selected bool
+	var high float64
+	for i, frame := range frames {
+		if ctx.Err() != nil {
+			return nil, time.Time{}, 0
+		}
+		stack := stackFrame{time: frame.at, interval: frame.interval}
+		if len(frame.readings) != 0 {
+			if !selected {
+				earliest, selected = frame.at, true
+				if frame.interval.present() {
+					earliest = frame.interval.from
+				}
+			}
+			stack.samples = make([]stackSample, 0, len(frame.readings))
+		}
+		var total float64
+		for _, reading := range frame.readings {
+			if ctx.Err() != nil {
+				return nil, time.Time{}, 0
+			}
+			lower := total
+			total += reading.value
+			stack.samples = append(stack.samples, stackSample{
+				category: category(reading.key), value: reading.value, lower: lower, upper: total,
+			})
+		}
+		high = math.Max(high, total)
+		stacks[i] = stack
+	}
+	return stacks, earliest, high
+}
+
+func chartState(view View, message string, opts Options) View {
+	view.Message = fmt.Sprintf("%s (%s – %s)", message, utcTimestamp(opts.From), utcTimestamp(opts.To))
+	return view
+}
+
+// RenderStacked draws a verified family history in the inclusive window.
+func RenderStacked(family string, snapshots []dynamic.Snapshot, visible func(string) bool, opts Options) View {
+	plot := NewDynamicPlot(family, visible, opts)
+	for _, snapshot := range snapshots {
+		plot.Add(snapshot)
+	}
+	return plot.Render(context.Background())
 }
 
 func sortedObservations(observations []dynamic.Observation) []dynamic.Observation {
@@ -189,124 +286,39 @@ func FamilyDataAttributes(family string) string {
 		`" data-family-identity="` + escapedIdentity(string(exact)) + `"`
 }
 
-func stackedLegend(categories map[string]*stackCategory) string {
+func stackedLegend(ctx context.Context, categories map[string]*stackCategory, latest []dynamic.Observation) string {
+	current := make(map[string]float64, len(latest))
+	for _, observation := range latest {
+		current[observation.Key] = observation.Value
+	}
 	keys := make([]string, 0, len(categories))
 	for key := range categories {
+		if ctx.Err() != nil {
+			return ""
+		}
 		keys = append(keys, key)
+	}
+	if ctx.Err() != nil {
+		return ""
 	}
 	slices.Sort(keys)
 	var b strings.Builder
 	b.WriteString(`<ul class="legend" aria-label="Series">`)
 	for i, key := range keys {
+		if ctx.Err() != nil {
+			return ""
+		}
 		category := categories[key]
 		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span>`,
 			category.label, i, category.color, category.label, category.visible, category.label)
-		if category.latest != "" {
-			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, category.latest)
+		if value, found := current[key]; found {
+			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, decimalValue(value))
 		}
-		mean := scaledMean(category.values, func(value float64) float64 { return value })
 		fmt.Fprintf(&b, ` <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
-			decimalValue(category.min), decimalValue(category.max), formatMean(mean))
+			decimalValue(category.min), decimalValue(category.max), formatMean(category.mean.average()))
 	}
 	b.WriteString(`</ul>`)
 	return b.String()
-}
-
-type stackRun struct{ start, end int }
-
-// reduceStack selects a common set of recorded times for the entire stack.
-func reduceStack(frames []stackFrame) []stackFrame {
-	observations := 0
-	widest := 0
-	for _, frame := range frames {
-		observations += len(frame.samples)
-		widest = max(widest, len(frame.samples))
-	}
-	if len(frames) <= maxPlottedPoints && observations <= maxStackedObservations {
-		return frames
-	}
-	keep := make([]bool, len(frames))
-	count, plotted := 0, 0
-	mark := func(i int) {
-		if !keep[i] {
-			keep[i] = true
-			count++
-			plotted += len(frames[i].samples)
-		}
-	}
-	mark(0)
-	mark(len(frames) - 1)
-	var runs []stackRun
-	lows, highs := make([]int, widest), make([]int, widest)
-	start := 0
-	finishRun := func(end int) {
-		for j := range frames[start].samples {
-			mark(lows[j])
-			mark(highs[j])
-		}
-		runs = append(runs, stackRun{start, end})
-	}
-	for i := range frames {
-		if i > 0 && !sameStackMembers(frames[i-1], frames[i]) {
-			finishRun(i)
-			mark(i - 1)
-			mark(i)
-			start = i
-		}
-		for j, sample := range frames[i].samples {
-			if i == start {
-				lows[j], highs[j] = i, i
-				continue
-			}
-			if (sample.value == 0) != (frames[i-1].samples[j].value == 0) {
-				mark(i - 1)
-				mark(i)
-			}
-			if sample.value < frames[lows[j]].samples[j].value {
-				lows[j] = i
-			}
-			if sample.value > frames[highs[j]].samples[j].value {
-				highs[j] = i
-			}
-		}
-	}
-	finishRun(len(frames))
-	if count > maxPlottedPoints || plotted > maxStackedObservations {
-		return nil
-	}
-	// Fill available slots with total extrema from progressively finer buckets
-	// within the unchanged membership runs.
-	buckets := max(1, (maxPlottedPoints-count)/2)
-	for size := (len(frames) + buckets - 1) / buckets; size > 0 && count < maxPlottedPoints; size /= 2 {
-		for _, run := range runs {
-			for start := run.start; start < run.end && count < maxPlottedPoints; start += size {
-				low, high := -1, -1
-				for i := start; i < min(start+size, run.end); i++ {
-					if keep[i] || len(frames[i].samples) == 0 {
-						continue
-					}
-					if low == -1 || frames[i].total < frames[low].total {
-						low = i
-					}
-					if high == -1 || frames[i].total > frames[high].total {
-						high = i
-					}
-				}
-				for _, i := range [...]int{low, high} {
-					if i >= 0 && count < maxPlottedPoints && plotted+len(frames[i].samples) <= maxStackedObservations {
-						mark(i)
-					}
-				}
-			}
-		}
-	}
-	out := make([]stackFrame, 0, count)
-	for i, frame := range frames {
-		if keep[i] {
-			out = append(out, frame)
-		}
-	}
-	return out
 }
 
 func sameStackMembers(a, b stackFrame) bool {
@@ -334,16 +346,26 @@ type stackedCoverage struct {
 // StackedZoomSnapshot encodes complete original coverage. Oversize verified
 // ranges return nil, requiring a fetch when a narrower period is selected.
 func StackedZoomSnapshot(family string, snapshots []dynamic.Snapshot, opts Options, sourceID string) ([]byte, error) {
+	return stackedZoomSnapshot(context.Background(), family, snapshots, opts, sourceID)
+}
+
+func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic.Snapshot, opts Options, sourceID string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if family == "" || !utf8.ValidString(family) || opts.Panel == "" || !source.ValidID(sourceID) || !opts.From.Before(opts.To) {
 		return nil, errors.New("invalid stacked coverage identity or bounds")
 	}
-	if len(snapshots) > maxPlottedPoints {
+	if len(snapshots) > maxPlotTimes {
 		return nil, nil
 	}
 	coverage := stackedCoverage{1, sourceID, opts.Panel, family, opts.From.UTC(), opts.To.UTC(), make([]dynamic.Snapshot, 0, len(snapshots))}
 	observations := 0
 	categories := make(map[string]struct{})
 	for i, snapshot := range snapshots {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if snapshot.Timestamp.Before(opts.From) || snapshot.Timestamp.After(opts.To) ||
 			i > 0 && !snapshot.Timestamp.After(snapshots[i-1].Timestamp) {
 			return nil, errors.New("unordered or out-of-range stacked coverage timestamp")
@@ -355,14 +377,14 @@ func StackedZoomSnapshot(family string, snapshots []dynamic.Snapshot, opts Optio
 			return nil, err
 		}
 		observations += len(snapshot.Observations)
-		if observations > maxStackedObservations {
+		if observations > maxPlotValues {
 			return nil, nil
 		}
 		for _, observation := range snapshot.Observations {
 			categories[observation.Key] = struct{}{}
 		}
 		if len(categories) > dynamic.MaxCategories {
-			return nil, errors.New("too many stacked coverage categories")
+			return nil, nil
 		}
 		snapshot.Timestamp = snapshot.Timestamp.UTC()
 		snapshot.Observations = sortedObservations(snapshot.Observations)
@@ -371,5 +393,12 @@ func StackedZoomSnapshot(family string, snapshots []dynamic.Snapshot, opts Optio
 		}
 		coverage.Snapshots = append(coverage.Snapshots, snapshot)
 	}
-	return json.Marshal(coverage)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(coverage)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return payload, err
 }

@@ -23,6 +23,10 @@ const points = Array.from({length: 61}, (_, minute) => ({
   timestamp: new Date(Date.parse(hour[0]) + minute * 60000).toISOString().replace('.123Z', '.123456789Z'),
   value: minute,
 }));
+const densePoints = Array.from({length: 3601}, (_, second) => ({
+  timestamp: new Date(Date.parse(hour[0]) + second * 1000).toISOString().replace('.123Z', '.123456789Z'),
+  value: second / 60,
+}));
 const observed = [];
 let agent, processWeb, directory, browser, origin, denseReads = false;
 
@@ -48,14 +52,12 @@ before(async () => {
     observed.push({metric, from, to});
     if (metric === 'unavailable') return response.writeHead(503).end();
     const start = nanos(from), end = nanos(to);
-    let data = points.filter(p => nanos(p.timestamp) >= start && nanos(p.timestamp) <= end);
+    const series = denseReads && metric === 'reads' ? densePoints : points;
+    let data = series.filter(p => nanos(p.timestamp) >= start && nanos(p.timestamp) <= end);
     if (!data.length) data = [{timestamp: from, value: 1}, {timestamp: to, value: 2}];
     if (metric.startsWith('large_')) data = data.map(p => ({...p, value: 1234567890000 + p.value * 1000}));
     if (metric === 'tiny_values') data = data.map(p => ({...p, value: (p.value + 1) * 1e-34}));
     if (metric === 'huge_values') data = data.map(p => ({...p, value: (p.value - 30) * 1e35}));
-    if (denseReads && metric === 'reads') {
-      data = Array.from({length: 1001}, (_, i) => data[Math.floor(i * data.length / 1001)]);
-    }
     response.writeHead(200, pointHeaders()).end(JSON.stringify(data));
   });
   const agentPort = await listen(agent);
@@ -649,14 +651,23 @@ test('resized focused charts retain exact samples and zoom state through redraw 
       const page = await focusedChart(t, {}, {viewport: {width: 1280, height: 720}});
       const contents = () => page.locator('svg.chart').evaluate(svg => ({
         lines: [...svg.querySelectorAll('path.line')].map(node => node.getAttribute('d')),
-        hits: [...svg.querySelectorAll('rect.hit')].map(node => [node.dataset.time, node.dataset.value]),
+        hits: [...svg.querySelectorAll('rect.hit')].map(node => [node.dataset.time ?? node.dataset.intervalStart, node.dataset.value]),
       }));
+      const assertFullRange = async () => {
+        if (local) {
+          await assertSample(page, 30);
+          return;
+        }
+        const middle = page.locator('rect.hit[data-series="reads"][data-interval-start="' + points[30].timestamp + '"]');
+        assert.equal(await middle.getAttribute('data-interval-end'), '2026-01-01T00:30:02.123456789Z');
+        assert.ok(Math.abs(Number(await middle.getAttribute('data-value')) - (30 + 1 / 120)) < 1e-12);
+      };
       const initial = {url: page.url(), history: await page.evaluate(() => history.length), contents: await contents()};
       await withoutRequests(page, () => page.setViewportSize({width: 1366, height: 768}));
       assert.deepEqual(await contents(), initial.contents, 'reflow preserves the rendered samples and path coordinates');
       assert.equal(page.url(), initial.url);
       assert.equal(await page.evaluate(() => history.length), initial.history);
-      await assertSample(page, 30);
+      await assertFullRange();
 
       const {left, right, top, bottom} = await chartGeometry(page);
       const x1 = Math.round(left + (right - left) / 4);
@@ -705,7 +716,7 @@ test('resized focused charts retain exact samples and zoom state through redraw 
       metricRequests(refreshMark, 'reads', hour);
       const refreshed = await chartGeometry(page);
       assert.ok(Math.abs(refreshed.labelsY[0].pixels - 13) < 0.05);
-      await assertSample(page, 30);
+      await assertFullRange();
     });
   }
 });

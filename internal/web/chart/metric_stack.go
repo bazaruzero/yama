@@ -1,7 +1,8 @@
 package chart
 
 import (
-	"fmt"
+	"cmp"
+	"context"
 	"math"
 	"slices"
 	"time"
@@ -9,68 +10,66 @@ import (
 
 // RenderMetricStack draws columns for a named metric group in the inclusive window.
 // The legend retains every configured series and its original clipped readings.
-func RenderMetricStack(series []Series, opts Options) StackedView {
+func RenderMetricStack(series []Series, opts Options) View {
 	series = Clip(series, opts)
-	view := StackedView{Legend: Legend(series)}
-	state := func(message string) StackedView {
-		view.Message = fmt.Sprintf("%s (%s – %s)", message, utcTimestamp(opts.From), utcTimestamp(opts.To))
-		return view
-	}
+	view := View{Legend: Legend(series)}
 	if !opts.From.Before(opts.To) {
-		return state("Invalid time range")
+		return chartState(view, "Invalid time range", opts)
 	}
-	var frames []stackFrame
-	byTime := make(map[time.Time]int)
+	categories := make([]stackCategory, len(series))
 	for i, s := range series {
-		if s.Hidden || len(s.Points) == 0 {
-			continue
+		categories[i] = stackCategory{key: s.Name, label: escapedIdentity(s.Name), color: s.colorAt(i)}
+	}
+	plot := newPlotAccumulator[int](opts.From, opts.To)
+	var invalid string
+	visitNamedFrames(series, func(stamp time.Time, readings []plotReading[int]) bool {
+		var total float64
+		for i, reading := range readings {
+			if reading.value < 0 {
+				invalid = "Cannot stack negative values. Change the series selection or time range"
+				return false
+			}
+			if i+1 == len(readings) || readings[i+1].key != reading.key {
+				total += reading.value
+			}
 		}
-		category := &stackCategory{label: escapedIdentity(s.Name), color: s.colorAt(i)}
-		for _, point := range s.Points {
-			if point.Value < 0 {
-				return state("Cannot stack negative values. Change the series selection or time range")
-			}
-			stamp := point.Timestamp.UTC()
-			index, found := byTime[stamp]
-			if !found {
-				index = len(frames)
-				byTime[stamp] = index
-				frames = append(frames, stackFrame{time: stamp})
-			}
-			frame := &frames[index]
-			// This series is still at the top if an earlier reading matched
-			// the same instant. Replace that segment with the last reading.
-			last := len(frame.samples) - 1
-			if last >= 0 && frame.samples[last].category == category {
-				frame.samples[last].value = point.Value
-				continue
-			}
-			frame.samples = append(frame.samples, stackSample{category: category, value: point.Value})
+		if math.IsInf(total, 0) || math.IsNaN(total) {
+			invalid = nonFiniteStackMessage
+			return false
 		}
+		plot.addFrame(stamp, readings)
+		return true
+	})
+	if invalid != "" {
+		return chartState(view, invalid, opts)
+	}
+	frames, averaged, fits := plot.result()
+	if !fits {
+		return chartState(view, plotSeriesLimitMessage, opts)
 	}
 	if len(frames) == 0 {
 		return view
 	}
-	slices.SortFunc(frames, func(a, b stackFrame) int { return a.time.Compare(b.time) })
-	var high float64
-	for i := range frames {
-		frame := &frames[i]
-		for j := range frame.samples {
-			sample := &frame.samples[j]
-			sample.lower = frame.total
-			frame.total += sample.value
-			sample.upper = frame.total
+	for i, frame := range frames {
+		if averaged {
+			slices.SortFunc(frame.readings, func(a, b plotReading[int]) int { return cmp.Compare(a.key, b.key) })
+			continue
 		}
-		if math.IsInf(frame.total, 0) || math.IsNaN(frame.total) {
-			return state("Cannot stack a non-finite total. Change the series selection or time range")
+		// Each raw segment uses the last reading for its series at this instant.
+		unique := frame.readings[:0]
+		for j, reading := range frame.readings {
+			if j+1 == len(frame.readings) || frame.readings[j+1].key != reading.key {
+				unique = append(unique, reading)
+			}
 		}
-		high = max(high, frame.total)
+		frames[i].readings = unique
 	}
-	frames = reduceStack(frames)
-	if frames == nil {
-		return state("Too much detail to stack. Select a shorter range")
+	ctx := context.Background()
+	stacks, earliest, high := prepareStack(ctx, frames, func(index int) *stackCategory { return &categories[index] })
+	if math.IsInf(high, 0) || math.IsNaN(high) {
+		return chartState(view, nonFiniteStackMessage, opts)
 	}
 	opts.Columns = true
-	view.Chart = renderStackSVG("", frames, frames[0].time, high, opts, fmtVal)
+	view.Chart = renderStackSVG(ctx, "", stacks, earliest, high, opts, fmtVal)
 	return view
 }

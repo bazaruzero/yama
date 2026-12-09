@@ -30,8 +30,7 @@ func TestZoomSnapshot(t *testing.T) {
 			{"empty", 0, false, true},
 			{unsafeName, 1, false, true},
 			{"hidden", 1, true, false},
-			{"at budget", 1000, false, true},
-			{"over budget", 1001, false, false},
+			{"coincident observations", 1001, false, true},
 		}
 		series := make([]Series, len(cases))
 		for i, tc := range cases {
@@ -58,9 +57,9 @@ func TestZoomSnapshot(t *testing.T) {
 			t.Error("snapshot contains unescaped markup-sensitive text")
 		}
 		var snapshot struct {
-			Version, MaxPoints        int
-			Panel, From, To, SourceID string
-			Series                    []struct {
+			Version, MaxPoints, MaxValues int
+			Panel, From, To, SourceID     string
+			Series                        []struct {
 				Index            int
 				Name             string
 				Hidden, Complete *bool
@@ -70,7 +69,7 @@ func TestZoomSnapshot(t *testing.T) {
 		if err := json.Unmarshal(data, &snapshot); err != nil {
 			t.Fatalf("decode snapshot: %v", err)
 		}
-		if snapshot.Version != 2 || snapshot.SourceID != sourceID || snapshot.MaxPoints != 1000 || snapshot.Panel != opts.Panel ||
+		if snapshot.Version != 2 || snapshot.SourceID != sourceID || snapshot.MaxPoints != 3000 || snapshot.MaxValues != 48000 || snapshot.Panel != opts.Panel ||
 			snapshot.From != "2026-01-01T00:00:00.123456789Z" || snapshot.To != "2026-01-01T01:00:00.987654321Z" {
 			t.Errorf("incorrect header: version=%d maxPoints=%d panel=%q from=%q to=%q",
 				snapshot.Version, snapshot.MaxPoints, snapshot.Panel, snapshot.From, snapshot.To)
@@ -123,5 +122,41 @@ func TestZoomSnapshot(t *testing.T) {
 				t.Errorf("unencodable sample yielded data %q and error %v, want no data and an error", data, err)
 			}
 		})
+	}
+}
+
+func TestZoomSnapshotBoundsTheWholeNamedPanel(t *testing.T) {
+	opts := Options{From: winFrom, To: winFrom.Add(time.Hour), Panel: "Queries"}
+	const sourceID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	points := make([]agent.Point, 3000)
+	for i := range points {
+		points[i] = agent.Point{Timestamp: opts.From.Add(time.Duration(i) * time.Second), Value: float64(i)}
+	}
+	for _, tc := range []struct {
+		name string
+		data []Series
+		fits bool
+	}{
+		{"shared times at the limit", []Series{{Name: "a", Points: points}, {Name: "b", Points: points}}, true},
+		{"union exceeds time limit", []Series{{Name: "a", Points: points}, {Name: "b", Points: []agent.Point{{Timestamp: opts.To, Value: 10}}}}, false},
+		{"hidden later time", []Series{{Name: "a", Points: points}, {Name: "b", Hidden: true, Points: []agent.Point{{Timestamp: opts.To, Value: 10}}}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := ZoomSnapshot(tc.data, opts, sourceID)
+			if err != nil || (len(data) > 0) != tc.fits {
+				t.Fatalf("raw coverage bytes = %d, error = %v, want eligible = %t", len(data), err, tc.fits)
+			}
+		})
+	}
+	wide := make([]Series, 17)
+	for i := range wide {
+		wide[i] = Series{Name: strings.Repeat("m", i+1), Points: points}
+	}
+	wide[16].Points = points[:1]
+	if data, err := ZoomSnapshot(wide, opts, sourceID); err != nil || data != nil {
+		t.Fatalf("48,001 observations yielded a cache: %d bytes, %v", len(data), err)
+	}
+	if data, err := ZoomSnapshot(wide[:16], opts, sourceID); err != nil || len(data) == 0 {
+		t.Fatalf("48,000 observations did not yield a cache: %d bytes, %v", len(data), err)
 	}
 }

@@ -2,9 +2,11 @@
 package chart
 
 import (
+	"container/heap"
 	"encoding/base64"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,75 +81,161 @@ func Clip(series []Series, opts Options) []Series {
 	return out
 }
 
-// Render returns an inline SVG line or column chart for the window in opts,
-// with UTC time and value axis labels and a legend below
-// the chart. All series share one absolute y-axis (no normalization).
-// A single series shows a min/max/current legend, and multiple series show a
-// legend with each series name and current value. It returns an empty string
-// when no series has points in the window; callers render a no-data state.
-func Render(series []Series, opts Options) string {
-	in := Clip(series, opts)
+// View contains the chart, its legend, and an optional panel state.
+type View struct {
+	Chart   string
+	Legend  string
+	Message string
+}
 
-	vmin, vmax := 0.0, 0.0
-	earliest := opts.To
-	first := true
-	visible := 0
-	for _, s := range in {
-		if s.Hidden {
+const plotSeriesLimitMessage = "Too many visible series. Select fewer series"
+
+type seriesCursor struct {
+	index  int
+	points []agent.Point
+}
+
+type seriesQueue []seriesCursor
+
+func (q seriesQueue) Len() int { return len(q) }
+func (q seriesQueue) Less(i, j int) bool {
+	if order := q[i].points[0].Timestamp.Compare(q[j].points[0].Timestamp); order != 0 {
+		return order < 0
+	}
+	return q[i].index < q[j].index
+}
+func (q seriesQueue) Swap(i, j int)  { q[i], q[j] = q[j], q[i] }
+func (q *seriesQueue) Push(item any) { *q = append(*q, item.(seriesCursor)) }
+func (q *seriesQueue) Pop() any {
+	last := len(*q) - 1
+	item := (*q)[last]
+	(*q)[last] = seriesCursor{}
+	*q = (*q)[:last]
+	return item
+}
+
+// visitNamedFrames merges the visible series by exact source time, using one
+// cursor per series instead of building a second copy of the full history.
+func visitNamedFrames(series []Series, visit func(time.Time, []plotReading[int]) bool) {
+	var queue seriesQueue
+	for i, s := range series {
+		if s.Hidden || len(s.Points) == 0 {
 			continue
 		}
-		visible++
-		for _, p := range s.Points {
-			if p.Timestamp.Before(earliest) {
-				earliest = p.Timestamp
+		points := s.Points
+		compare := func(a, b agent.Point) int { return a.Timestamp.Compare(b.Timestamp) }
+		if !slices.IsSortedFunc(points, compare) {
+			points = slices.Clone(points)
+			slices.SortStableFunc(points, compare)
+		}
+		queue = append(queue, seriesCursor{index: i, points: points})
+	}
+	heap.Init(&queue)
+	var readings []plotReading[int]
+	for len(queue) != 0 {
+		stamp := queue[0].points[0].Timestamp.UTC()
+		readings = readings[:0]
+		for len(queue) != 0 && queue[0].points[0].Timestamp.Equal(stamp) {
+			head := &queue[0]
+			for len(head.points) != 0 && head.points[0].Timestamp.Equal(stamp) {
+				readings = append(readings, plotReading[int]{key: head.index, value: head.points[0].Value})
+				head.points = head.points[1:]
 			}
+			if len(head.points) == 0 {
+				heap.Pop(&queue)
+			} else {
+				heap.Fix(&queue, 0)
+			}
+		}
+		if !visit(stamp, readings) {
+			return
+		}
+	}
+}
+
+type plottedPoint struct {
+	agent.Point
+	interval plotInterval
+}
+
+// Render draws the selected named series as lines or adjacent columns.
+func Render(series []Series, opts Options) View {
+	in := Clip(series, opts)
+	from, to := opts.From, opts.To
+	if !from.Before(to) {
+		to = from.Add(time.Second)
+	}
+	plot := newPlotAccumulator[int](from, to)
+	visitNamedFrames(in, func(at time.Time, readings []plotReading[int]) bool {
+		plot.addFrame(at, readings)
+		return true
+	})
+	frames, averaged, fits := plot.result()
+	if !fits {
+		return View{Legend: Legend(in), Message: plotSeriesLimitMessage}
+	}
+
+	plotted := make([][]plottedPoint, len(in))
+	earliest := to
+	first := true
+	var vmin, vmax float64
+	for _, frame := range frames {
+		for _, value := range frame.readings {
+			plotted[value.key] = append(plotted[value.key], plottedPoint{
+				Point: agent.Point{Timestamp: frame.at, Value: value.value}, interval: frame.interval,
+			})
 			if first {
-				vmin, vmax = p.Value, p.Value
+				earliest, vmin, vmax = frame.at, value.value, value.value
+				if averaged {
+					earliest = frame.interval.from
+				}
 				first = false
-				continue
 			}
-			if p.Value < vmin {
-				vmin = p.Value
-			}
-			if p.Value > vmax {
-				vmax = p.Value
-			}
+			vmin, vmax = min(vmin, value.value), max(vmax, value.value)
 		}
 	}
 	if first {
-		return ""
-	}
-
-	from, to := opts.From, opts.To
-	if to.Equal(from) {
-		to = from.Add(time.Second)
+		var view View
+		if len(in) > 1 {
+			view.Legend = Legend(in)
+		}
+		return view
 	}
 
 	if opts.Columns {
 		vmin, vmax = min(vmin, 0), max(vmax, 0)
 	}
-	axis := plotValueAxis(vmin, vmax, opts, opts.Columns)
+	axis := plotValueAxis(vmin, vmax, opts, opts.Columns || averaged)
 	left := axis.left
 	span := to.Sub(from)
 	xOf := func(ts time.Time) float64 { return left + float64(ts.Sub(from))/float64(span)*(plotRight-left) }
 	var b strings.Builder
-	writeChartStart(&b, from, to, left, opts.CompactYAxis, "")
+	writeChartStart(&b, from, to, left, opts.CompactYAxis, "", averaged)
 	writeAxes(&b, axis, xOf, func(k, divisions int) time.Time {
+		if k == divisions {
+			return to
+		}
 		return from.Add(time.Duration(float64(span) * float64(k) / float64(divisions)))
 	}, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest)
+
 	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
+	visible := 0
+	for _, s := range in {
+		if !s.Hidden {
+			visible++
+		}
+	}
 	var hits []hit
-	for i, s := range in {
-		if s.Hidden || len(s.Points) == 0 {
+	for i, points := range plotted {
+		if len(points) == 0 {
 			continue
 		}
-		color := s.colorAt(i)
-		plotted := decimate(s.Points)
-		name := escapedIdentity(s.Name)
+		s := in[i]
+		color, name := s.colorAt(i), escapedIdentity(s.Name)
+		for _, p := range points {
+			hits = append(hits, hit{x: plotPosition(p.Timestamp, p.interval, xOf), y: axis.y(p.Value), series: name, point: p, color: color})
+		}
 		if opts.Columns {
-			for _, p := range plotted {
-				hits = append(hits, hit{x: xOf(p.Timestamp), y: axis.y(p.Value), series: name, point: p, color: color})
-			}
 			continue
 		}
 		id := fmt.Sprintf("area-%s-%d", panelID, i)
@@ -156,31 +244,35 @@ func Render(series []Series, opts Options) string {
 			opacity = "0.09"
 		}
 		fmt.Fprintf(&b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
-		verts := make([][2]float64, len(plotted))
-		for j, p := range plotted {
-			x, y := xOf(p.Timestamp), axis.y(p.Value)
-			verts[j] = [2]float64{x, y}
-			hits = append(hits, hit{x: x, y: y, series: name, point: p})
+		// A missing interval starts a new run without joining either fill or line.
+		for start := 0; start < len(points); {
+			end := start + 1
+			for end < len(points) && (!averaged || points[end-1].interval.to.Equal(points[end].interval.from)) {
+				end++
+			}
+			verts := make([][2]float64, end-start)
+			for j, p := range points[start:end] {
+				verts[j] = [2]float64{plotPosition(p.Timestamp, p.interval, xOf), axis.y(p.Value)}
+			}
+			path := smoothPath(verts)
+			if len(verts) == 1 {
+				path += " h0.01"
+			}
+			fmt.Fprintf(&b, `<path class="area" fill="url(#%s)" d="%s V%g H%s Z"/>`, id, path, plotBottom, coord(verts[0][0]))
+			fmt.Fprintf(&b, `<path class="line" fill="none" stroke-linejoin="round" stroke-linecap="round" style="stroke:%s" d="%s"/>`, color, path)
+			start = end
 		}
-		path := smoothPath(verts)
-		// A short capped stroke marks an isolated observation.
-		if len(verts) == 1 {
-			path += " h0.01"
-		}
-		fmt.Fprintf(&b, `<path class="area" fill="url(#%s)" d="%s V%g H%s Z"/>`, id, path, plotBottom, coord(verts[0][0]))
-		fmt.Fprintf(&b, `<path class="line" fill="none" stroke-linejoin="round" stroke-linecap="round" style="stroke:%s" d="%s"/>`, color, path)
 	}
 	if opts.Columns {
-		writeMetricColumns(&b, hits, axis)
+		writeMetricColumns(&b, hits, axis, xOf)
 	} else {
 		b.WriteString(`<g fill="transparent">`)
-		writeHits(&b, hits, left, plotRight, plotBottom)
+		writeHits(&b, hits, left, plotRight, plotBottom, xOf)
 		b.WriteString("</g>")
 	}
 	writeThresholds(&b, axis, opts.Thresholds)
 	writeChartEnd(&b)
-	b.WriteString(Legend(in))
-	return b.String()
+	return View{Chart: b.String(), Legend: Legend(in)}
 }
 
 // Legend returns the configured chips and the visible series' summaries.
@@ -230,16 +322,17 @@ func Legend(series []Series) string {
 	return b.String()
 }
 
-const maxPlottedPoints = 1000
-
 func decimalValue(value float64) string {
 	return strconv.FormatFloat(value, 'f', -1, 64)
 }
 
-// meanValue uses all selected-window readings, before display decimation.
-// Scaling and compensated summation avoid overflow and reduce rounding loss.
+// meanValue uses all selected-window readings before display averaging.
 func meanValue(points []agent.Point) string {
-	return formatMean(scaledMean(points, func(point agent.Point) float64 { return point.Value }))
+	var mean valueMean
+	for _, point := range points {
+		mean.add(point.Value)
+	}
+	return formatMean(mean.average())
 }
 
 func formatMean(mean float64) string {
@@ -259,62 +352,6 @@ func formatMean(mean float64) string {
 	return text
 }
 
-func scaledMean[T any](readings []T, number func(T) float64) float64 {
-	scale := 0.0
-	for _, reading := range readings {
-		scale = math.Max(scale, math.Abs(number(reading)))
-	}
-	if scale == 0 {
-		return 0
-	}
-	sum, correction := 0.0, 0.0
-	for _, reading := range readings {
-		value := number(reading)/scale - correction
-		next := sum + value
-		correction = (next - sum) - value
-		sum = next
-	}
-	return math.Max(-1, math.Min(1, sum/float64(len(readings)))) * scale
-}
-
-// decimate keeps the endpoints and the extrema in each occupied time bucket.
-// Input comes from the agent in ascending time order. Scale and legend
-// calculations use the original points; this reduction only affects drawing.
-func decimate(points []agent.Point) []agent.Point {
-	if len(points) <= maxPlottedPoints {
-		return points
-	}
-	first, last := points[0].Timestamp, points[len(points)-1].Timestamp
-	const buckets = (maxPlottedPoints - 2) / 2
-	span := float64(last.Sub(first))
-	bucketOf := func(p agent.Point) int {
-		if span == 0 {
-			return 0
-		}
-		return min(buckets-1, int(float64(p.Timestamp.Sub(first))/span*buckets))
-	}
-	out := make([]agent.Point, 1, maxPlottedPoints)
-	out[0] = points[0]
-	for i := 1; i < len(points)-1; {
-		bucket := bucketOf(points[i])
-		low, high := i, i
-		i++
-		for i < len(points)-1 && bucketOf(points[i]) == bucket {
-			if points[i].Value < points[low].Value {
-				low = i
-			}
-			if points[i].Value > points[high].Value {
-				high = i
-			}
-			i++
-		}
-		out = append(out, points[min(low, high)])
-		if low != high {
-			out = append(out, points[max(low, high)])
-		}
-	}
-	return append(out, points[len(points)-1])
-}
 func niceStep(target float64) float64 {
 	if target == 0 {
 		return 0
@@ -331,28 +368,42 @@ func niceStep(target float64) float64 {
 type hit struct {
 	x, y   float64
 	series string
-	point  agent.Point
+	point  plottedPoint
 	color  string
 }
 
 // writeHits partitions time at adjacent sample midpoints. At shared times,
 // vertical midpoints select the closest value. The browser uses native SVG
 // hit testing, including on the empty margins before and after the samples.
-func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64) {
-	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].x == hits[j].x {
-			return hits[i].y < hits[j].y
+func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64, x func(time.Time) float64) {
+	samePosition := func(a, b hit) bool {
+		if a.point.interval.present() {
+			return a.point.interval.from.Equal(b.point.interval.from)
 		}
-		return hits[i].x < hits[j].x
+		return a.x == b.x
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		a, b := hits[i], hits[j]
+		if samePosition(a, b) {
+			return a.y < b.y
+		}
+		if a.point.interval.present() {
+			return a.point.interval.from.Before(b.point.interval.from)
+		}
+		return a.x < b.x
 	})
 	for i := 0; i < len(hits); {
 		end := i + 1
-		for end < len(hits) && hits[end].x == hits[i].x {
+		for end < len(hits) && samePosition(hits[i], hits[end]) {
 			end++
 		}
 		edge := right
 		if end < len(hits) {
 			edge = math.Round((hits[i].x+hits[end].x)*50) / 100
+		}
+		interval := hits[i].point.interval
+		if interval.present() {
+			left, edge = intervalEdges(interval, x)
 		}
 		top := padTop
 		for j := i; j < end; j++ {
@@ -369,10 +420,46 @@ func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64) {
 	}
 }
 
+func (p plotInterval) present() bool { return p.from.Before(p.to) }
+
+func plotPosition(stamp time.Time, p plotInterval, x func(time.Time) float64) float64 {
+	if !p.present() {
+		return x(stamp)
+	}
+	left, right := intervalEdges(p, x)
+	return (left + right) / 2
+}
+
+func intervalEdges(p plotInterval, x func(time.Time) float64) (float64, float64) {
+	left, right := x(p.from), x(p.to)
+	if left == right {
+		left = right - 1e-6
+	}
+	return left, right
+}
+
+func writePlotTime(b *strings.Builder, at time.Time, interval plotInterval) {
+	if interval.present() {
+		fmt.Fprintf(b, ` data-interval-start="%s" data-interval-end="%s"`, utcTimestamp(interval.from), utcTimestamp(interval.to))
+		return
+	}
+	fmt.Fprintf(b, ` data-time="%s"`, utcTimestamp(at))
+}
+
 func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64) {
+	if h.point.interval.present() {
+		writeIntervalHit(b, h.series, h.x, left, right, top, bottom, h.point.interval, h.point.Value)
+		return
+	}
 	ts := utcTimestamp(h.point.Timestamp)
 	value := fmtVal(h.point.Value)
 	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`, coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, value, h.series, ts, value)
+}
+
+func writeIntervalHit(b *strings.Builder, series string, at, left, right, top, bottom float64, interval plotInterval, mean float64) {
+	start, end, value := utcTimestamp(interval.from), utcTimestamp(interval.to), decimalValue(mean)
+	fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-interval-start="%s" data-interval-end="%s" data-value="%s" role="img" aria-label="%s mean %s, %s to %s"/>`,
+		left, top, right-left, bottom-top, coord(at), series, start, end, value, series, value, start, end)
 }
 
 // coord rounds geometry to hundredths of a view-box unit for compact SVG.

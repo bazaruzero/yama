@@ -113,11 +113,12 @@ function browserVectors(fixture, source) {
     const good = read({}, root => { const svg = render()?.querySelector('svg.chart'); if (svg) root.append(svg); });
     if (!good) return null;
     const at = time => new Date(Date.parse(from) + time).toISOString();
-    const manyTimes = Array.from({length: 1001}, (_, i) => ({timestamp: at(i + 1), value_type: 'gauge', observations: []}));
+    const manyTimes = Array.from({length: 3001}, (_, i) => ({timestamp: at(i + 1), value_type: 'gauge', observations: []}));
     const group = Array.from({length: 256}, (_, i) => ({key: 'c' + String(i).padStart(3, '0'), value: 1}));
-    const manyRows = manyTimes.slice(0, 63).map(row => ({...row, observations: group}));
-    const atLimits = manyTimes.slice(0, 1000).map((row, index) => ({...row,
-      observations: index < 62 ? group : index === 62 ? group.slice(0, 128) : []}));
+    const manyRows = manyTimes.slice(0, 188).map((row, index) => ({...row,
+      observations: index < 187 ? group : group.slice(0, 129)}));
+    const atLimits = manyTimes.slice(0, 3000).map((row, index) => ({...row,
+      observations: index < 187 ? group : index === 187 ? group.slice(0, 128) : []}));
     const changes = {
       source: read({sourceId: 'b'.repeat(64)}), panel: read({panel: 'other'}), family: read({family: 'other'}),
       malformedSource: read({sourceId: 'bad'}, undefined, {source: 'bad'}), version: read({version: 2}),
@@ -204,7 +205,7 @@ test('reuses only complete original coverage bound to source, panel, family, and
   assert.ok(model?.original, JSON.stringify(model) ?? 'Missing stacked coverage');
   assert.deepEqual(model.original, fixture.snapshots);
   assert.deepEqual(model.empty, []);
-  assert.equal(model.atLimits, 1000);
+  assert.equal(model.atLimits, 3000);
   assert.deepEqual(model.errors, []);
   assert.deepEqual(model.bounds.map(BigInt), [1796634000123456789n, 1796634040123456789n]);
   assert.equal(model.freshness, '2026-12-07T10:00:00Z');

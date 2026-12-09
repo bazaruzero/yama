@@ -69,10 +69,6 @@ func TestMetricStackPreservesControlsWhenRangeCannotBeStacked(t *testing.T) {
 	start := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	opts := Options{From: start, To: start.Add(1000 * time.Second)}
 	positive := []agent.Point{{Timestamp: start, Value: math.MaxFloat64}}
-	transitions := make([]agent.Point, 1001)
-	for i := range transitions {
-		transitions[i] = agent.Point{Timestamp: start.Add(time.Duration(i) * time.Second), Value: float64(i % 2)}
-	}
 	for _, tc := range []struct {
 		name     string
 		first    []agent.Point
@@ -82,7 +78,6 @@ func TestMetricStackPreservesControlsWhenRangeCannotBeStacked(t *testing.T) {
 		{name: "empty"},
 		{name: "negative", first: []agent.Point{{Timestamp: start, Value: -1}}, wantText: "negative"},
 		{name: "overflow", first: positive, second: positive, wantText: "non-finite total"},
-		{name: "too many zero transitions", first: transitions, wantText: "shorter range"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			view := RenderMetricStack([]Series{{Name: "we.CPU", Points: tc.first}, {Name: "we.IO", Points: tc.second}}, opts)
@@ -98,7 +93,7 @@ func TestMetricStackPreservesControlsWhenRangeCannotBeStacked(t *testing.T) {
 	}
 }
 
-func TestMetricStackReducesFramesWiderThanDynamicRows(t *testing.T) {
+func TestMetricStackKeepsRawFramesWiderThanDynamicRows(t *testing.T) {
 	start := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	points := make([]agent.Point, 64)
 	for i := range points {
@@ -110,14 +105,32 @@ func TestMetricStackReducesFramesWiderThanDynamicRows(t *testing.T) {
 	}
 	view := RenderMetricStack(series, Options{From: start, To: points[len(points)-1].Timestamp})
 	if view.Message != "" || view.Chart == "" {
-		t.Fatalf("wide stack should reduce within its plot budget: %q", view.Message)
+		t.Fatalf("wide stack should draw within its plot budget: %q", view.Message)
 	}
 	nodes := stackedNodes(t, view.Chart)
 	columns := stackedClass(nodes, "stack-column")
-	if len(columns) < 2 || len(columns) >= len(points) {
-		t.Fatalf("expected shared frame reduction, got %d columns", len(columns))
+	if len(columns) != len(points) || columns[0].attrs["data-time"] == "" {
+		t.Fatalf("expected every original frame, got %d columns", len(columns))
 	}
 	if !slices.ContainsFunc(stackedClass(nodes, "stack-bar"), func(node stackedNode) bool { return node.attrs["data-series"] == "wide.256" }) {
 		t.Fatal("wide stack lost its last series")
+	}
+}
+
+func TestMetricStackCountsOriginalReadingsBeforeJoiningColumns(t *testing.T) {
+	opts := Options{From: winFrom, To: winFrom.Add(time.Second)}
+	points := make([]agent.Point, 48001)
+	for i := range points {
+		points[i] = agent.Point{Timestamp: opts.From, Value: 1 + 2*float64(i%2)}
+	}
+	points[len(points)-1].Value = 2
+	raw := RenderMetricStack([]Series{{Name: "load.work", Points: points[:48000]}}, opts)
+	if hits := stackedClass(stackedNodes(t, raw.Chart), "hit"); len(hits) != 1 || hits[0].attrs["data-value"] != "3.00" {
+		t.Fatal("the raw stack should use the last same-time reading")
+	}
+	wide := RenderMetricStack([]Series{{Name: "load.work", Points: points}}, opts)
+	if hits := stackedClass(stackedNodes(t, wide.Chart), "hit"); len(hits) != 1 ||
+		hits[0].attrs["data-interval-start"] != "2026-10-02T11:00:00Z" || hits[0].attrs["data-value"] != "2" {
+		t.Fatal("the interval should use the mean of all 48,001 original observations")
 	}
 }

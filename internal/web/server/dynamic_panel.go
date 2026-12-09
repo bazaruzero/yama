@@ -100,7 +100,18 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	}
 
 	family := view.Graph.Family
-	snapshots, err := s.client.DynamicHistory(ctx, sourceID, family, window.From, window.To)
+	plot := chart.NewDynamicPlot(family, filter.visible, window)
+	err := s.foldDynamicHistory(ctx, plot, sourceID, family, window.From, window.To)
+	var rendered chart.View
+	var snapshot []byte
+	var zoomErr error
+	if err == nil {
+		rendered = plot.Render(ctx)
+		if err = ctx.Err(); err == nil {
+			snapshot, zoomErr = plot.ZoomSnapshot(ctx, sourceID)
+			err = ctx.Err()
+		}
+	}
 	if err != nil {
 		var conflict *agent.SourceConflict
 		switch {
@@ -122,7 +133,6 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	}
 
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
-	rendered := chart.RenderStacked(family, snapshots, filter.visible, window)
 	view.State = stateNoData
 	view.Message = rendered.Message
 	view.Legend = template.HTML(rendered.Legend)
@@ -130,24 +140,39 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 		view.State = stateChart
 		view.Chart = template.HTML(rendered.Chart)
 	} else if filter.value != "" {
-		view.ShowAllDynamicSeries = !anySelectedObservation(snapshots, filter)
+		view.ShowAllDynamicSeries = !plot.HasSelectedReadings()
 	}
-	if snapshot, err := chart.StackedZoomSnapshot(family, snapshots, window, sourceID); err != nil {
-		s.log.Warn("dynamic panel zoom snapshot encoding failed", "graph", view.Graph.Name, "from", window.From, "to", window.To, "error", err)
+	if zoomErr != nil {
+		s.log.Warn("dynamic panel zoom snapshot encoding failed", "graph", view.Graph.Name, "from", window.From, "to", window.To, "error", zoomErr)
 	} else {
-		// StackedZoomSnapshot escapes markup-sensitive bytes during JSON encoding.
+		// ZoomSnapshot escapes markup-sensitive bytes during JSON encoding.
 		view.DynamicZoomData = template.JS(snapshot)
 	}
 	return view
 }
 
-func anySelectedObservation(snapshots []dynamic.Snapshot, filter dynamicFilter) bool {
-	for _, snapshot := range snapshots {
-		for _, observation := range snapshot.Observations {
-			if filter.visible(observation.Key) {
-				return true
-			}
-		}
+func (s *Server) foldDynamicHistory(ctx context.Context, plot *chart.DynamicPlot, sourceID, family string, from, to time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return false
+	snapshots, err := s.client.DynamicHistory(ctx, sourceID, family, from, to)
+	if errors.Is(err, agent.ErrDynamicRange) && from.Before(to) {
+		// Both request ends are inclusive. Visit the older half first so the
+		// accumulator sees each snapshot once in ascending time order.
+		middle := from.Add(to.Sub(from) / 2)
+		if err := s.foldDynamicHistory(ctx, plot, sourceID, family, from, middle); err != nil {
+			return err
+		}
+		return s.foldDynamicHistory(ctx, plot, sourceID, family, middle.Add(time.Nanosecond), to)
+	}
+	if err != nil {
+		return err
+	}
+	for _, snapshot := range snapshots {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		plot.Add(snapshot)
+	}
+	return ctx.Err()
 }

@@ -97,8 +97,15 @@ func makeValueAxis(low, high float64, compact, fit bool) valueAxis {
 	return valueAxis{ticks: ticks, full: full, captions: captions, left: left, y: y}
 }
 
-func writeChartStart(b *strings.Builder, from, to time.Time, left float64, compact bool, family string) {
-	fmt.Fprintf(b, `<svg class="chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Metric chart, UTC" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g" data-compact="%t"`, width, height, utcTimestamp(from), utcTimestamp(to), left, plotRight, padTop, plotBottom, compact)
+func writeChartStart(b *strings.Builder, from, to time.Time, left float64, compact bool, family string, averaged bool) {
+	label := "Metric chart, UTC"
+	if averaged {
+		label = "Metric chart, interval means, UTC"
+	}
+	fmt.Fprintf(b, `<svg class="chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="%s" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g" data-compact="%t"`, width, height, label, utcTimestamp(from), utcTimestamp(to), left, plotRight, padTop, plotBottom, compact)
+	if averaged {
+		b.WriteString(` data-resolution="interval"`)
+	}
 	if family != "" {
 		b.WriteByte(' ')
 		b.WriteString(FamilyDataAttributes(family))

@@ -1,8 +1,9 @@
 // Complete source-bound snapshots retain original membership during local zoom.
 (() => {
-  const {top, right, bottom, element, coord, mean, reading, columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair} = window.YamaPlot;
+  const {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading,
+    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair} = window.YamaPlot;
   const {decimal} = window.YamaAxis;
-  const maxTimes = 1000, maxObservations = 16000, maxRows = 256, maxCategories = 512;
+  const maxRows = 256, maxCategories = 512;
   const encoder = new TextEncoder();
   const utc = (text, parseInstant) => typeof text === "string" && text.endsWith("Z") ? parseInstant(text) : null;
 
@@ -77,7 +78,8 @@
     const charts = root.querySelectorAll("svg.chart");
     if (charts.length > 1) return null;
     const chart = charts[0];
-    if (chart && (familyIdentity(chart) !== family || utc(chart.dataset.from, parseInstant) !== start ||
+    if (chart && (chart.dataset.resolution === "interval" ||
+        familyIdentity(chart) !== family || utc(chart.dataset.from, parseInstant) !== start ||
         utc(chart.dataset.to, parseInstant) !== end)) return null;
     return {sourceId, panel, family, start, end, snapshots: data.snapshots, updatedAt: root.dataset.updatedAt};
   }
@@ -322,10 +324,7 @@
       if (time < start || time > end) continue;
       latest = snapshot.observations;
       count += snapshot.observations.length;
-      if (frames.length === maxTimes || count > maxObservations) {
-        state("Too much detail to stack. Select a shorter range");
-        return root;
-      }
+      if (frames.length === maxTimes || count > maxObservations) return null;
       if (snapshot.observations.length) {
         mixed ||= baseType !== undefined && baseType !== snapshot.value_type;
         baseType = snapshot.value_type;

@@ -159,12 +159,13 @@ const quiet = {requests: [], agent: []};
 async function renderData(target) {
   return target.locator('.panel-body').evaluate(body => {
     const svg = body.querySelector('svg.chart');
+    const coverage = body.querySelector('.zoom-data');
     return {
       domain: {...svg.dataset, compact: undefined}, viewBox: svg.getAttribute('viewBox'),
       ticks: [...svg.querySelectorAll('.label-y')].map(node => node.dataset.value),
       plot: [...svg.querySelectorAll('.grid, .line, .hit, .focus-point')].map(node => node.outerHTML),
       legend: body.querySelector('.legend').outerHTML,
-      coverage: JSON.parse(body.querySelector('.zoom-data').textContent),
+      coverage: coverage ? JSON.parse(coverage.textContent) : null,
     };
   });
 }
@@ -441,9 +442,8 @@ test('fetched dense zoom, series changes, and error or no-data recovery keep com
   await open(page, '/chart', {panel: 'Metrics', 'p.Metrics.series': 'dense'});
   const target = panel(page);
   const raw = await renderData(target);
-  const denseCoverage = raw.coverage.series.find(series => series.name === 'dense');
-  assert.equal(denseCoverage.complete, false);
-  assert.equal(Object.hasOwn(denseCoverage, 'points'), false);
+  assert.equal(raw.domain.resolution, 'interval');
+  assert.equal(raw.coverage, null);
   assert.deepEqual(await traffic(page, () => control(target).click()), quiet);
   assert.equal(await chart(target).getAttribute('data-compact'), 'true');
   const toggled = await renderData(target);

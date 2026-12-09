@@ -441,12 +441,18 @@ Use either `range` or a complete, increasing RFC3339 `from` and `to` pair.
 Prefix any of these keys with `p.<graph name>.` for one panel. URL-encode
 graph names and timestamp offsets. Invalid or conflicting panel selections
 inherit the dashboard range; an invalid dashboard range defaults to one hour.
-At twelve hours and above, ticks include the local date. Named lines and
-adjacent columns draw up to 1,000 representative samples per series. Stacks
-use a shared set of up to 1,000 timestamps and 16,000 observations per chart.
-If required transitions and extrema exceed the plot budget, select a shorter
-range. Where a plot can be drawn, the legend and vertical scale use the full
-verified range before the drawing is reduced.
+At twelve hours and above, ticks include the local date. Every chart draws
+its original readings through 3,000 distinct timestamps and 48,000 visible
+values per panel. When either limit is exceeded, the chart uses a shared
+time grid and draws each series' arithmetic mean in each interval. Inspect
+the plot to see the interval bounds and its means. A measured zero counts
+as a reading. An interval without readings is a gap. The legend uses the
+original measurements, and the vertical scale fits the values drawn.
+
+Three hours of ten-second samples across three synchronized series fit as
+1,080 time positions and 3,240 original values. Six hours of five-second
+samples across the same series use 2,160 ten-second intervals showing 6,480
+means. Visibility changes recalculate both budgets for the selected series.
 
 ### Open a chart in its own tab
 
@@ -501,17 +507,15 @@ reset and browser history.
 ### Drag to zoom
 
 Drag horizontally inside a chart with the mouse to inspect a smaller period.
-The selected panel fits its scale and summaries to the original readings
-inside both selected bounds. When the latest successful response contains
-every original reading for every visible series across that period, zoom
-redraws immediately using those samples and keeps the last successful fetch
-time. A covered period without readings shows “No data”. Each named series can
-carry up to 1,000 original samples for local zoom. A local stack also needs
-complete data within the shared stack budgets. The panel fetches the selected
-period when the required coverage is incomplete or invalid. Other panels keep
-their selections.
+The selected panel redraws with finer intervals while the selection is dense
+and shows the original values and exact timestamps as soon as both limits fit.
+For example, a fifteen-minute selection of 180 five-second samples can show
+each reading. The panel reuses complete verified originals when available and
+keeps the last successful fetch time. It fetches the exact selected period
+when it has only means or lacks complete raw coverage. A covered period
+without readings shows “No data”. Other panels keep their selections.
 
-Use **Reset** to fetch fresh data for the panel's range before zooming.
+Use **Reset** to restore the panel's range before zooming.
 A restored rolling range ends at the new request time. Choose a preset
 to return to a rolling range. Zoom and Reset update browser history and can
 be shared by URL. Nested zooms keep the original reset destination in

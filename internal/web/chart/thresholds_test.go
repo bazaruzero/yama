@@ -53,7 +53,7 @@ func TestThresholdsShareAxisWithoutChangingNamedSummaries(t *testing.T) {
 	}}}
 	for _, columns := range []bool{false, true} {
 		opts.Columns = columns
-		markup := Render(series, opts)
+		markup := renderMarkup(series, opts)
 		requireThresholdPlot(t, markup)
 		if columns {
 			bar := regexp.MustCompile(`<rect class="metric-bar"[^>]+ y="([^"]+)"[^>]+ height="([^"]+)"`).FindStringSubmatch(markup)
@@ -105,9 +105,9 @@ func TestThresholdScaleIncludesStackTotal(t *testing.T) {
 func TestThresholdsRequireObservationsButAcceptRecordedZero(t *testing.T) {
 	opts := thresholdOptions()
 	series := []Series{{Name: "total", Points: []agent.Point{{Timestamp: winFrom, Value: 0}}}}
-	requireThresholdPlot(t, Render(series, opts))
+	requireThresholdPlot(t, renderMarkup(series, opts))
 	opts.From = winFrom.Add(time.Second)
-	if got := Render(series, opts); got != "" {
+	if got := renderMarkup(series, opts); got != "" {
 		t.Error("thresholds produced a chart for an empty time window")
 	}
 }
@@ -134,7 +134,7 @@ func TestThresholdScaleUsesActualZeroStackBounds(t *testing.T) {
 			}
 			area := RenderStacked("wait_activity", samples, nil, opts)
 			opts.Columns = true
-			for _, chart := range []StackedView{area, RenderStacked("wait_activity", samples, nil, opts), RenderMetricStack(stack, opts)} {
+			for _, chart := range []View{area, RenderStacked("wait_activity", samples, nil, opts), RenderMetricStack(stack, opts)} {
 				if !strings.Contains(chart.Chart, `data-value="`+tc.axisTop+`"`) {
 					t.Errorf("zero-only stack axis lacks the upper tick %s", tc.axisTop)
 				}

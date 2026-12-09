@@ -342,25 +342,18 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 		// ZoomSnapshot marshals JSON with markup escapes for the script element.
 		view.ZoomData = template.JS(snapshot)
 	}
+	var rendered chart.View
 	if window.StackColumns {
-		stack := chart.RenderMetricStack(series, window)
-		view.State = stateNoData
-		view.Message = stack.Message
-		view.Legend = template.HTML(stack.Legend)
-		if stack.Chart != "" {
-			view.State = stateChart
-			view.Chart = template.HTML(stack.Chart)
-		}
-		return view
-	}
-	if markup := chart.Render(series, window); markup != "" {
-		view.State = stateChart
-		view.Chart = template.HTML(markup)
-		return view
+		rendered = chart.RenderMetricStack(series, window)
+	} else {
+		rendered = chart.Render(series, window)
 	}
 	view.State = stateNoData
-	if len(series) > 1 {
-		view.Legend = template.HTML(chart.Legend(series))
+	view.Message = rendered.Message
+	view.Legend = template.HTML(rendered.Legend)
+	if rendered.Chart != "" {
+		view.State = stateChart
+		view.Chart = template.HTML(rendered.Chart)
 	}
 	return view
 }

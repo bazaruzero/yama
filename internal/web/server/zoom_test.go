@@ -246,14 +246,14 @@ func TestPanelZoomSnapshot(t *testing.T) {
 					t.Error("zoom coverage metadata includes unescaped markup-sensitive text")
 				}
 				var snapshot struct {
-					Version, MaxPoints        int
-					Panel, From, To, SourceID string
-					Series                    []coverage
+					Version, MaxPoints, MaxValues int
+					Panel, From, To, SourceID     string
+					Series                        []coverage
 				}
 				if err := json.Unmarshal([]byte(match[2]), &snapshot); err != nil {
 					t.Fatalf("decode zoom coverage metadata: %v", err)
 				}
-				if snapshot.Version != 2 || snapshot.SourceID != fixtureSource(t).ID || snapshot.MaxPoints != 1000 || snapshot.Panel != "Queries" || snapshot.From != tc.wantFrom || snapshot.To != tc.wantTo {
+				if snapshot.Version != 2 || snapshot.SourceID != fixtureSource(t).ID || snapshot.MaxPoints != 3000 || snapshot.MaxValues != 48000 || snapshot.Panel != "Queries" || snapshot.From != tc.wantFrom || snapshot.To != tc.wantTo {
 					t.Errorf("incorrect metadata header: %+v", snapshot)
 				}
 				wantSeries := []coverage{
@@ -313,8 +313,10 @@ func TestZoomRefetchesDetailAndRefitsAxis(t *testing.T) {
 		return body
 	}
 	wide := panel(start, end)
-	if n := strings.Count(wide, `class="hit"`); n == 0 || n > 1000 || !strings.Contains(wide, ">10000</text>") {
-		t.Fatalf("parent did not decimate day and include spike: %d points", n)
+	if n := strings.Count(wide, `class="hit"`); n != 1728 ||
+		!strings.Contains(wide, `data-interval-end="2026-10-01T00:00:50.123456789Z"`) ||
+		!strings.Contains(wide, "max 10000<") || strings.Contains(wide, `data-value="10000.00"`) {
+		t.Fatalf("day should show 1,728 fifty-second means with raw legend statistics, got %d points", n)
 	}
 	query.Set("p.A.from", zoomStart.Format(time.RFC3339Nano))
 	query.Set("p.A.to", zoomEnd.Format(time.RFC3339Nano))

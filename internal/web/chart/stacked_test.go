@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -15,6 +16,42 @@ import (
 
 	"github.com/bazaruzero/yama/internal/dynamic"
 )
+
+type cancelAfterRenderChecks struct {
+	context.Context
+	cancel context.CancelFunc
+	checks int
+}
+
+func (c *cancelAfterRenderChecks) Err() error {
+	c.checks--
+	if c.checks == 0 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestDynamicPlotCancelsDuringLegend(t *testing.T) {
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	plot := NewDynamicPlot("Waits", func(string) bool { return false }, Options{From: from, To: from.Add(time.Second)})
+	snapshot := dynamic.Snapshot{Timestamp: from, ValueType: dynamic.Gauge}
+	for i := range dynamic.MaxRows {
+		snapshot.Observations = append(snapshot.Observations, dynamic.Observation{Key: fmt.Sprintf("category-%03d", i), Value: 1})
+	}
+	plot.Add(snapshot)
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// No visible series means legend construction is the only long work. Allow
+	// key collection to finish and cancel while the legend formats its entries.
+	ctx := &cancelAfterRenderChecks{Context: parent, cancel: cancel, checks: dynamic.MaxRows + 20}
+	got := plot.Render(ctx)
+	if got != (View{}) {
+		t.Error("cancellation during legend construction published a partial view")
+	}
+	if parent.Err() != context.Canceled {
+		t.Error("render finished without polling cancellation during legend construction")
+	}
+}
 
 type stackedFixture struct {
 	Family, Panel string
@@ -359,13 +396,13 @@ func TestStackedMarkSurvivesCollapsedInterval(t *testing.T) {
 	}
 }
 
-func TestStackedExtrema(t *testing.T) {
+func TestStackedDenseMeansKeepRangeStatistics(t *testing.T) {
 	f := readStackedFixture(t)
-	rows := make([]dynamic.Snapshot, 1600)
+	rows := make([]dynamic.Snapshot, 3200)
 	for i := range rows {
 		a := 3.0
 		if i%2 != 0 {
-			a = 7 // Frequent rank changes should still fit the membership budget.
+			a = 7
 		}
 		if i == 777 {
 			a = 9
@@ -373,31 +410,27 @@ func TestStackedExtrema(t *testing.T) {
 		rows[i] = dynamic.Snapshot{Timestamp: f.From.Add(time.Duration(i) * time.Second), ValueType: dynamic.Gauge,
 			Observations: []dynamic.Observation{{Key: "A", Value: a}, {Key: "B", Value: 10 - a}}}
 	}
-	opts := Options{From: f.From, To: rows[len(rows)-1].Timestamp, Panel: f.Panel}
+	opts := Options{From: f.From, To: f.From.Add(3200 * time.Second), Panel: f.Panel}
 	view := RenderStacked(f.Family, rows, nil, opts)
 	if view.Chart == "" || view.Message != "" {
-		t.Fatalf("flat total with composition spike should fit: %q", view.Message)
+		t.Fatalf("dense family should draw: %q", view.Message)
 	}
 	hits := stackedClass(stackedNodes(t, view.Chart), "hit")
-	if len(hits) > 2000 {
-		t.Fatalf("timestamp limit exceeded: %d hits for two continuously present categories", len(hits))
+	if len(hits) != 3200 {
+		t.Fatalf("expected two means per two-second interval, got %d hits", len(hits))
 	}
-	retained := make(map[string]int)
+	stamp := utcTimestamp(rows[776].Timestamp)
+	at := make(map[string]string)
 	for _, hit := range hits {
-		retained[hit.attrs["data-time"]]++
-	}
-	for stamp, count := range retained {
-		if count != 2 {
-			t.Errorf("%s retained one category independently", stamp)
+		if hit.attrs["data-interval-start"] == stamp {
+			at[hit.attrs["data-series"]] = hit.attrs["data-value"]
 		}
 	}
-	for _, i := range []int{0, 777, len(rows) - 1} {
-		if retained[rows[i].Timestamp.Format(time.RFC3339Nano)] != 2 {
-			t.Errorf("missing required snapshot %d", i)
-		}
+	if at["A"] != "6" || at["B"] != "4" {
+		t.Errorf("sampled composition must yield two means, got %v", at)
 	}
 	if got := stackedClass(stackedNodes(t, view.Legend), "legend-max")[0].text; got != "max 9" {
-		t.Errorf("spike missing from summary: %q", got)
+		t.Errorf("range legend lost original maximum: %q", got)
 	}
 }
 
@@ -435,8 +468,8 @@ func TestStackedStates(t *testing.T) {
 		{name: "zero", rows: f.Snapshots[4:]},
 		{name: "large", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("A", math.MaxFloat64))}},
 		{name: "non-finite total", want: "non-finite", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("A", math.MaxFloat64), value("B", math.MaxFloat64))}},
-		{name: "timestamp budget", want: "shorter range", rows: boundaryRows},
-		{name: "observation budget", want: "shorter range", rows: wide},
+		{name: "timestamp budget", rows: boundaryRows},
+		{name: "observation budget", rows: wide},
 		{name: "unselected negative", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("A", 1), value("B", -20))}, visible: func(key string) bool { return key == "A" }},
 		{name: "literal key", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("Å <\"&\r\n>😀", 0.00001234567), value("B", 0), value("C", 0))}},
 	} {
@@ -509,7 +542,7 @@ func TestStackedCoverage(t *testing.T) {
 	if payload, err := StackedZoomSnapshot(f.Family, f.Snapshots, f.options(), "wrong-source"); err == nil || payload != nil {
 		t.Errorf("invalid source accepted: %q (%v)", payload, err)
 	}
-	large := make([]dynamic.Snapshot, 1001)
+	large := make([]dynamic.Snapshot, 3001)
 	for i := range large {
 		large[i] = dynamic.Snapshot{Timestamp: f.From.Add(time.Duration(i) * time.Millisecond), ValueType: dynamic.Gauge}
 	}
@@ -520,14 +553,15 @@ func TestStackedCoverage(t *testing.T) {
 	for i := range obs {
 		obs[i] = dynamic.Observation{Key: fmt.Sprintf("cat-%03d", i), Value: 1}
 	}
-	for i := range large[:63] {
+	for i := range large[:188] {
 		large[i].Observations = obs
 	}
-	if payload, err := StackedZoomSnapshot(f.Family, large[:63], f.options(), sourceID); err != nil || payload != nil {
+	large[187].Observations = obs[:129]
+	if payload, err := StackedZoomSnapshot(f.Family, large[:188], f.options(), sourceID); err != nil || payload != nil {
 		t.Errorf("oversized original observation coverage emitted: len=%d err=%v", len(payload), err)
 	}
-	large[62].Observations = obs[:128]
-	if payload, err := StackedZoomSnapshot(f.Family, large[:1000], f.options(), sourceID); err != nil || len(payload) == 0 {
+	large[187].Observations = obs[:128]
+	if payload, err := StackedZoomSnapshot(f.Family, large[:3000], f.options(), sourceID); err != nil || len(payload) == 0 {
 		t.Errorf("original coverage at both exact limits unavailable: len=%d err=%v", len(payload), err)
 	}
 	if payload, err := StackedZoomSnapshot(f.Family, nil, f.options(), sourceID); err != nil || !strings.Contains(string(payload), `"snapshots":[]`) {

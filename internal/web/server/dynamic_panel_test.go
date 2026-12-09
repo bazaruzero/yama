@@ -16,8 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/web/agent"
+	"github.com/bazaruzero/yama/internal/web/chart"
 	"github.com/bazaruzero/yama/internal/web/config"
 )
 
@@ -32,6 +34,420 @@ func writeDynamicHistory(w http.ResponseWriter, r *http.Request, id, observation
 	w.Header().Set(source.IDHeader, id)
 	fmt.Fprintf(w, "{\"family\":%q,\"snapshots\":[{\"timestamp\":%q,\"value_type\":\"gauge\",\"observations\":%s}]}",
 		r.URL.Query().Get("family"), r.URL.Query().Get("to"), observations)
+}
+
+func refuseDynamicHistory(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusUnprocessableEntity)
+	fmt.Fprint(w, `{"code":"dynamic_range_too_large","error":"test limit"}`)
+}
+
+func writeDynamicSnapshots(w http.ResponseWriter, snapshots []dynamic.Snapshot) {
+	json.NewEncoder(w).Encode(struct {
+		Family    string             `json:"family"`
+		Snapshots []dynamic.Snapshot `json:"snapshots"`
+	}{dynamicTestFamily, snapshots})
+}
+
+func TestDynamicPanelSplitHistory(t *testing.T) {
+	desc := fixtureSource(t)
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	at := func(ns int) time.Time { return from.Add(time.Duration(ns) * time.Nanosecond) }
+	sample := func(ns int, key string, value float64) dynamic.Snapshot {
+		return dynamic.Snapshot{
+			Timestamp: at(ns), ValueType: dynamic.Gauge,
+			Observations: []dynamic.Observation{{Key: key, Value: value}},
+		}
+	}
+	type bounds struct{ from, to int }
+	left := []dynamic.Snapshot{
+		sample(0, "only-left", 1),
+		sample(1998, "shared", 0), sample(1999, "shared", 2), sample(2000, "shared", 4),
+	}
+	right := make([]dynamic.Snapshot, 0, 512)
+	for i := range 511 {
+		right = append(right, sample(2001+i, fmt.Sprintf("right-%03d", i), float64(i+1)))
+	}
+	right = append(right, sample(4000, "shared", 10))
+	for _, tc := range []struct {
+		name      string
+		window    bounds
+		requests  []bounds
+		responses map[bounds][]dynamic.Snapshot
+		originals []dynamic.Snapshot
+		wantCache bool
+	}{
+		{
+			name: "wide history", window: bounds{0, 4000},
+			requests:  []bounds{{0, 4000}, {0, 2000}, {0, 1000}, {1001, 2000}, {1001, 1500}, {1501, 2000}, {2001, 4000}},
+			responses: map[bounds][]dynamic.Snapshot{{0, 1000}: left[:1], {1001, 1500}: {}, {1501, 2000}: left[1:], {2001, 4000}: right},
+			originals: append(append([]dynamic.Snapshot(nil), left...), right...),
+		},
+		{
+			name: "ordinary success", window: bounds{2001, 4000},
+			requests:  []bounds{{2001, 4000}},
+			responses: map[bounds][]dynamic.Snapshot{{2001, 4000}: right},
+			originals: right, wantCache: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				i := int(calls.Add(1)) - 1
+				if i >= len(tc.requests) {
+					t.Errorf("unexpected dynamic history request %s", r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				b := tc.requests[i]
+				want := url.Values{
+					"source": {desc.ID}, "family": {dynamicTestFamily},
+					"from": {at(b.from).Format(time.RFC3339Nano)}, "to": {at(b.to).Format(time.RFC3339Nano)},
+				}
+				if got := r.URL.Query(); r.URL.Path != dynamicTestRoute || !reflect.DeepEqual(got, want) {
+					t.Errorf("history request %d = %s, want %s?%s", i+1, r.URL, dynamicTestRoute, want.Encode())
+					http.NotFound(w, r)
+					return
+				}
+				snapshots, ok := tc.responses[b]
+				if !ok {
+					refuseDynamicHistory(w)
+					return
+				}
+				writeDynamicSnapshots(w, snapshots)
+			}, []config.Graph{testDynamicGraph("Waits")})
+			window := chart.Options{From: at(tc.window.from), To: at(tc.window.to), Panel: "Waits"}
+			q := url.Values{"source": {desc.ID}, "from": {window.From.Format(time.RFC3339Nano)}, "to": {window.To.Format(time.RFC3339Nano)}}
+			body := get(t, ts.URL+"/panels/Waits?"+q.Encode())
+			if got := int(calls.Load()); got != len(tc.requests) {
+				t.Errorf("history requests = %d, want %d", got, len(tc.requests))
+			}
+			want := chart.RenderStacked(dynamicTestFamily, tc.originals, nil, window)
+			if want.Chart == "" || !strings.Contains(body, want.Chart) {
+				t.Error("chart differs from direct rendering of the complete fixture")
+			}
+			if want.Legend == "" || !strings.Contains(body, want.Legend) {
+				t.Error("legend differs from complete raw statistics and category identities")
+			}
+			if !tc.wantCache && !strings.Contains(body, `<span class="legend-name">shared</span> <strong class="legend-current">10</strong> <span class="legend-min">min 0</span> <span class="legend-max">max 10</span> <span class="legend-mean">mean 4.00</span>`) {
+				t.Error("the split history lost the original mean or inclusive end reading")
+			}
+			if got := strings.Contains(body, `class="dynamic-zoom-data"`); got != tc.wantCache {
+				t.Errorf("complete browser cache present = %t, want %t", got, tc.wantCache)
+			}
+		})
+	}
+}
+
+func TestDynamicPanelSplitIntervalGrid(t *testing.T) {
+	desc := fixtureSource(t)
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.Add(8001 * time.Millisecond)
+	middle := from.Add(4000500 * time.Microsecond)
+	snapshot := func(at time.Duration, value float64) dynamic.Snapshot {
+		return dynamic.Snapshot{
+			Timestamp: from.Add(at), ValueType: dynamic.Gauge,
+			Observations: []dynamic.Observation{{Key: "shared", Value: value}},
+		}
+	}
+	var left, right []dynamic.Snapshot
+	for ms := 0; ms <= 8000; ms += 2 {
+		if ms >= 20 && ms < 25 {
+			continue // Leave the entire [20ms, 25ms) interval unobserved.
+		}
+		value := 2.0
+		switch ms {
+		case 2:
+			value = 0
+		case 4:
+			value = 10
+		case 4000:
+			value = 1
+		case 4002:
+			value = 5
+		case 4004:
+			value = 12
+		}
+		reading := snapshot(time.Duration(ms)*time.Millisecond, value)
+		if ms <= 4000 {
+			left = append(left, reading)
+		} else {
+			right = append(right, reading)
+		}
+		if ms == 4000 {
+			left = append(left, snapshot(4000500*time.Microsecond, 3))
+			right = append(right, snapshot(4000500*time.Microsecond+time.Nanosecond, 4))
+		}
+	}
+	right = append(right, snapshot(8001*time.Millisecond, 10))
+	var calls atomic.Int32
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		windows := [3][2]time.Time{{from, to}, {from, middle}, {middle.Add(time.Nanosecond), to}}
+		i := int(calls.Add(1)) - 1
+		q := r.URL.Query()
+		if i >= len(windows) || r.URL.Path != dynamicTestRoute || q.Get("family") != dynamicTestFamily ||
+			q.Get("from") != windows[i][0].Format(time.RFC3339Nano) || q.Get("to") != windows[i][1].Format(time.RFC3339Nano) {
+			t.Errorf("unexpected split history request %d: %s", i+1, r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		switch i {
+		case 0:
+			refuseDynamicHistory(w)
+		case 1:
+			writeDynamicSnapshots(w, left)
+		case 2:
+			writeDynamicSnapshots(w, right)
+		}
+	}, []config.Graph{testDynamicGraph("Waits")})
+	q := url.Values{"source": {desc.ID}, "from": {from.Format(time.RFC3339Nano)}, "to": {to.Format(time.RFC3339Nano)}}
+	body := get(t, ts.URL+"/panels/Waits?"+q.Encode())
+	if calls.Load() != 3 || !strings.Contains(body, `data-resolution="interval"`) || strings.Contains(body, `class="dynamic-zoom-data"`) {
+		t.Fatal("full split selection did not use interval resolution without a raw zoom cache")
+	}
+	pattern := regexp.MustCompile(`<rect class="hit"[^>]*data-series="shared" data-interval-start="([^"]+)" data-interval-end="([^"]+)" data-value="([^"]+)"`)
+	hits := pattern.FindAllStringSubmatch(body, -1)
+	if len(hits) != 1600 {
+		t.Errorf("got %d occupied intervals, want 1600", len(hits))
+	}
+	for i, hit := range hits {
+		index := i
+		if i >= 4 {
+			index++ // The fifth full-window bucket is the gap.
+		}
+		start := from.Add(time.Duration(index) * 5 * time.Millisecond)
+		end := start.Add(5 * time.Millisecond)
+		if end.After(to) {
+			end = to
+		}
+		want := "2"
+		switch index {
+		case 0:
+			want = "4" // The first interval includes an observed zero.
+		case 800:
+			want = "5" // Two left readings and three right readings share this interval.
+		case 1600:
+			want = "6" // Includes the reading exactly at the clipped end once.
+		}
+		if hit[1] != start.Format(time.RFC3339Nano) || hit[2] != end.Format(time.RFC3339Nano) || hit[3] != want {
+			t.Fatalf("interval %d = %v, want %s to %s, mean %s", index, hit[1:], start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano), want)
+		}
+	}
+}
+
+func TestDynamicPanelSplitFailures(t *testing.T) {
+	const from = "2026-01-01T00:00:00Z"
+	const to = "2026-01-01T00:00:00.000000001Z"
+	desc := fixtureSource(t)
+	replacement := testSource(t, "db-b", "after")
+	for _, tc := range []struct {
+		name, message string
+		status        int
+		second        func(http.ResponseWriter, *http.Request)
+	}{
+		{
+			name: "busy", status: http.StatusOK, message: "Dynamic history is busy",
+			second: func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				fmt.Fprint(w, `{"code":"dynamic_history_busy","error":"test busy"}`)
+			},
+		},
+		{
+			name: "malformed", status: http.StatusOK, message: "Data unavailable",
+			second: func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, `{"family":"wrong family","snapshots":[]}`)
+			},
+		},
+		{
+			name: "different verified source", status: http.StatusConflict,
+			second: func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set(source.IDHeader, replacement.ID)
+				w.WriteHeader(http.StatusConflict)
+			},
+		},
+		{
+			name: "mixed types", status: http.StatusOK, message: "Cannot stack mixed value types",
+			second: func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `{"family":%q,"snapshots":[{"timestamp":%q,"value_type":"counter","observations":[{"key":"shared","value":6}]}]}`,
+					r.URL.Query().Get("family"), r.URL.Query().Get("to"))
+			},
+		},
+		{
+			name: "unsplittable", status: http.StatusOK, message: "Select a shorter range",
+			second: func(w http.ResponseWriter, _ *http.Request) { refuseDynamicHistory(w) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/metrics/named/data" {
+					sourcePoint(w, r, desc.ID, 7282)
+					return
+				}
+				if r.URL.Path != dynamicTestRoute || r.URL.Query().Get("family") != dynamicTestFamily {
+					t.Errorf("unexpected dynamic history request %s", r.URL)
+					http.NotFound(w, r)
+					return
+				}
+				switch i := calls.Add(1); i {
+				case 1, 2, 3:
+					want := [3][2]string{{from, to}, {from, from}, {to, to}}[i-1]
+					if q := r.URL.Query(); q.Get("from") != want[0] || q.Get("to") != want[1] {
+						t.Errorf("history request %d used the wrong window: %s", i, r.URL)
+						http.NotFound(w, r)
+						return
+					}
+					switch i {
+					case 1:
+						refuseDynamicHistory(w)
+					case 2:
+						writeDynamicHistory(w, r, desc.ID, `[{"key":"shared","value":2}]`)
+					case 3:
+						tc.second(w, r)
+					}
+				case 4:
+					writeDynamicHistory(w, r, desc.ID, `[{"key":"next","value":38}]`)
+				default:
+					t.Errorf("unexpected retry %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}, []config.Graph{testDynamicGraph("Waits"), {Name: "Named", Metric: config.MetricList{"named"}}})
+			panelURL := ts.URL + "/panels/Waits?source=" + desc.ID
+			status, headers, body := requestChartView(t, panelURL+"&from="+from+"&to="+to, true)
+			if status != tc.status {
+				t.Errorf("split history status = %d, want %d", status, tc.status)
+			}
+			if tc.status == http.StatusConflict {
+				if headers.Get(source.IDHeader) != replacement.ID || body != "" {
+					t.Error("verified child source conflict did not invalidate the old fragment")
+				}
+			} else if headers.Get(source.IDHeader) != desc.ID || !strings.Contains(body, tc.message) {
+				t.Errorf("split history did not show its source and %q state", tc.message)
+			}
+			if tc.name == "mixed types" {
+				if !strings.Contains(body, `>mean 4.00<`) || !strings.Contains(body, `<strong class="legend-current">6</strong>`) || strings.Contains(body, `class="chart"`) {
+					t.Error("mixed types did not retain complete verified legend statistics without a chart")
+				}
+			} else {
+				assertNoSourceReadings(t, body)
+				if strings.Contains(body, `class="dynamic-zoom-data"`) {
+					t.Error("failure published partial zoom coverage")
+				}
+			}
+			if got := calls.Load(); got != 3 {
+				t.Fatalf("history requests = %d, want 3", got)
+			}
+			if fragment := get(t, panelURL); !strings.Contains(fragment, `data-series="next"`) {
+				t.Error("a later dynamic panel could not use the released admission slot")
+			}
+			if fragment := get(t, ts.URL+"/panels/Named?source="+desc.ID); !strings.Contains(fragment, `data-value="7282.00"`) {
+				t.Error("ordinary panel lost its verified readings")
+			}
+		})
+	}
+}
+
+func TestDynamicPanelSplitCancellation(t *testing.T) {
+	const from = "2026-01-01T00:00:00Z"
+	const to = "2026-01-01T00:00:00.000000001Z"
+	desc := fixtureSource(t)
+	for _, timedOut := range []bool{false, true} {
+		name := "parent canceled"
+		if timedOut {
+			name = "panel deadline expired"
+		}
+		t.Run(name, func(t *testing.T) {
+			var calls atomic.Int32
+			entered, stopped := make(chan struct{}), make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set(source.IDHeader, desc.ID)
+				switch calls.Add(1) {
+				case 1:
+					refuseDynamicHistory(w)
+				case 2:
+					writeDynamicHistory(w, r, desc.ID, `[{"key":"first","value":2}]`)
+				case 3:
+					close(entered)
+					<-r.Context().Done()
+					close(stopped)
+				case 4:
+					writeDynamicHistory(w, r, desc.ID, `[{"key":"next","value":38}]`)
+				default:
+					t.Errorf("unexpected retry %s", r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			u, err := url.Parse(upstream.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, err := strconv.Atoi(u.Port())
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.SystemConfig{Agent: config.AgentConfig{Host: u.Hostname(), Port: port}}
+			if timedOut {
+				cfg.Agent.Timeout = &config.Duration{Duration: 500 * time.Millisecond}
+			}
+			srv, err := NewServer(cfg, []config.Graph{testDynamicGraph("Waits")}, agent.NewClient(u.Hostname(), port, 2*time.Second), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Occupy the other slot so the next successful request proves this one released its slot.
+			srv.dynamicSlots <- struct{}{}
+			defer func() { <-srv.dynamicSlots }()
+			handler := srv.Handler()
+			panelURL := "/panels/Waits?source=" + desc.ID
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				r := httptest.NewRequest(http.MethodGet, panelURL+"&from="+from+"&to="+to, nil).WithContext(ctx)
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				done <- w
+			}()
+			select {
+			case <-entered:
+			case w := <-done:
+				t.Fatalf("split never reached second child: status %d after %d requests", w.Code, calls.Load())
+			case <-time.After(time.Second):
+				t.Fatal("second child did not start")
+			}
+			select {
+			case srv.dynamicSlots <- struct{}{}:
+				<-srv.dynamicSlots
+				t.Error("split history released admission while its second child was active")
+			default:
+			}
+			if !timedOut {
+				cancel()
+			}
+			select {
+			case <-stopped:
+			case <-time.After(time.Second):
+				t.Fatal("second child did not receive cancellation")
+			}
+			var w *httptest.ResponseRecorder
+			select {
+			case w = <-done:
+			case <-time.After(time.Second):
+				t.Fatal("panel did not finish after its second child was canceled")
+			}
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Data unavailable") {
+				t.Errorf("split history did not report its cancellation: %d", w.Code)
+			}
+			assertNoSourceReadings(t, w.Body.String())
+			if strings.Contains(w.Body.String(), `class="dynamic-zoom-data"`) {
+				t.Error("canceled request published partial zoom coverage")
+			}
+			next := httptest.NewRecorder()
+			handler.ServeHTTP(next, httptest.NewRequest(http.MethodGet, panelURL, nil))
+			if next.Code != http.StatusOK || !strings.Contains(next.Body.String(), `data-series="next"`) || calls.Load() != 4 {
+				t.Error("cancellation prevented a later dynamic panel from using the released slot")
+			}
+		})
+	}
 }
 
 func TestDynamicPanelSourceConflict(t *testing.T) {
@@ -120,6 +536,7 @@ func TestDynamicPanelSourceConflict(t *testing.T) {
 }
 
 func TestDynamicPanelErrors(t *testing.T) {
+	const fixed = "&from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00.000000001Z"
 	desc := fixtureSource(t)
 	for _, tc := range []struct {
 		name, payload, want string
@@ -154,11 +571,11 @@ func TestDynamicPanelErrors(t *testing.T) {
 					http.NotFound(w, r)
 				}
 			}, []config.Graph{testDynamicGraph("Waits"), {Name: "Named", Metric: config.MetricList{"named"}}})
-			page := get(t, ts.URL+"/?refresh=off")
+			page := get(t, ts.URL+"/?refresh=off"+strings.ReplaceAll(fixed, "&", "&p.Waits."))
 			if !strings.Contains(page, tc.want) || !strings.Contains(page, "data-value=\"7282.00\"") || strings.Contains(page, "banner-down") {
 				t.Error("the dynamic state did not stay local alongside verified ordinary data")
 			}
-			status, headers, body := requestChartView(t, ts.URL+"/panels/Waits?source="+desc.ID, true)
+			status, headers, body := requestChartView(t, ts.URL+"/panels/Waits?source="+desc.ID+fixed, true)
 			if status != 200 || headers.Get(source.IDHeader) != desc.ID || !strings.Contains(body, tc.want) ||
 				strings.Contains(body, "dynamic-zoom-data") || (tc.want == "Data unavailable" && strings.Contains(body, "Select a shorter range")) {
 				t.Errorf("missing scoped error fragment: %d, %s", status, body)
@@ -167,8 +584,13 @@ func TestDynamicPanelErrors(t *testing.T) {
 			if banner := get(t, ts.URL+"/banner?source="+desc.ID); strings.TrimSpace(banner) != "" {
 				t.Errorf("dynamic refusal marked the verified backend down: %s", banner)
 			}
-			if reads.Load() != 2 {
-				t.Errorf("got %d history requests for two renders", reads.Load())
+			wantReads := int32(2)
+			if tc.name == "range" {
+				// Each full request and its first single instant are refused.
+				wantReads = 4
+			}
+			if reads.Load() != wantReads {
+				t.Errorf("got %d history requests for two renders, want %d", reads.Load(), wantReads)
 			}
 		})
 	}

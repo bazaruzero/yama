@@ -3,6 +3,7 @@
 (() => {
   const svgNS = "http://www.w3.org/2000/svg";
   const top = 14, right = 788, bottom = 230;
+  const maxTimes = 3000, maxObservations = 48000;
   const {decimal, labels, setCaption} = window.YamaAxis;
 
   function read(body, panelName, parseInstant, sourceId) {
@@ -11,7 +12,8 @@
     if (!payload || !root.dataset.updatedAt || root.querySelector(".state.error")) return null;
     let data;
     try { data = JSON.parse(payload.textContent); } catch { return null; }
-    if (!sourceId || !data || data.version !== 2 || data.sourceId !== sourceId || data.maxPoints !== 1000 || data.panel !== panelName ||
+    if (!sourceId || !data || data.version !== 2 || data.sourceId !== sourceId ||
+        data.maxPoints !== maxTimes || data.maxValues !== maxObservations || data.panel !== panelName ||
         !Array.isArray(data.series) || !data.series.length) return null;
     if (data.stackColumns !== undefined && typeof data.stackColumns !== "boolean") return null;
     const stackColumns = data.stackColumns === true;
@@ -19,11 +21,14 @@
     const start = instant(data.from), end = instant(data.to);
     if (start === null || end === null || start >= end) return null;
     const chart = root.querySelector("svg.chart");
-    if (chart && (instant(chart.dataset.from) !== start || instant(chart.dataset.to) !== end ||
+    if (chart && (chart.dataset.resolution === "interval" ||
+        instant(chart.dataset.from) !== start || instant(chart.dataset.to) !== end ||
         Boolean(chart.querySelector(".stack-plot")) !== stackColumns)) return null;
     const chips = root.querySelectorAll(".legend-chip");
     if ((chart || data.series.length > 1) && chips.length !== data.series.length) return null;
     const names = new Set();
+    const times = new Set();
+    let observations = 0;
     for (const [index, s] of data.series.entries()) {
       if (!s || s.index !== index || typeof s.name !== "string" || !s.name || names.has(s.name) ||
           typeof s.color !== "string" || s.color.length !== 7 || !/^#[0-9a-fA-F]{6}$/.test(s.color) ||
@@ -36,12 +41,16 @@
         if (s.points !== undefined) return null;
         continue;
       }
-      if (s.hidden || !Array.isArray(s.points) || s.points.length > data.maxPoints) return null;
+      if (s.hidden || !Array.isArray(s.points)) return null;
+      observations += s.points.length;
+      if (observations > maxObservations) return null;
       let previous = start;
       for (const p of s.points) {
         if (!p || !Number.isFinite(p.value)) return null;
         p.time = instant(p.timestamp);
         if (p.time === null || p.time < previous || p.time > end) return null;
+        times.add(p.time);
+        if (times.size > maxTimes) return null;
         previous = p.time;
       }
     }
@@ -70,16 +79,28 @@
     return sign + magnitude.toFixed(2);
   }
 
+  // Use binary scaling and compensated summation like the Go renderer.
   function scaledMean(values) {
-    const scale = Math.max(...values.map(Math.abs));
-    if (!scale) return 0;
-    let sum = 0, correction = 0;
+    let scale = 0, largest = 0, sum = 0, correction = 0;
     for (const raw of values) {
-      const value = raw / scale - correction, next = sum + value;
-      correction = (next - sum) - value;
+      const magnitude = Math.abs(raw);
+      if (!magnitude) continue;
+      largest = Math.max(largest, magnitude);
+      if (magnitude >= 2 * scale) {
+        let nextScale = 2 ** Math.min(1023, Math.floor(Math.log2(magnitude)));
+        if (nextScale > magnitude) nextScale /= 2;
+        const ratio = scale / nextScale;
+        sum *= ratio;
+        correction *= ratio;
+        scale = nextScale;
+      }
+      const value = raw / scale, next = sum + value;
+      correction += Math.abs(sum) >= Math.abs(value) ? (sum - next) + value : (value - next) + sum;
       sum = next;
     }
-    return Math.max(-1, Math.min(1, sum / values.length)) * scale;
+    if (!scale) return 0;
+    const limit = largest / scale;
+    return Math.max(-limit, Math.min(limit, (sum + correction) / values.length)) * scale;
   }
 
   function mean(values) {
@@ -372,5 +393,6 @@
   }
 
   window.YamaZoom = {read, render};
-  window.YamaPlot = {top, right, bottom, element, coord, mean, reading, columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair};
+  window.YamaPlot = {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading,
+    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair};
 })();
