@@ -127,7 +127,7 @@ func TestZoomAssetDelivery(t *testing.T) {
 		"/static/htmx.min.js",
 		"/static/axis-labels.js?v=dynamic-series-2",
 		"/static/zoom.js?v=multi-columns-1",
-		"/static/stacked.js?v=multi-columns-2",
+		"/static/stacked.js?v=dynamic-legend-1",
 		"/static/app.js?v=dynamic-series-5",
 	} {
 		t.Run(path, func(t *testing.T) {

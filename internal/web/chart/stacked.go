@@ -202,13 +202,14 @@ func stackedLegend(categories map[string]*stackCategory) string {
 	b.WriteString(`<ul class="legend" aria-label="Series">`)
 	for i, key := range keys {
 		category := categories[key]
-		latest := category.latest
-		if latest == "" {
-			latest = "No observation"
+		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span>`,
+			category.label, i, category.color, category.label, category.visible, category.label)
+		if category.latest != "" {
+			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, category.latest)
 		}
 		mean := scaledMean(category.values, func(value float64) float64 { return value })
-		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span> <strong class="legend-current">%s</strong> <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
-			category.label, i, category.color, category.label, category.visible, category.label, latest, decimalValue(category.min), decimalValue(category.max), formatMean(mean))
+		fmt.Fprintf(&b, ` <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
+			decimalValue(category.min), decimalValue(category.max), formatMean(mean))
 	}
 	b.WriteString(`</ul>`)
 	return b.String()

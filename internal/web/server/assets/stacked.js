@@ -97,14 +97,17 @@
         style: "--series-color:" + color});
       const button = element(chip, "button", {type: "button", "data-series": key, "aria-pressed": visible});
       element(button, "span", {class: "legend-name"}, key);
-      for (const [tag, name, text] of [
-        ["strong", "current", latest === undefined ? "No observation" : decimal(latest)],
-        ["span", "min", "min " + decimal(Math.min(...values))],
-        ["span", "max", "max " + decimal(Math.max(...values))],
-        ["span", "mean", "mean " + mean(values)],
+      if (latest !== undefined) {
+        button.append(" ");
+        element(button, "strong", {class: "legend-current"}, decimal(latest));
+      }
+      for (const [name, text] of [
+        ["min", "min " + decimal(Math.min(...values))],
+        ["max", "max " + decimal(Math.max(...values))],
+        ["mean", "mean " + mean(values)],
       ]) {
         button.append(" ");
-        element(button, tag, {class: "legend-" + name}, text);
+        element(button, "span", {class: "legend-" + name}, text);
       }
     });
   }

@@ -509,7 +509,7 @@ A live document opened without a source selector SHALL follow a verified source 
 - **AND** the next data request detects the change without enabling automatic refresh
 
 ### Requirement: Stacked dynamic family observations
-A dynamic stacked panel SHALL use verified snapshots in its effective range. At each plotted timestamp, the stack SHALL sum only present visible observations, in descending value order from bottom to top. Equal values SHALL use ascending exact UTF-8 category order. Each layer SHALL represent its own category value and retain its category identity and color when its position changes. When selected, stacked columns SHALL be separate timestamp-aligned bars. The panel SHALL omit layers for absent categories, leave a gap at a successful empty snapshot, and show isolated positive observations at their recorded timestamps. Recorded zeros SHALL remain available in inspection. Stacked columns SHALL omit painted shapes for recorded zeros. Stacked areas SHALL mark recorded zeros. It SHALL provide source-proven exact times and original category readings in inspection. Legend categories SHALL include those observed anywhere in the range. Latest values SHALL refer to the latest successful snapshot, with **No observation** shown for absence. Summaries SHALL exclude absent observations and include explicit zero.
+A dynamic stacked panel SHALL use verified snapshots in its effective range. At each plotted timestamp, the stack SHALL sum only present visible observations, in descending value order from bottom to top. Equal values SHALL use ascending exact UTF-8 category order. Each layer SHALL represent its own category value and retain its category identity and color when its position changes. When selected, stacked columns SHALL be separate timestamp-aligned bars. The panel SHALL omit layers for absent categories, leave a gap at a successful empty snapshot, and show isolated positive observations at their recorded timestamps. Recorded zeros SHALL remain available in inspection. Stacked columns SHALL omit painted shapes for recorded zeros. Stacked areas SHALL mark recorded zeros. It SHALL provide source-proven exact times and original category readings in inspection. Legend categories SHALL include those observed anywhere in the range. The legend SHALL display a current value only when a category has a reading in the latest successful snapshot, including explicit zero. An absent latest value SHALL leave the name, color, visibility control, and range statistics displayed. Summaries SHALL exclude absent observations and include explicit zero.
 
 Stacked rendering SHALL support non-negative observations of one base type in the selected range. The panel SHALL explain a mixed observed base type, a negative visible sample or a non-finite stack total without silently transforming values. The chart SHALL use a shared set of rendered timestamps and preserve membership, zero boundaries, and category extrema within continuous membership through plot reduction. It SHALL show a shorter-range state if required snapshots exceed 1,000 timestamps or 16,000 plotted observations. Latest and summary values SHALL use the complete verified range. The panel SHALL distinguish a range with no snapshots from successful snapshots with no categories and a filter with no selected categories.
 
@@ -530,7 +530,7 @@ Stacked rendering SHALL support non-negative observations of one base type in th
 
 #### Scenario: Empty snapshot is a gap and zero is inspectable
 - **WHEN** a successful empty snapshot is followed by a snapshot with CPU equal to zero
-- **THEN** the empty result breaks the stack, the zero remains inspectable without a painted column segment or marker, and absent legend categories show no latest observation
+- **THEN** the empty result breaks the stack, the zero remains inspectable without a painted column segment or marker, and absent legend categories have no current value displayed
 
 #### Scenario: Stable history through changing membership
 - **WHEN** a family reorders rows, adds a category or stops returning one
@@ -555,6 +555,14 @@ Stacked rendering SHALL support non-negative observations of one base type in th
 #### Scenario: Composition spike with a constant total
 - **WHEN** a category reaches an extremum while other categories offset it and the stack total is unchanged
 - **THEN** reduction retains that category's extremum within the uninterrupted run, or the panel presents the shorter-range state if required samples exceed the plot limits
+
+#### Scenario: Latest snapshot has no reading for a category
+- **WHEN** a category was observed earlier in the selected period and is absent from the latest successful snapshot
+- **THEN** its legend entry displays the name, color, visibility control, and range statistics without a current-value element or placeholder
+
+#### Scenario: Latest successful snapshot is empty
+- **WHEN** the selected range ends on a successful empty snapshot after earlier observations
+- **THEN** the legend retains the observed categories and their range statistics with no current values
 
 ### Requirement: Source-proven dynamic panel retrieval
 A dynamic panel SHALL verify the selected family, requested time bounds, snapshot validity, and source proof before displaying data. An unavailable dynamic route, invalid payload, range-limit or overload response SHALL show a panel state appropriate to the failure. A verified range-limit or overload response SHALL NOT mark the agent unreachable. Ordinary panels SHALL continue to render verified data for the current source. A verified source conflict SHALL invalidate old data from all panels and follow the existing source transition rules. The frontend SHALL process at most two dynamic histories at once and SHALL include admission wait in the existing agent timeout.

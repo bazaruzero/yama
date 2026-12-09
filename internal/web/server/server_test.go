@@ -225,7 +225,7 @@ func TestChartScriptOrder(t *testing.T) {
 			case "zoom":
 				asset += "?v=multi-columns-1"
 			case "stacked":
-				asset += "?v=multi-columns-2"
+				asset += "?v=dynamic-legend-1"
 			case "app":
 				asset += "?v=dynamic-series-5"
 			}

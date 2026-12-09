@@ -64,7 +64,7 @@ function browserVectors(fixture, source) {
     root.remove();
     const legend = Array.from(root.querySelectorAll('.legend-chip'), chip => ({key: chip.dataset.series,
       ...Object.fromEntries(['latest', 'min', 'max', 'mean'].map(key =>
-        [key, chip.querySelector('.legend-' + (key === 'latest' ? 'current' : key)).textContent]))}));
+        [key, chip.querySelector('.legend-' + (key === 'latest' ? 'current' : key))?.textContent ?? null]))}));
     const selected = render({visible: key => key === 'Lock'});
     const exact = render({from: snapshots[1].timestamp, to: snapshots[2].timestamp});
     return {detached, time: [svg.dataset.from, svg.dataset.to], freshness: root.dataset.updatedAt,

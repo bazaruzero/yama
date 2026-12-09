@@ -626,11 +626,12 @@ A stack shows the categories reported at one sample time, with the largest
 reading at the bottom and ties in ascending category order. A category
 keeps its color when its position changes. An empty result leaves a gap.
 A recorded zero stays in hover and summaries. Stacked areas also mark
-recorded zeros on the plot. The legend shows **No observation** for
-categories absent at the latest successful snapshot. The chart uses
-nonnegative observations of one base type per range. The API retains signed
-values and the recorded type. Narrow the range if it includes a type
-change or exceeds the required plot detail.
+recorded zeros on the plot. The legend shows a current value only for
+categories present in the latest successful snapshot. Category names and
+range statistics remain available. The chart uses nonnegative observations
+of one base type per range. The API retains signed values and the recorded
+type. Narrow the range if it includes a type change or exceeds the required
+plot detail.
 
 Click a legend category to isolate it. Ctrl or Cmd click toggles visibility.
 The category selection stays in the URL through refresh, zoom, and a separately

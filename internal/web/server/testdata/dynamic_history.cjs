@@ -398,7 +398,8 @@ test('T1–T5 expose original gaps, zero and category readings through local zoo
   assert.equal(await body(page).locator('.stack-layer[data-series=Lock]').count(), 2);
   assert.equal(await body(page).locator('.stack-zero[data-series=CPU]').count(), 0);
   assert.equal(await chip(page, 'CPU').locator('.legend-current').innerText(), '0');
-  assert.equal(await chip(page, 'Lock').locator('.legend-current').innerText(), 'No observation');
+  assert.equal(await chip(page, 'IO').locator('.legend-current').count(), 0);
+  assert.equal(await chip(page, 'Lock').locator('.legend-current').count(), 0);
   assert.equal(await chip(page, 'Lock').locator('.legend-mean').innerText(), 'mean 6.00');
   assert.equal(await page.locator('.panel[data-panel=Total] svg.chart').count(), 1);
   const zero = chart(page).locator('.hit[data-series=CPU][data-value="0"]');
@@ -410,6 +411,9 @@ test('T1–T5 expose original gaps, zero and category readings through local zoo
   const requests = dynamicRequests().length;
   await drag(page, 0.24, 0.9);
   assert.deepEqual(await observations(page), expectedObservations(sample.slice(1)), 'local redraw restricts geometry immediately');
+  assert.equal(await chip(page, 'CPU').locator('.legend-current').innerText(), '0');
+  assert.equal(await chip(page, 'IO').locator('.legend-current').count(), 0);
+  assert.equal(await chip(page, 'Lock').locator('.legend-current').count(), 0);
   assert.equal(dynamicRequests().length, requests, 'eligible zoom does not ask the agent');
   assert.equal(await body(page).getAttribute('data-last-success'), fresh);
   assert.deepEqual(await chart(page).evaluate(svg => [svg.dataset.from, svg.dataset.to]), bounds(page));
@@ -431,6 +435,31 @@ test('T1–T5 expose original gaps, zero and category readings through local zoo
   await followHistory(page, 'goForward');
   assert.deepEqual(await observations(page), expectedObservations(sample.slice(3)));
   assert.equal(params(page).get('source'), first.source_id);
+});
+
+test('local zoom ending on an empty snapshot omits all legend current values', async t => {
+  const page = await open(t);
+  const requests = dynamicRequests().length;
+  const checkLegend = async () => {
+    assert.equal(await body(page).locator('.legend-current').count(), 0);
+    assert.deepEqual(await selected(page), ['CPU', 'IO', 'Lock']);
+    const summary = name => chip(page, name).locator('.legend-min, .legend-max, .legend-mean').allTextContents();
+    assert.deepEqual(await summary('CPU'), ['min 1', 'max 2', 'mean 1.33']);
+    assert.deepEqual(await summary('IO'), ['min 1', 'max 1', 'mean 1.00']);
+    assert.deepEqual(await summary('Lock'), ['min 4', 'max 8', 'mean 6.00']);
+  };
+
+  await drag(page, 0.08, 0.73);
+  assert.ok(Date.parse(bounds(page)[1]) >= Date.parse(times[3]));
+  assert.ok(Date.parse(bounds(page)[1]) < Date.parse(times[4]));
+  assert.deepEqual(await observations(page), expectedObservations(sample.slice(0, 4)));
+  assert.equal(dynamicRequests().length, requests, 'local zoom uses the original snapshots');
+  await checkLegend();
+
+  await fetchPanel(page, () => refresh(page));
+  assert.equal(dynamicRequests().length, requests + 1);
+  assert.deepEqual([dynamicRequests().at(-1).from, dynamicRequests().at(-1).to], bounds(page));
+  await checkLegend();
 });
 
 test('keyboard isolation and modifier toggles preserve exact identities as categories change', async t => {
