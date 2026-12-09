@@ -1,35 +1,79 @@
-# Metrics configuration — copy to metrics.yaml and edit.
-# The select_1 metric verifies the full collection pipeline against any
-# reachable PostgreSQL. Add your own metrics below — no code changes needed.
+# Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
+# Enable optional definitions together with their matching panels in graphs.yaml.
+# Names and derived series names must be distinct. Names and SQL aliases match
+# exactly, including case. Restart yama to reload this file.
 metrics:
+  # Scalar gauge and counter queries return one row with one non-NULL numeric
+  # column. Use integer, bigint, real, double precision, or numeric results.
+  # Counters store the reported value. Calculate rates separately.
   - name: select_1
     query: "SELECT 1"
     type: gauge
-    # interval: 5s      # optional per-metric override of collector.interval
-    # query_timeout: 30s  # optional per-metric override of collector.query_timeout (must not exceed effective interval)
-    # enabled: false    # optional; default is enabled
+    # interval: 5s       # optional, inherits collector.interval
+    # query_timeout: 2s  # optional, inherits collector.query_timeout
+    # enabled: false     # optional, defaults to true
+  # Use duration strings or integer seconds for interval and query_timeout.
+  # The effective timeout must be at most the effective interval, even for
+  # disabled metrics. Shorten the timeout when reducing the interval below it.
 
-  # A multi metric runs one query returning one row with several numeric
-  # columns; each column becomes its own series named <metric>.<column>,
-  # typed per the columns map. The query's returned columns must exactly
-  # match the declared set — a mismatch fails that run (logged) and later
-  # runs continue.
+  # Optional scalar gauge for the Active Sessions and Activity Comparison panels.
+  # - name: active_sessions
+  #   type: gauge
+  #   query: |
+  #     SELECT count(*) FROM pg_stat_activity
+  #     WHERE state = 'active' AND backend_type = 'client backend'
+  #       AND pid <> pg_backend_pid()
+
+  # A multi query returns one row with the same numeric types. Declare its exact
+  # aliases in columns with type gauge or counter. Each output is stored as
+  # <metric>.<column>. Keep columns aligned with type and query in YAML.
   # - name: db_stats
-  #   query: "SELECT xact_commit AS commits, blks_read AS reads FROM pg_stat_database WHERE datname = current_database()"
   #   type: multi
   #   columns:
   #     commits: counter
+  #     rollbacks: counter
   #     reads: counter
+  #   query: |
+  #     SELECT xact_commit AS commits, xact_rollback AS rollbacks, blks_read AS reads
+  #     FROM pg_stat_database
+  #     WHERE datname = current_database()
 
-  # Opt-in sampled wait activity. The query assigns the category labels.
+  # Optional fixed wait categories for the Wait Event Types panel.
+  # The quoted SQL aliases produce series named we.CPU, we.IO, and we.Lock.
+  # count(*) returns zero when there are no matching sessions.
+  # - name: we
+  #   type: multi
+  #   columns:
+  #     CPU: gauge
+  #     IO: gauge
+  #     Lock: gauge
+  #   query: |
+  #     WITH activity AS (
+  #       SELECT COALESCE(wait_event_type, 'CPU') AS wait_type
+  #       FROM pg_stat_activity
+  #       WHERE state = 'active' AND backend_type = 'client backend'
+  #         AND pid <> pg_backend_pid()
+  #     )
+  #     SELECT count(*) FILTER (WHERE wait_type = 'CPU') AS "CPU",
+  #            count(*) FILTER (WHERE wait_type = 'IO') AS "IO",
+  #            count(*) FILTER (WHERE wait_type = 'Lock') AS "Lock"
+  #     FROM activity
+
+  # Optional dynamic family for the Wait Activity panels. Category names come
+  # from the SQL results. CPU labels sessions with no reported wait type.
+  # Use exact aliases for the category and numeric value, in either order.
+  # Each result can have 0 to 256 rows with unique nonblank UTF-8 keys of up
+  # to 256 bytes and finite numeric values. A zero value is a reading. Zero
+  # rows record a successful empty snapshot. value_type is gauge or counter.
   # - name: wait_activity
   #   type: dynamic
   #   value_type: gauge
   #   key_column: wa
   #   value_column: sess_count
   #   query: |
-  #     SELECT CASE WHEN wait_event IS NULL THEN 'CPU' ELSE wait_event_type END AS wa,
+  #     SELECT COALESCE(wait_event_type, 'CPU') AS wa,
   #            count(*) AS sess_count
   #     FROM pg_stat_activity
-  #     WHERE state <> 'idle' AND pid <> pg_backend_pid()
+  #     WHERE state = 'active' AND backend_type = 'client backend'
+  #       AND pid <> pg_backend_pid()
   #     GROUP BY 1

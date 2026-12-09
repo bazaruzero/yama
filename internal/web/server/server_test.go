@@ -35,6 +35,7 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/app.css", "text/css", ".legend-current"},
 		{"/static/axis-labels.js", "text/javascript", "YamaAxis"},
 		{"/static/chart-layout.js", "text/javascript", "YamaChartLayout"},
+		{"/static/panel-description.js", "text/javascript", "aria-expanded"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
 	} {
 		resp, err := http.Get(ts.URL + tc.path)
@@ -191,6 +192,75 @@ func TestDashboardEmptyGraphs(t *testing.T) {
 	}
 }
 
+func TestGraphDescriptionsRenderOnDemand(t *testing.T) {
+	const description = "  x < y & y > 0\n\nSecond line.  "
+	const escaped = "  x &lt; y &amp; y &gt; 0\n\nSecond line.  "
+	graphs := []config.Graph{
+		{Name: "A & B", Metric: config.MetricList{"m"}, Description: description},
+		{Name: "Other", Metric: config.MetricList{"m"}, Description: "Another description"},
+		{Name: "Omitted", Metric: config.MetricList{"m"}},
+		{Name: "Empty", Metric: config.MetricList{"m"}, Description: ""},
+		{Name: "Blank", Metric: config.MetricList{"m"}, Description: " \t\n\u00a0"},
+	}
+	ts := newTestServer(t, okAgent, graphs)
+	chartPath := "/chart?panel=A+%26+B"
+	assertDescription := func(t *testing.T, page, heading, text string) {
+		t.Helper()
+		pattern := `<h2>` + regexp.QuoteMeta(heading) + `</h2>\s*<div class="panel-description">\s*` +
+			`<button type="button" class="panel-description-button" aria-label="Description for ` + regexp.QuoteMeta(heading) +
+			`" aria-expanded="false" aria-controls="([^"]+)"[^>]*>.*?</button>\s*` +
+			`<div class="panel-description-popup" id="([^"]+)" hidden>\s*<div class="panel-description-text">` + regexp.QuoteMeta(text) + `</div>`
+		match := regexp.MustCompile(`(?s)` + pattern).FindStringSubmatch(page)
+		if match == nil {
+			t.Fatalf("%s: missing title-adjacent button or hidden popup with exact escaped description", heading)
+		}
+		button, _, _ := strings.Cut(match[0], "</button>")
+		if strings.Contains(button, "aria-describedby") {
+			t.Errorf("%s: collapsed trigger exposes the hidden description to assistive technology", heading)
+		}
+		if match[1] != match[2] || strings.Count(page, `id="`+match[2]+`"`) != 1 {
+			t.Fatalf("%s: aria-controls %q must reference one unique popup, got %q", heading, match[1], match[2])
+		}
+	}
+
+	t.Run("dashboard", func(t *testing.T) {
+		page := get(t, ts.URL+"/")
+		assertDescription(t, page, "A &amp; B", escaped)
+		assertDescription(t, page, "Other", "Another description")
+		for _, name := range []string{"Omitted", "Empty", "Blank"} {
+			compactHeader := `<h2>` + name + `</h2>\s*</div>`
+			if !regexp.MustCompile(compactHeader).MatchString(page) {
+				t.Errorf("%s: expected the heading without a description or a trigger", name)
+			}
+		}
+	})
+	t.Run("standalone", func(t *testing.T) {
+		assertDescription(t, get(t, ts.URL+chartPath), "A &amp; B", escaped)
+	})
+	t.Run("body refreshes", func(t *testing.T) {
+		fragment := getBound(t, ts.URL+"/panels/A%20%26%20B")
+		status, _, standaloneFragment := requestChartView(t, boundFixtureURL(t, ts.URL+chartPath), true)
+		if status != http.StatusOK {
+			t.Fatalf("standalone refresh: status = %d, want 200", status)
+		}
+		for _, body := range []string{fragment, standaloneFragment} {
+			if !strings.Contains(body, "<svg") || strings.Contains(body, `<header`) || strings.Contains(body, escaped) {
+				t.Error("refresh must include the chart and omit the description header")
+			}
+		}
+	})
+	t.Run("agent unavailable", func(t *testing.T) {
+		offline := newRawTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+		}, graphs[:1])
+		page := get(t, offline.URL+"/")
+		if !strings.Contains(page, "banner-down") {
+			t.Fatal("expected the backend-unreachable state")
+		}
+		assertDescription(t, page, "A &amp; B", escaped)
+	})
+}
+
 func TestDashboardOnlySameOriginAssets(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
 	page := get(t, ts.URL+"/")
@@ -202,7 +272,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=dynamic-series-5"`, `href="/static/app.css?v=dynamic-series-3"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=graph-thresholds-1"`, `href="/static/app.css?v=graph-thresholds-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -212,20 +282,18 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 func TestChartScriptOrder(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
 	for path, scripts := range map[string][]string{
-		"/":              {"axis-labels", "zoom", "stacked", "app"},
-		"/chart?panel=A": {"axis-labels", "zoom", "stacked", "chart-layout", "app"},
+		"/":              {"axis-labels", "zoom", "stacked", "panel-description", "app"},
+		"/chart?panel=A": {"axis-labels", "zoom", "stacked", "chart-layout", "panel-description", "app"},
 	} {
 		page := get(t, ts.URL+path)
 		last := -1
 		for _, script := range scripts {
 			asset := script + ".js"
 			switch script {
-			case "axis-labels", "zoom":
-				asset += "?v=dynamic-series-2"
-			case "app":
-				asset += "?v=dynamic-series-5"
-			case "stacked":
-				asset += "?v=dynamic-series-6"
+			case "axis-labels", "zoom", "stacked", "app":
+				asset += "?v=graph-thresholds-1"
+			case "panel-description":
+				asset += "?v=1"
 			}
 			index := strings.Index(page, `src="/static/`+asset+`" defer`)
 			if index <= last {

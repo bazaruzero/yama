@@ -145,10 +145,7 @@ func RenderStacked(family string, snapshots []dynamic.Snapshot, visible func(str
 			sample.upper = total
 		}
 	}
-	if high == 0 {
-		high = 1 // A zero still has a visible mark on a nonnegative axis.
-	}
-	view.Chart = renderStackSVG(family, frames, earliest, high, opts)
+	view.Chart = renderStackSVG(family, frames, earliest, high, opts, decimalValue)
 	return view
 }
 
@@ -202,13 +199,14 @@ func stackedLegend(categories map[string]*stackCategory) string {
 	b.WriteString(`<ul class="legend" aria-label="Series">`)
 	for i, key := range keys {
 		category := categories[key]
-		latest := category.latest
-		if latest == "" {
-			latest = "No observation"
+		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span>`,
+			category.label, i, category.color, category.label, category.visible, category.label)
+		if category.latest != "" {
+			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, category.latest)
 		}
 		mean := scaledMean(category.values, func(value float64) float64 { return value })
-		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span> <strong class="legend-current">%s</strong> <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
-			category.label, i, category.color, category.label, category.visible, category.label, latest, decimalValue(category.min), decimalValue(category.max), formatMean(mean))
+		fmt.Fprintf(&b, ` <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
+			decimalValue(category.min), decimalValue(category.max), formatMean(mean))
 	}
 	b.WriteString(`</ul>`)
 	return b.String()
@@ -219,8 +217,10 @@ type stackRun struct{ start, end int }
 // reduceStack selects a common set of recorded times for the entire stack.
 func reduceStack(frames []stackFrame) []stackFrame {
 	observations := 0
+	widest := 0
 	for _, frame := range frames {
 		observations += len(frame.samples)
+		widest = max(widest, len(frame.samples))
 	}
 	if len(frames) <= maxPlottedPoints && observations <= maxStackedObservations {
 		return frames
@@ -237,7 +237,7 @@ func reduceStack(frames []stackFrame) []stackFrame {
 	mark(0)
 	mark(len(frames) - 1)
 	var runs []stackRun
-	var lows, highs [dynamic.MaxRows]int
+	lows, highs := make([]int, widest), make([]int, widest)
 	start := 0
 	finishRun := func(end int) {
 		for j := range frames[start].samples {

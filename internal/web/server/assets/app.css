@@ -174,17 +174,93 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   min-width: 0;
 }
 .panel-header { margin-bottom: var(--space-4); }
-.panel-header h2 {
+.panel-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-1);
+}
+.panel-title h2 {
   font-size: 1.125rem;
   line-height: 1.3;
   font-weight: 650;
   letter-spacing: -0.015em;
   margin: 0;
+  min-width: 0;
 }
-.panel-desc {
-  margin: var(--space-1) 0 0;
+.panel-description { flex: none; }
+.panel-description-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   color: var(--muted);
+  font: 650 0.75rem/1 var(--font-ui);
+  cursor: pointer;
+}
+.panel-description-button span {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--panel);
+}
+.panel-description-button:hover span,
+.panel-description-button[aria-expanded="true"] span {
+  color: var(--text);
+  background: var(--surface-soft);
+  border-color: var(--accent);
+}
+.panel-description-button:focus-visible,
+.panel-description-text:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.panel-description-popup {
+  position: fixed;
+  z-index: 6;
+  width: max-content;
+  max-width: min(26rem, var(--panel-description-max-width, calc(100% - 16px)));
+  padding-block-start: var(--space-2);
+}
+.panel-description-popup[data-above] {
+  padding-block: 0 var(--space-2);
+}
+.panel-description-popup::before {
+  position: absolute;
+  z-index: -1;
+  inset-block-start: calc(var(--space-2) - 4px);
+  inset-inline-start: var(--panel-description-arrow-x, 50%);
+  width: 8px;
+  height: 8px;
+  transform: translateX(-50%) rotate(45deg);
+  border: 1px solid var(--border);
+  background: var(--panel);
+  content: "";
+}
+.panel-description-popup[data-above]::before {
+  inset-block-start: auto;
+  inset-block-end: calc(var(--space-2) - 4px);
+}
+.panel-description-text {
+  max-height: var(--panel-description-max-height, none);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  box-shadow: var(--shadow-float);
+  color: var(--text);
   font-size: var(--font-detail);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .panel-header, .legend { overflow-wrap: anywhere; }
 .panel-body { min-height: 10rem; }
@@ -242,7 +318,9 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   vector-effect: non-scaling-stroke;
 }
 .chart .hit { fill: transparent; pointer-events: all; cursor: crosshair; }
-.chart .chart-column[data-inspected] :is(.stack-bar, .metric-bar) { fill-opacity: 1; }
+.panel[data-plot-opacity] .chart :is(.metric-bar, .stack-layer) { fill-opacity: var(--plot-opacity); }
+.panel[data-plot-opacity] .chart :is(.line, .area, .stack-mark, .stack-zero) { opacity: var(--plot-opacity); }
+.chart .chart-column[data-inspected] :is(.stack-bar, .metric-bar) { fill-opacity: var(--plot-opacity, 1); }
 .chart .stack-column[data-inspected] .stack-zero { r: 4px; }
 .chart .stack-column[data-inspected] .stack-mark { stroke-width: 4px; }
 .chart .zoom-selection {
@@ -341,12 +419,31 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   font-size: var(--font-detail);
   font-variant-numeric: tabular-nums;
 }
-.chart-tooltip time { display: block; color: var(--muted); }
-.chart-tooltip .reading {
+.chart-tooltip time:not([hidden]) { display: block; color: var(--muted); }
+.chart-tooltip .reading:not([hidden]) {
   display: block;
   max-height: calc(100dvh - 3.5rem);
   overflow-y: auto;
   font-weight: 600;
+}
+.chart-tooltip:has(> .threshold-details:not([hidden])):not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 1rem);
+}
+.chart-tooltip:has(> .threshold-details:not([hidden])) time {
+  flex-shrink: 0;
+}
+.chart-tooltip:has(> .threshold-details:not([hidden])) .reading:not([hidden]),
+.chart-tooltip .threshold-details:not([hidden]) {
+  min-height: 1lh;
+}
+.chart-tooltip .threshold-details {
+  white-space: pre-wrap;
+  overflow-y: auto;
+}
+.chart-tooltip .reading:not([hidden]) + .threshold-details:not([hidden]) {
+  margin-block-start: var(--space-2);
 }
 .chart-tooltip[data-scrollable] {
   max-width: calc(50vw - 0.75rem);

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,6 +215,212 @@ graphs:
 			for i := range tt.want {
 				if got[i] != tt.want[i] {
 					t.Errorf("metric[%d] = %q, want %q", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestLoadGraphsMetricColors(t *testing.T) {
+	tests := []struct {
+		name    string
+		fields  string
+		metrics []string
+		colors  map[string]string
+	}{
+		{
+			name:    "scalar override",
+			fields:  "metric: active_sessions\n    color_hex: \"#3EA31C\"",
+			metrics: []string{"active_sessions"},
+			colors:  map[string]string{"active_sessions": "#3EA31C"},
+		},
+		{
+			name:    "mixed list preserves order",
+			fields:  "metric: [{name: db_stats.commits, color_hex: '#3ea31c'}, db_stats.rollbacks]",
+			metrics: []string{"db_stats.commits", "db_stats.rollbacks"},
+			colors:  map[string]string{"db_stats.commits": "#3ea31c"},
+		},
+		{
+			name:    "one object with override",
+			fields:  "metric: [{name: db_stats.commits, color_hex: '#aBcDeF'}]",
+			metrics: []string{"db_stats.commits"},
+			colors:  map[string]string{"db_stats.commits": "#aBcDeF"},
+		},
+		{
+			name:    "object with only name",
+			fields:  "metric: [{name: active_sessions}]",
+			metrics: []string{"active_sessions"},
+		},
+		{
+			name:    "scalar metric alias",
+			fields:  "description: &series active_sessions\n    metric: *series\n    color_hex: '#3EA31C'",
+			metrics: []string{"active_sessions"},
+			colors:  map[string]string{"active_sessions": "#3EA31C"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Activity\n    "+tt.fields+"\n")
+			cfg, err := LoadGraphs(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Graphs) != 1 {
+				t.Fatalf("graphs = %d, want 1", len(cfg.Graphs))
+			}
+			if got := cfg.Graphs[0].Metric; !slices.Equal(got, tt.metrics) {
+				t.Errorf("metric = %v, want %v", got, tt.metrics)
+			}
+			if got := cfg.Graphs[0].MetricColors; !maps.Equal(got, tt.colors) {
+				t.Errorf("metric colors = %v, want %v", got, tt.colors)
+			}
+		})
+	}
+}
+
+func TestLoadGraphsMetricListAlias(t *testing.T) {
+	path := writeConfig(t, "graphs.yaml", `
+graphs:
+  - name: Transactions
+    metric: &transactions
+      - {name: db_stats.commits, color_hex: '#3ea31c'}
+      - {name: db_stats.rollbacks, color_hex: '#304090'}
+  - name: Alias
+    metric: *transactions
+`)
+	cfg, err := LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Graphs) != 2 {
+		t.Fatalf("graphs = %d, want 2", len(cfg.Graphs))
+	}
+	graph := cfg.Graphs[1]
+	wantMetrics := []string{"db_stats.commits", "db_stats.rollbacks"}
+	if !slices.Equal(graph.Metric, wantMetrics) {
+		t.Errorf("metric = %v, want %v", graph.Metric, wantMetrics)
+	}
+	wantColors := map[string]string{"db_stats.commits": "#3ea31c", "db_stats.rollbacks": "#304090"}
+	if !maps.Equal(graph.MetricColors, wantColors) {
+		t.Errorf("metric colors = %v, want %v", graph.MetricColors, wantColors)
+	}
+}
+
+func TestLoadGraphsMetricColorRejections(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields string
+		want   string
+		detail string
+	}{
+		{"null scalar color", "metric: m1\n    color_hex: null", "color_hex", "six hexadecimal digits"},
+		{"implicit null scalar color", "metric: m1\n    color_hex: #123456", "color_hex", "six hexadecimal digits"},
+		{"numeric scalar color", "metric: m1\n    color_hex: 123456", "color_hex", "six hexadecimal digits"},
+		{"short scalar color", "metric: m1\n    color_hex: '#123'", "color_hex", "six hexadecimal digits"},
+		{"scalar color with alpha", "metric: m1\n    color_hex: '#12345678'", "color_hex", "six hexadecimal digits"},
+		{"malformed scalar color", "metric: m1\n    color_hex: '#12345G'", "color_hex", "six hexadecimal digits"},
+		{"scalar color without hash", "metric: m1\n    color_hex: '123456'", "color_hex", "six hexadecimal digits"},
+		{"scalar color with whitespace", "metric: m1\n    color_hex: '#123456 '", "color_hex", "six hexadecimal digits"},
+		{"family color", "family: counters\n    color_hex: '#123456'", "color_hex", "scalar metric"},
+		{"single-entry list color", "metric: [m1]\n    color_hex: '#123456'", "color_hex", "scalar metric"},
+		{"multi-entry list color", "metric: [m1, m2]\n    color_hex: '#123456'", "color_hex", "scalar metric"},
+		{"color without metric", "color_hex: '#123456'", "color_hex", "scalar metric"},
+		{"null object color", "metric: [{name: m1, color_hex: null}]", "metric entry 1", "color_hex"},
+		{"non-string object color", "metric: [{name: m1, color_hex: ['#123456']}]", "metric entry 1", "color_hex"},
+		{"malformed object color", "metric: [{name: m1, color_hex: '#12345G'}]", "metric entry 1", "color_hex"},
+		{"missing object name", "metric: [{color_hex: '#123456'}]", "metric entry 1", "name"},
+		{"empty object name", "metric: [{name: ''}]", "metric entry 1", "name"},
+		{"blank object name", "metric: [{name: '  '}]", "metric entry 1", "name"},
+		{"null object name", "metric: [{name: null}]", "metric entry 1", "name"},
+		{"numeric object name", "metric: [{name: 123}]", "metric entry 1", "name"},
+		{"non-string object field", "metric: [{name: m1, 123: x}]", "metric entry 1", "field name"},
+		{"unknown object field", "metric: [m1, {name: m2, unit: s}]", "metric entry 2", "unknown field \"unit\""},
+		{"duplicate name field", "metric: [{name: m1, name: m2}]", "metric entry 1", "duplicate field \"name\""},
+		{"duplicate color field", "metric: [{name: m1, color_hex: '#123456', color_hex: '#abcdef'}]", "metric entry 1", "duplicate field \"color_hex\""},
+		{"duplicate series across forms", "metric: [db_stats.commits, {name: db_stats.commits}]", "duplicate metric name", `"db_stats.commits"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Activity\n    "+tt.fields+"\n")
+			_, err := LoadGraphs(path)
+			if err == nil {
+				t.Fatal("LoadGraphs succeeded, want a configuration error")
+			}
+			for _, want := range []string{path, `graph "Activity"`, tt.want, tt.detail} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadGraphsTransparency(t *testing.T) {
+	path := writeConfig(t, "graphs.yaml", `
+graphs:
+  - name: Default
+    metric: sessions
+  - name: Opaque
+    metric: sessions
+    transparency: 0
+  - name: Transactions
+    metric: [commits, rollbacks]
+    transparency: &half 50
+  - name: Waits
+    family: waits
+    transparency: 100
+  - name: Alias
+    metric: sessions
+    transparency: *half
+`)
+	cfg, err := LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Graphs) != 5 {
+		t.Fatalf("graphs = %d, want 5", len(cfg.Graphs))
+	}
+	if cfg.Graphs[0].Transparency != nil {
+		t.Errorf("%s: transparency = %d, want omission", cfg.Graphs[0].Name, *cfg.Graphs[0].Transparency)
+	}
+	for i, want := range []int{0, 50, 100, 50} {
+		graph := cfg.Graphs[i+1]
+		if graph.Transparency == nil {
+			t.Errorf("%s: transparency is nil, want %d", graph.Name, want)
+		} else if *graph.Transparency != want {
+			t.Errorf("%s: transparency = %d, want %d", graph.Name, *graph.Transparency, want)
+		}
+	}
+	if cfg.Graphs[2].Transparency == cfg.Graphs[4].Transparency {
+		t.Error("Transactions and Alias share transparency storage")
+	}
+}
+
+func TestLoadGraphsTransparencyRejections(t *testing.T) {
+	tests := []struct {
+		name   string
+		fields string
+	}{
+		{"negative", "metric: m1\n    transparency: -1"},
+		{"above maximum", "metric: m1\n    transparency: 101"},
+		{"large integer", "metric: m1\n    transparency: 184467440737095516160"},
+		{"fractional", "metric: m1\n    transparency: 50.5"},
+		{"quoted integer", "metric: m1\n    transparency: '50'"},
+		{"boolean", "metric: m1\n    transparency: true"},
+		{"null", "metric: m1\n    transparency: null"},
+		{"collection", "metric: m1\n    transparency: [50]"},
+		{"metric entry", "metric: [{name: m1, transparency: 50}]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Activity\n    "+tt.fields+"\n")
+			_, err := LoadGraphs(path)
+			if err == nil {
+				t.Fatal("LoadGraphs succeeded, want a configuration error")
+			}
+			for _, want := range []string{path, `graph "Activity"`, "transparency"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %q", err, want)
 				}
 			}
 		})

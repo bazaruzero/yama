@@ -27,26 +27,74 @@ Tooltip and legend values SHALL display large numbers in full decimal notation. 
 - **THEN** a sample of 12000 retains its existing full decimal tooltip and legend formatting, with unchanged numeric domain and original sample positions
 
 ### Requirement: Dashboard page from graphs config
-The system SHALL serve a single HTML dashboard page at the root path on the configured listen address, with one titled and described panel per configured graph, in configuration order. A named metric graph SHALL render one line per referenced series by default, or side-by-side columns on a common zero baseline when columns are selected. Series SHALL share a common absolute Y axis. The panel SHALL use the configured series order and fixed repeating palette, show the single-series min/max/current legend or a multi-series identity and current-value legend, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to the initial dashboard, focused chart tab, refreshed panels, and browser-local redraws.
+The system SHALL serve a single HTML dashboard page at the root path on the configured listen address, with one titled panel per configured graph, in configuration order. A named metric graph SHALL render one line per referenced series by default. With columns selected, a named multi group SHALL render stacked columns, and other named series SHALL render side-by-side columns on a common zero baseline. Series SHALL share a common absolute Y axis. The panel SHALL use the configured series order, show the single-series min/max/current legend or a multi-series identity and current-value legend, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to the initial dashboard, focused chart tab, refreshed panels, and browser-local redraws.
+
+Each panel with a nonblank configured `description` SHALL show a circled **i** button immediately after the title on the dashboard and in the standalone chart view. The description SHALL start hidden. Omitted, empty, and whitespace-only descriptions SHALL use the same compact header without the button. The popover SHALL show the configured text and its line breaks as plain text, retain the plot position, and keep the text readable in narrow views.
+
+Hover or keyboard focus SHALL preview the description. A user SHALL be able to move the pointer onto the preview without dismissing it. Click, tap, or keyboard activation SHALL keep the description open. Repeated activation, Escape, or an outside click or tap SHALL dismiss it until a fresh interaction. Escape SHALL preserve focus on the trigger or return it there from the description. Opening another graph's description SHALL close the previous one. The button SHALL have an accessible name identifying the graph and expose its expanded state and association with the description.
+
+Showing or hiding the description SHALL preserve the applied chart state, URL and plotted data. A panel body refresh SHALL preserve the header and its open description. The configured text SHALL be available when chart data or the agent is unavailable.
+When the trigger leaves the viewport, a pinned description SHALL become hidden and resume when the trigger returns, provided it has not been dismissed. If focus was in the description when it becomes hidden, focus SHALL return to the trigger without scrolling the page.
+
+Each named series SHALL use its configured `color_hex` within its graph when supplied. Otherwise it SHALL use the fixed repeating palette at its position in the full configured list, including positions occupied by hidden, overridden, or empty series. Its line and translucent gradient, column, legend marker, and tooltip marker SHALL use the same base color. Different graphs MAY use different overrides for the same series. The effective color SHALL persist through refresh, visibility changes, zoom, and history navigation. Dynamic category colors SHALL continue to follow the existing automatic assignment.
 
 The dashboard SHALL retain the light warm theme, at most two panels per row, and one panel per row on narrow screens. The frontend SHALL serve all assets itself and start even when the agent is unreachable.
 
 #### Scenario: Dashboard renders all configured panels
 - **WHEN** the graphs config defines three graphs and the browser opens the dashboard root
-- **THEN** the page shows three panels in configuration order, each with its title and description
+- **THEN** the page shows three panels in configuration order, each with its configured title and a description control if it has description text
+
+#### Scenario: Preview and keep a graph description open
+- **WHEN** the operator hovers over the circled i next to the graph title and moves the pointer onto the description
+- **THEN** the text stays visible until the operator moves away or dismisses it
+- **AND** activating the button first keeps the description available after moving the pointer away
+
+#### Scenario: Keyboard and touch controls
+- **WHEN** the operator focuses the button with the keyboard or taps it
+- **THEN** keyboard focus previews the text and Enter or Space keeps it open, while the first tap directly keeps it open
+- **AND** a repeat activation, Escape, or an outside tap or click dismisses it without reopening from the same pointer or focus position
+
+#### Scenario: Descriptions belong to individual panels
+- **WHEN** two graphs provide different descriptions and a third omits the field or supplies it blank
+- **THEN** opening either description displays only that graph's text and the third graph has no button or reserved description row
+
+#### Scenario: Description in a narrow standalone view
+- **WHEN** a standalone chart has a long multiline description with characters such as `<` and `&`
+- **THEN** its popup wraps and scrolls as needed and displays those characters and line breaks as configured
+- **AND** the open description survives a body refresh and using it preserves the applied URL and chart data
+
+#### Scenario: Description while the agent is unreachable
+- **WHEN** the frontend renders a panel with a description and cannot reach the agent
+- **THEN** the operator can open the configured description from the panel header
+
+#### Scenario: Scrolling away from a pinned description
+- **WHEN** the operator pins a graph description and scrolls until its button is outside the viewport
+- **THEN** the popover becomes hidden until the graph's button returns to view or the operator dismisses the description
 
 #### Scenario: Multi-series graph renders one panel
-- **WHEN** a graph references three series and data exists for all of them
-- **THEN** the dashboard renders one panel containing three differently-colored lines with a legend naming each series and its current value, instead of three separate panels
+- **WHEN** a graph references three series without overrides and data exists for all of them
+- **THEN** the dashboard renders one panel containing three differently colored lines with a legend naming each series and its current value
 
 #### Scenario: Partial no-data series in a multi-series panel
 - **WHEN** a graph references two series and only one has data points in the display window
 - **THEN** the panel renders the line for the series with data, the per-series legend names both series, and other panels are unaffected
 
 #### Scenario: Named readings in a column panel
-- **WHEN** a column panel contains two named readings at the same timestamp
+- **WHEN** a column panel outside a named multi group contains two named readings at the same timestamp
 - **THEN** it draws two adjacent columns at that timestamp, each extending from zero to its own value
 - **AND** a timestamp containing just one of the series shows only that observed value
+
+#### Scenario: Colors follow their named entries
+- **WHEN** commits are configured as green and rollbacks as red and their list entries are reordered
+- **THEN** the commits and rollbacks elements and markers retain their configured colors
+
+#### Scenario: Uncolored series keeps its palette position
+- **WHEN** the first of two configured series has a custom color and the second has no override
+- **THEN** the second uses the second palette color even when the first is hidden or has no data
+
+#### Scenario: Colors persist in chart views
+- **WHEN** a viewer zooms locally, zooms using fetched data, refreshes, restores chart history, or opens the focused chart tab
+- **THEN** each visible series uses the same color for its plot geometry and markers
 
 #### Scenario: Assets served locally
 - **WHEN** the dashboard page is loaded in a browser
@@ -123,7 +171,9 @@ When the agent cannot be reached, the system SHALL keep serving the dashboard an
 - **THEN** panels resume showing current data and the indication clears without restarting or reloading an already established view
 
 ### Requirement: Chart presentation and inspection
-Named-series graphs in standard mode SHALL render smooth lines with translucent gradient fills. Charts SHALL use rounded value ticks and a horizontal grid. Legend chips SHALL retain each series' identity and color. A pointer over the plot SHALL reveal the nearest plotted sample timestamp with a crosshair and list the visible readings recorded at that exact timestamp. The chart SHALL highlight the matching legend entries and the hovered column when present. A single reading SHALL use the existing series and value format. Readings SHALL remain accessible to assistive technology.
+Named-series graphs in standard mode SHALL render smooth lines with translucent gradient fills. Charts SHALL use rounded value ticks and a horizontal grid. Legend chips SHALL retain each series' identity and color. A pointer over the plot SHALL reveal the nearest plotted sample timestamp with a crosshair and list the visible readings recorded at that exact timestamp. The chart SHALL highlight the matching legend entries. A single reading SHALL use the existing series and value format. Readings SHALL remain accessible to assistive technology.
+
+When a graph sets `transparency`, the percentage SHALL set the opacity of its plotted line strokes, solid column and stack fills, and sample marks, using each series' configured or palette color. This applies to named lines, single and adjacent named columns, named stacked columns, dynamic stacked areas, and dynamic stacked columns. Named line fills SHALL remain gradients, fading to zero opacity at the baseline. Their peak opacity SHALL be the configured percentage multiplied by 18% for one visible series or 9% for several. At `0`, the data marks SHALL remain invisible during inspection. Axes, grid, crosshair, controls, legend, tooltip, and reported readings SHALL retain their normal presentation. Column highlighting SHALL respect an explicit opacity, and a graph with the field omitted SHALL retain its existing appearance at rest and during inspection. Opacity SHALL be consistent on the dashboard and in the standalone chart across refresh, selection changes, and local or fetched redraws.
 
 #### Scenario: Dense window
 - **WHEN** a panel displays 360 samples
@@ -145,6 +195,19 @@ Named-series graphs in standard mode SHALL render smooth lines with translucent 
 #### Scenario: Collection begins late in the display window
 - **WHEN** the earliest sample is in the latter half of the one-hour window
 - **THEN** the chart identifies the leading interval without readings, plots observations at their actual times, and keeps the current value easy to distinguish from the minimum and maximum
+
+#### Scenario: Graph-local column intensity
+- **WHEN** two graphs show the same series in columns and only one sets `transparency: 100`
+- **THEN** that graph shows fully opaque columns in their base colors and the other retains its standard 70% opacity at rest and 100% opacity while inspected
+
+#### Scenario: Fully transparent data remains inspectable
+- **WHEN** a graph with readings sets `transparency: 0` and the operator inspects a timestamp
+- **THEN** the data marks stay invisible while the crosshair, legend, and tooltip show the usual inspection and readings
+
+#### Scenario: Partial opacity survives redrawing
+- **WHEN** a graph sets `transparency: 50` and is opened on the dashboard or in a standalone chart
+- **THEN** its line strokes, solid bar and stack fills, or sample marks render at 50% opacity through refresh and zoom
+- **AND** a named line gradient peaks at 4.5% with several visible series and 9% when only one is visible
 
 ### Requirement: Browser-local chart time
 The dashboard SHALL display axis labels and inspected sample times in the viewing browser’s timezone on initial load and after panel replacement. The tooltip SHALL show the local calendar date and identify the time zone or offset. Server-rendered fallback text SHALL remain UTC.
@@ -495,7 +558,7 @@ A live document opened without a source selector SHALL follow a verified source 
 - **AND** the next data request detects the change without enabling automatic refresh
 
 ### Requirement: Stacked dynamic family observations
-A dynamic stacked panel SHALL use verified snapshots in its effective range. At each plotted timestamp, the stack SHALL sum only present visible observations, in descending value order from bottom to top. Equal values SHALL use ascending exact UTF-8 category order. Each layer SHALL represent its own category value and retain its category identity and color when its position changes. When selected, stacked columns SHALL be separate timestamp-aligned bars. The panel SHALL omit layers for absent categories, leave a gap at a successful empty snapshot, and display actual zero and isolated observations at their recorded timestamps. It SHALL provide source-proven exact times and original category readings in inspection. Legend categories SHALL include those observed anywhere in the range. Latest values SHALL refer to the latest successful snapshot, with **No observation** shown for absence. Summaries SHALL exclude absent observations and include explicit zero.
+A dynamic stacked panel SHALL use verified snapshots in its effective range. At each plotted timestamp, the stack SHALL sum only present visible observations, in descending value order from bottom to top. Equal values SHALL use ascending exact UTF-8 category order. Each layer SHALL represent its own category value and retain its category identity and color when its position changes. When selected, stacked columns SHALL be separate timestamp-aligned bars. The panel SHALL omit layers for absent categories, leave a gap at a successful empty snapshot, and show isolated positive observations at their recorded timestamps. Recorded zeros SHALL remain available in inspection. Stacked columns SHALL omit painted shapes for recorded zeros. Stacked areas SHALL mark recorded zeros. It SHALL provide source-proven exact times and original category readings in inspection. Legend categories SHALL include those observed anywhere in the range. The legend SHALL display a current value only when a category has a reading in the latest successful snapshot, including explicit zero. An absent latest value SHALL leave the name, color, visibility control, and range statistics displayed. Summaries SHALL exclude absent observations and include explicit zero.
 
 Stacked rendering SHALL support non-negative observations of one base type in the selected range. The panel SHALL explain a mixed observed base type, a negative visible sample or a non-finite stack total without silently transforming values. The chart SHALL use a shared set of rendered timestamps and preserve membership, zero boundaries, and category extrema within continuous membership through plot reduction. It SHALL show a shorter-range state if required snapshots exceed 1,000 timestamps or 16,000 plotted observations. Latest and summary values SHALL use the complete verified range. The panel SHALL distinguish a range with no snapshots from successful snapshots with no categories and a filter with no selected categories.
 
@@ -516,7 +579,7 @@ Stacked rendering SHALL support non-negative observations of one base type in th
 
 #### Scenario: Empty snapshot is a gap and zero is inspectable
 - **WHEN** a successful empty snapshot is followed by a snapshot with CPU equal to zero
-- **THEN** the empty result breaks the stack, the zero has an inspectable observation, and absent legend categories show no latest observation
+- **THEN** the empty result breaks the stack, the zero remains inspectable without a painted column segment or marker, and absent legend categories have no current value displayed
 
 #### Scenario: Stable history through changing membership
 - **WHEN** a family reorders rows, adds a category or stops returning one
@@ -541,6 +604,14 @@ Stacked rendering SHALL support non-negative observations of one base type in th
 #### Scenario: Composition spike with a constant total
 - **WHEN** a category reaches an extremum while other categories offset it and the stack total is unchanged
 - **THEN** reduction retains that category's extremum within the uninterrupted run, or the panel presents the shorter-range state if required samples exceed the plot limits
+
+#### Scenario: Latest snapshot has no reading for a category
+- **WHEN** a category was observed earlier in the selected period and is absent from the latest successful snapshot
+- **THEN** its legend entry displays the name, color, visibility control, and range statistics without a current-value element or placeholder
+
+#### Scenario: Latest successful snapshot is empty
+- **WHEN** the selected range ends on a successful empty snapshot after earlier observations
+- **THEN** the legend retains the observed categories and their range statistics with no current values
 
 ### Requirement: Source-proven dynamic panel retrieval
 A dynamic panel SHALL verify the selected family, requested time bounds, snapshot validity, and source proof before displaying data. An unavailable dynamic route, invalid payload, range-limit or overload response SHALL show a panel state appropriate to the failure. A verified range-limit or overload response SHALL NOT mark the agent unreachable. Ordinary panels SHALL continue to render verified data for the current source. A verified source conflict SHALL invalidate old data from all panels and follow the existing source transition rules. The frontend SHALL process at most two dynamic histories at once and SHALL include admission wait in the existing agent timeout.
@@ -585,3 +656,52 @@ Dynamic panels SHALL support existing range, calendar, refresh, Reset, browser h
 #### Scenario: Shared controls through refresh and Back
 - **WHEN** a dynamic panel changes range, refreshes, restores a history entry or opens in a separate chart tab
 - **THEN** the verified source, category selection, bounds, and compact presentation are restored with the established source-aware behavior
+
+### Requirement: Stacked named multi columns
+A column panel for a named multi group SHALL render one column for each plotted timestamp. It SHALL place the present visible series from bottom to top in configured order. A segment SHALL use its series color and represent its recorded value in the stack. A missing observation SHALL contribute no segment. A recorded zero SHALL contribute no painted shape and SHALL remain inspectable and included in its series statistics. The domain SHALL include visible totals across the selected range. Tooltips and named series statistics SHALL retain their individual values and formatting.
+
+Server reduction SHALL choose a shared set of timestamps, preserving the observed membership and zero transitions within the plot budget. Browser-local zoom SHALL use complete source-bound readings within the same plotting limits. The panel SHALL explain a negative visible sample, a non-finite total, or a range whose required detail exceeds the plot budget.
+
+#### Scenario: Three wait event readings in one column
+- **WHEN** the graph lists `we.CPU`, `we.IO`, and `we.Lock` at one timestamp and all three report positive values
+- **THEN** the graph shows one column with CPU at the bottom, IO next, and Lock above it, with the assigned colors and the sum as the column height
+
+#### Scenario: A series is absent or zero
+- **WHEN** a timestamp has an IO reading of zero and no Lock reading
+- **THEN** the IO zero remains inspectable and the column contains no visible IO or Lock shape and no Lock reading
+
+#### Scenario: Idle snapshot has no visible stack
+- **WHEN** every reported series at a timestamp has value zero
+- **THEN** the plot shows no painted shape at that timestamp and hover still shows the recorded zero readings
+
+#### Scenario: Zoom and visibility preserve stack order
+- **WHEN** a viewer zooms into a stack, isolates or restores a series, refreshes, or opens a focused chart
+- **THEN** the visible readings form stacks in the configured order and inspection reports the individual measured values
+
+#### Scenario: Unsupported stack range
+- **WHEN** a visible sample is negative or a column total is non-finite
+- **THEN** the panel explains why the range cannot be stacked and keeps the series controls available
+
+### Requirement: Horizontal threshold lines
+For a graph that renders a plot with thresholds, the shared Y axis SHALL include the visible data and each configured value while preserving existing tick rounding, column baselines and headroom for data. For stacks, the visible data bounds SHALL account for the total height of the visible segments. Each threshold SHALL extend across the plot at the corresponding Y value with its configured or default color and line style. Its paint SHALL be independent of graph transparency and series colors. At rest, the line SHALL be the sole visual representation of each threshold. Series legend entries and summaries SHALL reflect observations. An empty threshold list SHALL use the ordinary chart scale, and empty or unavailable ranges SHALL use the corresponding panel message.
+
+Hovering near a threshold anywhere along its span SHALL show its label and numeric value, or just its value if unlabeled, near the pointer. A dashed gap SHALL support inspection. The tooltip SHALL display label content as plain text, fit the viewport and dismiss its threshold detail when the pointer leaves the line. At a shared location, the tooltip SHALL make the threshold and sample readings available together. Keyboard focus and touch SHALL provide access to threshold details. Escape SHALL dismiss the detail. Tapping elsewhere SHALL dismiss the touch detail. Thresholds SHALL allow ordinary drag zoom through their line locations.
+
+These behaviors SHALL apply to named lines, named single and adjacent columns, named stacked columns, and dynamic stacked areas and columns in the dashboard and standalone chart. Thresholds SHALL follow the plotted geometry after refresh, series visibility changes, browser-local and fetched redraws, and resizing.
+
+#### Scenario: Quiet period below both limits
+- **WHEN** a graph with a peak of 91 has thresholds at 80 and 95 and is zoomed into an interval with readings from 36 to 42
+- **THEN** both lines remain visible and the legend reports the actual range and its summaries
+
+#### Scenario: Inspect a dashed threshold
+- **WHEN** the pointer is over the gap of a dashed line labeled Warning at 80
+- **THEN** the tooltip shows Warning and 80 and the operator can inspect a sample at that location
+- **AND** the threshold detail clears when the pointer moves away
+
+#### Scenario: Thresholds with transparent data
+- **WHEN** a panel with `transparency: 0` has drawable data and a configured threshold
+- **THEN** the threshold retains its color and the original samples remain inspectable
+
+#### Scenario: Zero observations and empty range
+- **WHEN** the graph initially has recorded zeros and then changes to an interval without data
+- **THEN** the threshold is visible on the initial plot and the empty interval shows the ordinary no-data state

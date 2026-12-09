@@ -14,7 +14,7 @@
   "colors": ["hsl(212 62% 52%)", "hsl(165 66% 53%)", "hsl(246 63% 41%)"],
   "legend": [
     {"key": "CPU", "latest": "0", "min": "min 0", "max": "max 2", "mean": "mean 1.00"},
-    {"key": "IO", "latest": "No observation", "min": "min 1", "max": "max 1", "mean": "mean 1.00"},
-    {"key": "Lock", "latest": "No observation", "min": "min 4", "max": "max 8", "mean": "mean 6.00"}
+    {"key": "IO", "latest": null, "min": "min 1", "max": "max 1", "mean": "mean 1.00"},
+    {"key": "Lock", "latest": null, "min": "min 4", "max": "max 8", "mean": "mean 6.00"}
   ]
 }

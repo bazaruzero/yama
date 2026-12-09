@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/bazaruzero/yama/internal/web/config"
 )
 
 const (
@@ -17,6 +19,19 @@ type valueAxis struct {
 	full, captions []string
 	left           float64
 	y              func(float64) float64
+}
+
+func plotValueAxis(low, high float64, opts Options, fit bool) valueAxis {
+	low, high = thresholdBounds(low, high, opts.Thresholds)
+	return makeValueAxis(low, high, opts.CompactYAxis, fit || len(opts.Thresholds) > 0)
+}
+
+func thresholdBounds(low, high float64, thresholds []config.Threshold) (float64, float64) {
+	for _, threshold := range thresholds {
+		low = min(low, threshold.Value)
+		high = max(high, threshold.Value)
+	}
+	return low, high
 }
 
 func makeValueAxis(low, high float64, compact, fit bool) valueAxis {
@@ -119,6 +134,28 @@ func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, ti
 	if note {
 		fmt.Fprintf(b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">No earlier samples</text>`, (axis.left+x(earliest))/2, (padTop+plotBottom)/2)
 	}
+}
+
+func writeThresholds(b *strings.Builder, axis valueAxis, thresholds []config.Threshold) {
+	if len(thresholds) == 0 {
+		return
+	}
+	b.WriteString(`<g class="threshold-lines">`)
+	for _, threshold := range thresholds {
+		caption := decimalValue(threshold.Value)
+		if threshold.Label != "" {
+			caption = threshold.Label + " · " + caption
+		}
+		caption = escapedIdentity(caption)
+		y := coord(axis.y(threshold.Value))
+		fmt.Fprintf(b, `<line class="threshold-line" x1="%s" x2="%s" y1="%s" y2="%s" stroke="%s" stroke-width="1.5" vector-effect="non-scaling-stroke" pointer-events="none" tabindex="0" role="img" aria-label="%s" data-threshold-caption="%s"`,
+			coord(axis.left), coord(plotRight), y, y, threshold.ColorHex, caption, caption)
+		if threshold.LineStyle == "dashed" {
+			b.WriteString(` stroke-dasharray="7 5"`)
+		}
+		b.WriteString(`/>`)
+	}
+	b.WriteString(`</g>`)
 }
 
 func writeChartEnd(b *strings.Builder) {

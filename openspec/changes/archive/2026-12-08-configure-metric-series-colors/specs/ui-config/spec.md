@@ -1,0 +1,96 @@
+## Purpose
+
+Define the graph configuration syntax and validation for named series colors.
+
+## MODIFIED Requirements
+
+### Requirement: Graphs configuration file
+The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field SHALL accept a single series name or a nonempty ordered list of entries. Each entry SHALL be either a string naming the series or an object with a nonblank string `name` and an optional `color_hex` field. The list SHALL accept any mixture of these forms, including plain metric names and multi children, and each series name SHALL occur at most once. A family graph SHALL declare one nonempty dynamic family name. Either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The earlier family `chart` setting SHALL be accepted for compatibility with preview configurations. When `column_chart` is omitted, `chart: stacked_bar` selects columns and `chart: stacked_area` selects areas. An explicit `column_chart` value takes precedence over a valid preview setting. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
+
+A graph-level `color_hex` SHALL be accepted only with a scalar string `metric`. In a list, each override SHALL occur in the object naming its series. A family graph SHALL reject `color_hex`. A supplied color SHALL be a YAML string consisting of a hash followed by exactly six hexadecimal digits, allowing either case. A null or malformed value SHALL cause startup to fail with an error identifying the file, graph, and color field. A missing name or a malformed, unknown, or duplicate object field SHALL be reported with the file, graph, and affected entry.
+
+The frontend SHALL validate local graph definitions without validating metric names or family names against the agent at startup.
+
+#### Scenario: Graph with all fields
+- **WHEN** the graphs config defines a graph with name, metric, and description
+- **THEN** the dashboard renders one panel titled with that name, showing that metric with the description beneath
+
+#### Scenario: Duplicate graph names rejected
+- **WHEN** two graph definitions share the same name
+- **THEN** the frontend exits with a non-zero status and an error naming the duplicate
+
+#### Scenario: Missing metric rejected
+- **WHEN** a graph definition omits both the metric and family references
+- **THEN** the frontend exits with a non-zero status and an error naming the graph and the missing field
+
+#### Scenario: Unknown graph field rejected
+- **WHEN** a graph definition contains a field outside the supported graph configuration fields
+- **THEN** the frontend exits with a non-zero status and a parse error identifying the unknown field
+
+#### Scenario: Empty graphs list accepted
+- **WHEN** the graphs config defines an empty list of graphs
+- **THEN** the frontend starts and serves a dashboard with no panels
+
+#### Scenario: Metric list accepted
+- **WHEN** a graph definition sets `metric` to a list of two or more series names
+- **THEN** the frontend starts and the graph is registered with those series, rendered as one panel
+
+#### Scenario: Metric list with one entry accepted
+- **WHEN** a graph definition sets `metric` to a list containing exactly one series name
+- **THEN** the frontend starts and the graph behaves identically to the scalar form for that series
+
+#### Scenario: Empty metric list rejected
+- **WHEN** a graph definition sets `metric` to an empty list
+- **THEN** the frontend exits with a non-zero status and an error naming the graph and the empty metric field
+
+#### Scenario: Duplicate metric names in one graph rejected
+- **WHEN** a graph definition's `metric` list contains the same series name twice, including once as a string and once as an object
+- **THEN** the frontend exits with a non-zero status and an error naming the graph and the duplicate series name
+
+#### Scenario: Non-scalar non-list metric rejected
+- **WHEN** a graph definition sets `metric` to a YAML mapping
+- **THEN** the frontend exits with a non-zero status and an error naming the graph and the invalid metric field
+
+#### Scenario: Mixed series in one graph accepted
+- **WHEN** a graph definition's `metric` list mixes a multi-metric sub-series name with an unrelated plain metric name
+- **THEN** the frontend starts and the graph is registered with all listed series
+
+#### Scenario: Scalar color accepted
+- **WHEN** a graph sets `metric: active_sessions` and `color_hex: "#3EA31C"`
+- **THEN** the frontend registers that color for the scalar series
+
+#### Scenario: Color and name can share a list entry
+- **WHEN** a metric list contains the object `{name: db_stats.commits, color_hex: "#3ea31c"}` and the string `db_stats.rollbacks`
+- **THEN** the frontend registers the two names in the same order with an override for commits only
+
+#### Scenario: Misplaced color rejected
+- **WHEN** a family graph or a graph with a metric list of any length has a graph-level `color_hex`
+- **THEN** the frontend exits with an error identifying the file, graph, and color field
+
+#### Scenario: Malformed color rejected
+- **WHEN** a graph supplies `color_hex` as null, a value of another YAML type, or a string outside six-digit hex syntax
+- **THEN** the frontend exits with an error identifying the file, graph, and color field
+
+#### Scenario: Invalid metric object rejected
+- **WHEN** a metric object has a missing or malformed name, an unknown field, or duplicate fields
+- **THEN** the frontend exits with an error identifying the file, graph, and entry
+
+#### Scenario: Dynamic family graph accepted
+- **WHEN** a graph names one `family` and omits both display settings
+- **THEN** the frontend registers a stacked area panel without requiring category declarations or an agent startup request
+
+#### Scenario: Columns are selected per graph
+- **WHEN** one graph sets `column_chart: true` and another sets `column_chart: false` or omits the setting
+- **THEN** the frontend uses columns for the first graph and the standard display for the other graph
+
+#### Scenario: Preview graph setting compatibility
+- **WHEN** a family graph sets `chart: stacked_bar` and also sets `column_chart: false`
+- **THEN** the frontend uses stacked areas
+
+#### Scenario: Malformed column chart option rejected
+- **WHEN** a graph supplies `column_chart` as a string, number, collection, or explicit null
+- **THEN** the frontend reports the invalid graph and field before serving
+
+#### Scenario: Conflicting graph forms rejected
+- **WHEN** a graph mixes `metric` and `family` or supplies an unsupported or inapplicable chart mode
+- **THEN** the frontend reports the invalid graph and configuration field before serving

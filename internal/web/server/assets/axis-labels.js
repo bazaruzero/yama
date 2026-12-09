@@ -79,7 +79,8 @@
     for (const chart of root.querySelectorAll("svg.chart")) {
       if (chart.dataset.compact === mode) continue;
       const ticks = Array.from(chart.querySelectorAll(".label-y[data-value]"));
-      const fit = chart.hasAttribute("data-family") || !!chart.closest(".panel[data-column-chart]");
+      const fit = chart.hasAttribute("data-family") || !!chart.closest(".panel[data-column-chart]") ||
+        !!chart.querySelector(".threshold-lines");
       const captions = labels(ticks.map(tick => Number(tick.dataset.value)), compact, fit);
       ticks.forEach((tick, index) => setCaption(tick, captions[index], tick.dataset.value));
       chart.dataset.compact = mode;

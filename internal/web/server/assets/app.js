@@ -1,12 +1,15 @@
-// The server defines each sample's hit area, snapped position and reading.
-// Only the pointer location survives a swap. Re-hit-test the new surface
-// synchronously so the crosshair is ready for the same paint as the chart.
+// Re-hit-test the new plot after a swap so inspection follows its geometry.
 (() => {
   let pointer;
+  let touch;
+  let focusedThreshold;
+  let tooltipPanel;
   let drag;
   let inspection;
-  const legendFocus = new WeakMap();
+  const panelFocus = new WeakMap();
   const showAllFocus = Symbol();
+  const thresholdSelector = ".threshold-lines > .threshold-line";
+  const thresholdTolerance = 4;
   const zoomSnapshots = new WeakMap();
   const dynamicShareWarning = new WeakSet();
   const chartLayout = window.YamaChartLayout;
@@ -27,11 +30,13 @@
     suspended = true;
     stopRefresh();
     pointer = undefined;
+    touch = undefined;
+    focusedThreshold = undefined;
     cancelDrag(false);
-    clearInspection();
+    clear();
     for (const body of document.querySelectorAll(".panel-body")) {
       zoomSnapshots.delete(body);
-      legendFocus.delete(body);
+      panelFocus.delete(body);
       delete body.dataset.lastSuccess;
       body.replaceChildren();
     }
@@ -106,13 +111,18 @@
 
   function clearInspection() {
     if (!inspection) return;
+    inspection.hit.ownerSVGElement.querySelector(".crosshair").setAttribute("visibility", "hidden");
     for (const node of inspection.highlighted) node.removeAttribute("data-inspected");
     inspection = undefined;
   }
 
-  function clear(panel) {
-    panel.querySelector(".chart-tooltip").hidden = true;
-    panel.querySelector(".crosshair")?.setAttribute("visibility", "hidden");
+  function clear(panel = tooltipPanel) {
+    if (!panel) return;
+    const tip = panel.querySelector(".chart-tooltip");
+    tip.hidden = true;
+    const details = tip.querySelector(".threshold-details");
+    if (details) details.hidden = true;
+    if (tooltipPanel === panel) tooltipPanel = undefined;
     if (inspection?.panel === panel) clearInspection();
   }
 
@@ -164,21 +174,26 @@
     inspection = {panel, hit, highlighted};
   }
 
-  function inspect(target) {
-    const {panel, x, y} = pointer;
-    const hit = target?.closest("rect.hit");
-    if (!hit || !panel.contains(hit)) {
-      clear(panel);
-      return;
-    }
+  function showTooltip(panel, x, y, hit, thresholds) {
+    if (tooltipPanel && (tooltipPanel !== panel || (!hit && !thresholds.length))) clear(tooltipPanel);
+    if (!hit && !thresholds.length) return;
     const tip = panel.querySelector(".chart-tooltip");
     if (inspection?.hit !== hit) {
-      if (inspection) clear(inspection.panel);
-      showReadings(panel, hit, tip);
+      clearInspection();
+      if (hit) showReadings(panel, hit, tip);
     }
-    tip.hidden = false;
     const readings = tip.querySelector(".reading");
-    const scrollable = readings.scrollHeight > readings.clientHeight;
+    const details = tip.querySelector(".threshold-details");
+    readings.hidden = !hit;
+    tip.querySelector("time").hidden = !hit;
+    if (details) {
+      const captions = thresholds.map(line => line.dataset.thresholdCaption).join("\n");
+      if (details.textContent !== captions) details.textContent = captions;
+      details.hidden = !thresholds.length;
+    }
+    tooltipPanel = panel;
+    tip.hidden = false;
+    const scrollable = readings.scrollHeight > readings.clientHeight || details?.scrollHeight > details?.clientHeight;
     tip.toggleAttribute("data-scrollable", scrollable);
     const gap = scrollable ? 1 : 12;
     const {offsetWidth: width, offsetHeight: height} = tip;
@@ -190,15 +205,71 @@
       // Make the list reachable without covering the hovered point.
       top = Math.min(y - height / 2, clientHeight - height);
     }
-    tip.style.left = Math.max(0, left) + "px";
+    tip.style.left = Math.max(0, Math.min(left, clientWidth - width)) + "px";
     tip.style.top = Math.max(0, top) + "px";
   }
 
-  function restore() {
-    if (!pointer || drag) return;
-    const target = document.elementsFromPoint(pointer.x, pointer.y)
+  function nearestThresholds(chart, x, y) {
+    const lines = chart.querySelectorAll(thresholdSelector);
+    if (!lines.length) return [];
+    const matrix = plotSurface(chart).getScreenCTM();
+    if (!matrix) return [];
+    const nearest = [];
+    let nearestDistance = Infinity;
+    let nearestY;
+    for (const line of lines) {
+      const plotY = line.y1.baseVal.value;
+      const start = new DOMPoint(line.x1.baseVal.value, plotY).matrixTransform(matrix);
+      const end = new DOMPoint(line.x2.baseVal.value, plotY).matrixTransform(matrix);
+      if (x < Math.min(start.x, end.x) || x > Math.max(start.x, end.x)) continue;
+      const distance = Math.abs(y - start.y);
+      if (distance > thresholdTolerance) continue;
+      if (distance < nearestDistance) {
+        nearest.length = 0;
+        nearestDistance = distance;
+        nearestY = start.y;
+      }
+      if (start.y === nearestY) nearest.push(line);
+    }
+    return nearest;
+  }
+
+  function plotTarget(x, y) {
+    return document.elementsFromPoint(x, y)
       .find(element => !element.closest(".chart-tooltip"));
-    inspect(target);
+  }
+
+  function showThreshold(line, tapFraction) {
+    const bounds = line.getBoundingClientRect();
+    const {clientWidth, clientHeight} = document.documentElement;
+    const left = Math.max(0, bounds.left), right = Math.min(clientWidth, bounds.right);
+    const tapped = tapFraction !== undefined;
+    const x = tapped ? bounds.left + bounds.width * tapFraction : (left + right) / 2;
+    const y = bounds.top;
+    if (left >= right || x < left || x > right || y < 0 || y >= clientHeight) return clear();
+    const chart = line.ownerSVGElement;
+    const hit = tapped ? plotTarget(x, y)?.closest("rect.hit") : undefined;
+    const thresholds = tapped ? Array.from(chart.querySelectorAll(thresholdSelector))
+      .filter(peer => peer.y1.baseVal.value === line.y1.baseVal.value) : [line];
+    showTooltip(line.closest(".panel"), x, y, hit?.ownerSVGElement === chart ? hit : undefined, thresholds);
+  }
+
+  function restore(target) {
+    if (suspended || drag) return;
+    if (focusedThreshold && !focusedThreshold.line.isConnected) focusedThreshold = undefined;
+    if (focusedThreshold && !focusedThreshold.dismissed) return showThreshold(focusedThreshold.line);
+    if (touch) {
+      const line = touch.panel.querySelectorAll(thresholdSelector)[touch.index];
+      if (line) return showThreshold(line, touch.fraction);
+      touch = undefined;
+    }
+    if (!pointer) return clear();
+    const {panel, x, y} = pointer;
+    target ??= plotTarget(x, y);
+    const chart = target?.closest("svg.chart");
+    if (!chart || !panel.contains(chart)) return clear();
+    const thresholds = pointer.dismissed ? [] : nearestThresholds(chart, x, y);
+    showTooltip(panel, x, y, target.closest("rect.hit") ?? undefined, thresholds);
   }
 
   // Date supplies calendar conversion; keep sub-millisecond precision for
@@ -262,21 +333,47 @@
     const family = window.YamaStacked?.familyIdentity(owner);
     const snapshot = family === undefined ? window.YamaZoom?.read(body, panel, epochNanos, sourceId) :
       window.YamaStacked?.read(body, panel, family, epochNanos, sourceId);
-    if (snapshot && family !== undefined) {
-      snapshot.viewFrom = window.YamaPlot.timestamp(snapshot.start);
-      snapshot.viewTo = window.YamaPlot.timestamp(snapshot.end);
+    if (snapshot) {
+      snapshot.thresholds = JSON.parse(owner.querySelector(":scope > script.graph-thresholds")?.textContent ?? "[]");
+      if (family !== undefined) {
+        snapshot.viewFrom = window.YamaPlot.timestamp(snapshot.start);
+        snapshot.viewTo = window.YamaPlot.timestamp(snapshot.end);
+      }
+      zoomSnapshots.set(body, snapshot);
+    } else {
+      zoomSnapshots.delete(body);
     }
-    if (snapshot) zoomSnapshots.set(body, snapshot);
-    else zoomSnapshots.delete(body);
   }
 
-  function rememberLegendFocus(body) {
+  function rememberPanelFocus(body) {
     const active = document.activeElement;
     if (!body.contains(active)) return;
-    if (active.matches(".dynamic-show-all")) legendFocus.set(body, showAllFocus);
+    if (active.matches(thresholdSelector)) {
+      const index = Array.from(body.querySelectorAll(thresholdSelector)).indexOf(active);
+      panelFocus.set(body, {index, dismissed: focusedThreshold?.dismissed});
+    } else if (active.matches(".dynamic-show-all")) panelFocus.set(body, showAllFocus);
     else if (active.matches(".legend button")) {
-      legendFocus.set(body, active.dataset.series ?? null);
+      panelFocus.set(body, active.dataset.series ?? null);
     }
+  }
+
+  function restorePanelFocus(body) {
+    if (!panelFocus.has(body)) return;
+    const member = panelFocus.get(body);
+    panelFocus.delete(body);
+    if (document.activeElement !== document.body) return;
+    if (member !== null && typeof member === "object") {
+      const line = body.querySelectorAll(thresholdSelector)[member.index];
+      if (line) {
+        focusedThreshold = {line, dismissed: member.dismissed};
+        line.focus({preventScroll: true});
+      }
+      return;
+    }
+    const buttons = body.querySelectorAll(".legend button");
+    const replacement = member === showAllFocus ? body.querySelector(".dynamic-show-all") ?? buttons[0] :
+      Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
+    replacement?.focus({preventScroll: true});
   }
 
   function restorePanelView(body) {
@@ -290,16 +387,8 @@
     }
     localizeCharts(body);
     chartLayout?.refresh(body);
-    if (pointer?.panel.contains(body)) restore();
-    if (!legendFocus.has(body)) return;
-    const member = legendFocus.get(body);
-    legendFocus.delete(body);
-    if (document.activeElement === document.body) {
-      const buttons = body.querySelectorAll(".legend button");
-      const replacement = member === showAllFocus ? body.querySelector(".dynamic-show-all") ?? buttons[0] :
-        Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
-      replacement?.focus({preventScroll: true});
-    }
+    restorePanelFocus(body);
+    restore();
   }
 
   const rangeKeys = ["range", "from", "to"];
@@ -562,7 +651,7 @@
   function replaceLocalPanel(body, root) {
     // A view action can start another request while a zoom gesture is in progress.
     htmx.trigger(body, "htmx:abort");
-    rememberLegendFocus(body);
+    rememberPanelFocus(body);
     body.replaceChildren(root);
     restorePanelView(body);
   }
@@ -582,7 +671,7 @@
     const root = window.YamaStacked.render({family, panel: name, snapshots: snapshot.snapshots, from, to,
       visible: key => dynamicVisible(filter, key), parseInstant: epochNanos,
       compact: compactMode(readViewURL(), name), columns: panel.hasAttribute("data-column-chart"),
-      updatedAt: snapshot.updatedAt});
+      updatedAt: snapshot.updatedAt, thresholds: snapshot.thresholds});
     if (!root) return false;
     if (filter && !root.querySelector('.legend button[aria-pressed="true"]')) addDynamicShowAll(root);
     // Later zoom, Reset and filter edits still use this response's original coverage.
@@ -699,6 +788,7 @@
     selection.setAttribute("width", 0);
     drag = {chart, panel, body, selection, x, clientX: event.clientX, id: event.pointerId,
       interruptedRequest: body.classList.contains("htmx-request")};
+    touch = undefined;
     pointer = {panel, x: event.clientX, y: event.clientY};
     htmx.trigger(body, "htmx:abort");
     clear(panel);
@@ -737,13 +827,20 @@
     });
   }
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") cancelDrag();
+    if (event.key !== "Escape") return;
+    if (focusedThreshold) focusedThreshold.dismissed = true;
+    if (pointer) pointer.dismissed = true;
+    touch = undefined;
+    cancelDrag();
+    restore();
   });
   window.addEventListener("blur", () => {
     pointer = undefined;
+    touch = undefined;
     cancelDrag();
-    if (inspection) clear(inspection.panel);
+    clear();
   });
+  window.addEventListener("focus", () => restore());
   document.addEventListener("htmx:beforeSwap", event => {
     const body = event.detail.target;
     if (!body.matches(".panel-body, #banner")) return;
@@ -761,10 +858,23 @@
     // HTMX processes a completed 204 here and keeps the old panel in the DOM.
     if (event.detail.xhr.status === 204) zoomSnapshots.delete(body);
     if (drag?.body === body) event.detail.shouldSwap = false;
-    if (event.detail.shouldSwap && body.matches(".panel-body")) rememberLegendFocus(body);
+    if (event.detail.shouldSwap && body.matches(".panel-body")) rememberPanelFocus(body);
   });
   document.addEventListener("click", event => {
     if (suspended) return;
+    if (event.pointerType === "touch") {
+      const chart = event.target.closest(".panel svg.chart");
+      const line = chart && nearestThresholds(chart, event.clientX, event.clientY)[0];
+      touch = undefined;
+      if (line) {
+        const {left, width} = line.getBoundingClientRect();
+        const index = Array.from(chart.querySelectorAll(thresholdSelector)).indexOf(line);
+        touch = {panel: chart.closest(".panel"), index, fraction: (event.clientX - left) / width};
+      }
+      if (focusedThreshold) focusedThreshold.dismissed = true;
+      pointer = undefined;
+      restore();
+    }
     const compact = event.target.closest(".compact-toggle");
     if (compact) toggleCompact(compact.closest(".panel"));
     const reset = event.target.closest(".zoom-reset");
@@ -1176,12 +1286,26 @@
   for (const panel of document.querySelectorAll(".panel")) {
     panel.addEventListener("pointermove", event => {
       if (suspended || event.pointerType === "touch" || drag || event.target.closest(".chart-tooltip")) return;
+      touch = undefined;
+      if (focusedThreshold) focusedThreshold.dismissed = true;
       pointer = {panel, x: event.clientX, y: event.clientY};
-      inspect(event.target);
+      restore(event.target);
     });
-    panel.addEventListener("pointerleave", () => {
-      clear(panel);
-      if (pointer?.panel === panel) pointer = undefined;
+    panel.addEventListener("pointerleave", event => {
+      if (event.pointerType === "touch" || pointer?.panel !== panel) return;
+      pointer = undefined;
+      restore();
+    });
+    panel.addEventListener("focusin", event => {
+      if (suspended || !event.target.matches(thresholdSelector)) return;
+      if (focusedThreshold?.line !== event.target) focusedThreshold = {line: event.target};
+      touch = undefined;
+      restore();
+    });
+    panel.addEventListener("focusout", event => {
+      if (focusedThreshold?.line !== event.target) return;
+      focusedThreshold = undefined;
+      restore();
     });
   }
   document.addEventListener("htmx:afterSwap", event => {
@@ -1189,6 +1313,6 @@
     if (body.matches(".panel-body")) installSnapshot(body);
     restorePanelView(body);
   });
-  window.addEventListener("resize", restore);
-  document.addEventListener("scroll", restore, {capture: true, passive: true});
+  window.addEventListener("resize", () => restore());
+  document.addEventListener("scroll", () => restore(), {capture: true, passive: true});
 })();

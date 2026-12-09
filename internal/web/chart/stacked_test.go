@@ -22,8 +22,10 @@ type stackedFixture struct {
 	Snapshots     []dynamic.Snapshot
 	Totals        []*float64
 	Colors        []string
-	Legend        []struct{ Key, Latest, Min, Max, Mean string }
+	Legend        []stackedLegendReading
 }
+
+type stackedLegendReading struct{ Key, Latest, Min, Max, Mean string }
 
 func readStackedFixture(t *testing.T) stackedFixture {
 	t.Helper()
@@ -43,8 +45,9 @@ func (f stackedFixture) options() Options {
 }
 
 type stackedNode struct {
-	tag, text string
-	attrs     map[string]string
+	tag, text  string
+	attrs      map[string]string
+	start, end int
 }
 
 func stackedNodes(t *testing.T, markup string) []stackedNode {
@@ -62,7 +65,7 @@ func stackedNodes(t *testing.T, markup string) []stackedNode {
 		}
 		switch token := token.(type) {
 		case xml.StartElement:
-			node := stackedNode{tag: token.Name.Local, attrs: make(map[string]string)}
+			node := stackedNode{tag: token.Name.Local, attrs: make(map[string]string), start: len(elements)}
 			for _, attr := range token.Attr {
 				node.attrs[attr.Name.Local] = attr.Value
 			}
@@ -73,6 +76,7 @@ func stackedNodes(t *testing.T, markup string) []stackedNode {
 				elements[parent].text += string(token)
 			}
 		case xml.EndElement:
+			elements[parents[len(parents)-1]].end = len(elements)
 			parents = parents[:len(parents)-1]
 		}
 	}
@@ -180,21 +184,10 @@ func TestStackedMembership(t *testing.T) {
 			t.Errorf("T%d top does not represent stack total %g (y=%g)", i+1, *total, y)
 		}
 	}
-	chips := stackedClass(legend, "legend-chip")
-	if len(chips) != len(f.Legend) {
-		t.Fatalf("legend chips: %v", chips)
-	}
+	chips := assertStackedLegend(t, legend, f.Legend)
 	for i, expected := range f.Legend {
-		if chips[i].attrs["data-series"] != expected.Key {
-			t.Errorf("legend order: got %q, want %q", chips[i].attrs["data-series"], expected.Key)
-		}
 		if chips[i].attrs["style"] != "--series-color:"+f.Colors[i] {
 			t.Errorf("%s color = %q, want %q", expected.Key, chips[i].attrs["style"], f.Colors[i])
-		}
-		for name, compare := range map[string]string{"current": expected.Latest, "min": expected.Min, "max": expected.Max, "mean": expected.Mean} {
-			if got := stackedClass(legend, "legend-"+name)[i].text; got != compare {
-				t.Errorf("%s %s = %q, want %q", expected.Key, name, got, compare)
-			}
 		}
 	}
 	selected := RenderStacked(f.Family, f.Snapshots, func(key string) bool { return key == "Lock" }, f.options())
@@ -217,6 +210,63 @@ func TestStackedMembership(t *testing.T) {
 			t.Fatal("clipping reassigned a color after Lock left the interval")
 		}
 	}
+}
+
+func TestStackedLegendRangeEndingWithEmptySnapshot(t *testing.T) {
+	f := readStackedFixture(t)
+	opts := f.options()
+	opts.To = f.Snapshots[3].Timestamp
+	view := RenderStacked(f.Family, f.Snapshots, nil, opts)
+	assertStackedLegend(t, stackedNodes(t, view.Legend), []stackedLegendReading{
+		{Key: "CPU", Min: "min 1", Max: "max 2", Mean: "mean 1.33"},
+		{Key: "IO", Min: "min 1", Max: "max 1", Mean: "mean 1.00"},
+		{Key: "Lock", Min: "min 4", Max: "max 8", Mean: "mean 6.00"},
+	})
+}
+
+func assertStackedLegend(t *testing.T, legend []stackedNode, readings []stackedLegendReading) []stackedNode {
+	t.Helper()
+	chips := stackedClass(legend, "legend-chip")
+	if len(chips) != len(readings) {
+		t.Fatalf("got %d legend chips, want %d", len(chips), len(readings))
+	}
+	for i, expected := range readings {
+		chip := chips[i]
+		if chip.attrs["data-series"] != expected.Key {
+			t.Errorf("legend order: got %q, want %q", chip.attrs["data-series"], expected.Key)
+		}
+		children := legend[chip.start+1 : chip.end]
+		if len(children) == 0 {
+			t.Errorf("%s legend chip has no content", expected.Key)
+			continue
+		}
+		button := children[0]
+		if button.tag != "button" || button.attrs["data-series"] != expected.Key || button.attrs["aria-pressed"] != "true" {
+			t.Errorf("%s legend is missing its active visibility button: %v", expected.Key, button)
+		}
+		fields := []struct{ name, text string }{
+			{"name", expected.Key}, {"current", expected.Latest},
+			{"min", expected.Min}, {"max", expected.Max}, {"mean", expected.Mean},
+		}
+		var text []string
+		for _, field := range fields {
+			nodes := stackedClass(children, "legend-"+field.name)
+			if field.text == "" {
+				if len(nodes) != 0 {
+					t.Errorf("%s has an unexpected %s element containing %q", expected.Key, field.name, nodes[0].text)
+				}
+				continue
+			}
+			if len(nodes) != 1 || nodes[0].text != field.text {
+				t.Errorf("%s %s = %v, want one element containing %q", expected.Key, field.name, nodes, field.text)
+			}
+			text = append(text, field.text)
+		}
+		if want := strings.Join(text, " "); button.text != want {
+			t.Errorf("%s legend button text = %q, want %q", expected.Key, button.text, want)
+		}
+	}
+	return chips
 }
 
 func TestStackedColumnsRankEachSnapshot(t *testing.T) {
@@ -255,8 +305,15 @@ func TestStackedColumnsRankEachSnapshot(t *testing.T) {
 			level = y
 		}
 	}
-	if columns, zeros := stackedClass(chart, "stack-column"), stackedClass(chart, "stack-zero"); len(columns) != 4 || len(zeros) != 1 {
-		t.Fatalf("expected an empty gap and one zero marker, got %d columns and %d markers", len(columns), len(zeros))
+	if columns, zeros := stackedClass(chart, "stack-column"), stackedClass(chart, "stack-zero"); len(columns) != 4 || len(zeros) != 0 {
+		t.Fatalf("expected an empty gap and no visible zero marker, got %d columns and %d markers", len(columns), len(zeros))
+	}
+	zeroTime := utcTimestamp(f.Snapshots[4].Timestamp)
+	if !slices.ContainsFunc(stackedClass(chart, "hit"), func(hit stackedNode) bool {
+		return hit.attrs["data-time"] == zeroTime && hit.attrs["data-series"] == "CPU" &&
+			hit.attrs["data-value"] == "0" && stackedNumber(t, hit.attrs["height"]) > 0
+	}) {
+		t.Fatal("expected the zero measurement to remain inspectable")
 	}
 	// At value 9 the pointer is inside the Lock band near its upper edge.
 	point := stackedNumber(t, bars[0].attrs["y"]) + 0.1*stackedNumber(t, bars[0].attrs["height"])
@@ -381,7 +438,7 @@ func TestStackedStates(t *testing.T) {
 		{name: "timestamp budget", want: "shorter range", rows: boundaryRows},
 		{name: "observation budget", want: "shorter range", rows: wide},
 		{name: "unselected negative", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("A", 1), value("B", -20))}, visible: func(key string) bool { return key == "A" }},
-		{name: "literal key", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("А <\"&\r\n>😀", 0.00001234567), value("B", 0), value("C", 0))}},
+		{name: "literal key", rows: []dynamic.Snapshot{row(0, dynamic.Gauge, value("Å <\"&\r\n>😀", 0.00001234567), value("B", 0), value("C", 0))}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			view := RenderStacked(f.Family, tc.rows, tc.visible, f.options())
@@ -409,7 +466,7 @@ func TestStackedStates(t *testing.T) {
 			if tc.name == "literal key" {
 				hits := stackedClass(nodes, "hit")
 				found := slices.ContainsFunc(hits, func(hit stackedNode) bool {
-					return hit.attrs["data-series"] == "А <\"&\r\n>😀" && hit.attrs["data-value"] == "0.00001234567"
+					return hit.attrs["data-series"] == "Å <\"&\r\n>😀" && hit.attrs["data-value"] == "0.00001234567"
 				})
 				if !found || strings.Contains(view.Chart+view.Legend, "<\"&") {
 					t.Error("literal key or exact small reading was altered or unescaped")

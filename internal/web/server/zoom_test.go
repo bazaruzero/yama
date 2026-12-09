@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -14,16 +16,119 @@ import (
 	"github.com/bazaruzero/yama/internal/web/config"
 )
 
+func TestNamedSeriesColors(t *testing.T) {
+	const graphs = `
+graphs:
+  - name: Lines
+    metric:
+      - {name: db_stats.commits, color_hex: "#3EA31C"}
+      - db_stats.rollbacks
+  - name: Columns
+    column_chart: true
+    metric:
+      - {name: db_stats.rollbacks, color_hex: "#E53935"}
+      - {name: db_stats.commits, color_hex: "#8141A9"}
+  - name: Single
+    metric: active_sessions
+    color_hex: "#ABCDEF"
+  - name: Missing
+    metric:
+      - {name: empty_series, color_hex: "#112233"}
+      - db_stats.rollbacks
+`
+	path := filepath.Join(t.TempDir(), "graphs.yaml")
+	if err := os.WriteFile(path, []byte(graphs), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/metrics/empty_series/data" {
+			w.Write([]byte("[]"))
+			return
+		}
+		w.Write([]byte(`[{"timestamp":"2026-01-01T00:30:00Z","value":5}]`))
+	}, cfg.Graphs)
+
+	type legendEntry struct{ Name, Color string }
+	lines := []legendEntry{{"db_stats.commits", "#3EA31C"}, {"db_stats.rollbacks", "#3f72af"}}
+	metadata := regexp.MustCompile(`<script class="zoom-data" type="application/json">(.*?)</script>`)
+	lineColors := regexp.MustCompile(`<path class="line" [^>]*style="stroke:([^"]+)"`)
+	columnColors := regexp.MustCompile(`<rect class="stack-layer stack-bar" [^>]*fill="([^"]+)"`)
+	for _, tc := range []struct {
+		name, route, selection string
+		columns                bool
+		plot                   []string
+		legend                 []legendEntry
+	}{
+		{"lines", "/panels/Lines", "", false, []string{"#3EA31C", "#3f72af"}, lines},
+		{"isolated series in chart tab", "/chart?panel=Lines", "db_stats.rollbacks", false, []string{"#3f72af"}, lines},
+		{"reordered stacked columns with independent colors", "/panels/Columns", "", true, []string{"#E53935", "#8141A9"},
+			[]legendEntry{{"db_stats.rollbacks", "#E53935"}, {"db_stats.commits", "#8141A9"}}},
+		{"scalar", "/panels/Single", "", false, []string{"#ABCDEF"}, []legendEntry{{"active_sessions", "#ABCDEF"}}},
+		{"empty leading series", "/panels/Missing", "", false, []string{"#3f72af"},
+			[]legendEntry{{"empty_series", "#112233"}, {"db_stats.rollbacks", "#3f72af"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := url.Values{"from": {"2026-01-01T00:00:00Z"}, "to": {"2026-01-01T01:00:00Z"}}
+			separator := "?"
+			if tc.selection != "" {
+				query.Set("p.Lines.series", tc.selection)
+				separator = "&"
+			}
+			body := getBound(t, ts.URL+tc.route+separator+query.Encode())
+			pattern := lineColors
+			if tc.columns {
+				pattern = columnColors
+			}
+			var plot []string
+			for _, match := range pattern.FindAllStringSubmatch(body, -1) {
+				plot = append(plot, match[1])
+			}
+			if !reflect.DeepEqual(plot, tc.plot) {
+				t.Errorf("plot colors = %v, want %v", plot, tc.plot)
+			}
+			if !tc.columns {
+				for _, color := range tc.plot {
+					if !strings.Contains(body, `stop-color="`+color+`"`) {
+						t.Errorf("gradient missing for %s", color)
+					}
+				}
+			}
+			for _, entry := range tc.legend {
+				pattern := `<li class="legend-chip" data-series="` + regexp.QuoteMeta(entry.Name) +
+					`"[^>]*style="--series-color:` + entry.Color + `"`
+				if !regexp.MustCompile(pattern).MatchString(body) {
+					t.Errorf("legend missing %s with color %s", entry.Name, entry.Color)
+				}
+			}
+			match := metadata.FindStringSubmatch(body)
+			if match == nil {
+				t.Fatal("zoom metadata missing")
+			}
+			var snapshot struct{ Series []legendEntry }
+			if err := json.Unmarshal([]byte(match[1]), &snapshot); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(snapshot.Series, tc.legend) {
+				t.Errorf("zoom series = %+v, want %+v", snapshot.Series, tc.legend)
+			}
+		})
+	}
+}
+
 func TestZoomAssetDelivery(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"a"}}})
 	page := get(t, ts.URL+"/")
 	previous := -1
 	for _, path := range []string{
 		"/static/htmx.min.js",
-		"/static/axis-labels.js?v=dynamic-series-2",
-		"/static/zoom.js?v=dynamic-series-2",
-		"/static/stacked.js?v=dynamic-series-6",
-		"/static/app.js?v=dynamic-series-5",
+		"/static/axis-labels.js?v=graph-thresholds-1",
+		"/static/zoom.js?v=graph-thresholds-1",
+		"/static/stacked.js?v=graph-thresholds-1",
+		"/static/app.js?v=graph-thresholds-1",
 	} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(ts.URL + path)

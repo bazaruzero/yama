@@ -16,8 +16,12 @@ type stackVertex struct {
 	zero                    bool
 }
 
-func renderStackSVG(family string, frames []stackFrame, earliest time.Time, high float64, opts Options) string {
-	axis := makeValueAxis(0, high, opts.CompactYAxis, true)
+func renderStackSVG(family string, frames []stackFrame, earliest time.Time, high float64, opts Options, formatValue func(float64) string) string {
+	low, high := thresholdBounds(0, high, opts.Thresholds)
+	if low == 0 && high == 0 {
+		high = 1 // Keep the nonnegative axis usable when the entire range is zero.
+	}
+	axis := makeValueAxis(low, high, opts.CompactYAxis, true)
 	from, to := opts.From, opts.To
 	elapsed := func(t time.Time) float64 {
 		return float64(t.Unix()-from.Unix())*1e9 + float64(t.Nanosecond()-from.Nanosecond())
@@ -45,8 +49,9 @@ func renderStackSVG(family string, frames []stackFrame, earliest time.Time, high
 	} else {
 		writeStackArea(&b, frames, axis, x)
 	}
-	writeStackHits(&b, frames, axis, x, !opts.Columns)
+	writeStackHits(&b, frames, axis, x, !opts.Columns, formatValue)
 	b.WriteString(`</g>`)
+	writeThresholds(&b, axis, opts.Thresholds)
 	writeChartEnd(&b)
 	return b.String()
 }
@@ -68,10 +73,13 @@ func writeStackBars(b *strings.Builder, frames []stackFrame, axis valueAxis, x f
 		collapsed := coord(left) == coord(right)
 		fmt.Fprintf(b, `<g class="chart-column stack-column" data-time="%s">`, utcTimestamp(frame.time))
 		for _, sample := range frame.samples {
+			if sample.value == 0 {
+				continue // The hit region still exposes the recorded zero.
+			}
 			category := sample.category
 			low, hi := axis.y(sample.lower), axis.y(sample.upper)
 			switch {
-			case sample.value == 0 || low == hi:
+			case low == hi:
 				writeStackZero(b, category, at, hi)
 			case collapsed:
 				writeStackMark(b, category, at, low, hi)
@@ -158,7 +166,7 @@ func writeStackZero(b *strings.Builder, category *stackCategory, at, y float64) 
 	fmt.Fprintf(b, `<circle class="stack-zero" data-series="%s" cx="%s" cy="%s" r="2.5" fill="%s"/>`, category.label, coord(at), coord(y), category.color)
 }
 
-func writeStackHits(b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64, stackedArea bool) {
+func writeStackHits(b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64, stackedArea bool, formatValue func(float64) string) {
 	left := axis.left
 	for i, frame := range frames {
 		at := x(frame.time)
@@ -169,17 +177,17 @@ func writeStackHits(b *strings.Builder, frames []stackFrame, axis valueAxis, x f
 			edge = max(left+1e-6, min(plotRight-float64(len(frames)-i-1)*1e-6, mid))
 		}
 		if len(frame.samples) > 0 {
-			writeStackColumn(b, frame, axis, left, edge, at, stackedArea)
+			writeStackColumn(b, frame, axis, left, edge, at, stackedArea, formatValue)
 		}
 		// Empty snapshots reserve a column with no hit targets.
 		left = edge
 	}
 }
 
-func writeStackColumn(b *strings.Builder, frame stackFrame, axis valueAxis, left, right, at float64, stackedArea bool) {
+func writeStackColumn(b *strings.Builder, frame stackFrame, axis valueAxis, left, right, at float64, stackedArea bool, formatValue func(float64) string) {
 	stamp := utcTimestamp(frame.time)
 	writeHit := func(sample stackSample, upper, lower float64) {
-		value := decimalValue(sample.value)
+		value := formatValue(sample.value)
 		label := sample.category.label
 		fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`,
 			left, upper, right-left, lower-upper, coord(at), label, stamp, value, label, stamp, value)
