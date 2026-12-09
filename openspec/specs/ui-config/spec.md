@@ -36,7 +36,7 @@ The frontend SHALL validate local graph definitions without validating metric na
 
 #### Scenario: Graph with all fields
 - **WHEN** the graphs config defines a graph with name, metric, and description
-- **THEN** the dashboard renders one panel titled with that name, showing that metric with the description beneath
+- **THEN** the dashboard renders one panel titled with that name, showing the configured metric and offering the description from the button beside the title
 
 #### Scenario: Duplicate graph names rejected
 - **WHEN** two graph definitions share the same name

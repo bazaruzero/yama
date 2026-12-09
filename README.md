@@ -244,7 +244,7 @@ graphs:
 | Field | Rule |
 | --- | --- |
 | `name` | Required unique panel title |
-| `description` | Optional text below the title |
+| `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name. Choose either `metric` or `family` for each graph |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |

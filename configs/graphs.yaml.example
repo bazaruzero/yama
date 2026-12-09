@@ -1,6 +1,7 @@
 # Dashboard panels. Copy to graphs.yaml and edit. Restart yama-web to reload it.
-# Each panel needs a unique name and either metric or family. description is
-# optional. Enable the matching optional metrics in metrics.yaml first.
+# Each panel needs a unique name and either metric or family.
+# Read the optional description from the info button beside the panel title.
+# Enable the matching optional metrics in metrics.yaml first.
 # metric accepts a string or a nonempty ordered list of distinct series names.
 # A list can mix plain names and objects with name and optional color_hex.
 # Alias case is significant. Quote the entire series name if needed, as in

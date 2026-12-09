@@ -15,6 +15,8 @@ const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs
 const host = '127.0.0.1';
 const punctuation = 'db/queries?x';
 const carriageReturnName = 'First\rSecond';
+const longDescription = '<b>Reads & writes</b>\n' + 'unbroken'.repeat(35) + '\n' +
+  Array.from({length: 60}, (_, i) => 'Line ' + (i + 1)).join('\n');
 const hour = ['2026-01-01T00:00:00.123456789Z', '2026-01-01T01:00:00.123456789Z'];
 const zoomed = ['2026-01-01T00:15:00.123456789Z', '2026-01-01T00:20:00.123456789Z'];
 const points = Array.from({length: 61}, (_, minute) => ({
@@ -63,8 +65,9 @@ before(async () => {
   const config = path.join(directory, 'webui.yaml'), graphs = path.join(directory, 'graphs.yaml');
   try {
     await writeFile(config, 'agent:\n  host: '+host+'\n  port: '+agentPort+'\nui:\n  listen: '+host+':'+port+'\nrefresh:\n  interval: 10s\n');
-    await writeFile(graphs, 'graphs:\n  - name: Queries\n    metric: [writes, reads]\n' +
-      '  - name: Other\n    metric: commits\n  - name: "db/queries?x"\n    metric: rows\n' +
+    await writeFile(graphs, 'graphs:\n  - name: Queries\n    metric: [writes, reads]\n    description: ' + JSON.stringify(longDescription) + '\n' +
+      '  - name: Other\n    metric: commits\n    description: "Committed transactions"\n' +
+      '  - name: "db/queries?x"\n    metric: rows\n    description: "  "\n' +
       '  - name: ".."\n    metric: checks\n  - name: 查询\n    metric: scans\n  - name: Offline\n    metric: unavailable\n' +
       '  - name: ' + JSON.stringify(carriageReturnName) + '\n    metric: [first_writes, first_reads]\n' +
       '  - name: Magnitudes\n    metric: [' +
@@ -236,6 +239,165 @@ async function focusedChart(t, query = {}, options) {
 async function settleLayout(page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
+
+function description(page, name) {
+  const target = panel(page, name);
+  const button = target.getByRole('button', {name: 'Description for ' + name, exact: true});
+  const popup = target.locator('.panel-description-popup');
+  return {button, popup, content: popup.locator('.panel-description-text'), async check(open) {
+    assert.equal(await button.getAttribute('aria-expanded'), String(open), name + ' description expanded');
+    assert.equal(await popup.isVisible(), open, name + ' description visible');
+  }};
+}
+
+test('graph description preview, pin and dismissal stay local to the active dashboard header', async t => {
+  const page = await dashboard(t, {refresh: 'off'});
+  const first = description(page, 'Queries'), second = description(page, 'Other');
+  const plot = panel(page).locator('svg.chart');
+  const url = page.url();
+  await settleLayout(page);
+  const original = await plot.boundingBox();
+  assert.equal(await page.getByRole('button', {name: /^Description for /}).count(), 2);
+  await withoutRequests(page, async () => {
+    await first.check(false);
+    await first.button.hover();
+    await first.check(true);
+    const rect = await first.content.boundingBox();
+    const anchor = await first.button.boundingBox();
+    await page.mouse.move(anchor.x + anchor.width / 2, rect.y + 6, {steps: 15});
+    await first.check(true);
+    await page.mouse.move(0, 0);
+    await first.check(false);
+    await first.button.click();
+    await page.mouse.move(0, 0);
+    await first.check(true);
+    assert.deepEqual(await plot.boundingBox(), original);
+    await first.button.click();
+    await first.check(false);
+    await first.button.click();
+    await second.button.click();
+    await first.check(false);
+    await second.check(true);
+    assert.equal(await second.content.innerText(), 'Committed transactions');
+    await panel(page, 'Other').getByRole('heading').click();
+    await second.check(false);
+    await first.button.focus();
+    await first.check(true);
+    await page.keyboard.press('Tab');
+    // A tall description is keyboard scrollable before leaving its header.
+    assert.equal(await first.content.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('Tab');
+    await first.check(false);
+    await first.button.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await first.check(true);
+    await page.keyboard.press('Escape');
+    await first.check(false);
+    await first.button.focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Space');
+    await first.check(false);
+    assert.equal(await first.button.evaluate(el => el === document.activeElement), true);
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await first.check(false);
+    assert.equal(await first.button.evaluate(el => el === document.activeElement), true);
+    assert.equal(page.url(), url);
+  });
+});
+
+test('graph description on a narrow chart supports first tap, long literal text and body refresh', async t => {
+  const page = await focusedChart(t, {}, {viewport: {width: 320, height: 620}, hasTouch: true, isMobile: true});
+  const {button, popup, content, check} = description(page, 'Queries');
+  const plot = panel(page).locator('svg.chart');
+  await settleLayout(page);
+  const original = await plot.boundingBox(), url = page.url();
+  await withoutRequests(page, async () => {
+    await button.tap();
+    await check(true);
+    assert.equal(await content.innerText(), longDescription);
+    assert.equal(await content.locator('b').count(), 0);
+    const rect = await popup.boundingBox();
+    assert.ok(rect.x >= 0 && rect.x + rect.width <= 320 && rect.y >= 0 && rect.y + rect.height <= 620);
+    assert.equal(await content.evaluate(el => el.scrollWidth === el.clientWidth && el.scrollHeight > el.clientHeight), true);
+    await content.focus();
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => document.activeElement.scrollTop > 0);
+    await page.keyboard.press('Escape');
+    await check(false);
+    assert.equal(await button.evaluate(el => el === document.activeElement), true);
+    await button.tap();
+    await check(true);
+    assert.deepEqual(await plot.boundingBox(), original);
+    assert.equal(page.url(), url);
+  });
+  const oldPlot = await plot.elementHandle();
+  await chartRequest(page, '/chart', () => page.locator('.panel-body').evaluate(body => htmx.trigger(body, 'refreshTick')));
+  await page.waitForFunction(svg => !svg.isConnected, oldPlot);
+  await settleLayout(page);
+  await check(true);
+  const session = await page.context().newCDPSession(page);
+  await session.send('Emulation.setPageScaleFactor', {pageScaleFactor: 2});
+  await settleLayout(page);
+  const viewport = await page.evaluate(() => ({left: visualViewport.offsetLeft, width: visualViewport.width}));
+  const magnified = await popup.boundingBox();
+  assert.ok(viewport.width < 200, 'the mobile viewport is zoomed in');
+  assert.ok(magnified.x >= viewport.left && magnified.x + magnified.width <= viewport.left + viewport.width,
+    'the entire description fits the magnified viewport');
+  await session.send('Emulation.setPageScaleFactor', {pageScaleFactor: 1});
+  await settleLayout(page);
+  await button.tap();
+  await check(false);
+  await button.tap();
+  await panel(page).getByRole('heading').tap();
+  await check(false);
+});
+
+test('graph description follows its trigger when a shorter viewport leaves more room above', async t => {
+  const page = await dashboard(t, {refresh: 'off'});
+  const {button, popup} = description(page, 'Queries');
+  await button.click();
+  const anchor = await button.boundingBox();
+  const edge = async () => {
+    const rect = await popup.boundingBox();
+    return {top: rect.y, bottom: rect.y + rect.height};
+  };
+  assert.ok(Math.abs((await edge()).top - (anchor.y + anchor.height)) <= 1);
+  await page.setViewportSize({width: 1280, height: Math.ceil(anchor.y + anchor.height + 45)});
+  await settleLayout(page);
+  assert.ok(Math.abs((await edge()).bottom - (await button.boundingBox()).y) <= 1);
+  await page.evaluate(() => window.scrollBy(0, 24));
+  await settleLayout(page);
+  assert.ok(Math.abs((await edge()).bottom - (await button.boundingBox()).y) <= 1);
+});
+
+test('pinned graph description disappears offscreen and returns with its trigger unless dismissed', async t => {
+  const page = await dashboard(t, {refresh: 'off'});
+  const {button, content, check} = description(page, 'Queries');
+  const scrollTo = async y => {
+    await page.evaluate(y => window.scrollTo(0, y), y);
+    await settleLayout(page);
+  };
+  await button.click();
+  await page.mouse.move(0, 0);
+  await check(true);
+  await content.focus();
+  assert.equal(await content.evaluate(el => el === document.activeElement), true);
+  const anchor = await button.boundingBox();
+  const beyondTrigger = Math.ceil(anchor.y + anchor.height + 40);
+  await scrollTo(beyondTrigger);
+  assert.ok(await button.evaluate(el => el.getBoundingClientRect().bottom < 0));
+  await check(false);
+  assert.equal(await button.evaluate(el => el === document.activeElement), true, 'hidden text returns focus to its trigger');
+  await scrollTo(0);
+  await check(true);
+  await scrollTo(beyondTrigger);
+  await page.keyboard.press('Escape');
+  await scrollTo(0);
+  await check(false);
+});
 
 async function chartGeometry(page) {
   await settleLayout(page);

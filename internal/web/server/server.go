@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -76,7 +77,7 @@ func NewServer(cfg config.SystemConfig, graphs []config.Graph, client *agent.Cli
 	if log == nil {
 		log = slog.Default()
 	}
-	tmpl, err := template.ParseFS(templatesFS, "templates/*.tmpl")
+	tmpl, err := template.New("").Funcs(template.FuncMap{"trimSpace": strings.TrimSpace}).ParseFS(templatesFS, "templates/*.tmpl")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}

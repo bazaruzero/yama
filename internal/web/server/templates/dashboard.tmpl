@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=dynamic-series-3">
+  <link rel="stylesheet" href="/static/app.css?v=graph-description-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=dynamic-series-2" defer></script>
   <script src="/static/zoom.js?v=multi-columns-1" defer></script>
   <script src="/static/stacked.js?v=dynamic-legend-1" defer></script>
   {{if .SingleChart}}<script src="/static/chart-layout.js" defer></script>{{end}}
+  <script src="/static/panel-description.js?v=1" defer></script>
   <script src="/static/app.js?v=dynamic-series-5" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
@@ -76,11 +77,19 @@
   <p id="last-updated">Last updated <time>Awaiting data</time></p>
   <div id="banner" hx-get="/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
   <main class="grid{{if .SingleChart}} grid-single-chart{{end}}">
-    {{range .Panels}}<section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}>
+    {{range $index, $panel := .Panels}}<section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}>
       <header class="panel-header">
-        <div>
+        <div class="panel-title">
           <h2>{{.Graph.Name}}</h2>
-          {{with .Graph.Description}}<p class="panel-desc">{{.}}</p>{{end}}
+          {{if trimSpace .Graph.Description}}
+          {{$descriptionID := printf "panel-description-%d" $index}}
+          <div class="panel-description">
+            <button type="button" class="panel-description-button" aria-label="Description for {{.Graph.Name}}" aria-expanded="false" aria-controls="{{$descriptionID}}"><span aria-hidden="true">i</span></button>
+            <div class="panel-description-popup" id="{{$descriptionID}}" hidden>
+              <div class="panel-description-text">{{.Graph.Description}}</div>
+            </div>
+          </div>
+          {{end}}
         </div>
         <div class="panel-controls">
           <label class="range-control">Panel range
