@@ -31,11 +31,11 @@ func TestRateChartUsesPairsInsideRange(t *testing.T) {
 		lineRuns  int
 	}{
 		{"full", 0, 35 * time.Second, map[int]string{5: "10", 10: "20", 20: "5", 25: "0", 35: "10"},
-			[]string{"current 10/s", "min 0/s", "max 20/s", "mean 9.00/s"}, 2},
+			[]string{"current 10.00/s", "min 0.00/s", "max 20.00/s", "mean 9.00/s"}, 2},
 		{"zoom", 5 * time.Second, 20 * time.Second, map[int]string{10: "20", 20: "5"},
-			[]string{"current 5/s", "mean 12.50/s"}, 1},
+			[]string{"current 5.00/s", "mean 12.50/s"}, 1},
 		{"ends on reset", 0, 30 * time.Second, map[int]string{5: "10", 10: "20", 20: "5", 25: "0"},
-			[]string{"—", "min 0/s", "max 20/s", "mean 8.75/s"}, 1},
+			[]string{"—", "min 0.00/s", "max 20.00/s", "mean 8.75/s"}, 1},
 		{"baseline only", 5 * time.Second, 9 * time.Second, nil, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,6 +72,20 @@ func TestRateChartUsesPairsInsideRange(t *testing.T) {
 	totals := Render(series, Options{From: winFrom, To: winFrom.Add(35 * time.Second)})
 	if !strings.Contains(totals.Legend, ">min 15<") || !strings.Contains(totals.Legend, ">max 1200<") {
 		t.Fatal("rendering rates changed the original counter history")
+	}
+}
+
+func TestRateLegendRoundsAfterCalculatingSummaries(t *testing.T) {
+	series := []Series{{Name: "commits", Points: []agent.Point{
+		{Timestamp: winFrom, Value: 0},
+		{Timestamp: winFrom.Add(time.Second), Value: 1.005},
+		{Timestamp: winFrom.Add(2 * time.Second), Value: 4.004398685050719},
+	}}}
+	view := Render(series, Options{From: winFrom, To: winFrom.Add(2 * time.Second), Rate: true})
+	for _, want := range []string{"current 3.00/s", "min 1.01/s", "max 3.00/s", "mean 2.00/s"} {
+		if !strings.Contains(view.Legend, ">"+want+"<") {
+			t.Errorf("legend missing %q: %s", want, view.Legend)
+		}
 	}
 }
 

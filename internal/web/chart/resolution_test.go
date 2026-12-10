@@ -289,8 +289,8 @@ func TestIntervalMeanPreservesHalfCents(t *testing.T) {
 					mean.merge(tail)
 				}
 				got := mean.average()
-				if got != tc.mean || formatMean(got) != tc.text {
-					t.Fatalf("mean %.17g formats as %q, want %v formatted as %q", got, formatMean(got), tc.mean, tc.text)
+				if got != tc.mean || formatTwoDecimals(got) != tc.text {
+					t.Fatalf("mean %.17g formats as %q, want %v formatted as %q", got, formatTwoDecimals(got), tc.mean, tc.text)
 				}
 			})
 		}

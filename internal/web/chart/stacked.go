@@ -315,7 +315,7 @@ func stackedLegend(ctx context.Context, categories map[string]*stackCategory, la
 			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, decimalValue(value))
 		}
 		fmt.Fprintf(&b, ` <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
-			decimalValue(category.min), decimalValue(category.max), formatMean(category.mean.average()))
+			decimalValue(category.min), decimalValue(category.max), formatTwoDecimals(category.mean.average()))
 	}
 	b.WriteString(`</ul>`)
 	return b.String()

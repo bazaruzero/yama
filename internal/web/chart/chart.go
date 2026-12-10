@@ -308,12 +308,14 @@ func Legend(series []Series) string {
 		fmt.Fprintf(&b, `<span class="legend-name">%s</span>`, name)
 		if !s.Hidden {
 			suffix := ""
+			format := decimalValue
 			if s.rate {
 				suffix = "/s"
+				format = formatTwoDecimals
 			}
 			current := "—"
 			if len(s.Points) > 0 && !s.currentRateMissing {
-				current = decimalValue(s.Points[len(s.Points)-1].Value) + suffix
+				current = format(s.Points[len(s.Points)-1].Value) + suffix
 				if visible == 1 {
 					current = "current " + current
 				}
@@ -327,7 +329,7 @@ func Legend(series []Series) string {
 						high = max(high, p.Value)
 					}
 					fmt.Fprintf(&b, ` <span class="legend-min">min %s%s</span> <span class="legend-max">max %s%s</span>`,
-						decimalValue(low), suffix, decimalValue(high), suffix)
+						format(low), suffix, format(high), suffix)
 				}
 				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s.Points), suffix)
 			}
@@ -351,11 +353,11 @@ func meanValue(points []agent.Point) string {
 	for _, point := range points {
 		mean.add(point.Value)
 	}
-	return formatMean(mean.average())
+	return formatTwoDecimals(mean.average())
 }
 
-func formatMean(mean float64) string {
-	whole, fraction, _ := strings.Cut(decimalValue(math.Abs(mean)), ".")
+func formatTwoDecimals(value float64) string {
+	whole, fraction, _ := strings.Cut(decimalValue(math.Abs(value)), ".")
 	fraction += "000"
 	text := whole + "." + fraction[:2]
 	if fraction[2] >= '5' {
@@ -365,7 +367,7 @@ func formatMean(mean float64) string {
 		cents++
 		text = fmt.Sprintf("%d.%02d", cents/100, cents%100)
 	}
-	if mean < 0 && text != "0.00" {
+	if value < 0 && text != "0.00" {
 		return "-" + text
 	}
 	return text

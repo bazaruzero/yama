@@ -17,7 +17,7 @@ const sample = [
 const commits = 'we.CPU';
 const rollbacks = 'we.IO';
 
-async function open(t, {columns = false, end = 40, dense = false} = {}) {
+async function open(t, {columns = false, end = 40, dense = false, samples = sample} = {}) {
   const graphsYAML = [
     'graphs:',
     '  - name: Rate',
@@ -29,7 +29,7 @@ async function open(t, {columns = false, end = 40, dense = false} = {}) {
   const fixture = await launch(t, family, {namedStack: true, graphsYAML});
   fixture.useSnapshots(dense
     ? Array.from({length: 3005}, (_, i) => snapshot(stamp(i), [['CPU', 2 * Math.floor(i / 2)]]))
-    : sample.map(([at, c, r]) => snapshot(stamp(at), [['CPU', c], ['IO', r]])));
+    : samples.map(([at, c, r]) => snapshot(stamp(at), [['CPU', c], ['IO', r]])));
   const context = await browser.newContext({viewport: {width: 960, height: 860}});
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
@@ -95,7 +95,7 @@ test('a local rate zoom matches a fetched view and retains the reset gap', async
   assert.equal(await panel.locator('.threshold-line').getAttribute('data-threshold-caption'), 'Limit · 15/s');
   const zoomedURL = page.url();
   await panel.locator('rect.hit[data-time="' + stamp(25) + '"]').hover();
-  assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), commits + ' · 0/s');
+  assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), commits + ' · 0.00/s');
 
   // This second drag selects only the reading at second 20.
   await zoomWithoutRequest(page, svg, fixture, 0.43, 0.56);
@@ -117,9 +117,34 @@ test('a local stacked rate zoom omits only the reset series at the ending sample
   ];
   assert.deepEqual(await plotted(panel), expected);
   assert.equal(await panel.locator('.legend-chip[data-series="' + commits + '"] .legend-current').textContent(), '—');
-  assert.equal(await panel.locator('.legend-chip[data-series="' + rollbacks + '"] .legend-current').textContent(), '1/s');
+  assert.equal(await panel.locator('.legend-chip[data-series="' + rollbacks + '"] .legend-current').textContent(), '1.00/s');
   await page.reload();
   assert.deepEqual(await plotted(panel), expected);
+});
+
+test('fractional rates display two decimals on initial render, local zoom and refresh', async t => {
+  const samples = [[0, 0, 0], [5, 0, 0], [10, 5.025, 0], [20, 35.01898685050719, 0]];
+  const {fixture, page, panel, svg} = await open(t, {samples});
+  const latest = panel.locator('rect.hit[data-time="' + stamp(20) + '"]');
+  const current = panel.locator('.legend-current');
+  const assertLatest = async () => {
+    assert.equal(await current.textContent(), 'current 3.00/s');
+    assert.ok(Number(await latest.getAttribute('data-value')) < 3);
+    await latest.hover();
+    assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), commits + ' · 3.00/s');
+  };
+  await assertLatest();
+
+  await zoomWithoutRequest(page, svg, fixture, 0.11, 0.8);
+  assert.equal(await panel.locator('.legend-min').textContent(), 'min 1.01/s');
+  assert.equal(await panel.locator('.legend-max').textContent(), 'max 3.00/s');
+  assert.equal(await panel.locator('.legend-mean').textContent(), 'mean 2.00/s');
+  await assertLatest();
+
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/panels/Rate');
+  await page.getByRole('button', {name: 'Refresh now'}).click();
+  assert.ok((await refreshed).ok());
+  await assertLatest();
 });
 
 test('a dense rate view fetches exact bounds on zoom and starts calculation at the new baseline', async t => {

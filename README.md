@@ -363,7 +363,8 @@ baseline. A decrease creates a gap and establishes a new baseline. A zero
 increase is a measured zero. At least one valid pair is needed to draw the
 chart. In dense ranges the panel averages the calculated rates in each display
 interval. Legend statistics use the rates before that averaging. Configure
-thresholds in the same units per second.
+thresholds in the same units per second. The legend and hover readings
+display rates with two decimal places.
 
 ### 2. Run
 

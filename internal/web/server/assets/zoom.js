@@ -106,21 +106,26 @@
     return Math.max(-limit, Math.min(limit, (sum + correction) / values.length)) * scale;
   }
 
-  function mean(values) {
-    const average = scaledMean(values);
-    const [whole, fraction = ""] = decimal(Math.abs(average)).split(".");
+  function formatTwoDecimals(value) {
+    const [whole, fraction = ""] = decimal(Math.abs(value)).split(".");
     const digits = fraction.padEnd(3, "0");
     let text = whole + "." + digits.slice(0, 2);
     if (digits[2] >= "5") {
       const cents = BigInt(whole + digits.slice(0, 2)) + 1n;
       text = String(cents / 100n) + "." + String(cents % 100n).padStart(2, "0");
     }
-    return average < 0 && text !== "0.00" ? "-" + text : text;
+    return value < 0 && text !== "0.00" ? "-" + text : text;
+  }
+
+  function mean(values) {
+    return formatTwoDecimals(scaledMean(values));
   }
 
   function legend(root, series, visible) {
     const list = element(root, "ul", {class: "legend", "aria-label": "Series"});
-    const suffix = root.hasAttribute("data-rate") ? "/s" : "";
+    const rate = root.hasAttribute("data-rate");
+    const suffix = rate ? "/s" : "";
+    const format = rate ? formatTwoDecimals : decimal;
     for (const s of series) {
       const chip = element(list, "li", {class: "legend-chip", "data-series": s.name,
         "data-series-index": s.index, style: "--series-color:" + s.color});
@@ -134,13 +139,13 @@
         element(label, tag, {class: "legend-" + name}, text);
       }
       const current = values.length && !s.currentRateMissing
-        ? (visible === 1 ? "current " : "") + decimal(values.at(-1)) + suffix
+        ? (visible === 1 ? "current " : "") + format(values.at(-1)) + suffix
         : "—";
       summary("strong", "current", current);
       if (!values.length) continue;
       if (visible === 1) {
-        summary("span", "min", "min " + decimal(Math.min(...values)) + suffix);
-        summary("span", "max", "max " + decimal(Math.max(...values)) + suffix);
+        summary("span", "min", "min " + format(Math.min(...values)) + suffix);
+        summary("span", "max", "max " + format(Math.max(...values)) + suffix);
       }
       summary("span", "mean", "mean " + mean(values) + suffix);
     }
@@ -445,6 +450,6 @@
   }
 
   window.YamaZoom = {read, render};
-  window.YamaPlot = {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading,
+  window.YamaPlot = {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading, formatTwoDecimals,
     columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair};
 })();

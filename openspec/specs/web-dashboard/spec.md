@@ -12,7 +12,7 @@ The vertical chart domain SHALL reserve at least eight percent of the observed v
 - **THEN** its upper tick is above 2 and its reported maximum remains 2
 
 ### Requirement: Decimal chart summaries and range mean
-Tooltip and legend values SHALL display large numbers in full decimal notation. The current, minimum, maximum and tooltip displays SHALL retain their existing precision. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible named series or dynamic category with readings SHALL show its arithmetic mean over all its observations within the effective panel range, before rendering reduction. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL display two decimal places, with halfway values rounded away from zero. Out-of-range readings and missing observations SHALL NOT contribute.
+Tooltip and legend values SHALL display large numbers in full decimal notation. For recorded metric values, the current, minimum, maximum and tooltip displays SHALL retain their existing precision. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible named series or dynamic category with readings SHALL show its arithmetic mean over all its observations within the effective panel range, before rendering reduction. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL display two decimal places, with halfway values rounded away from zero. Out-of-range readings and missing observations SHALL NOT contribute.
 
 #### Scenario: Large current value
 - **WHEN** a visible series has a current value of 1809010
@@ -821,7 +821,7 @@ These behaviors SHALL apply to named lines, named single and adjacent columns, n
 
 For each visible series on a rate graph, the dashboard and standalone chart SHALL calculate a rate for two consecutive original readings from the same verified source and within the inclusive effective range. The first reading SHALL establish a baseline. For a valid pair, the plotted value SHALL be the increase divided by the elapsed seconds, including fractional seconds, at the later timestamp. Missed collections SHALL extend the elapsed interval. A decrease SHALL establish a new baseline and create a gap in the line and fill or omit the column segment. A non-increasing timestamp or a non-finite computed rate SHALL yield no rate for that pair. A measured zero SHALL remain inspectable.
 
-Full-resolution positions and display budgets SHALL use valid rates. Completeness for local zoom SHALL use original readings. Dense views SHALL average valid rates assigned by their later timestamps using the existing interval rules. A rate line and its fill SHALL break across a reset, including when consecutive display intervals have their last and first contributing rates on opposite sides of a reset. A dense column SHALL contain a series segment only when its interval has a valid rate. Thresholds and axis scale SHALL use the plotted units per second. Inspection SHALL identify these units and preserve individual rate precision.
+Full-resolution positions and display budgets SHALL use valid rates. Completeness for local zoom SHALL use original readings. Dense views SHALL average valid rates assigned by their later timestamps using the existing interval rules. A rate line and its fill SHALL break across a reset, including when consecutive display intervals have their last and first contributing rates on opposite sides of a reset. A dense column SHALL contain a series segment only when its interval has a valid rate. Thresholds and axis scale SHALL use the plotted units per second. The legend and hover readings SHALL display rates with two decimal places and identify the units per second. Halfway values SHALL round away from zero. Rate calculations, interval aggregation, and plot geometry SHALL use the original precision.
 
 The legend SHALL use valid rates before averaging. The current value for each visible series SHALL be available when its latest reading completes a valid pair. An effective range containing no valid pair across the visible series SHALL show a no-data state. A local zoom and a fetched view of the same effective bounds SHALL yield the same rates, gaps, and summaries. Zoom, refresh, series selection and history SHALL preserve these semantics.
 
@@ -836,6 +836,12 @@ The legend SHALL use valid rates before averaging. The current value for each vi
 - **WHEN** commits decrease while rollbacks continue increasing on a rate stack
 - **THEN** rollbacks have a segment and current rate at that timestamp and commits have neither
 - **AND** historical rate summaries for commits remain available
+
+#### Scenario: Display of fractional rates
+
+- **WHEN** the latest rate is 2.999398685050719 per second
+- **THEN** the legend and sample tooltip show 3.00 per second after initial rendering, refresh, and local zoom
+- **AND** summaries and chart positions are calculated from the unrounded rates
 
 #### Scenario: Zoom and exact range
 
