@@ -30,4 +30,4 @@ Work in the current `main` checkout. Use the existing API and dependencies. Only
 - [x] In `internal/web/server/testdata/graph_rate.cjs`, compare original and narrowed ranges, reset gaps, and column values using a real drag with refresh paused. Assert zero network requests for a covered local zoom and compare it with the same range loaded via HTTP. Run the browser test against a build with the server behavior and verify that the local view still fails.
 - [x] Teach `zoom.js` to derive per-series rates after clipping. Use the existing named stack rendering and coverage checks. Verify it preserves an explicit zero and represents a final reset without a stale current value. Run the rate test and existing browser regressions.
 - [x] Update the README and graph example, run the repository lint, tests, and build, and obtain independent review.
-- [ ] Record verification and sync the OpenSpec change.
+- [x] Record verification and sync the OpenSpec change.

@@ -319,7 +319,7 @@ A nonempty valid range within both inclusive limits SHALL draw every original va
 ### Requirement: Interval means on time-series charts
 In interval mode the web frontend SHALL divide the selected period into consecutive equal-duration intervals shared by all visible series, with a final interval clipped to the selection. It SHALL choose a width that fits both the time-position and plotted-value limits, and widen it when needed. On fixed bounds the same input SHALL produce the same intervals. Every original observation SHALL contribute to exactly one interval. An observation on an internal boundary SHALL belong to the following interval and one at the inclusive selection end SHALL belong to the last interval.
 
-For each series or category the plotted value SHALL be the arithmetic mean of its own recorded values in that interval, including measured zeros. Missing series or snapshots SHALL NOT insert a zero or disqualify observations from their peers. Counter readings SHALL be averaged in their original displayed unit. The data marks and interval readout SHALL present only those per-series means and interval bounds alongside any existing configured threshold inspection. Each occupied interval SHALL draw one line value, one column value or one stack segment value per observed visible series. For each series, an interval with no observations SHALL leave a gap without line or area interpolation across it. Range statistics SHALL weight original observations independently of interval sizes and sample counts.
+For each series or category the plotted value SHALL be the arithmetic mean of its own recorded values in that interval, including measured zeros. Missing series or snapshots SHALL NOT insert a zero or disqualify observations from their peers. A rate graph SHALL average valid calculated rates. Other counter graphs SHALL average cumulative readings in their original displayed unit. The data marks and interval readout SHALL present only those per-series means and interval bounds alongside any existing configured threshold inspection. Each occupied interval SHALL draw one line value, one column value or one stack segment value per observed visible series. For each series, an interval with no observations SHALL leave a gap without line or area interpolation across it. Range statistics SHALL weight original observations independently of interval sizes and sample counts.
 
 #### Scenario: Six hours of five-second collection
 
@@ -816,3 +816,40 @@ These behaviors SHALL apply to named lines, named single and adjacent columns, n
 #### Scenario: Zero observations and empty range
 - **WHEN** the graph initially has recorded zeros and then changes to an interval without data
 - **THEN** the threshold is visible on the initial plot and the empty interval shows the ordinary no-data state
+
+### Requirement: Rate display for named counter series
+
+For each visible series on a rate graph, the dashboard and standalone chart SHALL calculate a rate for two consecutive original readings from the same verified source and within the inclusive effective range. The first reading SHALL establish a baseline. For a valid pair, the plotted value SHALL be the increase divided by the elapsed seconds, including fractional seconds, at the later timestamp. Missed collections SHALL extend the elapsed interval. A decrease SHALL establish a new baseline and create a gap in the line and fill or omit the column segment. A non-increasing timestamp or a non-finite computed rate SHALL yield no rate for that pair. A measured zero SHALL remain inspectable.
+
+Full-resolution positions and display budgets SHALL use valid rates. Completeness for local zoom SHALL use original readings. Dense views SHALL average valid rates assigned by their later timestamps using the existing interval rules. A rate line and its fill SHALL break across a reset, including when consecutive display intervals have their last and first contributing rates on opposite sides of a reset. A dense column SHALL contain a series segment only when its interval has a valid rate. Thresholds and axis scale SHALL use the plotted units per second. Inspection SHALL identify these units and preserve individual rate precision.
+
+The legend SHALL use valid rates before averaging. The current value for each visible series SHALL be available when its latest reading completes a valid pair. An effective range containing no valid pair across the visible series SHALL show a no-data state. A local zoom and a fetched view of the same effective bounds SHALL yield the same rates, gaps, and summaries. Zoom, refresh, series selection and history SHALL preserve these semantics.
+
+#### Scenario: Irregular cadence and reset
+
+- **WHEN** readings of 1000, 1050, 1150, 1200, 1200, 15 and 65 arrive at seconds 0, 5, 10, 20, 25, 30 and 35
+- **THEN** the rates at seconds 5, 10, 20, 25 and 35 are 10, 20, 5, 0 and 10 per second
+- **AND** there is a gap at the reset and the legend mean is 9.00 per second
+
+#### Scenario: Latest reading resets one series
+
+- **WHEN** commits decrease while rollbacks continue increasing on a rate stack
+- **THEN** rollbacks have a segment and current rate at that timestamp and commits have neither
+- **AND** historical rate summaries for commits remain available
+
+#### Scenario: Zoom and exact range
+
+- **WHEN** an operator zooms the irregular example to seconds 5 through 20 inclusive
+- **THEN** 1050 becomes the baseline and the resulting rates are 20 and 5 per second, with mean 12.50
+- **AND** local reuse of verified originals and an exact fetch agree
+
+#### Scenario: Dense view
+
+- **WHEN** the display interval from second 20 up to second 30 contains rates of 5 and 0
+- **THEN** the plotted mean is 2.5 per second and inspection identifies the interval
+- **AND** a full-resolution zoom including the predecessor shows both rates separately
+
+#### Scenario: Insufficient readings or source transition
+
+- **WHEN** the effective range contains only a baseline for each visible series, including after a source change
+- **THEN** the panel shows no data for the rate and uses only the new source for subsequent pairs
