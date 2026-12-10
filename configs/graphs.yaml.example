@@ -11,7 +11,8 @@
 # palette at their list position. family colors are assigned automatically.
 # Set transparency for a metric or family panel as an integer from 0 to 100.
 # At 0, marks are invisible and values stay inspectable. At 100, marks use
-# their full base color. Named line fills keep a light, scaled gradient.
+# their full base color, including dense columns drawn over the chart grid.
+# Named line fills keep a light, scaled gradient.
 # Hover honors the setting. Omit it for the default appearance.
 # Add optional thresholds at graph level. Each entry needs a finite numeric
 # value in Y-axis units. Use 80 for percentages or 0.8 for ratios from 0 to 1.

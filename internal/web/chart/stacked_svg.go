@@ -48,10 +48,11 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 	var b strings.Builder
 	writeChartStart(&b, from, to, axis.left, opts.CompactYAxis, family, frames[0].interval.present())
 	writeAxes(&b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest)
-	b.WriteString(`<g class="stack-plot">`)
 	if opts.Columns {
+		b.WriteString(`<g class="stack-plot column-plot">`)
 		writeStackBars(ctx, &b, frames, axis, x)
 	} else {
+		b.WriteString(`<g class="stack-plot">`)
 		writeStackArea(ctx, &b, frames, axis, x)
 	}
 	if ctx.Err() != nil {

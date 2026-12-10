@@ -245,7 +245,7 @@
     const svg = chartElement(root, from, to, axis.left, compact, family.replaceAll("\0", "\uFFFD"));
     if (family.includes("\0")) svg.dataset.familyIdentity = JSON.stringify(family);
     axes(svg, axis, start, span, x, frames.find(frame => frame.samples.length).time, compact);
-    const plot = element(svg, "g", {class: "stack-plot"});
+    const plot = element(svg, "g", {class: columns ? "stack-plot column-plot" : "stack-plot"});
     if (columns) drawBars(plot, frames, axis, x);
     else drawArea(plot, frames, categories, axis, x);
     let left = axis.left;

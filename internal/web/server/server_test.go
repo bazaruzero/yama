@@ -35,6 +35,7 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/app.css", "text/css", ".legend-current"},
 		{"/static/axis-labels.js", "text/javascript", "YamaAxis"},
 		{"/static/chart-layout.js", "text/javascript", "YamaChartLayout"},
+		{"/static/column-paint.js", "text/javascript", "YamaColumnPaint"},
 		{"/static/panel-description.js", "text/javascript", "aria-expanded"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
 	} {
@@ -272,7 +273,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=graph-thresholds-1"`, `href="/static/app.css?v=graph-thresholds-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=dense-column-opacity-1"`, `href="/static/app.css?v=graph-thresholds-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -282,16 +283,18 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 func TestChartScriptOrder(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
 	for path, scripts := range map[string][]string{
-		"/":              {"axis-labels", "zoom", "stacked", "panel-description", "app"},
-		"/chart?panel=A": {"axis-labels", "zoom", "stacked", "chart-layout", "panel-description", "app"},
+		"/":              {"axis-labels", "zoom", "stacked", "column-paint", "panel-description", "app"},
+		"/chart?panel=A": {"axis-labels", "zoom", "stacked", "chart-layout", "column-paint", "panel-description", "app"},
 	} {
 		page := get(t, ts.URL+path)
 		last := -1
 		for _, script := range scripts {
 			asset := script + ".js"
 			switch script {
-			case "axis-labels", "zoom", "stacked", "app":
+			case "axis-labels":
 				asset += "?v=graph-thresholds-1"
+			case "zoom", "stacked", "app":
+				asset += "?v=dense-column-opacity-1"
 			case "panel-description":
 				asset += "?v=1"
 			}

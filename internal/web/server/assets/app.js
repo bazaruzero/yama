@@ -409,6 +409,7 @@
     }
     localizeCharts(body);
     chartLayout?.refresh(body);
+    window.YamaColumnPaint.refresh(body);
     restorePanelFocus(body);
     restore();
   }
@@ -1261,6 +1262,7 @@
   chartLayout?.observe(body => {
     if (drag?.body === body) cancelDrag();
     chartLayout.refresh(body);
+    window.YamaColumnPaint.refresh(body);
     restore();
   });
   for (const type of ["htmx:responseError", "htmx:sendError", "htmx:timeout"]) {

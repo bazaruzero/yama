@@ -272,6 +272,7 @@
   }
 
   function metricColumns(svg, hits, axis) {
+    const plot = element(svg, "g", {class: "column-plot"});
     hits.sort((a, b) => Number(a.point.time - b.point.time));
     const baseline = axis.y(0);
     let previous = -Infinity, hitLeft = axis.left;
@@ -283,7 +284,7 @@
       const hitRight = end < hits.length ? (at + next) / 2 : right;
       const [left, edge] = columnBounds(at, previous, next, axis.left);
       const step = (edge - left) / (end - i);
-      const column = element(svg, "g", {class: "chart-column", "data-time": point.timestamp, fill: "transparent"});
+      const column = element(plot, "g", {class: "chart-column", "data-time": point.timestamp, fill: "transparent"});
       for (let j = i; j < end; j++) {
         const hit = hits[j], start = left + (j - i) * step;
         let y = Math.min(baseline, hit.y), height = Math.abs(hit.y - baseline);
