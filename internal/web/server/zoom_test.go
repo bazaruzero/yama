@@ -128,7 +128,7 @@ func TestZoomAssetDelivery(t *testing.T) {
 		"/static/axis-labels.js?v=graph-thresholds-1",
 		"/static/zoom.js?v=dense-column-opacity-1",
 		"/static/stacked.js?v=dense-column-opacity-1",
-		"/static/column-paint.js",
+		"/static/column-paint.js?v=1",
 		"/static/app.js?v=dense-column-opacity-1",
 	} {
 		t.Run(path, func(t *testing.T) {

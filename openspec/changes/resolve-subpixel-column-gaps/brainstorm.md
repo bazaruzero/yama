@@ -1,0 +1,3 @@
+The operator observed pale seams between otherwise solid Lock columns after dragging to a 24-minute selection. The supplied chart URL showed 713 raw stacks at device pixel ratio 1. The median Lock column width was 1.985 pixels, its pitch 2.363 pixels, and its edge gap 0.378 pixels. Browser fill opacity was 1, and the applied range had no selection overlay.
+
+The original rule used mark width and center spacing to decide when to saturate painted alpha. A center-to-center threshold misses the measured case. Measure the gap that causes the visual symptom and reuse the existing paint treatment. A higher fixed center threshold would still guess at gaps on irregular cadences, clipped intervals and adjacent-series layouts.

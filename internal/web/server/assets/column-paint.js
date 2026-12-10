@@ -2,7 +2,9 @@
 (() => {
   const opaquePanels = '.panel[data-column-chart][data-plot-opacity="100"]';
   const plots = new WeakMap();
-  const filter = "url(#opaque-column-paint)";
+  const filterId = "opaque-column-paint";
+  const {element} = window.YamaPlot;
+  let filterSerial = 0;
 
   function measure(layer) {
     const columns = Array.from(layer.querySelectorAll(":scope > .chart-column"), node => {
@@ -15,48 +17,87 @@
         right = Math.max(right, x + span);
         width = Math.min(width, span);
       }
-      return {node, center: (left + right) / 2, width};
+      return {node, left, right, width};
     });
     return {layer, columns, groups: [], signature: ""};
   }
 
-  function denseRuns(columns, scale) {
-    const dense = columns.map(({width}) => width * scale < 1);
-    for (let index = 1; index < columns.length; index++) {
-      // Two columns need room for a painted pixel and a gap per time step.
-      const pitch = columns[index].center - columns[index - 1].center;
-      if (pitch * scale < 2) dense[index] = dense[index - 1] = true;
-    }
+  function gapPixel(left, right, scale, offset) {
+    const from = left * scale + offset, to = right * scale + offset;
+    if (Math.ceil(from) + 1 <= to) return null;
+    return Math.floor((from + to) / 2);
+  }
+
+  function denseRuns(columns, scale, offset) {
+    const gaps = columns.map(({left}, index) => index ? left - columns[index - 1].right : Infinity);
+    const narrow = gaps.map(gap => gap * scale < 1);
+    const dense = columns.map(({width}, index) => width * scale < 1 || narrow[index] || narrow[index + 1]);
     const runs = [];
     let start = null;
     for (let index = 0; index <= dense.length; index++) {
-      if (dense[index]) {
-        start ??= index;
-      } else if (start !== null) {
+      if (start !== null && (!dense[index] || !narrow[index])) {
         runs.push([start, index]);
         start = null;
       }
+      if (dense[index]) start ??= index;
     }
-    return runs;
+
+    return runs.map(([start, end], index) => {
+      // A clear gap pixel needs no help. If both filtered edges touch every
+      // pixel in a visible gap, keep the center pixel's original coverage.
+      const first = columns[start], last = columns[end - 1];
+      const before = runs[index - 1]?.[1] === start && gaps[start] * scale < 2
+        ? gapPixel(columns[start - 1].right, first.left, scale, offset) : null;
+      const after = runs[index + 1]?.[0] === end && gaps[end] * scale < 2
+        ? gapPixel(last.right, columns[end].left, scale, offset) : null;
+      if (before === null && after === null) return [start, end];
+      // Crop at the centers of the pixels next to the preserved gap pixel.
+      const left = before === null ? first.left : Math.max(first.left, (before + 1.5 - offset) / scale);
+      const right = after === null ? last.right : Math.min(last.right, (after - 0.5 - offset) / scale);
+      return [start, end, left, right];
+    });
+  }
+
+  function applyFilter(group, left, right) {
+    if (left === undefined) {
+      group.setAttribute("filter", `url(#${filterId})`);
+      return;
+    }
+    if (left >= right) return;
+
+    const defs = element(group, "defs");
+    const filter = document.getElementById(filterId).cloneNode(true);
+    filter.id = `${filterId}-${++filterSerial}`;
+    filter.setAttribute("primitiveUnits", "userSpaceOnUse");
+    const opaque = filter.firstElementChild;
+    opaque.setAttribute("x", left);
+    opaque.setAttribute("width", right - left);
+    opaque.setAttribute("result", "opaque");
+    const merge = element(filter, "feMerge");
+    element(merge, "feMergeNode", {in: "SourceGraphic"});
+    element(merge, "feMergeNode", {in: "opaque"});
+    defs.append(filter);
+    group.setAttribute("filter", `url(#${filter.id})`);
   }
 
   function paint(plot) {
     if (!plot) return;
     const {layer, columns} = plot;
     const matrix = layer.getScreenCTM();
-    const scale = matrix ? Math.abs(matrix.a) * window.devicePixelRatio : 0;
-    const runs = scale > 0 ? denseRuns(columns, scale) : [];
+    const ratio = window.devicePixelRatio;
+    const scale = matrix ? matrix.a * ratio : 0;
+    const runs = scale > 0 ? denseRuns(columns, scale, matrix.e * ratio) : [];
     const signature = runs.join("|");
     if (signature === plot.signature) return;
 
     // Group only the crowded parts so an isolated narrow bar cannot affect
     // the space between columns elsewhere. Keep plotting and hit order.
-    for (const group of plot.groups) group.replaceWith(...group.children);
-    plot.groups = runs.map(([start, end]) => {
+    for (const group of plot.groups) group.replaceWith(...group.querySelectorAll(":scope > .chart-column"));
+    plot.groups = runs.map(([start, end, left, right]) => {
       const group = document.createElementNS(layer.namespaceURI, "g");
-      group.setAttribute("filter", filter);
       layer.insertBefore(group, columns[start].node);
       group.append(...columns.slice(start, end).map(({node}) => node));
+      applyFilter(group, left, right);
       return group;
     });
     plot.signature = signature;

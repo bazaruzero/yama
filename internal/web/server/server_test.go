@@ -295,7 +295,7 @@ func TestChartScriptOrder(t *testing.T) {
 				asset += "?v=graph-thresholds-1"
 			case "zoom", "stacked", "app":
 				asset += "?v=dense-column-opacity-1"
-			case "panel-description":
+			case "panel-description", "column-paint":
 				asset += "?v=1"
 			}
 			index := strings.Index(page, `src="/static/`+asset+`" defer`)

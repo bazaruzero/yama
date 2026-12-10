@@ -272,9 +272,10 @@ set its own `color_hex` within the `thresholds` list.
 to named lines, columns, and stacks, as well as dynamic stacked areas and
 columns. At `0`, plotted marks are invisible and values remain inspectable in
 the tooltip and legend. At `100`, strokes, solid fills, and sample marks show
-the full base color from `color_hex` or the palette. Dense columns keep solid
-colors over the grid at both original and interval-mean resolution. The grid
-remains visible in gaps that the display can resolve. Named line fills keep a
+the full base color from `color_hex` or the palette. Columns with spacing below
+one screen pixel keep solid colors over the grid, including after zoom and at
+both original and interval-mean resolution. The grid remains visible in gaps
+that the display can resolve. Named line fills keep a
 light gradient that fades to zero at the baseline. The gradient peaks at 18%
 of the configured opacity with one visible series or 9% with several. Hover
 respects an explicit setting. If omitted, the chart uses its default appearance
