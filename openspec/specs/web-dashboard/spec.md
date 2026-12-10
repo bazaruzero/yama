@@ -175,6 +175,8 @@ Named-series graphs in standard mode SHALL render smooth lines with translucent 
 
 When a graph sets `transparency`, the percentage SHALL set the opacity of its plotted line strokes, solid column and stack fills, and sample marks, using each series' configured or palette color. This applies to named lines, single and adjacent named columns, named stacked columns, dynamic stacked areas, and dynamic stacked columns. Named line fills SHALL remain gradients, fading to zero opacity at the baseline. Their peak opacity SHALL be the configured percentage multiplied by 18% for one visible series or 9% for several. At `0`, the data marks SHALL remain invisible during inspection. Axes, grid, crosshair, controls, legend, tooltip, and reported readings SHALL retain their normal presentation. Column highlighting SHALL respect an explicit opacity, and a graph with the field omitted SHALL retain its existing appearance at rest and during inspection. Opacity SHALL be consistent on the dashboard and in the standalone chart across refresh, selection changes, and local or fetched redraws.
 
+For a graph with columns and `transparency: 100`, the frontend SHALL keep the panel background and grid from showing through sustained bands of densely spaced marks at both raw and interval resolution. The interior of a solid band of one series SHALL show its base color at the rendered screen scale. Neighboring painted segments that share a screen pixel SHALL composite without the chart background in their shared interior. The frontend SHALL keep distinct columns and spacing visible where the display can resolve them. Gaps with enough screen space to be seen SHALL reveal the background and grid. This treatment SHALL apply to paint only and preserve each plotted observation, its position, its series, its height, and its inspection at both resolutions. It SHALL follow resizing, refresh, series visibility changes and both local and fetched zoom on the dashboard and standalone chart. Configured threshold lines and the hover crosshair SHALL continue to paint above the data.
+
 #### Scenario: Dense window
 - **WHEN** a panel displays 360 samples
 - **THEN** its raw curve is continuous without per-sample dots and the operator can inspect an individual reading
@@ -199,6 +201,16 @@ When a graph sets `transparency`, the percentage SHALL set the opacity of its pl
 #### Scenario: Graph-local column intensity
 - **WHEN** two graphs show the same series in columns and only one sets `transparency: 100`
 - **THEN** that graph shows fully opaque columns in their base colors and the other retains its standard 70% opacity at rest and 100% opacity while inspected
+
+#### Scenario: Wide and narrow columns use the same solid color
+- **WHEN** a graph with `transparency: 100` shows a continuous band of Lock readings in columns narrower than a display pixel, either from original readings or interval means
+- **THEN** an interior portion of the band paints in the Lock color across the horizontal grid and beside it
+- **AND** after zooming so the spacing is visible, the Lock columns appear individually in the same color
+
+#### Scenario: Occupied and unoccupied parts of a dense stack
+- **WHEN** a dense column view with `transparency: 100` contains a stretch with no Lock segment and a separate interval with no readings
+- **THEN** that stretch shows the other recorded segments up to their total and the empty interval shows the grid and background
+- **AND** inspection distinguishes a recorded zero from an absent series and preserves the displayed timestamps or interval bounds
 
 #### Scenario: Fully transparent data remains inspectable
 - **WHEN** a graph with readings sets `transparency: 0` and the operator inspects a timestamp
