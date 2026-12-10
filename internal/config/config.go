@@ -57,6 +57,8 @@ type AgentConfig struct {
 	Collector CollectorConfig `yaml:"collector"`
 	Storage   StorageConfig   `yaml:"storage"`
 	API       APIConfig       `yaml:"api"`
+	// SQLDir is the configured SQL directory path, empty when omitted.
+	SQLDir string `yaml:"-"`
 }
 
 const (
@@ -77,11 +79,22 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read agent config %q: %w", path, err)
 	}
-	var cfg AgentConfig
+	var file struct {
+		AgentConfig `yaml:",inline"`
+		SQLDir      yaml.Node `yaml:"sql_dir"`
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
+	if err := dec.Decode(&file); err != nil {
 		return nil, fmt.Errorf("parse agent config %q: %w", path, err)
+	}
+	cfg := file.AgentConfig
+	if !file.SQLDir.IsZero() {
+		dir, ok := yamlString(&file.SQLDir)
+		if !ok || strings.TrimSpace(dir) == "" {
+			return nil, fmt.Errorf("agent config %q: sql_dir must be a nonblank string", path)
+		}
+		cfg.SQLDir = dir
 	}
 	if cfg.Postgres.Host == "" {
 		return nil, fmt.Errorf("agent config %q: postgres.host is required", path)
@@ -145,6 +158,7 @@ type Metric struct {
 	Enabled      *bool                 `yaml:"enabled"`
 	Interval     Duration              `yaml:"interval"`
 	QueryTimeout Duration              `yaml:"query_timeout"`
+	queryFile    string
 }
 
 // IsEnabled reports whether the metric should be collected (default true).
@@ -175,11 +189,11 @@ type MetricsConfig struct {
 	Metrics []Metric `yaml:"metrics"`
 }
 
-// Keep type-specific YAML fields as nodes so null is distinguishable from
+// Keep query and type-specific YAML fields as nodes so null is distinguishable from
 // omission and errors can identify the metric and field.
 type metricDefinition struct {
 	Name         string     `yaml:"name"`
-	Query        string     `yaml:"query"`
+	Query        yaml.Node  `yaml:"query"`
 	Type         MetricType `yaml:"type"`
 	Enabled      *bool      `yaml:"enabled"`
 	Interval     Duration   `yaml:"interval"`
@@ -237,7 +251,7 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 	seen := make(map[string]bool)
 	for i, raw := range file.Metrics {
 		m := Metric{
-			Name: raw.Name, Query: raw.Query, Type: raw.Type, Enabled: raw.Enabled,
+			Name: raw.Name, Type: raw.Type, Enabled: raw.Enabled,
 			Interval: raw.Interval, QueryTimeout: raw.QueryTimeout,
 		}
 		if m.Name == "" {
@@ -247,8 +261,8 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 			return nil, fmt.Errorf("metrics config %q: duplicate metric name %q", path, m.Name)
 		}
 		seen[m.Name] = true
-		if m.Query == "" {
-			return nil, fmt.Errorf("metrics config %q: metric %q is missing a query", path, m.Name)
+		if err := raw.applyQuerySource(&m); err != nil {
+			return nil, fmt.Errorf("metrics config %q: metric %q: %w", path, m.Name, err)
 		}
 		if err := raw.applyTypeFields(&m); err != nil {
 			return nil, fmt.Errorf("metrics config %q: %w", path, err)
@@ -273,6 +287,67 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		}
 	}
 	return &cfg, nil
+}
+
+func resolveYAMLAlias(node *yaml.Node) *yaml.Node {
+	if node.Kind == yaml.AliasNode {
+		return node.Alias
+	}
+	return node
+}
+
+func yamlString(node *yaml.Node) (string, bool) {
+	node = resolveYAMLAlias(node)
+	if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!str" {
+		return "", false
+	}
+	return node.Value, true
+}
+
+func (raw *metricDefinition) applyQuerySource(m *Metric) error {
+	if raw.Query.IsZero() {
+		return fmt.Errorf("missing a query")
+	}
+	if query, ok := yamlString(&raw.Query); ok {
+		if query == "" {
+			return fmt.Errorf("query must not be empty")
+		}
+		m.Query = query
+		return nil
+	}
+
+	query := resolveYAMLAlias(&raw.Query)
+	if query.Kind != yaml.MappingNode || query.ShortTag() != "!!map" {
+		return fmt.Errorf("query must be an inline SQL string or a mapping with a file key")
+	}
+	// The outer decoder's KnownFields check does not inspect YAML nodes.
+	var file *yaml.Node
+	for i := 0; i < len(query.Content); i += 2 {
+		key, ok := yamlString(query.Content[i])
+		if !ok {
+			return fmt.Errorf("query mapping key must be the string file")
+		}
+		if key != "file" {
+			return fmt.Errorf("query: unknown field %q (expected file)", key)
+		}
+		if file != nil {
+			return fmt.Errorf("query.file is specified more than once")
+		}
+		file = query.Content[i+1]
+	}
+	if file == nil {
+		return fmt.Errorf("query mapping requires a file key")
+	}
+	name, ok := yamlString(file)
+	if !ok || strings.TrimSpace(name) == "" {
+		return fmt.Errorf("query.file must be a nonblank string")
+	}
+	// Check both path separator styles and Windows drive/stream syntax on every OS.
+	if strings.ContainsAny(name, "/\\:\x00") || !strings.HasSuffix(name, ".sql") {
+		return fmt.Errorf("query.file must be a single filename ending in .sql")
+	}
+	m.queryFile = name
+	return nil
 }
 
 func (raw *metricDefinition) applyTypeFields(m *Metric) error {

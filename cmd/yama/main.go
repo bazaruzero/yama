@@ -34,17 +34,14 @@ func run() error {
 	metricsPath := flag.String("metrics", "metrics.yaml", "path to the metrics config YAML")
 	flag.Parse()
 
+	if os.Getenv("YAMA_LOG_LEVEL") == "debug" {
+		previous := slog.SetLogLoggerLevel(slog.LevelDebug)
+		defer slog.SetLogLoggerLevel(previous)
+	}
 	log := slog.Default()
 
-	cfg, err := config.LoadAgent(*configPath)
+	cfg, mcfg, err := config.Load(*configPath, *metricsPath, log)
 	if err != nil {
-		return err
-	}
-	mcfg, err := config.LoadMetrics(*metricsPath)
-	if err != nil {
-		return err
-	}
-	if err := config.ValidateQueryTimeouts(cfg, mcfg); err != nil {
 		return err
 	}
 	desc, err := source.New(cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)

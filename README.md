@@ -180,6 +180,7 @@ binaries. Restart the affected binary directly when keeping existing history.
 | `postgres.max_db_connections` | `1` | Maximum concurrent PostgreSQL connections, integer at least 1 |
 | `collector.interval` | `10s` | Default collection interval |
 | `collector.query_timeout` | `3s` | Default timeout per metric query |
+| `sql_dir` | Unset | Optional directory for query files, relative to the working directory if the path is relative |
 | `storage.data_dir` | `./data` | Writable Badger directory, relative to the working directory |
 | `api.listen` | `:8080` | HTTP listen address for the agent |
 
@@ -629,6 +630,54 @@ metrics:
       WHERE state = 'active' AND backend_type = 'client backend'
         AND pid <> pg_backend_pid()
 ```
+
+### Queries in SQL files
+
+Set `sql_dir` in `config.yaml` and save the query as `active_sessions.sql`
+in that directory. The relative path in this example starts at the
+agent's working directory.
+
+```yaml
+sql_dir: "./sql"
+```
+
+Replace the inline query with a file mapping in `metrics.yaml`.
+
+```yaml
+metrics:
+  - name: active_sessions
+    type: gauge
+    interval: 5s
+    query_timeout: 2s
+    query: {file: active_sessions.sql}
+```
+
+Any metric type can use a file. The SQL returns the same result shape as
+the inline form. A string value always contains inline SQL. Write the
+mapping to load a file.
+
+- Name a single entry ending in `.sql`, using a filename without slashes,
+  backslashes or colons. A symbolic link can point to a regular file in
+  the same directory or a subdirectory. The entire link chain must stay
+  inside `sql_dir`.
+- Use UTF-8, with LF or CRLF line endings and an optional UTF-8 BOM. A file
+  may use up to 1 MiB (1,048,576 bytes), counting the BOM and line endings.
+  An empty file or a file containing only whitespace is invalid.
+- Give the operating system account that runs `yama` access to open and
+  search the configured directory and read the required files. Keep write
+  access with trusted operators.
+- A configured `sql_dir` must be accessible at startup. All definitions
+  are validated, and only enabled metrics require their files. If a file
+  goes missing, set its metric to `enabled: false` to resume collecting
+  other metrics on restart.
+
+The agent loads each required file once at startup. Restart `yama` after
+editing the SQL. Moving a query into a file preserves history for the same
+metric name and PostgreSQL source. Errors reading files prevent startup,
+and PostgreSQL query errors are reported during collection. The startup
+log summarizes loaded files and metrics. Set `YAMA_LOG_LEVEL=debug` in
+the agent's environment to log the metric name, filename and byte count
+for each enabled file reference.
 
 ### Metric types
 

@@ -1,0 +1,70 @@
+package config
+
+import (
+	"fmt"
+	"log/slog"
+	"path/filepath"
+)
+
+// Load validates both configurations and resolves enabled SQL file references
+// before the agent starts any services.
+func Load(agentPath, metricsPath string, log *slog.Logger) (*AgentConfig, *MetricsConfig, error) {
+	agent, err := LoadAgent(agentPath)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var dir *sqlDirectory
+	if agent.SQLDir != "" {
+		dir, err = openSQLDir(agent.SQLDir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("agent config %q: sql_dir %q: %w", agentPath, agent.SQLDir, err)
+		}
+		defer dir.Close()
+	}
+
+	metrics, err := LoadMetrics(metricsPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := ValidateQueryTimeouts(agent, metrics); err != nil {
+		return nil, nil, fmt.Errorf("validate %q: %w", metricsPath, err)
+	}
+
+	cache := make(map[string]loadedQuery)
+	fileMetrics := 0
+	for i := range metrics.Metrics {
+		metric := &metrics.Metrics[i]
+		if !metric.IsEnabled() || metric.queryFile == "" {
+			continue
+		}
+		if dir == nil {
+			return nil, nil, fmt.Errorf("metrics config %q: metric %q: query.file %q requires sql_dir in %q",
+				metricsPath, metric.Name, metric.queryFile, agentPath)
+		}
+		query, ok := cache[metric.queryFile]
+		if !ok {
+			query, err = dir.read(metric.queryFile)
+			if err != nil {
+				return nil, nil, fmt.Errorf("metrics config %q: metric %q: query.file %q: %w",
+					metricsPath, metric.Name, filepath.Join(dir.path, metric.queryFile), err)
+			}
+			cache[metric.queryFile] = query
+		}
+		metric.Query = query.text
+		fileMetrics++
+	}
+
+	if dir != nil {
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Info("SQL query files loaded", "sql_dir", dir.path, "files", len(cache), "metrics", fileMetrics)
+		for _, metric := range metrics.Metrics {
+			if query, ok := cache[metric.queryFile]; ok && metric.IsEnabled() {
+				log.Debug("SQL file query loaded", "metric", metric.Name, "file", metric.queryFile, "size_bytes", query.size)
+			}
+		}
+	}
+	return agent, metrics, nil
+}

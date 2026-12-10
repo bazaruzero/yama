@@ -1,0 +1,159 @@
+## Purpose
+
+Extend startup validation for SQL query sources in agent and metrics configuration.
+
+## MODIFIED Requirements
+
+### Requirement: Agent configuration file
+The system SHALL load an agent configuration file in YAML format containing at minimum: the PostgreSQL connection fields for the monitored database (`host` and `user` are required; `port` defaults to 5432, `database` defaults to `postgres`, `password` is optional and MAY be supplied via the `PG_PASSWORD` environment variable, `sslmode` defaults to `prefer`, `max_db_connections` is optional and defaults to 1 and SHALL be an integer of at least 1), the global metric collection interval, the data directory for local storage, and the HTTP listen address for the API. The system SHALL apply documented defaults for every optional field. If `max_db_connections` is explicitly set to a value less than 1 (including 0), the system SHALL exit with a non-zero status and an error naming the field.
+
+The optional top-level `sql_dir` SHALL be a nonblank string when present. An omitted `sql_dir` provides no default directory. Resolve a relative path from the agent's working directory. Whenever configured, the path SHALL identify an existing directory that the running agent can open and search. The agent SHALL report an invalid or inaccessible directory before initializing storage, PostgreSQL or collection, including when no enabled metric needs a file. The agent MUST NOT create the directory or require write access.
+
+#### Scenario: Valid minimal config starts the agent
+- **WHEN** the agent is started with a config file containing a valid host and user and all optional fields omitted
+- **THEN** the agent loads the config, applies defaults, and proceeds to start collection and the API
+
+#### Scenario: Password from environment variable
+- **WHEN** the config omits the password field and `PG_PASSWORD` is set in the environment
+- **THEN** the agent uses the environment variable's value as the PostgreSQL password
+
+#### Scenario: Missing host
+- **WHEN** the agent is started with a config file that lacks the PostgreSQL host field
+- **THEN** the agent exits with a non-zero status and an error message naming the missing field
+
+#### Scenario: Missing user
+- **WHEN** the agent is started with a config file that lacks the PostgreSQL user field
+- **THEN** the agent exits with a non-zero status and an error message naming the missing field
+
+#### Scenario: Malformed YAML
+- **WHEN** the agent config file is not valid YAML
+- **THEN** the agent exits with a non-zero status and an error message identifying the file and parse problem
+
+#### Scenario: Default max_db_connections
+- **WHEN** the agent config omits `postgres.max_db_connections`
+- **THEN** the agent limits itself to at most 1 concurrent PostgreSQL connection
+
+#### Scenario: Invalid max_db_connections
+- **WHEN** the agent config sets `postgres.max_db_connections` to 0 or a negative number
+- **THEN** the agent exits with a non-zero status and an error message naming `postgres.max_db_connections` and the minimum value of 1
+
+#### Scenario: SQL directory resolves from the working directory
+- **WHEN** the agent's working directory contains a searchable `sql` directory and a configuration file in another directory sets `sql_dir: ./sql`
+- **THEN** the agent uses the `sql` directory in its working directory
+
+#### Scenario: Invalid directory fails even with no file queries
+- **WHEN** `sql_dir` is explicitly null or blank, points to a nonexistent path or to a file, or cannot be opened and searched by the agent
+- **THEN** the agent exits with non-zero status and an error naming the agent configuration, `sql_dir` and the cause
+
+### Requirement: Metrics configuration file
+The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, a `query`, and a type of `counter`, `gauge`, `multi`, or `dynamic`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Unknown fields SHALL be rejected.
+
+A `query` SHALL be either an inline SQL string or a mapping with exactly one `file` key and a nonblank string value. A string SHALL always be treated as inline SQL, including block scalars and strings ending in `.sql`. A file reference SHALL name a single entry ending in `.sql` inside the configured directory. Absolute paths, volume-qualified names, path separators, colons and parent traversal SHALL be rejected on all platforms. The structure and filename SHALL be validated for all metrics, including those with `enabled: false`.
+
+A `multi` definition SHALL declare a non-empty `columns` map from column name to `counter` or `gauge`. Other types SHALL reject `columns`. A `dynamic` definition SHALL declare one `value_type` of `counter` or `gauge` and distinct nonblank `key_column` and `value_column` aliases. The aliases SHALL match returned names exactly and the base type SHALL apply to every category in that execution. The three dynamic fields SHALL be valid only for `dynamic`.
+
+The system SHALL reject duplicate definition names and collisions between a declared name and a multi child name of the form `<parent>.<column>`.
+
+#### Scenario: Metric with all fields
+- **WHEN** the metrics config defines a metric with name, query, type `gauge`, a custom interval, and a custom query timeout
+- **THEN** that metric is registered for collection at its custom interval with its custom query timeout
+
+#### Scenario: Unknown metric type rejected
+- **WHEN** a metric definition uses a type other than `counter`, `gauge`, `multi`, or `dynamic`
+- **THEN** the agent exits with a non-zero status and an error naming the offending metric
+
+#### Scenario: Duplicate metric names rejected
+- **WHEN** two metric definitions share the same name
+- **THEN** the agent exits with a non-zero status and an error naming the duplicate
+
+#### Scenario: Unknown metric field rejected
+- **WHEN** a metric definition contains a field outside the supported metric configuration fields
+- **THEN** the agent exits with a non-zero status and a parse error identifying the unknown field
+
+#### Scenario: Valid multi metric accepted
+- **WHEN** the metrics config defines a metric with type `multi`, a query, and a `columns` map declaring at least one column with type `counter` or `gauge`
+- **THEN** the metric is registered for collection with its declared columns
+
+#### Scenario: Multi metric without columns rejected
+- **WHEN** a metric with type `multi` omits the `columns` field or declares an empty `columns` map
+- **THEN** the agent exits with a non-zero status and an error naming the metric and the missing `columns` field
+
+#### Scenario: Columns on non-multi metric rejected
+- **WHEN** a metric with type `counter` or `gauge` declares a `columns` field
+- **THEN** the agent exits with a non-zero status and an error naming the metric and stating that `columns` is only valid for type `multi`
+
+#### Scenario: Unknown column type rejected
+- **WHEN** a multi metric's `columns` map declares a column type other than `counter` or `gauge`
+- **THEN** the agent exits with a non-zero status and an error naming the metric and the offending column
+
+#### Scenario: Sub-series name collision rejected
+- **WHEN** a multi metric named `db_stats` declares a column `commits` and another metric (of any type) is named `db_stats.commits`
+- **THEN** the agent exits with a non-zero status and an error naming the colliding names
+
+#### Scenario: Dynamic family accepted
+- **WHEN** a definition declares `type: dynamic`, `value_type: gauge` or `value_type: counter`, and two distinct nonblank result aliases
+- **THEN** the agent registers one dynamic family with its declared base type and column mapping
+
+#### Scenario: Invalid dynamic declaration rejected
+- **WHEN** a dynamic definition has an omitted or unsupported base type, an omitted or blank column alias, matching aliases, or a `columns` map
+- **THEN** the agent exits before starting collection with an error naming the metrics file, family, and offending field
+
+#### Scenario: Dynamic fields on other types rejected
+- **WHEN** a scalar or multi definition supplies a field reserved for dynamic metrics
+- **THEN** the configuration is rejected with an error naming that field
+
+#### Scenario: Inline and file forms coexist
+- **WHEN** one metric uses inline SQL and another uses `query: {file: we.sql}` or the equivalent block mapping
+- **THEN** the agent reads `we.sql` for the file form only, including when an inline string has the value `we.sql`
+
+#### Scenario: Invalid file declaration in a disabled definition
+- **WHEN** a disabled metric declares a missing or null `query`, an empty mapping, a duplicate or unknown key, a non-string file value or an invalid filename
+- **THEN** the agent exits with non-zero status and an error identifying the metrics configuration and the offending query field
+
+## ADDED Requirements
+
+### Requirement: External SQL query files at startup
+For each enabled metric that uses `query.file`, the agent SHALL require `sql_dir` and a readable regular file under that directory. A symbolic link is permitted when all resolution steps stay within the directory and the target is a regular file, including in a subdirectory. Paths leaving the directory, broken or cyclic links, directories and special files SHALL fail. The running agent SHALL need read access to the file. The agent MUST NOT inspect or open a file referenced exclusively by disabled metrics, require the directory to be configured for such a reference, or inspect unrelated entries.
+
+Each required file SHALL be valid UTF-8 and no larger than 1,048,576 bytes, counting all bytes including any initial BOM and line endings. The agent SHALL accept LF and CRLF, strip one leading UTF-8 BOM, and reject an empty or whitespace-only result. Files over the limit SHALL fail without truncation.
+
+After validating both configurations, including effective timeouts, the agent SHALL read each distinct required filename once at startup and keep the query text in memory until restart. This process SHALL complete before storage or PostgreSQL is opened. The same SQL execution, scheduling, result validation and history rules SHALL apply to each metric regardless of query source. File contents SHALL be submitted under the existing single metric query contract. SQL errors and result mismatches SHALL follow the existing collection error policy.
+
+File-loading failures SHALL exit with non-zero status and report the metrics configuration path, metric name, `query.file`, the relevant file path and the cause. Successful validation with configured `sql_dir` SHALL emit one structured INFO summary with the directory, count of distinct filenames read and count of enabled metrics using files. Setting the environment variable `YAMA_LOG_LEVEL=debug` SHALL enable DEBUG records including each enabled referencing metric name, filename and original byte size. The default log level SHALL remain INFO. Loading diagnostics SHALL omit SQL contents. Inline-only startup without `sql_dir` SHALL emit no file-loading diagnostics.
+
+#### Scenario: Disabled file dependency is optional
+- **WHEN** a well-formed `query.file` is referenced only by a disabled metric and the file or `sql_dir` is absent
+- **THEN** the agent starts collection for other metrics without resolving or opening that file, provided the global configuration is valid
+
+#### Scenario: Enabling a metric makes its file required
+- **WHEN** a metric references a file and is enabled, including by omission of `enabled`, and `sql_dir` is omitted or the file is absent or unreadable
+- **THEN** startup fails before opening storage or connecting to PostgreSQL, with the failing reference and cause in the error
+
+#### Scenario: Only links confined to the directory are accepted
+- **WHEN** `we.sql` links to a readable regular file in `sql_dir` or a subdirectory
+- **THEN** the agent loads its SQL, while a chain escaping the directory, broken or cyclic link or non-regular target fails for an enabled reference
+
+#### Scenario: File at the size limit is accepted
+- **WHEN** a file is exactly 1,048,576 bytes of valid UTF-8 with SQL, including an optional BOM and either standard line ending
+- **THEN** the agent accepts it and strips the BOM before collection
+
+#### Scenario: Invalid payload fails startup
+- **WHEN** a file is larger than 1,048,576 bytes, is invalid UTF-8, or is empty or whitespace-only after BOM removal
+- **THEN** the agent fails before collection and reports the file error
+
+#### Scenario: Shared file becomes independent metric queries
+- **WHEN** two enabled metrics use one filename with different intervals
+- **THEN** the agent reads it once at startup and both metrics execute independently with their own schedule and timeout
+- **AND** the INFO summary reports one file and two metrics
+
+#### Scenario: Operator enables file detail logs
+- **WHEN** the agent starts with `YAMA_LOG_LEVEL=debug` and two enabled metrics share a file
+- **THEN** DEBUG records identify both references and the file size without emitting SQL text
+
+#### Scenario: SQL file edits take effect across restart
+- **WHEN** a file is changed or removed while the agent runs
+- **THEN** scheduled runs use the already-loaded query, and the next startup loads the current file or reports that it is missing
+
+#### Scenario: File query errors belong to collection
+- **WHEN** a required file is readable and valid as a file but has invalid SQL or returns the wrong result shape
+- **THEN** the agent starts, logs the affected collection error and keeps scheduling other collections

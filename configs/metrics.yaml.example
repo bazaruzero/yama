@@ -12,6 +12,13 @@ metrics:
     # interval: 5s       # optional, inherits collector.interval
     # query_timeout: 2s  # optional, inherits collector.query_timeout
     # enabled: false     # optional, defaults to true
+
+  # For a file query, configure sql_dir in config.yaml and save the SQL as
+  # select_1.sql (containing SELECT 1) in that directory. Replace the
+  # inline query above with query: {file: select_1.sql}. The agent checks
+  # every definition and reads files only for enabled metrics.
+  # Restart yama after editing a SQL file.
+
   # Use duration strings or integer seconds for interval and query_timeout.
   # The effective timeout must be at most the effective interval, even for
   # disabled metrics. Shorten the timeout when reducing the interval below it.

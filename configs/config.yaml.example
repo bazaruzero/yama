@@ -16,6 +16,10 @@ collector:
   interval: 10s
   query_timeout: 3s
 
+# Optional query directory, relative to the process working directory.
+# If configured, it must be accessible to yama even with no file queries.
+# sql_dir: "./sql"
+
 storage:
   data_dir: "./data"   # writable Badger directory, relative to the process working directory
 
