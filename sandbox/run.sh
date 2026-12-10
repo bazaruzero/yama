@@ -1,6 +1,6 @@
 #!/bin/bash
 
-rm -rf ./logs ./data
+#rm -rf ./logs ./data
 cd ../ && make build && cd ./sandbox
 mkdir -p ./logs ./data
 pkill yama && sleep 2

@@ -1,18 +1,54 @@
-# Graphs configuration — copy to graphs.yaml and edit.
-# One dashboard panel per graph: name is the panel title, metric is the
-# metric name from the agent's metrics.yaml, description is optional.
-# metric accepts a single name or a list of names (any series mixable,
-# including multi-metric sub-series like db_stats.commits).
-# Set column_chart: true on a graph to display columns. The default is false.
 graphs:
-  - name: "Active Sessions"
-    metric: active_sessions
-    description: "abcdefgh"
-  
-  - name: "Commits / Rollbacks"
-    metric: [db_stats.commits, db_stats.rollbacks]
-    description: "two series from one multi-metric query in one panel"
+  - name: "Connection Utilization %"
+    metric: cu
+    thresholds:
+      - value: 80
+        label: "WARNING"
+        color_hex: "#B45309"
+        line_style: dashed
+      - value: 95
+        label: "CRITICAL"
+        color_hex: "#C63D49"
+        line_style: solid
 
-  - name: "Wait activity"
-    family: wait_activity
+  - name: "Transactions"
+    metric: [tx.total, tx.commits, tx.rollbacks]
+    rate: true
+    description: "TPS"
+
+  - name: "Sessions by State"
+    metric: [ss.starting, ss.active, ss.idle, ss.idle_in_transaction, ss.idle_in_transaction_aborted, ss.fastpath_function_call, ss.disabled]
+
+  - name: "Session by User"
+    family: su
     column_chart: true
+
+  - name: "Wait Event Types"
+    column_chart: true
+    transparency: 100
+    metric:
+      - name: wet.CPU
+        color_hex: "#3EA31C"
+      - name: wet.IO
+        color_hex: "#264CC7"
+      - name: wet.Lock
+        color_hex: "#F72107"
+      - name: wet.LWLock
+        color_hex: "#9C2007"
+      - name: wet.BufferPin
+        color_hex: "#27E4F5"
+      - name: wet.Activity
+        color_hex: "#F5A627"
+      - name: wet.Extension
+        color_hex: "#15941E"
+      - name: wet.Client
+        color_hex: "#C2CCC3"
+      - name: wet.IPC
+        color_hex: "#ED66B6"
+      - name: wet.Timeout
+        color_hex: "#4F340B"
+
+  - name: "Wait Events"
+    family: we
+    column_chart: true
+    transparency: 100
