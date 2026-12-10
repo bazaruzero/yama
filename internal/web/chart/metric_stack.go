@@ -11,7 +11,7 @@ import (
 // RenderMetricStack draws columns for a named metric group in the inclusive window.
 // The legend retains every configured series and its original clipped readings.
 func RenderMetricStack(series []Series, opts Options) View {
-	series = Clip(series, opts)
+	series = namedPlotSeries(series, opts)
 	view := View{Legend: Legend(series)}
 	if !opts.From.Before(opts.To) {
 		return chartState(view, "Invalid time range", opts)
@@ -70,6 +70,6 @@ func RenderMetricStack(series []Series, opts Options) View {
 		return chartState(view, nonFiniteStackMessage, opts)
 	}
 	opts.Columns = true
-	view.Chart = renderStackSVG(ctx, "", stacks, earliest, high, opts, fmtVal)
+	view.Chart = renderStackSVG(ctx, "", stacks, earliest, high, opts, readingFormat(opts.Rate))
 	return view
 }

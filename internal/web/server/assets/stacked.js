@@ -259,7 +259,7 @@
     crosshair(svg);
   }
 
-  function drawNamedColumns(root, series, from, to, start, end, compact, thresholds) {
+  function drawNamedColumns(root, series, from, to, start, end, compact, thresholds, format = reading) {
     const byTime = new Map();
     const state = message => element(root, "div", {class: "state nodata"}, message);
     const invalid = reason => state(`Cannot stack ${reason}. Change the series selection or time range (${timestamp(start)} – ${timestamp(end)})`);
@@ -304,7 +304,7 @@
       }
       high = Math.max(high, total);
     }
-    draw(root, "", frames, [], from, to, start, end, high, compact, true, thresholds, reading);
+    draw(root, "", frames, [], from, to, start, end, high, compact, true, thresholds, format);
     return true;
   }
 

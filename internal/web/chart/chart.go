@@ -42,6 +42,8 @@ type Options struct {
 	Columns bool
 	// StackColumns records the shared column mode for a named multi graph.
 	StackColumns bool
+	// Rate interprets each named series as a cumulative counter.
+	Rate bool
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold
 }
@@ -54,6 +56,10 @@ type Series struct {
 	Points []agent.Point
 	// ColorHex is an optional #RRGGBB override validated by the graph loader.
 	ColorHex string
+
+	rate               bool
+	currentRateMissing bool
+	rateBreaks         []time.Time
 }
 
 func (s Series) colorAt(index int) string {
@@ -160,7 +166,7 @@ type plottedPoint struct {
 
 // Render draws the selected named series as lines or adjacent columns.
 func Render(series []Series, opts Options) View {
-	in := Clip(series, opts)
+	in := namedPlotSeries(series, opts)
 	from, to := opts.From, opts.To
 	if !from.Before(to) {
 		to = from.Add(time.Second)
@@ -216,7 +222,7 @@ func Render(series []Series, opts Options) View {
 			return to
 		}
 		return from.Add(time.Duration(float64(span) * float64(k) / float64(divisions)))
-	}, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest)
+	}, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest, opts.Rate)
 
 	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
 	visible := 0
@@ -244,10 +250,14 @@ func Render(series []Series, opts Options) View {
 			opacity = "0.09"
 		}
 		fmt.Fprintf(&b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
-		// A missing interval starts a new run without joining either fill or line.
+		// An empty interval or reset breaks both the fill and the line.
 		for start := 0; start < len(points); {
 			end := start + 1
-			for end < len(points) && (!averaged || points[end-1].interval.to.Equal(points[end].interval.from)) {
+			for end < len(points) {
+				previous, next := points[end-1], points[end]
+				if (averaged && !previous.interval.to.Equal(next.interval.from)) || s.rateBreakBetween(previous, next) {
+					break
+				}
 				end++
 			}
 			verts := make([][2]float64, end-start)
@@ -263,14 +273,15 @@ func Render(series []Series, opts Options) View {
 			start = end
 		}
 	}
+	format := readingFormat(opts.Rate)
 	if opts.Columns {
-		writeMetricColumns(&b, hits, axis, xOf)
+		writeMetricColumns(&b, hits, axis, xOf, format)
 	} else {
 		b.WriteString(`<g fill="transparent">`)
-		writeHits(&b, hits, left, plotRight, plotBottom, xOf)
+		writeHits(&b, hits, left, plotRight, plotBottom, xOf, format)
 		b.WriteString("</g>")
 	}
-	writeThresholds(&b, axis, opts.Thresholds)
+	writeThresholds(&b, axis, opts)
 	writeChartEnd(&b)
 	return View{Chart: b.String(), Legend: Legend(in)}
 }
@@ -296,22 +307,30 @@ func Legend(series []Series) string {
 		}
 		fmt.Fprintf(&b, `<span class="legend-name">%s</span>`, name)
 		if !s.Hidden {
-			switch {
-			case len(s.Points) == 0:
-				b.WriteString(` <strong class="legend-current">—</strong>`)
-			case visible == 1:
-				low, high := s.Points[0].Value, s.Points[0].Value
-				for _, p := range s.Points[1:] {
-					low = min(low, p.Value)
-					high = max(high, p.Value)
-				}
-				fmt.Fprintf(&b, ` <strong class="legend-current">current %s</strong> <span class="legend-min">min %s</span> <span class="legend-max">max %s</span>`, decimalValue(s.Points[len(s.Points)-1].Value), decimalValue(low), decimalValue(high))
-			default:
-				fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, decimalValue(s.Points[len(s.Points)-1].Value))
+			suffix := ""
+			if s.rate {
+				suffix = "/s"
 			}
-		}
-		if !s.Hidden && len(s.Points) > 0 {
-			fmt.Fprintf(&b, ` <span class="legend-mean">mean %s</span>`, meanValue(s.Points))
+			current := "—"
+			if len(s.Points) > 0 && !s.currentRateMissing {
+				current = decimalValue(s.Points[len(s.Points)-1].Value) + suffix
+				if visible == 1 {
+					current = "current " + current
+				}
+			}
+			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, current)
+			if len(s.Points) > 0 {
+				if visible == 1 {
+					low, high := s.Points[0].Value, s.Points[0].Value
+					for _, p := range s.Points[1:] {
+						low = min(low, p.Value)
+						high = max(high, p.Value)
+					}
+					fmt.Fprintf(&b, ` <span class="legend-min">min %s%s</span> <span class="legend-max">max %s%s</span>`,
+						decimalValue(low), suffix, decimalValue(high), suffix)
+				}
+				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s.Points), suffix)
+			}
 		}
 		if interactive {
 			b.WriteString("</button>")
@@ -375,7 +394,7 @@ type hit struct {
 // writeHits partitions time at adjacent sample midpoints. At shared times,
 // vertical midpoints select the closest value. The browser uses native SVG
 // hit testing, including on the empty margins before and after the samples.
-func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64, x func(time.Time) float64) {
+func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64, x func(time.Time) float64, format func(float64) string) {
 	samePosition := func(a, b hit) bool {
 		if a.point.interval.present() {
 			return a.point.interval.from.Equal(b.point.interval.from)
@@ -412,7 +431,7 @@ func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64, x fu
 			if j+1 < end {
 				lower = math.Round((h.y+hits[j+1].y)*50) / 100
 			}
-			writeHit(b, h, left, edge, top, lower)
+			writeHit(b, h, left, edge, top, lower, format)
 			top = lower
 		}
 		left = edge
@@ -446,13 +465,13 @@ func writePlotTime(b *strings.Builder, at time.Time, interval plotInterval) {
 	fmt.Fprintf(b, ` data-time="%s"`, utcTimestamp(at))
 }
 
-func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64) {
+func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64, format func(float64) string) {
 	if h.point.interval.present() {
 		writeIntervalHit(b, h.series, h.x, left, right, top, bottom, h.point.interval, h.point.Value)
 		return
 	}
 	ts := utcTimestamp(h.point.Timestamp)
-	value := fmtVal(h.point.Value)
+	value := format(h.point.Value)
 	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`, coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, value, h.series, ts, value)
 }
 

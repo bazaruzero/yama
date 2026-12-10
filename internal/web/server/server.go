@@ -293,7 +293,7 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 	window := chart.Options{
 		From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact,
 		Columns: g.ColumnChart, StackColumns: g.StacksMetricColumns(),
-		Thresholds: g.Thresholds,
+		Rate: g.Rate, Thresholds: g.Thresholds,
 	}
 	if g.Family != "" {
 		return s.fetchDynamicPanel(ctx, cancel, view, filter, window, sourceID)

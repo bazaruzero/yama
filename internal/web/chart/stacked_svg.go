@@ -47,7 +47,7 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 	}
 	var b strings.Builder
 	writeChartStart(&b, from, to, axis.left, opts.CompactYAxis, family, frames[0].interval.present())
-	writeAxes(&b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest)
+	writeAxes(&b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest, opts.Rate)
 	if opts.Columns {
 		b.WriteString(`<g class="stack-plot column-plot">`)
 		writeStackBars(ctx, &b, frames, axis, x)
@@ -63,7 +63,7 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 		return ""
 	}
 	b.WriteString(`</g>`)
-	writeThresholds(&b, axis, opts.Thresholds)
+	writeThresholds(&b, axis, opts)
 	writeChartEnd(&b)
 	return b.String()
 }

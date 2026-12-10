@@ -249,6 +249,7 @@ graphs:
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name. Choose either `metric` or `family` for each graph |
+| `rate` | Optional YAML Boolean, defaults to `false`. Set `true` on a graph of named counters to show their increase per second |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
 | `thresholds` | Optional list of horizontal reference lines for the graph |
@@ -334,6 +335,35 @@ only positive readings paint a shape. A recorded zero stays available in the
 tooltip and summaries. An absent reading contributes no segment or tooltip
 value. A negative visible value or non-finite total shows a panel message.
 Named lines and adjacent columns support signed readings.
+
+#### Counter rates
+
+Use `rate: true` on a `metric` graph to plot activity per second. Choose
+only series declared as `counter` in the agent's metrics configuration.
+The DBA selects the series and `yama-web` applies counter behavior to all
+of them. The setting works with individual counters and children of a
+`multi` query. Dynamic `family` graphs use the recorded values.
+
+```yaml
+graphs:
+  - name: "Database Transactions"
+    metric: [db_stats.commits, db_stats.rollbacks]
+  - name: "Database Transactions per second"
+    metric: [db_stats.commits, db_stats.rollbacks]
+    rate: true
+```
+
+Enable `db_stats` from `configs/metrics.yaml.example` to use these panels.
+The first shows cumulative levels. The second uses the same stored readings
+and divides each increase by the actual elapsed seconds. For example, a rise
+from 1000 to 1050 over five seconds gives 10/s at the later reading.
+
+The first reading of each series in the selected range establishes a
+baseline. A decrease creates a gap and establishes a new baseline. A zero
+increase is a measured zero. At least one valid pair is needed to draw the
+chart. In dense ranges the panel averages the calculated rates in each display
+interval. Legend statistics use the rates before that averaging. Configure
+thresholds in the same units per second.
 
 ### 2. Run
 
@@ -444,13 +474,13 @@ Use either `range` or a complete, increasing RFC3339 `from` and `to` pair.
 Prefix any of these keys with `p.<graph name>.` for one panel. URL-encode
 graph names and timestamp offsets. Invalid or conflicting panel selections
 inherit the dashboard range; an invalid dashboard range defaults to one hour.
-At twelve hours and above, ticks include the local date. Every chart draws
-its original readings through 3,000 distinct timestamps and 48,000 visible
-values per panel. When either limit is exceeded, the chart uses a shared
-time grid and draws each series' arithmetic mean in each interval. Inspect
-the plot to see the interval bounds and its means. A measured zero counts
-as a reading. An interval without readings is a gap. The legend uses the
-original measurements, and the vertical scale fits the values drawn.
+At twelve hours and above, ticks include the local date. Charts draw
+individual readings or rates through 3,000 distinct timestamps and 48,000
+visible values per panel. When either limit is exceeded, the chart uses a
+shared time grid and draws each series' arithmetic mean in each interval.
+Inspect the plot to see the interval bounds and its means. A measured zero
+counts as a reading. An interval without readings is a gap. The legend uses
+values before display averaging, and the vertical scale fits the values drawn.
 
 Three hours of ten-second samples across three synchronized series fit as
 1,080 time positions and 3,240 original values. Six hours of five-second
@@ -615,7 +645,8 @@ Notes:
 - A `gauge` or `counter` query MUST return exactly **one row with one
   numeric column**. Return a non-NULL value of type `integer`, `bigint`,
   `real`, `double precision`, or `numeric`. Both types store the reported
-  reading. YAMA does not convert counter data to rates.
+  reading. The web dashboard can display that history as
+  [rates per second](#counter-rates).
 - Every point of one collection cycle shares the cycle timestamp (see
   [How collection is scheduled](#how-collection-is-scheduled)), regardless
   of metric type.

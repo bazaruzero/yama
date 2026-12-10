@@ -104,6 +104,7 @@ func LoadSystem(path string) (*SystemConfig, error) {
 // Metric lists stored series names in configuration order.
 // MetricColors holds explicit color overrides by full series name.
 // A dynamic graph refers to a Family instead.
+// Rate displays the per-second increase of each named counter.
 // A nil Transparency uses the chart type's default appearance.
 // Thresholds define reference levels on the shared Y axis.
 type Graph struct {
@@ -113,6 +114,7 @@ type Graph struct {
 	Description  string            `yaml:"description"`
 	Family       string            `yaml:"family"`
 	ColumnChart  bool              `yaml:"column_chart"`
+	Rate         bool              `yaml:"rate"`
 	Transparency *int              `yaml:"transparency,omitempty"`
 	Thresholds   []Threshold       `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 }
@@ -177,6 +179,7 @@ type graphDefinition struct {
 	ColorHex     yaml.Node `yaml:"color_hex"`
 	Family       yaml.Node `yaml:"family"`
 	ColumnChart  yaml.Node `yaml:"column_chart"`
+	Rate         yaml.Node `yaml:"rate"`
 	Transparency yaml.Node `yaml:"transparency"`
 	Thresholds   yaml.Node `yaml:"thresholds"`
 	Chart        yaml.Node `yaml:"chart"`
@@ -226,14 +229,11 @@ func (d graphDefinition) graph() (Graph, error) {
 		return Graph{}, err
 	}
 	graph.Thresholds = thresholds
-	if d.ColumnChart.Kind != 0 {
-		columns := &d.ColumnChart
-		if columns.Kind == yaml.AliasNode {
-			columns = columns.Alias
-		}
-		if columns.Kind != yaml.ScalarNode || columns.Tag != "!!bool" || columns.Decode(&graph.ColumnChart) != nil {
-			return Graph{}, fmt.Errorf("column_chart must be a boolean")
-		}
+	if err := graphBool(&d.ColumnChart, "column_chart", &graph.ColumnChart); err != nil {
+		return Graph{}, err
+	}
+	if err := graphBool(&d.Rate, "rate", &graph.Rate); err != nil {
+		return Graph{}, err
 	}
 	if d.Transparency.Kind != 0 {
 		transparency := &d.Transparency
@@ -265,6 +265,9 @@ func (d graphDefinition) graph() (Graph, error) {
 	if d.Family.Kind != 0 {
 		if d.Metric.Kind != 0 {
 			return Graph{}, fmt.Errorf("cannot combine metric and family")
+		}
+		if graph.Rate {
+			return Graph{}, fmt.Errorf("rate: true requires a metric graph")
 		}
 		var ok bool
 		graph.Family, ok = graphString(&d.Family)
@@ -308,6 +311,19 @@ func (d graphDefinition) graph() (Graph, error) {
 		seriesSeen[series] = true
 	}
 	return graph, nil
+}
+
+func graphBool(node *yaml.Node, field string, value *bool) error {
+	if node.Kind == 0 {
+		return nil
+	}
+	if node.Kind == yaml.AliasNode {
+		node = node.Alias
+	}
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!bool" || node.Decode(value) != nil {
+		return fmt.Errorf("%s must be a boolean", field)
+	}
+	return nil
 }
 
 func (g *Graph) loadMetricList(list *yaml.Node) error {

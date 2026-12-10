@@ -572,6 +572,49 @@ func TestLoadDynamicGraphs(t *testing.T) {
 	}
 }
 
+func TestGraphRateValidation(t *testing.T) {
+	tests := []struct {
+		name    string
+		fields  string
+		rate    bool
+		invalid bool
+	}{
+		{name: "omitted", fields: "metric: counter"},
+		{name: "scalar", fields: "metric: counter\n    rate: true", rate: true},
+		{name: "list and alias", fields: "metric: [db.commits, {name: db.rollbacks, color_hex: '#3EA31C'}]\n    column_chart: &on true\n    rate: *on", rate: true},
+		{name: "explicit false", fields: "metric: counter\n    rate: false"},
+		{name: "family explicit false", fields: "family: waits\n    rate: false"},
+		{name: "quoted", fields: "metric: counter\n    rate: 'true'", invalid: true},
+		{name: "numeric", fields: "metric: counter\n    rate: 1", invalid: true},
+		{name: "null", fields: "metric: counter\n    rate: null", invalid: true},
+		{name: "entry", fields: "metric: [{name: counter, rate: true}]", invalid: true},
+		{name: "family true", fields: "family: waits\n    rate: true", invalid: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Activity\n    "+tc.fields+"\n")
+			cfg, err := LoadGraphs(path)
+			if !tc.invalid {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cfg.Graphs[0].Rate != tc.rate {
+					t.Errorf("rate = %t, want %t", cfg.Graphs[0].Rate, tc.rate)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected a configuration error")
+			}
+			for _, want := range []string{path, `graph "Activity"`, "rate"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestColumnChartAcceptsOnlyYAMLBooleans(t *testing.T) {
 	for _, value := range []string{"true", "false", "'true'", "1", "null", "[true]"} {
 		t.Run(value, func(t *testing.T) {

@@ -22,8 +22,10 @@
 # Thresholds keep their color at all data opacities. An omitted or empty
 # thresholds list uses the usual data-only scale.
 # column_chart accepts true or false. The default is false.
-# Every chart shows original readings through 3,000 time positions and 48,000
-# visible values. Denser ranges show interval means. Zoom in for raw readings.
+# rate defaults to false. Enable it on a metric graph whose series are all
+# counters. Its values and thresholds are then in units per second.
+# Every chart shows individual readings or rates through 3,000 time positions
+# and 48,000 visible values. Denser ranges show interval means.
 # graphs: [] is valid when the dashboard should have no panels.
 graphs:
   # With the copied metrics example this panel works immediately after collection.
@@ -52,6 +54,11 @@ graphs:
   # - name: "Database Transactions"
   #   metric: [db_stats.commits, db_stats.rollbacks]
   #   description: "Cumulative transaction counts for the monitored database"
+
+  # Optional companion panel using the same counters and history.
+  # - name: "Database Transactions per second"
+  #   metric: [db_stats.commits, db_stats.rollbacks]
+  #   rate: true
 
   # Optional adjacent columns using metrics from different groups.
   # Enable active_sessions and we in metrics.yaml.

@@ -1,4 +1,4 @@
-<div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}>{{if .ZoomData}}<script class="zoom-data" type="application/json">{{.ZoomData}}</script>{{end}}{{if .DynamicZoomData}}<script class="dynamic-zoom-data" type="application/json">{{.DynamicZoomData}}</script>{{end}}
+<div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}{{if .Graph.Rate}} data-rate{{end}}>{{if .ZoomData}}<script class="zoom-data" type="application/json">{{.ZoomData}}</script>{{end}}{{if .DynamicZoomData}}<script class="dynamic-zoom-data" type="application/json">{{.DynamicZoomData}}</script>{{end}}
 {{if eq .State "chart"}}{{.Chart}}{{.Legend}}
 {{else if .Message}}<div class="state {{if eq .State "dynamic-unavailable"}}error{{else}}nodata{{end}}">{{.Message}}</div>{{if .ShowAllDynamicSeries}}<button class="dynamic-show-all" type="button">Show all series</button>{{end}}{{.Legend}}
 {{else if eq .State "nodata"}}<div class="state nodata">No data in {{.WindowLabel}}</div>{{.Legend}}

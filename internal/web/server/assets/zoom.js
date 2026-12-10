@@ -17,6 +17,9 @@
         !Array.isArray(data.series) || !data.series.length) return null;
     if (data.stackColumns !== undefined && typeof data.stackColumns !== "boolean") return null;
     const stackColumns = data.stackColumns === true;
+    if (data.rate !== undefined && typeof data.rate !== "boolean") return null;
+    const rate = data.rate === true;
+    if (root.hasAttribute("data-rate") !== rate) return null;
     const instant = text => typeof text === "string" && text.endsWith("Z") ? parseInstant(text) : null;
     const start = instant(data.from), end = instant(data.to);
     if (start === null || end === null || start >= end) return null;
@@ -54,7 +57,7 @@
         previous = p.time;
       }
     }
-    return {sourceId, panel: data.panel, series: data.series, stackColumns, start, end, updatedAt: root.dataset.updatedAt};
+    return {sourceId, panel: data.panel, series: data.series, stackColumns, rate, start, end, updatedAt: root.dataset.updatedAt};
   }
 
   function element(parent, tag, attrs = {}, text) {
@@ -117,6 +120,7 @@
 
   function legend(root, series, visible) {
     const list = element(root, "ul", {class: "legend", "aria-label": "Series"});
+    const suffix = root.hasAttribute("data-rate") ? "/s" : "";
     for (const s of series) {
       const chip = element(list, "li", {class: "legend-chip", "data-series": s.name,
         "data-series-index": s.index, style: "--series-color:" + s.color});
@@ -129,14 +133,16 @@
         label.append(" ");
         element(label, tag, {class: "legend-" + name}, text);
       }
-      const current = values.length ? (visible === 1 ? "current " : "") + decimal(values.at(-1)) : "—";
+      const current = values.length && !s.currentRateMissing
+        ? (visible === 1 ? "current " : "") + decimal(values.at(-1)) + suffix
+        : "—";
       summary("strong", "current", current);
       if (!values.length) continue;
       if (visible === 1) {
-        summary("span", "min", "min " + decimal(Math.min(...values)));
-        summary("span", "max", "max " + decimal(Math.max(...values)));
+        summary("span", "min", "min " + decimal(Math.min(...values)) + suffix);
+        summary("span", "max", "max " + decimal(Math.max(...values)) + suffix);
       }
-      summary("span", "mean", "mean " + mean(values));
+      summary("span", "mean", "mean " + mean(values) + suffix);
     }
   }
 
@@ -210,8 +216,9 @@
     if (earliest - start >= span / 2n) {
       const center = (axis.left + x(earliest)) / 2;
       const even = Number.isInteger(center - 0.5) ? Math.round(center / 2) * 2 : round(center);
+      const message = svg.closest("[data-rate]") ? "No earlier rates" : "No earlier samples";
       element(svg, "text", {class: "coverage-note", "text-anchor": "middle", "dominant-baseline": "middle",
-        x: even, y: (top + bottom) / 2}, "No earlier samples");
+        x: even, y: (top + bottom) / 2}, message);
     }
   }
 
@@ -260,7 +267,7 @@
   }
 
   function writeHit(group, hit, left, edge, upper, lower) {
-    const value = reading(hit.point.value), time = hit.point.timestamp;
+    const value = hit.rate ? decimal(hit.point.value) : reading(hit.point.value), time = hit.point.timestamp;
     element(group, "rect", {class: "hit", x: coord(left), y: coord(upper), width: coord(edge - left),
       height: coord(lower - upper), "data-x": coord(hit.x), "data-series": hit.name, "data-time": time,
       "data-value": value, role: "img", "aria-label": [hit.name, time, value].join(" ")});
@@ -306,9 +313,11 @@
   function drawThresholds(svg, axis, thresholds) {
     if (!thresholds.length) return;
     const group = element(svg, "g", {class: "threshold-lines"});
+    const suffix = svg.closest("[data-rate]") ? "/s" : "";
     for (const {value, label, color_hex, line_style} of thresholds) {
       // Match the browser's parsing of the server-rendered caption.
-      const caption = label ? label.replaceAll("\0", "\uFFFD") + " · " + decimal(value) : decimal(value);
+      const formatted = decimal(value) + suffix;
+      const caption = label ? label.replaceAll("\0", "\uFFFD") + " · " + formatted : formatted;
       const y = coord(axis.y(value));
       const attrs = {class: "threshold-line", x1: axis.left, x2: right, y1: y, y2: y, stroke: color_hex,
         "stroke-width": 1.5, "vector-effect": "non-scaling-stroke", "pointer-events": "none",
@@ -330,6 +339,36 @@
     return element(root, "svg", attrs);
   }
 
+  // Match the server's counter calculation after clipping to the new range.
+  // The cached original readings remain reusable.
+  function deriveRates(series) {
+    const second = 1000000000n, nanosPerSecond = Number(second);
+    const observations = series.points, rates = [];
+    let breakBefore = false;
+    for (let i = 1; i < observations.length; i++) {
+      const previous = observations[i - 1], sample = observations[i];
+      const elapsed = sample.time - previous.time;
+      if (elapsed <= 0n) {
+        series.currentRateMissing = true;
+        continue;
+      }
+      const nanos = Number(elapsed / second) * nanosPerSecond + Number(elapsed % second);
+      const delta = sample.value - previous.value;
+      const scaled = delta * nanosPerSecond;
+      const value = nanos % nanosPerSecond === 0 || !Number.isFinite(scaled)
+        ? delta / (nanos / nanosPerSecond)
+        : scaled / nanos;
+      series.currentRateMissing = delta < 0 || !Number.isFinite(value);
+      if (series.currentRateMissing) {
+        breakBefore = true;
+        continue;
+      }
+      rates.push({...sample, value: Math.max(0, value), breakBefore});
+      breakBefore = false;
+    }
+    series.points = rates;
+  }
+
   function render(snapshot, from, to, visibleNames, parseInstant, compact = false, columns = false) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || start < snapshot.start || end > snapshot.end) return null;
@@ -340,9 +379,14 @@
       points: visible.has(s.name) ? s.points.filter(p => p.time >= start && p.time <= end) : []}));
     const root = document.createElement("div");
     root.dataset.updatedAt = snapshot.updatedAt;
+    if (snapshot.rate) {
+      root.setAttribute("data-rate", "");
+      for (const s of series) deriveRates(s);
+    }
     const thresholds = snapshot.thresholds ?? [];
     if (snapshot.stackColumns) {
-      if (!window.YamaStacked.drawNamedColumns(root, series, from, to, start, end, compact, thresholds)) return null;
+      const format = snapshot.rate ? decimal : reading;
+      if (!window.YamaStacked.drawNamedColumns(root, series, from, to, start, end, compact, thresholds, format)) return null;
       legend(root, series, visible.size);
       return root;
     }
@@ -373,17 +417,24 @@
     for (const s of series) {
       if (!s.points.length) continue;
       const {color} = s;
-      const vertices = s.points.map(point => ({x: x(point.time), y: axis.y(point.value), name: s.name, point, color}));
+      const vertices = s.points.map(point => ({
+        x: x(point.time), y: axis.y(point.value), name: s.name, point, color, rate: snapshot.rate
+      }));
       hits.push(...vertices);
       if (columns) continue;
       const id = "area-" + panelID + "-" + s.index;
       const gradient = element(element(svg, "defs"), "linearGradient", {id, x1: 0, y1: 0, x2: 0, y2: 1});
       element(gradient, "stop", {"stop-color": color, "stop-opacity": visible.size === 1 ? "0.18" : "0.09"});
       element(gradient, "stop", {offset: 1, "stop-color": color, "stop-opacity": 0});
-      const path = smoothPath(vertices);
-      element(svg, "path", {class: "area", fill: "url(#" + id + ")", d: path + " V230 H" + coord(vertices[0].x) + " Z"});
-      element(svg, "path", {class: "line", fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round",
-        style: "stroke:" + color, d: path});
+      let first = 0;
+      for (let end = 1; end <= vertices.length; end++) {
+        if (end < vertices.length && !vertices[end].point.breakBefore) continue;
+        const path = smoothPath(vertices.slice(first, end));
+        element(svg, "path", {class: "area", fill: "url(#" + id + ")", d: path + " V230 H" + coord(vertices[first].x) + " Z"});
+        element(svg, "path", {class: "line", fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round",
+          style: "stroke:" + color, d: path});
+        first = end;
+      }
     }
     if (columns) metricColumns(svg, hits, axis);
     else hitAreas(svg, hits, axis.left);

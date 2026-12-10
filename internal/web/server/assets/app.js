@@ -174,12 +174,13 @@
       highlighted.push(node);
     }
     const rows = document.createDocumentFragment();
+    const suffix = chart.closest("[data-rate]") ? "/s" : "";
     function addReading(sample, color) {
       const row = document.createElement("span");
       row.className = "reading-row";
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
-      row.textContent = sample.dataset.series + " · " + (intervalStart ? "mean " : "") + sample.dataset.value;
+      row.textContent = sample.dataset.series + " · " + (intervalStart ? "mean " : "") + sample.dataset.value + suffix;
       rows.append(row);
     }
     for (const chip of panel.querySelectorAll(".legend-chip[data-series]")) {

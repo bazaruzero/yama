@@ -14,6 +14,7 @@ type zoomSnapshot struct {
 	MaxPoints    int          `json:"maxPoints"`
 	MaxValues    int          `json:"maxValues"`
 	StackColumns bool         `json:"stackColumns,omitempty"`
+	Rate         bool         `json:"rate,omitempty"`
 	Series       []zoomSeries `json:"series"`
 }
 
@@ -54,6 +55,7 @@ func ZoomSnapshot(series []Series, opts Options, sourceID string) ([]byte, error
 		MaxPoints:    maxPlotTimes,
 		MaxValues:    maxPlotValues,
 		StackColumns: opts.StackColumns,
+		Rate:         opts.Rate,
 		Series:       make([]zoomSeries, len(series)),
 	}
 	for i, s := range series {

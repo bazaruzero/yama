@@ -113,7 +113,7 @@ func writeChartStart(b *strings.Builder, from, to time.Time, left float64, compa
 	b.WriteByte('>')
 }
 
-func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, tickAt func(int, int) time.Time, long, note bool, earliest time.Time) {
+func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, tickAt func(int, int) time.Time, long, note bool, earliest time.Time, rate bool) {
 	for i, value := range axis.ticks {
 		y := math.Round(axis.y(value))
 		full, caption := axis.full[i], axis.captions[i]
@@ -139,17 +139,24 @@ func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, ti
 		fmt.Fprintf(b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s"%s data-time="%s">%s</text>`, math.Round(x(ts)), plotBottom+18, anchor, formatAttr, ts.Format(time.RFC3339Nano), ts.Format(layout))
 	}
 	if note {
-		fmt.Fprintf(b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">No earlier samples</text>`, (axis.left+x(earliest))/2, (padTop+plotBottom)/2)
+		message := "No earlier samples"
+		if rate {
+			message = "No earlier rates"
+		}
+		fmt.Fprintf(b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">%s</text>`, (axis.left+x(earliest))/2, (padTop+plotBottom)/2, message)
 	}
 }
 
-func writeThresholds(b *strings.Builder, axis valueAxis, thresholds []config.Threshold) {
-	if len(thresholds) == 0 {
+func writeThresholds(b *strings.Builder, axis valueAxis, opts Options) {
+	if len(opts.Thresholds) == 0 {
 		return
 	}
 	b.WriteString(`<g class="threshold-lines">`)
-	for _, threshold := range thresholds {
+	for _, threshold := range opts.Thresholds {
 		caption := decimalValue(threshold.Value)
+		if opts.Rate {
+			caption += "/s"
+		}
 		if threshold.Label != "" {
 			caption = threshold.Label + " · " + caption
 		}
