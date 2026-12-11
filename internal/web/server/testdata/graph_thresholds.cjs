@@ -337,6 +337,16 @@ test('threshold hover works in a dashed gap and fits a narrow standalone chart',
   assert.equal(await details(graph).isVisible(), false);
 });
 
+async function assertGuides(graph, visible) {
+  const plot = chart(graph);
+  if (visible) assert.equal(await plot.locator('.crosshair-horizontal').count(), 1,
+    'inspection draws a horizontal guide');
+  // SVG lines can have zero geometric width or height despite a visible stroke.
+  const visibleGuides = plot.locator('.crosshair, .crosshair-horizontal');
+  assert.equal(await visibleGuides.evaluateAll(lines =>
+    lines.filter(line => getComputedStyle(line).visibility === 'visible').length), visible ? 2 : 0);
+}
+
 test('threshold and sample details coexist at a crossing and preserve drag zoom', async t => {
   const page = await open(t);
   const graph = panel(page, 'Limits');
@@ -345,6 +355,7 @@ test('threshold and sample details coexist at a crossing and preserve drag zoom'
   await page.mouse.move(crossing.x, crossing.y);
   assert.equal(await details(graph).isVisible(), true, 'the crossing shows threshold details');
   assert.equal(await graph.locator('.chart-tooltip .reading').innerText(), 'total · 80.00');
+  await assertGuides(graph, true);
   await page.mouse.move(crossing.x, crossing.y + 16);
   assert.equal(await details(graph).isVisible(), false);
   assert.equal(await graph.locator('.chart-tooltip .reading').innerText(), 'total · 80.00');
@@ -353,12 +364,34 @@ test('threshold and sample details coexist at a crossing and preserve drag zoom'
   const end = await thresholdPoint(threshold(graph, 0), {fraction: 0.17});
   await page.mouse.move(crossing.x, crossing.y);
   await page.mouse.down();
-  await page.mouse.move(end.x, end.y, {steps: 4});
-  await page.mouse.up();
+  try {
+    await assertGuides(graph, false);
+    await page.mouse.move(end.x, end.y, {steps: 4});
+    await assertGuides(graph, false);
+  } finally {
+    await page.mouse.up();
+  }
   assert.notEqual(await chart(graph).getAttribute('data-from'), from, 'drag starting on the line zooms');
+  await assertGuides(graph, true);
 });
 
-test('long threshold text leaves a complete sample line visible', async t => {
+test('column inspection shows both guides and clears them while dragging', async t => {
+  const page = await open(t, standalone('Single'));
+  const graph = panel(page, 'Single');
+  const hit = chart(graph).locator(`.hit[data-time="${crossingTime}"]`);
+  await hit.hover();
+  assert.equal(await graph.locator('.chart-tooltip .reading').innerText(), 'total · 80.00');
+  await assertGuides(graph, true);
+  await page.mouse.down();
+  try {
+    await assertGuides(graph, false);
+  } finally {
+    await page.mouse.up();
+  }
+  await assertGuides(graph, true);
+});
+
+test('long threshold text stays scrollable outside the plot while both guides clear', async t => {
   const page = await open(t, standalone('Long description'), {viewport: {width: 360, height: 520}});
   const graph = panel(page, 'Long description');
   const crossing = await thresholdPoint(threshold(graph, 0), {sampleTime: crossingTime});
@@ -380,6 +413,40 @@ test('long threshold text leaves a complete sample line visible', async t => {
   assert.ok(visible.detailHeight > 0 && visible.detailHeight < visible.detailScrollHeight, 'long detail can scroll');
   const {left, right, top, bottom} = visible.bounds;
   assert.ok(left >= 0 && right <= 360 && top >= 0 && bottom <= 520, 'combined tooltip fits the viewport');
+  await assertGuides(graph, true);
+
+  const outside = await details(graph).evaluate(detail => {
+    const svg = detail.closest('.panel').querySelector('svg.chart');
+    const grid = svg.querySelector('line.grid');
+    const matrix = grid.getScreenCTM();
+    const start = new DOMPoint(grid.x1.baseVal.value, Number(svg.dataset.plotTop)).matrixTransform(matrix);
+    const end = new DOMPoint(grid.x2.baseVal.value, Number(svg.dataset.plotBottom)).matrixTransform(matrix);
+    const box = detail.getBoundingClientRect();
+    const x = Math.round(box.left + box.width / 2);
+    return [box.bottom - 4, box.top + 4].map(Math.round).map(y => ({x, y})).find(({x, y}) =>
+      (x < start.x || x > end.x || y < start.y || y > end.y) && detail.contains(document.elementFromPoint(x, y)));
+  });
+  assert.ok(outside, 'the tooltip has a scrollable point outside the plot');
+  await page.mouse.move(outside.x, outside.y);
+  const assertRetainedTooltip = async () => {
+    await assertGuides(graph, false);
+    assert.equal(await tip.isVisible(), true);
+    assert.equal(await tip.locator('time').getAttribute('datetime'), crossingTime);
+    assert.equal(await tip.locator('.reading').innerText(), 'total · 80.00');
+    assert.equal(await details(graph).evaluate((detail, {x, y}) =>
+      detail.scrollHeight > detail.clientHeight && detail.contains(document.elementFromPoint(x, y)), outside), true,
+    'threshold text stays scrollable at the stationary pointer');
+  };
+  await assertRetainedTooltip();
+  await page.mouse.wheel(0, 150);
+  await page.waitForFunction(() => document.querySelector('.chart-tooltip .threshold-details').scrollTop > 0);
+  await assertRetainedTooltip();
+  await refreshStandalone(page, graph);
+  await assertRetainedTooltip();
+
+  const refreshed = await thresholdPoint(threshold(graph, 0), {sampleTime: crossingTime});
+  await page.mouse.move(refreshed.x, refreshed.y);
+  await assertGuides(graph, true);
 });
 
 test('keyboard focus shows one threshold and survives a live replacement', async t => {

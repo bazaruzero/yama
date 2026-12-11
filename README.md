@@ -405,8 +405,11 @@ Then open `http://localhost:8081`.
   in legend order. Axis labels and hover times use your browser's timezone,
   including daylight saving transitions. Each viewer sees their own local
   times after every refresh.
-  With JavaScript disabled, the axis shows UTC. The crosshair
-  and tooltip follow the pointer and stay visible during automatic refresh.
+  With JavaScript disabled, the axis shows UTC. On the dashboard and standalone
+  charts, the vertical guide marks the sample time or interval midpoint, and
+  the matching horizontal guide follows the pointer across the plot. Both guides
+  clear when you leave the plot, enter an empty interval, or start drag zoom.
+  Inspection follows the current plot after resize and refresh.
 - Dashboard legends start collapsed, even for a single metric. Select the
   divider below a plot to [inspect its series](#series-visibility).
   With JavaScript disabled, the server-rendered series summaries stay visible.

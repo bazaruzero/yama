@@ -232,6 +232,37 @@ function originalData(t, metric, samples) {
   t.after(() => { stored[metric] = before; });
 }
 
+async function assertHorizontalGuide(graph, pointerY) {
+  const guide = graph.locator('.crosshair-horizontal');
+  assert.equal(await guide.count(), 1, 'inspection draws one horizontal guide');
+  const geometry = await guide.evaluate(line => {
+    const chart = line.ownerSVGElement;
+    const matrix = line.getScreenCTM();
+    const start = new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(matrix).toJSON();
+    const end = new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(matrix).toJSON();
+    const grid = chart.querySelector('line.grid');
+    const edges = [grid.x1.baseVal.value, grid.x2.baseVal.value].map(x =>
+      new DOMPoint(x, grid.y1.baseVal.value).matrixTransform(grid.getScreenCTM()).x);
+    const paint = node => {
+      const style = getComputedStyle(node);
+      return [style.stroke, style.strokeWidth, style.strokeDasharray];
+    };
+    return {visibility: getComputedStyle(line).visibility, start, end, edges,
+      horizontal: paint(line), vertical: paint(chart.querySelector('.crosshair'))};
+  });
+  assert.equal(geometry.visibility, 'visible');
+  assert.ok(Math.abs(geometry.start.y - pointerY) < 0.05 && Math.abs(geometry.end.y - pointerY) < 0.05,
+    'the horizontal guide tracks screen height at both ends');
+  assert.ok(Math.abs(geometry.start.x - geometry.edges[0]) < 0.05 &&
+    Math.abs(geometry.end.x - geometry.edges[1]) < 0.05, 'the guide ends at both plot edges');
+  assert.deepEqual(geometry.horizontal, geometry.vertical, 'the guide shares the vertical stroke and dashes');
+}
+
+async function assertGuidesCleared(graph) {
+  assert.equal(await graph.locator('.crosshair, .crosshair-horizontal').evaluateAll(lines =>
+    lines.some(line => getComputedStyle(line).visibility === 'visible')), false);
+}
+
 test('named-series hover shows the readings at the same timestamp', async t => {
   const query = {...fixed};
   delete query['p.Metrics.series'];
@@ -244,15 +275,80 @@ test('named-series hover shows the readings at the same timestamp', async t => {
   const tip = graph.locator('.chart-tooltip');
   const hover = minute => graph.locator(`.hit[data-series="reads"][data-time="${points[minute].timestamp}"]`).hover();
 
-  await hover(15);
-  assert.deepEqual(await tip.locator('.reading-row').allTextContents(), ['writes · 115.00', 'reads · 15.00']);
-  assert.equal(await tip.locator('time').getAttribute('datetime'), points[15].timestamp);
+  const hit = graph.locator(`.hit[data-series="reads"][data-time="${points[15].timestamp}"]`);
+  const box = await hit.boundingBox();
+  assert.ok(box);
+  const x = Math.round(box.x + box.width / 2);
+  const vertical = graph.locator('.crosshair');
+  let sampleX;
+  for (const fraction of [0.25, 0.75]) {
+    const y = Math.round(box.y + box.height * fraction);
+    assert.equal(await hit.evaluate((node, {x, y}) => document.elementFromPoint(x, y) === node, {x, y}), true);
+    await page.mouse.move(x, y);
+    assert.deepEqual(await tip.locator('.reading-row').allTextContents(), ['writes · 115.00', 'reads · 15.00']);
+    assert.equal(await tip.locator('time').getAttribute('datetime'), points[15].timestamp);
+    const inspectedX = await vertical.getAttribute('x1');
+    sampleX ??= inspectedX;
+    assert.equal(inspectedX, sampleX, 'the vertical guide stays on the inspected sample');
+    assert.equal(await vertical.getAttribute('visibility'), 'visible');
+    await assertHorizontalGuide(graph, y);
+  }
+  await graph.locator('.label-x').first().hover();
+  await assertGuidesCleared(graph);
+  assert.equal(await tip.isVisible(), false);
+
   await hover(16);
   assert.equal(await tip.locator('.reading').innerText(), 'reads · 16.00');
 
   const single = page.locator('[data-panel="Other"]');
   await single.locator('.hit').first().hover();
   assert.equal(await single.locator('.chart-tooltip .reading').innerText(), 'commits · 15.00');
+});
+
+test('interval hover traces the midpoint and clears both guides in an empty interval', async t => {
+  const sampleStart = Date.parse(hour[0]);
+  const gapStart = sampleStart + 3 * 3600000;
+  const gapEnd = gapStart + 120000;
+  const end = '2026-01-01T06:00:00.123456789Z';
+  const samples = denseSeries(4320, 5).filter(({timestamp}) =>
+    Date.parse(timestamp) < gapStart || Date.parse(timestamp) >= gapEnd);
+  originalData(t, 'reads', samples.map(sample => ({...sample, value: 42})));
+  const page = await dashboard(t, {...fixed, to: end});
+  const graph = panel(page);
+  const svg = graph.locator('svg.chart');
+  const gapFraction = ((gapStart + gapEnd) / 2 - sampleStart) / (Date.parse(end) - sampleStart);
+  const {occupied, gap, left, right} = await svg.evaluate((svg, gapFraction) => {
+    const grid = svg.querySelector('line.grid');
+    const screen = grid.getScreenCTM();
+    const {plotTop, plotBottom} = svg.dataset;
+    const plotY = (Number(plotTop) + Number(plotBottom)) / 2;
+    const start = new DOMPoint(grid.x1.baseVal.value, plotY).matrixTransform(screen);
+    const end = new DOMPoint(grid.x2.baseVal.value, plotY).matrixTransform(screen);
+    // Pick an occupied cell with room for a native mouse event at an integer pixel.
+    const y = Math.round(start.y);
+    const occupied = [...svg.querySelectorAll('.hit[data-interval-start]')].slice(0, 20).map(hit => {
+      const box = hit.getBoundingClientRect();
+      return {x: Math.round(box.x + box.width / 2), y, start: hit.dataset.intervalStart, end: hit.dataset.intervalEnd};
+    }).find(point => document.elementFromPoint(point.x, point.y)?.dataset.intervalStart === point.start);
+    return {occupied, left: start.x, right: end.x, gap: {x: Math.round(start.x + (end.x - start.x) * gapFraction), y}};
+  }, gapFraction);
+  assert.ok(occupied, 'the dense fixture has a native hit in an occupied interval');
+  await page.mouse.move(occupied.x, occupied.y);
+  const tip = graph.locator('.chart-tooltip');
+  assert.equal(await tip.locator('.reading').innerText(), 'reads · mean 42');
+  assert.equal(await tip.locator('time').getAttribute('datetime'), occupied.start);
+  const vertical = graph.locator('.crosshair');
+  const midpoint = (Date.parse(occupied.start) + Date.parse(occupied.end)) / 2;
+  const expectedX = left + (right - left) * (midpoint - sampleStart) / (Date.parse(end) - sampleStart);
+  const positionedX = await vertical.evaluate(line =>
+    new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM()).x);
+  assert.equal(await vertical.getAttribute('visibility'), 'visible');
+  assert.ok(Math.abs(positionedX - expectedX) < 0.05, 'the vertical guide traces the occupied interval midpoint');
+  await assertHorizontalGuide(graph, occupied.y);
+
+  await page.mouse.move(gap.x, gap.y);
+  assert.equal(await tip.isVisible(), false, 'an empty interval offers no readings');
+  await assertGuidesCleared(graph);
 });
 
 // Compare the actual browser and Go renderers before timezone localization.
@@ -691,6 +787,7 @@ test('local multi-series curves, shared-time hit areas and date-time ticks agree
   const chartState = page => panel(page).evaluate(panel => {
     const svg = panel.querySelector('svg.chart').cloneNode(true);
     // Hover position depends on where the last gesture ended.
+    svg.querySelector('.crosshair-horizontal')?.remove();
     const cross = svg.querySelector('.crosshair');
     for (const key of ['x1','x2','visibility']) cross.removeAttribute(key);
     function describe(node) {

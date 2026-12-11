@@ -348,7 +348,7 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
 }
 .focused-chart .chart :is(.label, .coverage-note) { font-size: 13px; }
 .focused-chart .chart .label-x { visibility: visible; }
-.chart .crosshair {
+.chart :is(.crosshair, .crosshair-horizontal) {
   pointer-events: none;
   stroke: var(--muted);
   stroke-dasharray: 3 3;

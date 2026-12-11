@@ -621,27 +621,49 @@ test('a focused drag interrupted by resize leaves the applied investigation alon
   assert.equal(await page.evaluate(() => history.length), depth);
 });
 
+async function assertHoverGuides(page, pointer) {
+  const guide = page.locator('.crosshair-horizontal');
+  assert.equal(await guide.count(), 1, 'focused inspection draws a horizontal guide');
+  const layout = await chartGeometry(page);
+  const geometry = await guide.evaluate((horizontal, {x, y}) => {
+    const vertical = horizontal.ownerSVGElement.querySelector('.crosshair');
+    const hit = document.elementFromPoint(x, y)?.closest('rect.hit');
+    const point = (line, x, y) => new DOMPoint(x.baseVal.value, y.baseVal.value)
+      .matrixTransform(line.getScreenCTM()).toJSON();
+    return {
+      start: point(horizontal, horizontal.x1, horizontal.y1), end: point(horizontal, horizontal.x2, horizontal.y2),
+      horizontalVisible: getComputedStyle(horizontal).visibility === 'visible',
+      verticalVisible: getComputedStyle(vertical).visibility === 'visible',
+      verticalX: point(vertical, vertical.x1, vertical.y1).x,
+      sampleX: hit && new DOMPoint(Number(hit.dataset.x), 0).matrixTransform(hit.getScreenCTM()).x,
+      time: hit?.dataset.time ?? hit?.dataset.intervalStart,
+    };
+  }, pointer);
+  assert.ok(geometry.time, 'the pointer still crosses an inspectable part of the current plot');
+  assert.equal(await page.getByRole('tooltip').locator('time').getAttribute('datetime'), geometry.time);
+  assert.ok(geometry.verticalVisible && Math.abs(geometry.verticalX - geometry.sampleX) < 0.05,
+    'the vertical guide traces the current sample’s screen position');
+  assert.ok(geometry.horizontalVisible && Math.abs(geometry.start.y - pointer.y) < 0.05 &&
+    Math.abs(geometry.end.y - pointer.y) < 0.05, 'the horizontal guide follows the screen pointer');
+  assert.ok(Math.abs(geometry.start.x - layout.left) < 0.05 && Math.abs(geometry.end.x - layout.right) < 0.05,
+    'the horizontal guide uses the current transformed plot width');
+}
+
 async function assertSample(page, minute) {
   const sample = points[minute];
   const hit = page.locator('rect.hit[data-series="reads"][data-time="' + sample.timestamp + '"]');
-  const {x, y, sampleX} = await hit.evaluateAll(targets => {
+  const pointer = await hit.evaluateAll(targets => {
     // Dense series may contain repeated samples and zero-area hit cells.
     const target = targets.find(node => node.getBoundingClientRect().height > 0);
     const rect = target.getBoundingClientRect();
-    return {
-      x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2,
-      sampleX: new DOMPoint(Number(target.dataset.x), 0).matrixTransform(target.getScreenCTM()).x,
-    };
+    return {x: Math.round((rect.left + rect.right) / 2), y: Math.round((rect.top + rect.bottom) / 2)};
   });
-  await page.mouse.move(x, y);
+  await page.mouse.move(pointer.x, pointer.y);
   const tip = page.getByRole('tooltip');
   assert.equal(await tip.locator('.reading').textContent(), 'reads · ' + sample.value.toFixed(2));
   assert.equal(await tip.locator('time').getAttribute('datetime'), sample.timestamp);
-  const crosshair = await page.locator('.crosshair').evaluate(line => ({
-    x: new DOMPoint(line.x1.baseVal.value, line.y1.baseVal.value).matrixTransform(line.getScreenCTM()).x,
-    visible: getComputedStyle(line).visibility === 'visible',
-  }));
-  assert.ok(crosshair.visible && Math.abs(crosshair.x - sampleX) < 0.05, 'hover traces the sample’s screen position');
+  await assertHoverGuides(page, pointer);
+  return pointer;
 }
 
 test('resized focused charts retain exact samples and zoom state through redraw and refresh', async t => {
@@ -664,10 +686,12 @@ test('resized focused charts retain exact samples and zoom state through redraw 
         assert.ok(Math.abs(Number(await middle.getAttribute('data-value')) - (30 + 1 / 120)) < 1e-12);
       };
       const initial = {url: page.url(), history: await page.evaluate(() => history.length), contents: await contents()};
+      const stationary = local ? await assertSample(page, 30) : undefined;
       await withoutRequests(page, () => page.setViewportSize({width: 1366, height: 768}));
       assert.deepEqual(await contents(), initial.contents, 'reflow preserves the rendered samples and path coordinates');
       assert.equal(page.url(), initial.url);
       assert.equal(await page.evaluate(() => history.length), initial.history);
+      if (stationary) await assertHoverGuides(page, stationary);
       await assertFullRange();
 
       const {left, right, top, bottom} = await chartGeometry(page);
@@ -703,10 +727,19 @@ test('resized focused charts retain exact samples and zoom state through redraw 
       assert.equal(linked.get('p.Queries.series'), 'reads');
       assert.equal(linked.get('refresh'), 'off');
       if (!local) metricRequests(mark, 'reads', selected);
+      await assertHoverGuides(page, {x: x2, y});
       await withoutRequests(page, () => page.setViewportSize({width: 1920, height: 900}));
       const redraw = await chartGeometry(page);
       assert.ok(Math.abs(redraw.labelsY[0].pixels - 13) < 0.05, 'replacement chart uses screen-sized text');
-      await assertSample(page, 17);
+      const afterZoom = await assertSample(page, 17);
+
+      const zoomedChart = await page.locator('svg.chart').elementHandle();
+      const replaceMark = observed.length;
+      await chartRequest(page, '/chart', () => panel(page).locator('.panel-body')
+        .evaluate(body => window.htmx.trigger(body, 'refreshTick')));
+      await zoomedChart.waitForElementState('hidden');
+      metricRequests(replaceMark, 'reads', selected);
+      await assertHoverGuides(page, afterZoom);
 
       const resetMark = observed.length;
       await chartRequest(page, '/chart', () => panel(page).getByRole('button', {name: 'Reset time range for Queries'}).click());

@@ -133,9 +133,14 @@
     }
   }
 
+  function hideGuides() {
+    inspection?.vertical.setAttribute("visibility", "hidden");
+    inspection?.horizontal?.setAttribute("visibility", "hidden");
+  }
+
   function clearInspection() {
     if (!inspection) return;
-    inspection.hit.ownerSVGElement.querySelector(".crosshair").setAttribute("visibility", "hidden");
+    hideGuides();
     for (const node of inspection.highlighted) node.removeAttribute("data-inspected");
     inspection = undefined;
   }
@@ -153,10 +158,9 @@
   function showReadings(panel, hit, tip) {
     const chart = hit.ownerSVGElement;
     const {series, time, intervalStart, intervalEnd, x: sampleX} = hit.dataset;
-    const line = chart.querySelector(".crosshair");
-    line.setAttribute("x1", sampleX);
-    line.setAttribute("x2", sampleX);
-    line.setAttribute("visibility", "visible");
+    const vertical = chart.querySelector(".crosshair");
+    vertical.setAttribute("x1", sampleX);
+    vertical.setAttribute("x2", sampleX);
 
     const stamp = tip.querySelector("time");
     const description = intervalStart
@@ -202,16 +206,43 @@
     const column = chart.querySelector(".chart-column" + timestamp);
     if (column) highlight(column);
     tip.querySelector(".reading").replaceChildren(rows);
-    inspection = {panel, hit, highlighted};
+    inspection = {panel, hit, highlighted, vertical, horizontal: chart.querySelector(".crosshair-horizontal")};
   }
 
-  function showTooltip(panel, x, y, hit, thresholds) {
+  function positionHorizontalGuide(chart, plotY) {
+    const {vertical} = inspection;
+    let horizontal = inspection.horizontal;
+    if (plotY === undefined) {
+      horizontal?.setAttribute("visibility", "hidden");
+      return;
+    }
+    if (!horizontal) {
+      horizontal = document.createElementNS(chart.namespaceURI, "line");
+      horizontal.setAttribute("class", "crosshair-horizontal");
+      horizontal.setAttribute("aria-hidden", "true");
+      inspection.horizontal = horizontal;
+    }
+    if (horizontal.parentNode !== vertical.parentNode) vertical.after(horizontal);
+    horizontal.setAttribute("x1", chart.dataset.plotLeft);
+    horizontal.setAttribute("x2", chart.dataset.plotRight);
+    horizontal.setAttribute("y1", plotY);
+    horizontal.setAttribute("y2", plotY);
+    horizontal.setAttribute("visibility", "visible");
+  }
+
+  function showTooltip(panel, x, y, hit, thresholds, plotY, retainTooltip = false) {
     if (tooltipPanel && (tooltipPanel !== panel || (!hit && !thresholds.length))) clear(tooltipPanel);
     if (!hit && !thresholds.length) return;
     const tip = panel.querySelector(".chart-tooltip");
     if (inspection?.hit !== hit) {
       clearInspection();
       if (hit) showReadings(panel, hit, tip);
+    }
+    if (retainTooltip) {
+      hideGuides();
+    } else if (hit) {
+      inspection.vertical.setAttribute("visibility", "visible");
+      positionHorizontalGuide(hit.ownerSVGElement, plotY);
     }
     const readings = tip.querySelector(".reading");
     const details = tip.querySelector(".threshold-details");
@@ -270,6 +301,11 @@
       .find(element => !element.closest(".chart-tooltip"));
   }
 
+  function pointerOverTooltip() {
+    const {panel, x, y} = pointer;
+    return document.elementFromPoint(x, y)?.closest(".chart-tooltip")?.closest(".panel") === panel;
+  }
+
   function showThreshold(line, tapFraction) {
     const bounds = line.getBoundingClientRect();
     const {clientWidth, clientHeight} = document.documentElement;
@@ -295,12 +331,24 @@
       touch = undefined;
     }
     if (!pointer) return clear();
-    const {panel, x, y} = pointer;
+    const {panel, tooltipAnchor} = pointer;
+    const retainTooltip = tooltipAnchor && pointerOverTooltip();
+    if (!retainTooltip) delete pointer.tooltipAnchor;
+    const {x, y} = retainTooltip ? tooltipAnchor : pointer;
     target ??= plotTarget(x, y);
     const chart = target?.closest("svg.chart");
-    if (!chart || !panel.contains(chart)) return clear();
-    const thresholds = pointer.dismissed ? [] : nearestThresholds(chart, x, y);
-    showTooltip(panel, x, y, target.closest("rect.hit") ?? undefined, thresholds);
+    if (!chart || !panel.contains(chart)) {
+      clear();
+    } else {
+      const thresholds = pointer.dismissed ? [] : nearestThresholds(chart, x, y);
+      const hit = target.closest("rect.hit") ?? undefined;
+      const point = hit && !retainTooltip ? plotPoint(chart, x, y) : null;
+      showTooltip(panel, x, y, hit, thresholds, point?.y, retainTooltip);
+    }
+    if (retainTooltip && !pointerOverTooltip()) {
+      delete pointer.tooltipAnchor;
+      restore();
+    }
   }
 
   // Date supplies calendar conversion; keep sub-millisecond precision for
@@ -329,13 +377,17 @@
     return seconds + (digits ? "." + digits : "") + "Z";
   }
 
-  function plotPosition(chart, event) {
+  function plotPoint(chart, clientX, clientY) {
     const matrix = plotSurface(chart).getScreenCTM();
     if (!matrix) return null;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
     const {plotLeft, plotRight, plotTop, plotBottom} = chart.dataset;
     return point.x >= Number(plotLeft) && point.x <= Number(plotRight)
-      && point.y >= Number(plotTop) && point.y <= Number(plotBottom) ? point.x : null;
+      && point.y >= Number(plotTop) && point.y <= Number(plotBottom) ? point : null;
+  }
+
+  function plotPosition(chart, event) {
+    return plotPoint(chart, event.clientX, event.clientY)?.x ?? null;
   }
 
   function plotSurface(chart) {
@@ -1378,10 +1430,21 @@
   });
   for (const panel of document.querySelectorAll(".panel")) {
     panel.addEventListener("pointermove", event => {
-      if (suspended || event.pointerType === "touch" || drag || event.target.closest(".chart-tooltip")) return;
+      if (suspended || event.pointerType === "touch" || drag) return;
+      const {clientX: x, clientY: y} = event;
+      if (event.target.closest(".chart-tooltip")) {
+        if (pointer?.panel === panel) {
+          // Preserve the plot reading while the pointer scrolls the tooltip.
+          pointer.tooltipAnchor ??= {x: pointer.x, y: pointer.y};
+          pointer.x = x;
+          pointer.y = y;
+          hideGuides();
+        }
+        return;
+      }
       touch = undefined;
       if (focusedThreshold) focusedThreshold.dismissed = true;
-      pointer = {panel, x: event.clientX, y: event.clientY};
+      pointer = {panel, x, y};
       restore(event.target);
     });
     panel.addEventListener("pointerleave", event => {
