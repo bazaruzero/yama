@@ -39,6 +39,7 @@
       const chip = chips[index];
       if (chip && (chip.dataset.series !== s.name || chip.dataset.seriesIndex !== String(index))) return null;
       if (data.series.length > 1 && chip.querySelector("button")?.getAttribute("aria-pressed") !== String(!s.hidden)) return null;
+      s.label = chip?.querySelector(".legend-name")?.textContent || s.name;
       names.add(s.name);
       if (!s.complete) {
         if (s.points !== undefined) return null;
@@ -131,7 +132,7 @@
         "data-series-index": s.index, style: "--series-color:" + s.color});
       const label = series.length === 1 ? chip : element(chip, "button", {type: "button",
         "data-series": s.name, "aria-pressed": !s.hidden});
-      element(label, "span", {class: "legend-name"}, s.name);
+      element(label, "span", {class: "legend-name"}, s.label);
       if (s.hidden) continue;
       const values = s.points.map(p => p.value);
       function summary(tag, name, text) {
@@ -293,7 +294,7 @@
     const value = hit.rate ? decimal(hit.point.value) : reading(hit.point.value), time = hit.point.timestamp;
     element(group, "rect", {class: "hit", x: coord(left), y: coord(upper), width: coord(edge - left),
       height: coord(lower - upper), "data-x": coord(hit.x), "data-series": hit.name, "data-time": time,
-      "data-value": value, role: "img", "aria-label": [hit.name, time, value].join(" ")});
+      "data-value": value, role: "img", "aria-label": [hit.label, time, value].join(" ")});
   }
 
   function columnBounds(at, previous, next, left) {
@@ -398,7 +399,7 @@
     const visible = new Set(visibleNames);
     const selected = snapshot.series.filter(s => visible.has(s.name));
     if (!visible.size || selected.length !== visible.size || selected.some(s => !s.complete)) return null;
-    const series = snapshot.series.map(s => ({name: s.name, index: s.index, color: s.color, hidden: !visible.has(s.name),
+    const series = snapshot.series.map(s => ({name: s.name, label: s.label, index: s.index, color: s.color, hidden: !visible.has(s.name),
       points: visible.has(s.name) ? s.points.filter(p => p.time >= start && p.time <= end) : []}));
     const root = document.createElement("div");
     root.dataset.updatedAt = snapshot.updatedAt;
@@ -440,7 +441,7 @@
       if (!s.points.length) continue;
       const {color} = s;
       const vertices = s.points.map(point => ({
-        x: x(point.time), y: axis.y(point.value), name: s.name, point, color, rate: snapshot.rate
+        x: x(point.time), y: axis.y(point.value), name: s.name, label: s.label, point, color, rate: snapshot.rate
       }));
       hits.push(...vertices);
       if (columns) continue;

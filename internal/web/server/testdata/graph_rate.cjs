@@ -30,7 +30,7 @@ async function open(t, {columns = false, multiple = columns, end = 40, dense = f
   fixture.useSnapshots(dense
     ? Array.from({length: 3005}, (_, i) => snapshot(stamp(i), [['CPU', 2 * Math.floor(i / 2)]]))
     : samples.map(([at, c, r]) => snapshot(stamp(at), [['CPU', c], ['IO', r]])));
-  const context = await browser.newContext({viewport: {width: 960, height: 860}});
+  const context = await browser.newContext({timezoneId: 'Europe/Moscow', viewport: {width: 960, height: 860}});
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [];
@@ -100,7 +100,8 @@ test('a local rate zoom matches a fetched view and retains the reset gap', async
   assert.equal(await panel.locator('.threshold-line').getAttribute('data-threshold-caption'), 'Limit · 15/s');
   const zoomedURL = page.url();
   await panel.locator('rect.hit[data-time="' + stamp(25) + '"]').hover();
-  assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), commits + ' · 0.00/s');
+  assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), 'we.CPU · 0.00/s');
+  assert.equal(await panel.locator('.legend-name').textContent(), 'we.CPU');
 
   // This second drag selects only the reading at second 20.
   await zoomWithoutRequest(page, svg, fixture, 0.43, 0.56);
@@ -120,13 +121,13 @@ test('named rate lines show independent range statistics on local zoom and fetch
   assert.ok((await page.reload()).ok());
   const fetchedRows = await rateRows(panel);
   assert.deepEqual(localRows, [
-    [commits, '10.00/s', '0.00/s', '10.00/s', '5.00/s'],
-    [rollbacks, '1.00/s', '1.00/s', '2.00/s', '1.50/s'],
+    ['CPU', '10.00/s', '0.00/s', '10.00/s', '5.00/s'],
+    ['IO', '1.00/s', '1.00/s', '2.00/s', '1.50/s'],
   ], 'local zoom excludes the earlier 20/s peak');
   assert.deepEqual(fetchedRows, localRows, 'fetched bounds produce the same per-series statistics');
   assert.deepEqual(initialRows, [
-    [commits, '10.00/s', '0.00/s', '20.00/s', '9.00/s'],
-    [rollbacks, '1.00/s', '0.00/s', '2.00/s', '1.17/s'],
+    ['CPU', '10.00/s', '0.00/s', '20.00/s', '9.00/s'],
+    ['IO', '1.00/s', '0.00/s', '2.00/s', '1.17/s'],
   ]);
 });
 
@@ -141,8 +142,8 @@ test('a local stacked rate zoom omits only the reset series at the ending sample
   ];
   assert.deepEqual(await plotted(panel), expected);
   const rows = [
-    [commits, '—', '0.00/s', '20.00/s', '8.33/s'],
-    [rollbacks, '1.00/s', '0.00/s', '2.00/s', '1.25/s'],
+    ['CPU', '—', '0.00/s', '20.00/s', '8.33/s'],
+    ['IO', '1.00/s', '0.00/s', '2.00/s', '1.25/s'],
   ];
   assert.deepEqual(await rateRows(panel), rows);
   await page.reload();
@@ -177,9 +178,15 @@ test('fractional rates display two decimals on initial render, local zoom and re
 });
 
 test('a dense rate view fetches exact bounds on zoom and starts calculation at the new baseline', async t => {
-  const {fixture, page, panel, svg} = await open(t, {end: 3600, dense: true});
+  const {fixture, page, panel, svg} = await open(t, {end: 3600, dense: true, multiple: true});
   assert.equal(await svg.getAttribute('data-resolution'), 'interval');
-  assert.equal(await svg.locator('rect.hit[data-interval-start="' + stamp(2) + '"]').getAttribute('data-value'), '1');
+  const interval = svg.locator(`rect.hit[data-series="we.CPU"][data-interval-start="${stamp(2)}"]`);
+  assert.equal(await interval.getAttribute('data-value'), '1');
+  assert.equal(await svg.locator('rect.hit[data-series="we.IO"]').count(), 0);
+  // Neighboring subpixel intervals also have a mean of 1/s.
+  await interval.hover({force: true});
+  assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), 'CPU · mean 1.00/s');
+  assert.match(await interval.getAttribute('aria-label'), /^CPU mean 1, .* UTC\+03:00 – .* UTC\+03:00$/);
   const mark = fixture.requests.length;
   const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/panels/Rate');
   await drag(page, svg, 0.1668, 0.2012);
@@ -187,12 +194,18 @@ test('a dense rate view fetches exact bounds on zoom and starts calculation at t
   await panel.locator('svg.chart:not([data-resolution])').waitFor();
   const requested = new URL(page.url()).searchParams;
   const reads = fixture.requests.slice(mark).filter(request => request.kind === 'point');
-  assert.equal(reads.length, 1);
-  assert.equal(reads[0].from, requested.get('p.Rate.from'));
-  assert.equal(reads[0].to, requested.get('p.Rate.to'));
+  assert.equal(reads.length, 2);
+  for (const read of reads) {
+    assert.equal(read.from, requested.get('p.Rate.from'));
+    assert.equal(read.to, requested.get('p.Rate.to'));
+  }
   const firstRate = Math.ceil((Date.parse(reads[0].from) - Date.parse(from)) / 1000) + 1;
   assert.deepEqual((await plotted(panel)).slice(0, 2),
     [firstRate, firstRate + 1].map(i => [stamp(i), commits, i % 2 === 0 ? 2 : 0]));
+  const sample = svg.locator(`rect.hit[data-series="we.CPU"][data-time="${stamp(firstRate)}"]`);
+  await sample.hover();
+  assert.match(await panel.locator('.chart-tooltip .reading-row').textContent(), /^CPU · [02]\.00\/s$/);
+  assert.match(await sample.getAttribute('aria-label'), /^CPU /);
 });
 
 test('a rate panel starts from a fresh baseline when the PostgreSQL source changes', async t => {

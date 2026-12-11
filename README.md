@@ -321,6 +321,16 @@ graph structure on startup and can start while the agent is down. It does
 not check whether a named series or family exists on the agent at startup.
 Enable the matching agent metric and allow it to collect before expecting data.
 
+A named graph with at least two configured series uses the text after the
+last dot in legends and readings when every name has a nonempty suffix and
+the same nonempty parent. Parents match case-sensitively.
+For example, `[tx.total, tx.commits]` displays
+`total` and `commits`, and `[we.CPU, we.IO]` displays `CPU` and `IO`. The full
+configured list determines eligibility, including hidden, empty, and
+unavailable series. Other named graphs display the configured names. Dynamic
+family graphs display their recorded category names. Data requests, series
+selection, and chart links use the full configured names.
+
 | Graph | `column_chart: false` | `column_chart: true` |
 | --- | --- | --- |
 | Single named series | Line | One column per timestamp |
@@ -328,12 +338,8 @@ Enable the matching agent metric and allow it to collect before expecting data.
 | Named multi group such as `[we.CPU, we.IO, we.Lock]` | Lines | One stack per timestamp. The YAML order goes from bottom to top |
 | Dynamic `family` | Stacked area | One stack per timestamp. Larger reported values start at the bottom |
 
-The named column layout uses the naming convention. A list with at least two
-series stacks when all names have the same nonempty parent before their last
-dot and each has a nonempty suffix. The full list determines the layout,
-including hidden or empty series. Keep independent names in different groups
-when their columns should appear side by side. In both stacked column modes,
-only positive readings paint a shape. A recorded zero stays available in the
+Named column groups use the same rule as short labels. In both stacked column
+modes, only positive readings paint a shape. A recorded zero stays available in the
 tooltip and summaries. An absent reading contributes no segment or tooltip
 value. A negative visible value or non-finite total shows a panel message.
 Named lines and adjacent columns support signed readings.

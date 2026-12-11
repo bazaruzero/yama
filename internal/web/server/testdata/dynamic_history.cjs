@@ -316,13 +316,21 @@ test('named multi columns keep one stack through zoom, refresh and focus', async
     assert.equal(await columns.nth(1).locator('[data-series="we.IO"]').count(), 0);
     assert.equal(await columns.last().locator('rect, circle, line').count(), 0);
     assert.equal(await plot(current).locator('.stack-zero').count(), 0);
-    await plot(current).locator(`.hit[data-time="${format(times[4])}"][data-series="we.CPU"]`).hover();
-    assert.equal(await graph(current).locator('.chart-tooltip .reading').innerText(), 'we.CPU · 0.00');
+    const zero = plot(current).locator(`.hit[data-time="${format(times[4])}"][data-series="we.CPU"]`);
+    await zero.hover();
+    assert.equal(await graph(current).locator('.chart-tooltip .reading').innerText(), 'CPU · 0.00');
+    assert.equal(await zero.getAttribute('aria-label'), `CPU ${format(times[4])} 0.00`);
     await plot(current).locator(`.hit[data-time="${format(times[0])}"][data-series="we.Lock"]`).hover();
     assert.deepEqual(await graph(current).locator('.chart-tooltip .reading-row').allTextContents(),
-      ['we.CPU · 1.00', 'we.IO · 1.00', 'we.Lock · 8.00']);
-    for (const row of [['we.CPU', '0', '0', '2', '1.00'], ['we.IO', '1', '0', '1', '0.67'], ['we.Lock', '4', '4', '8', '6.00']]) {
-      assert.deepEqual(await graph(current).locator(`button[data-series="${row[0]}"] > *`).allTextContents(), row);
+      ['CPU · 1.00', 'IO · 1.00', 'Lock · 8.00']);
+    for (const [name, ...row] of [
+      ['we.CPU', 'CPU', '0', '0', '2', '1.00'],
+      ['we.IO', 'IO', '1', '0', '1', '0.67'],
+      ['we.Lock', 'Lock', '4', '4', '8', '6.00'],
+    ]) {
+      const button = graph(current).locator(`button[data-series="${name}"]`);
+      assert.deepEqual(await button.locator('> *').allTextContents(), row);
+      assert.ok((await button.getAttribute('aria-label')).startsWith(row[0] + ', Current '));
     }
   };
   await check(page);
@@ -351,6 +359,28 @@ test('named multi columns keep one stack through zoom, refresh and focus', async
   await drag(focused, 0.08, 0.92, plot(focused));
   assert.ok((await fallback).ok());
   await check(focused);
+
+  await graph(page).locator('.legend-toggle').click();
+  await graph(page).locator('button[data-series="we.CPU"]').press('Enter');
+  const selection = 'p.Wait Event Types.series';
+  assert.deepEqual(params(page).getAll(selection), ['we.CPU']);
+  const selectedPage = page.context().waitForEvent('page');
+  await graph(page).locator('.chart-open').click();
+  const isolated = await selectedPage;
+  await isolated.waitForLoadState();
+  const checkIsolation = async () => {
+    assert.deepEqual(params(isolated).getAll(selection), ['we.CPU']);
+    const legend = graph(isolated).locator('.legend-chip');
+    assert.deepEqual(await legend.locator('.legend-name').allTextContents(), ['CPU', 'IO', 'Lock']);
+    const active = legend.locator('button[aria-pressed=true]');
+    assert.equal(await active.getAttribute('data-series'), 'we.CPU');
+    assert.equal(await plot(isolated).locator('.hit:not([data-series="we.CPU"])').count(), 0);
+  };
+  await checkIsolation();
+  const refreshedSelection = nextPanel(isolated, true);
+  await refresh(isolated);
+  assert.deepEqual(new URL((await refreshedSelection).url()).searchParams.getAll(selection), ['we.CPU']);
+  await checkIsolation();
 });
 
 test('opted-in stacked columns rank the visible categories independently at each timestamp', async t => {
@@ -654,6 +684,8 @@ test('keyboard isolation and modifier toggles preserve exact identities as categ
   await category.press('Enter');
   assert.equal(params(page).get(field), filter('include', [unusual]), 'Enter isolates the canonical UTF-8 identity');
   assert.deepEqual(await selected(page), [unusual]);
+  assert.equal(await category.locator('.legend-name').textContent(), unusual);
+  assert.ok((await category.getAttribute('aria-label')).startsWith(unusual + ', Current '));
   assert.equal(await category.evaluate(button => button === document.activeElement), true);
   assert.ok(new URL(page.url()).search.includes(raw));
   const target = new URL(await link(page).getAttribute('href'), fixture.origin);

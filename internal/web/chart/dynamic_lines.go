@@ -135,7 +135,7 @@ func writeDynamicLinePaths(ctx context.Context, b *strings.Builder, panel string
 			// new run so both readings keep a visible stroke.
 			if i+1 == len(vertices) || vertices[i+1].frame != vertex.frame+1 ||
 				vertices[i+1].point[0] == vertex.point[0] {
-				writeLineRun(b, id, category.color, category.label, run)
+				writeLineRun(b, id, category.color, category.escapedName, run)
 				run = run[:0]
 			}
 		}

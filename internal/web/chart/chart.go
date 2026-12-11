@@ -55,6 +55,8 @@ type Series struct {
 	// Hidden retains the configured palette position while excluding this series from the plot.
 	Hidden bool
 	Name   string
+	// Label is the display name. An empty label uses Name.
+	Label  string
 	Points []agent.Point
 	// ColorHex is an optional #RRGGBB override validated by the graph loader.
 	ColorHex string
@@ -62,6 +64,13 @@ type Series struct {
 	rate               bool
 	currentRateMissing bool
 	rateBreaks         []time.Time
+}
+
+func (s Series) displayLabel() string {
+	if s.Label != "" {
+		return s.Label
+	}
+	return s.Name
 }
 
 func (s Series) colorAt(index int) string {
@@ -240,8 +249,12 @@ func Render(series []Series, opts Options) View {
 		}
 		s := in[i]
 		color, name := s.colorAt(i), escapedIdentity(s.Name)
+		label := escapedIdentity(s.displayLabel())
 		for _, p := range points {
-			hits = append(hits, hit{x: plotPosition(p.Timestamp, p.interval, xOf), y: axis.y(p.Value), series: name, point: p, color: color})
+			hits = append(hits, hit{
+				x: plotPosition(p.Timestamp, p.interval, xOf), y: axis.y(p.Value),
+				series: name, label: label, point: p, color: color,
+			})
 		}
 		if opts.Columns {
 			continue
@@ -298,7 +311,7 @@ func Legend(series []Series) string {
 		if interactive {
 			fmt.Fprintf(&b, `<button type="button" data-series="%s" aria-pressed="%t">`, name, !s.Hidden)
 		}
-		fmt.Fprintf(&b, `<span class="legend-name">%s</span>`, name)
+		fmt.Fprintf(&b, `<span class="legend-name">%s</span>`, escapedIdentity(s.displayLabel()))
 		if !s.Hidden {
 			suffix := ""
 			format := decimalValue
@@ -380,6 +393,7 @@ func niceStep(target float64) float64 {
 type hit struct {
 	x, y   float64
 	series string
+	label  string
 	point  plottedPoint
 	color  string
 }
@@ -460,18 +474,19 @@ func writePlotTime(b *strings.Builder, at time.Time, interval plotInterval) {
 
 func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64, format func(float64) string) {
 	if h.point.interval.present() {
-		writeIntervalHit(b, h.series, h.x, left, right, top, bottom, h.point.interval, h.point.Value)
+		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, h.point.Value)
 		return
 	}
 	ts := utcTimestamp(h.point.Timestamp)
 	value := format(h.point.Value)
-	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`, coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, value, h.series, ts, value)
+	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`,
+		coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, value, h.label, ts, value)
 }
 
-func writeIntervalHit(b *strings.Builder, series string, at, left, right, top, bottom float64, interval plotInterval, mean float64) {
+func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, mean float64) {
 	start, end, value := utcTimestamp(interval.from), utcTimestamp(interval.to), decimalValue(mean)
 	fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-interval-start="%s" data-interval-end="%s" data-value="%s" role="img" aria-label="%s mean %s, %s to %s"/>`,
-		left, top, right-left, bottom-top, coord(at), series, start, end, value, series, value, start, end)
+		left, top, right-left, bottom-top, coord(at), series, start, end, value, label, value, start, end)
 }
 
 // roundCoord rounds geometry to hundredths of a view-box unit for compact SVG.

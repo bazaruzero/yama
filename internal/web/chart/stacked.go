@@ -21,10 +21,11 @@ import (
 const nonFiniteStackMessage = "Cannot stack a non-finite total. Change the series selection or time range"
 
 type stackCategory struct {
-	key, label, color string
-	visible           bool
-	mean              valueMean
-	min, max          float64
+	key, color                string
+	escapedName, escapedLabel string
+	visible                   bool
+	mean                      valueMean
+	min, max                  float64
 }
 
 type stackSample struct {
@@ -81,8 +82,9 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 	for _, observation := range snapshot.Observations {
 		category := p.categories[observation.Key]
 		if category == nil {
+			name := escapedIdentity(observation.Key)
 			category = &stackCategory{
-				key: observation.Key, label: escapedIdentity(observation.Key), color: stackedColor(p.family, observation.Key),
+				key: observation.Key, color: stackedColor(p.family, observation.Key), escapedName: name, escapedLabel: name,
 				visible: p.visible == nil || p.visible(observation.Key), min: observation.Value, max: observation.Value,
 			}
 			p.categories[observation.Key] = category
@@ -321,7 +323,7 @@ func stackedLegend(ctx context.Context, categories map[string]*stackCategory, la
 		}
 		category := categories[key]
 		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span>`,
-			category.label, i, category.color, category.label, category.visible, category.label)
+			category.escapedName, i, category.color, category.escapedName, category.visible, category.escapedLabel)
 		if value, found := current[key]; found {
 			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, decimalValue(value))
 		}

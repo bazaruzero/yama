@@ -99,6 +99,10 @@
     return readingTime(start) + " – " + readingTime(end);
   }
 
+  function legendLabel(chip) {
+    return chip.querySelector(".legend-name")?.textContent || chip.dataset.series;
+  }
+
   const localizedIntervals = new WeakSet();
 
   function localizeCharts(root) {
@@ -115,11 +119,13 @@
         chart.setAttribute("aria-label", "Metric chart, " + (intervals ? "interval means, " : "") + zone +
           " time axis." + (intervals ? "" : " Sample descriptions in UTC."));
         if (intervals && !localizedIntervals.has(chart)) {
+          const labels = new Map(Array.from(root.querySelectorAll(".legend-chip[data-series]"),
+            chip => [chip.dataset.series, legendLabel(chip)]));
           const descriptions = new Map();
           for (const hit of chart.querySelectorAll("rect.hit[data-interval-start]")) {
             const {series, value, intervalStart, intervalEnd} = hit.dataset;
             if (!descriptions.has(intervalStart)) descriptions.set(intervalStart, intervalTime(intervalStart, intervalEnd));
-            hit.setAttribute("aria-label", series + " mean " + value + ", " + descriptions.get(intervalStart));
+            hit.setAttribute("aria-label", (labels.get(series) || series) + " mean " + value + ", " + descriptions.get(intervalStart));
           }
           localizedIntervals.add(chart);
         }
@@ -176,19 +182,19 @@
     }
     const rows = document.createDocumentFragment();
     const rate = chart.closest("[data-rate]") !== null;
-    function addReading(sample, color) {
+    function addReading(sample, label = sample.dataset.series, color) {
       const row = document.createElement("span");
       row.className = "reading-row";
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
       const value = rate ? window.YamaPlot.formatTwoDecimals(Number(sample.dataset.value)) + "/s" : sample.dataset.value;
-      row.textContent = sample.dataset.series + " · " + (intervalStart ? "mean " : "") + value;
+      row.textContent = label + " · " + (intervalStart ? "mean " : "") + value;
       rows.append(row);
     }
     for (const chip of panel.querySelectorAll(".legend-chip[data-series]")) {
       const name = chip.dataset.series, sample = readings.get(name);
       if (!sample) continue;
-      addReading(sample, chip.style.getPropertyValue("--series-color"));
+      addReading(sample, legendLabel(chip), chip.style.getPropertyValue("--series-color"));
       highlight(chip);
       readings.delete(name);
     }
@@ -427,7 +433,7 @@
     for (const chip of chips) {
       const row = chip.querySelector("button") ?? chip;
       row.classList.add("legend-row");
-      const labels = [chip.dataset.series];
+      const labels = [legendLabel(chip)];
       for (const label of fields) {
         const key = label.toLowerCase();
         const cell = row.querySelector(".legend-" + key) ?? document.createElement("span");

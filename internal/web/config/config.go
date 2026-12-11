@@ -121,20 +121,20 @@ type Graph struct {
 	Thresholds   []Threshold       `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 }
 
-// StacksMetricColumns recognizes named series with the same multi parent.
-func (g Graph) StacksMetricColumns() bool {
-	if !g.ColumnChart || g.Family != "" || len(g.Metric) < 2 {
-		return false
+// SharedMetricPrefix returns the common parent and trailing dot for a group of named series.
+func (g Graph) SharedMetricPrefix() string {
+	if g.Family != "" || len(g.Metric) < 2 {
+		return ""
 	}
 	var parent string
 	for i, name := range g.Metric {
-		prefix, column, ok := strings.CutLast(name, ".")
-		if !ok || prefix == "" || column == "" || (i > 0 && prefix != parent) {
-			return false
+		prefix, suffix, ok := strings.CutLast(name, ".")
+		if !ok || prefix == "" || suffix == "" || (i > 0 && prefix != parent) {
+			return ""
 		}
 		parent = prefix
 	}
-	return true
+	return parent + "."
 }
 
 const (

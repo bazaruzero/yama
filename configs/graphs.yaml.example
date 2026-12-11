@@ -6,6 +6,12 @@
 # A list can mix plain names and objects with name and optional color_hex.
 # Alias case is significant. Quote the entire series name if needed, as in
 # "we.CPU". The SQL alias AS "CPU" is exposed as we.CPU, without inner quotes.
+# With at least two configured series, the legend and readings show suffixes
+# if every name has the same nonempty parent before the last dot and a
+# nonempty suffix.
+# Parents match case-sensitively. [tx.total, tx.commits] shows total and commits.
+# [we.CPU, we.IO] shows CPU and IO. Hidden, empty, and unavailable series still
+# count. Data requests, series selection, and chart links use the full names.
 # Quote colors in "#RRGGBB" format. Top-level color_hex requires a scalar
 # metric. List overrides belong in the entries. Uncolored series use the
 # palette at their list position. family colors are assigned automatically.

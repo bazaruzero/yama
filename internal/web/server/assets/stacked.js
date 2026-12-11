@@ -170,10 +170,10 @@
   function hitColumn(plot, frame, axis, left, edge, at, columns, familyLines, format) {
     const time = frame.stamp, records = frame.samples;
     const writeHit = (sample, upper, lower) => {
-      const key = sample.category.key, value = format(sample.value);
+      const {key, label = key} = sample.category, value = format(sample.value);
       element(plot, "rect", {class: "hit", fill: "transparent", x: left, y: upper, width: edge - left, height: lower - upper,
         "data-x": coord(at), "data-series": key, "data-time": time, "data-value": value,
-        role: "img", "aria-label": [key, time, value].join(" ")});
+        role: "img", "aria-label": [label, time, value].join(" ")});
     };
     if (familyLines) {
       writeLineHitRegions(records, axis, writeHit);
@@ -333,8 +333,8 @@
     const state = message => element(root, "div", {class: "state nodata"}, message);
     const invalid = reason => state(`Cannot stack ${reason}. Change the series selection or time range (${timestamp(start)} – ${timestamp(end)})`);
     let observations = 0, negative = false;
-    for (const {name, color, points} of series) {
-      const category = {key: name, color};
+    for (const {name, label, color, points} of series) {
+      const category = {key: name, label, color};
       observations += points.length;
       if (observations > maxObservations) return false;
       for (const {time, value} of points) {

@@ -287,11 +287,12 @@ test('dense painting preserves missing and measured zero segments and an isolate
   const tooltip = graph(page, wait).locator('.chart-tooltip');
   await moveTo(700);
   await tooltip.waitFor({state: 'visible'});
-  assert.ok((await tooltip.innerText()).includes('we.Lock · 0'));
+  const zeroReading = tooltip.locator('.reading-row').filter({hasText: /Lock · 0/});
+  assert.equal(await zeroReading.textContent(), 'Lock · 0.00');
   await moveTo(900);
   const text = await tooltip.innerText();
-  assert.match(text, /we\.CPU · [12]/);
-  assert.ok(!text.includes('we.Lock'));
+  assert.match(text, /^CPU · [12]/m);
+  assert.ok(!text.includes('Lock'));
 });
 
 test('resizing and local zoom restore individually spaced columns without refetching', {timeout: 30000}, async t => {
@@ -340,7 +341,8 @@ test('fetched interval zoom, series selection and refresh preserve paint and int
   await page.mouse.move(interval.geometry.x, interval.geometry.y + 10);
   const tooltip = graph(page, wait).locator('.chart-tooltip');
   await tooltip.waitFor({state: 'visible'});
-  assert.match(await tooltip.innerText(), /we.Lock · mean 8/);
+  const intervalReading = tooltip.locator('.reading-row').filter({hasText: /Lock · mean 8/});
+  assert.equal(await intervalReading.textContent(), 'Lock · mean 8');
   assert.equal(await svg.locator('.crosshair').getAttribute('visibility'), 'visible');
 
   await swapChart(page, svg, () => dragRange(page, svg, 0.25, 0.25 + 1 / 24));

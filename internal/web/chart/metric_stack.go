@@ -18,7 +18,10 @@ func RenderMetricStack(series []Series, opts Options) View {
 	}
 	categories := make([]stackCategory, len(series))
 	for i, s := range series {
-		categories[i] = stackCategory{key: s.Name, label: escapedIdentity(s.Name), color: s.colorAt(i)}
+		categories[i] = stackCategory{
+			key: s.Name, color: s.colorAt(i),
+			escapedName: escapedIdentity(s.Name), escapedLabel: escapedIdentity(s.displayLabel()),
+		}
 	}
 	plot := newPlotAccumulator[int](opts.From, opts.To)
 	var invalid string

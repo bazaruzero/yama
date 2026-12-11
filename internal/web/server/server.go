@@ -290,9 +290,10 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 		return view
 	}
 	from, to := selected.bounds(now)
+	prefix := g.SharedMetricPrefix()
 	window := chart.Options{
 		From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact,
-		Columns: g.ColumnChart, StackColumns: g.StacksMetricColumns(),
+		Columns: g.ColumnChart, StackColumns: g.ColumnChart && prefix != "",
 		FamilyLines: g.FamilyLines, Rate: g.Rate, Thresholds: g.Thresholds,
 	}
 	if g.Family != "" {
@@ -305,6 +306,9 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 	var wg sync.WaitGroup
 	for i, name := range g.Metric {
 		series[i] = chart.Series{Name: name, Hidden: !visible[i], ColorHex: g.MetricColors[name]}
+		if prefix != "" {
+			series[i].Label = strings.TrimPrefix(name, prefix)
+		}
 		if !visible[i] {
 			continue
 		}

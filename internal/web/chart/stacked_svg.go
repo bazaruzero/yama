@@ -117,7 +117,7 @@ func writeStackBars(ctx context.Context, b *strings.Builder, frames []stackFrame
 				writeStackMark(b, category, at, low, hi)
 			default:
 				fmt.Fprintf(b, `<rect class="stack-layer stack-bar" data-series="%s" x="%g" y="%g" width="%g" height="%g" fill="%s" fill-opacity="0.7"/>`,
-					category.label, left, hi, right-left, low-hi, category.color)
+					category.escapedName, left, hi, right-left, low-hi, category.color)
 			}
 		}
 		b.WriteString(`</g>`)
@@ -177,7 +177,7 @@ func writeStackSegment(ctx context.Context, b *strings.Builder, category *stackC
 	first := points[0]
 	// A single observation needs a mark if its band rounds to one SVG coordinate.
 	if len(points) > 1 || first.narrow || coord(first.left) != coord(first.right) {
-		fmt.Fprintf(b, `<path class="stack-layer" data-series="%s" fill="%s" fill-opacity="0.7" d="M %s %s`, category.label, category.color, first.formatX(first.left), coord(first.hi))
+		fmt.Fprintf(b, `<path class="stack-layer" data-series="%s" fill="%s" fill-opacity="0.7" d="M %s %s`, category.escapedName, category.color, first.formatX(first.left), coord(first.hi))
 		for i, point := range points {
 			if ctx.Err() != nil {
 				return
@@ -222,11 +222,11 @@ func (p stackVertex) formatX(x float64) string {
 
 func writeStackMark(b *strings.Builder, category *stackCategory, at, low, hi float64) {
 	fmt.Fprintf(b, `<line class="stack-mark" data-series="%s" x1="%s" x2="%s" y1="%s" y2="%s" stroke="%s" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`,
-		category.label, coord(at), coord(at), coord(low), coord(hi), category.color)
+		category.escapedName, coord(at), coord(at), coord(low), coord(hi), category.color)
 }
 
 func writeStackZero(b *strings.Builder, category *stackCategory, at, y float64) {
-	fmt.Fprintf(b, `<circle class="stack-zero" data-series="%s" cx="%s" cy="%s" r="2.5" fill="%s"/>`, category.label, coord(at), coord(y), category.color)
+	fmt.Fprintf(b, `<circle class="stack-zero" data-series="%s" cx="%s" cy="%s" r="2.5" fill="%s"/>`, category.escapedName, coord(at), coord(y), category.color)
 }
 
 type frameHitMode int
@@ -263,14 +263,14 @@ func writeFrameHits(ctx context.Context, b *strings.Builder, frames []stackFrame
 func writeFrameHitRegions(ctx context.Context, b *strings.Builder, frame stackFrame, axis valueAxis, left, right, at float64, hitMode frameHitMode, formatValue func(float64) string) {
 	stamp := utcTimestamp(frame.time)
 	writeHit := func(sample stackSample, upper, lower float64) {
-		label := sample.category.label
+		name, label := sample.category.escapedName, sample.category.escapedLabel
 		if frame.interval.present() {
-			writeIntervalHit(b, label, at, left, right, upper, lower, frame.interval, sample.value)
+			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, sample.value)
 			return
 		}
 		value := formatValue(sample.value)
 		fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`,
-			left, upper, right-left, lower-upper, coord(at), label, stamp, value, label, stamp, value)
+			left, upper, right-left, lower-upper, coord(at), name, stamp, value, label, stamp, value)
 	}
 	switch hitMode {
 	case familyLineHits:
