@@ -755,7 +755,9 @@ The stack SHALL support non-negative observations of one base type in the select
 
 #### Scenario: Latest snapshot has no reading for a category
 - **WHEN** a category was observed earlier in the selected period and is absent from the latest successful snapshot
-- **THEN** its legend entry displays the name, color, visibility control, and range statistics without a current-value element or placeholder
+- **THEN** its legend entry displays the name, color, visibility control, and range statistics
+- **AND** the enhanced legend table shows a dash in the Current cell
+- **AND** the server-rendered fallback without scripting omits the current-value element and any placeholder
 
 #### Scenario: Latest successful snapshot is empty
 - **WHEN** the selected range ends on a successful empty snapshot after earlier observations
@@ -912,3 +914,57 @@ The legend SHALL use valid rates before averaging. The current value for each vi
 
 - **WHEN** the effective range contains only a baseline for each visible series, including after a source change
 - **THEN** the panel shows no data for the rate and uses only the new source for subsequent pairs
+
+### Requirement: Independent dashboard legend disclosure
+
+With scripting enabled, each dashboard panel with legend entries SHALL start with its entries collapsed. The control SHALL span the divider below the plot and display only a centered downward chevron between two thin rules, with no visible label, count or palette, including during filtering. Activation SHALL reveal the table inline and point the chevron up. A second activation SHALL close only that panel's legend. A standalone chart SHALL always show its legend entries without the divider or control. A panel without legend entries SHALL reserve no legend space.
+
+The control SHALL support pointer, touch, Enter and Space, provide a panel-specific accessible name and expansion state, and exclude collapsed rows from keyboard navigation. Disclosure SHALL NOT change plot data, inspection, selections, chart links, URLs or history, or request data. Each panel SHALL retain its disclosure state for the loaded dashboard through polling, manual refresh, range changes, series selection, local and fetched zoom and Reset. Panel replacement SHALL preserve keyboard focus on a surviving control or series without moving focus from elsewhere.
+
+#### Scenario: Independent controls and reload
+
+- **WHEN** a dashboard contains a single metric, a named multi-series panel and a dynamic family
+- **THEN** all nonempty legends start closed, opening two and closing one leaves only the other open, and reloading the dashboard starts them closed again
+
+#### Scenario: Initial rendering and script availability
+
+- **WHEN** the dashboard renders before its deferred scripts finish loading
+- **THEN** the entries remain collapsed and the divider replaces its reserved space without shifting following panels
+- **AND** if scripting is disabled, the server-rendered labeled summaries remain readable without requiring activation
+
+#### Scenario: Refresh and navigation
+
+- **WHEN** an operator opens a legend, selects a series, waits for a poll, manually refreshes, changes range, zooms locally or through a request and resets the range
+- **THEN** the legend remains open through each redraw, a surviving focused control retains focus, and a separate collapsed legend stays closed
+- **AND** the series filter and chart link keep their established behavior regardless of disclosure
+
+#### Scenario: Accessible inspection
+
+- **WHEN** the operator opens a legend with Enter and closes it with Space or activates its divider by touch
+- **THEN** the control reports the correct state, closed entries cannot receive keyboard focus and plot inspection still works without opening the legend
+- **AND** toggling alone creates no data request or navigation
+
+#### Scenario: Standalone investigation
+
+- **WHEN** a filtered panel with a collapsed legend opens in a separate tab or an operator uses a direct standalone link
+- **THEN** the standalone page shows the full legend without a disclosure control, including after refresh or zoom, and leaves the dashboard unchanged
+
+#### Scenario: Empty or unavailable series
+
+- **WHEN** no legend entries exist or an active filter leaves no visible observations
+- **THEN** no empty divider appears for an absent legend and existing messages, warnings and any Show all series action remain available outside the collapsible content
+
+### Requirement: Compact chart legend table
+
+With scripting enabled, the dashboard and standalone chart SHALL arrange legend entries in a compact table with Series, Current, Min, Max and Mean in that order. Rows SHALL preserve their series color, full identity, order, existing statistics, units and precision. Numeric cells SHALL align to the right and maintain separation between adjacent values. An unavailable statistic SHALL display a dash. Actual zero readings SHALL retain their numeric representation. Rows SHALL retain existing click-to-isolate, Ctrl/Cmd toggles, dimmed selections and inspection highlights. Long names and large values SHALL remain readable without horizontal page overflow or clipped content.
+
+#### Scenario: Comparing dynamic categories
+
+- **WHEN** the selected range contains seven categories and only four occur in the last successful snapshot
+- **THEN** all seven rows appear, the three missing current readings show a dash, earlier statistics remain available and a measured zero still reads as zero
+
+#### Scenario: Responsive rendering and redraw parity
+
+- **WHEN** a named or dynamic graph renders initially, refreshes or redraws from local samples, including at a narrow phone width
+- **THEN** the same columns and series controls remain available for the applicable data, including rates and missing values
+- **AND** a large legend preserves access to the final row and a usable plot in the standalone view

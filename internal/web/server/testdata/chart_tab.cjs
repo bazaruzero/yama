@@ -175,6 +175,7 @@ test('a native chart link reflects a new panel preset and series before activati
   assert.equal((await linkAddress(page)).searchParams.get('p.Queries.range'), '15m');
   const target = panel(page);
   await chartRequest(page, '/panels/Queries', () => target.locator('.panel-range').selectOption('30m'));
+  await target.locator('.legend-toggle').click();
   await chartRequest(page, '/panels/Queries', () => target.locator('button[data-series="reads"]').click());
   const copied = await linkAddress(page);
   assert.equal(copied.pathname, '/chart');

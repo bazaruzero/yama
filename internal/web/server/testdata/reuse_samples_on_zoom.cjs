@@ -207,6 +207,7 @@ test('paused five-minute zoom reuses original readings without a request', async
   const otherHTML = await sibling.innerHTML();
   const previous = await page.evaluate(() => history.length);
   const stamp = await target.locator('[data-updated-at]').getAttribute('data-updated-at');
+  await target.locator('.legend-toggle').click();
   const focusedSeries = target.locator('button[data-series="writes"]');
   await focusedSeries.focus();
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
@@ -217,8 +218,8 @@ test('paused five-minute zoom reuses original readings without a request', async
   assert.equal(await page.evaluate(() => history.length), previous + 1);
   assert.equal(await sibling.innerHTML(), otherHTML);
   assert.equal(await target.locator('[data-updated-at]').getAttribute('data-updated-at'), stamp);
-  assert.equal(await target.locator('.legend-current').innerText(), 'current 20');
-  assert.equal(await target.locator('.legend-mean').innerText(), 'mean 17.50');
+  assert.equal(await target.locator('button[data-series="reads"] .legend-current').innerText(), '20');
+  assert.equal(await target.locator('button[data-series="reads"] .legend-mean').innerText(), '17.50');
   assert.equal(await target.locator('.hit').count(), 6);
   await target.locator('.hit').first().hover();
   assert.equal(await target.locator('.chart-tooltip time').innerText(), '2026-01-01 03:15:00.123456789 UTC+03:00');
@@ -381,7 +382,8 @@ test('1000 original observations remain eligible, including duplicate instants',
   const page = await dashboard(t);
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
   assert.equal(await panel(page).locator('.hit').count(), 1000);
-  assert.equal(await panel(page).locator('.legend-mean').innerText(), 'mean 499.50');
+  await panel(page).locator('.legend-toggle').click();
+  assert.equal(await panel(page).locator('button[data-series="reads"] .legend-mean').innerText(), '499.50');
 });
 
 test('three thousand distinct positions still support local zoom', async t => {
@@ -404,12 +406,19 @@ test('wide chart shows interval means, zooms to raw and restores its original in
     }
     const current = panel(page);
     const intervals = current.locator('.hit[data-interval-start]');
+    if (view === 'dashboard') await current.locator('.legend-toggle').click();
+    const checkLegend = async () => {
+      assert.ok(await current.locator('.legend-head').isVisible());
+      assert.equal(await current.locator('.legend-toggle').count(), view === 'dashboard' ? 1 : 0);
+    };
+    await checkLegend();
     assert.equal(await intervals.count(), 1728);
     assert.equal(await current.locator('script.zoom-data').count(), 0);
 
     await expectFetch(page, () => drag(page, 90, 270), ['reads'], endpoint);
     assert.deepEqual(bounds(page), ['2026-01-01T03:00:00.123456789Z', '2026-01-01T09:00:00.123456789Z']);
     assert.equal(await intervals.count(), 2160);
+    await checkLegend();
     const first = intervals.first();
     assert.equal(await first.getAttribute('data-interval-start'), '2026-01-01T03:00:00.123456789Z');
     assert.equal(await first.getAttribute('data-interval-end'), '2026-01-01T03:00:10.123456789Z');
@@ -429,9 +438,12 @@ test('wide chart shows interval means, zooms to raw and restores its original in
     assert.equal(await originals.count(), 180);
     assert.equal(await originals.first().getAttribute('data-time'), '2026-01-01T03:15:02.123456789Z');
     assert.deepEqual(await traffic(page, () => drag(page, 120, 480)), quiet);
+    await checkLegend();
     const reset = await traffic(page, () => current.locator('.zoom-reset').click());
     assert.deepEqual(reset, {browser: [endpoint], agent: expectedAgent(['reads'], [hour[0], end])});
+    await intervals.first().waitFor({state: 'attached', timeout: 5000});
     assert.equal(await intervals.count(), 1728);
+    await checkLegend();
     assert.equal(new URL(page.url()).searchParams.get('refresh'), 'off');
   });
 });
@@ -451,6 +463,7 @@ test('interval accessibility uses the local offset at each endpoint', async t =>
 
 test('nested local zoom uses original coverage and shows a covered empty period', async t => {
   const page = await dashboard(t);
+  await panel(page).locator('.legend-toggle').click();
   const body = panel(page).locator('.panel-body');
   const stamp = await body.getAttribute('data-last-success');
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
@@ -461,7 +474,7 @@ test('nested local zoom uses original coverage and shows a covered empty period'
   assert.equal(await body.locator('[data-updated-at]').getAttribute('data-updated-at'), stamp);
   assert.equal(await body.getAttribute('data-last-success'), stamp);
   assert.equal(await body.locator('[data-series="writes"] button').getAttribute('aria-pressed'), 'false');
-  assert.equal(await body.locator('.legend-current').innerText(), '—');
+  assert.equal(await body.locator('button[data-series="reads"] .legend-current').innerText(), '—');
 });
 
 function holdNext(t, metric) {
@@ -479,6 +492,7 @@ function holdNext(t, metric) {
 test('visibility change finds no coverage for the newly requested series', async t => {
   const page = await dashboard(t);
   const gate = holdNext(t, 'writes');
+  await panel(page).locator('.legend-toggle').click();
   await panel(page).locator('button[data-series="writes"]').click();
   await gate.seen;
   await expectFetch(page, () => drag(page), ['writes']);
@@ -532,6 +546,7 @@ test('a legend request started during a drag cannot overwrite the completed loca
   const page = await dashboard(t, query);
   const target = panel(page);
   const stamp = await target.locator('[data-updated-at]').getAttribute('data-updated-at');
+  await target.locator('.legend-toggle').click();
   await target.locator('button[data-series="reads"]').focus();
   await startDrag(page);
   const gate = holdNext(t, 'reads');
@@ -562,6 +577,8 @@ test('a legend request started during a drag cannot overwrite the completed loca
 test('manual and scheduled refresh advance freshness at the selected fixed bounds', async t => {
   const page = await dashboard(t);
   const body = panel(page).locator('.panel-body');
+  const toggle = body.locator('.legend-toggle');
+  await toggle.click();
   const source = await body.getAttribute('data-last-success');
   const globalTime = page.locator('#last-updated time');
   const initialGlobal = await globalTime.getAttribute('datetime');
@@ -574,17 +591,24 @@ test('manual and scheduled refresh advance freshness at the selected fixed bound
   assert.deepEqual(refresh.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(['reads','commits'], five));
   const manual = await body.getAttribute('data-last-success');
   assert.ok(nanos(manual) > nanos(source));
-  assert.equal(await body.locator('.legend-current').innerText(), 'current 120');
+  assert.equal(await body.locator('button[data-series="reads"] .legend-current').innerText(), '120');
   const scheduled = await traffic(page, async () => {
     const next = page.waitForResponse(r => new URL(r.url()).pathname === '/panels/Metrics', {timeout: 10000});
     await page.getByLabel('Auto-refresh').selectOption('5s');
+    await toggle.focus();
+    const original = await toggle.elementHandle();
     await next;
+    await original.waitForElementState('hidden');
+    assert.ok(await toggle.evaluate(button => button === document.activeElement), 'poll restores divider focus');
     await page.getByLabel('Auto-refresh').selectOption('off');
   });
   assert.deepEqual(scheduled.browser.sort(), ['/banner','/panels/Metrics','/panels/Other']);
   assert.deepEqual(scheduled.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(['reads','commits'], five));
   assert.ok(nanos(await body.getAttribute('data-last-success')) > nanos(manual));
   assert.deepEqual(bounds(page), five);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.ok(await body.locator('.legend-head').isVisible());
+  assert.equal(await page.locator('[data-panel="Other"] .legend-toggle').getAttribute('aria-expanded'), 'false');
   await body.locator('.hit').first().hover();
   assert.equal(await panel(page).locator('.chart-tooltip .reading').innerText(), 'reads · 115.00');
   assert.match(await panel(page).locator('.chart-tooltip time').innerText(), /03:15:00\.123456789 UTC\+03:00/);
@@ -645,6 +669,7 @@ for (const status of [503, 204]) {
     const completed = page.waitForResponse(r => new URL(r.url()).pathname === '/panels/Metrics');
     await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
     assert.equal((await completed).status(), status);
+    await panel(page).locator('.legend-toggle').click();
     const focusedSeries = panel(page).locator('button[data-series="reads"]');
     await focusedSeries.focus();
     await expectFetch(page, () => drag(page), ['reads']);

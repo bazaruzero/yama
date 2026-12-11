@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=graph-thresholds-1">
+  <link rel="stylesheet" href="/static/app.css?v=legend-table-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
   <script src="/static/zoom.js?v=family-lines-2" defer></script>
@@ -12,7 +12,7 @@
   {{if .SingleChart}}<script src="/static/chart-layout.js" defer></script>{{end}}
   <script src="/static/column-paint.js?v=1" defer></script>
   <script src="/static/panel-description.js?v=1" defer></script>
-  <script src="/static/app.js?v=family-lines-2" defer></script>
+  <script src="/static/app.js?v=legend-table-1" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">

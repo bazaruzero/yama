@@ -8,6 +8,7 @@
   let inspection;
   const panelFocus = new WeakMap();
   const showAllFocus = Symbol();
+  const legendFocus = Symbol();
   const thresholdSelector = ".threshold-lines > .threshold-line";
   const thresholdTolerance = 4;
   const zoomSnapshots = new WeakMap();
@@ -376,6 +377,7 @@
       const index = Array.from(body.querySelectorAll(thresholdSelector)).indexOf(active);
       panelFocus.set(body, {index, dismissed: focusedThreshold?.dismissed});
     } else if (active.matches(".dynamic-show-all")) panelFocus.set(body, showAllFocus);
+    else if (active.matches(".legend-toggle")) panelFocus.set(body, legendFocus);
     else if (active.matches(".legend button")) {
       panelFocus.set(body, active.dataset.series ?? null);
     }
@@ -394,10 +396,67 @@
       }
       return;
     }
-    const buttons = body.querySelectorAll(".legend button");
-    const replacement = member === showAllFocus ? body.querySelector(".dynamic-show-all") ?? buttons[0] :
+    const toggle = body.querySelector(".legend-toggle");
+    const buttons = body.querySelectorAll(".legend:not([hidden]) button");
+    const replacement = member === legendFocus ? toggle :
+      member === showAllFocus ? body.querySelector(".dynamic-show-all") ?? buttons[0] ?? toggle :
       Array.from(buttons).find(button => (button.dataset.series ?? null) === member);
     replacement?.focus({preventScroll: true});
+  }
+
+  // Both server fragments and local redraws supply the same labeled statistics.
+  // Use their formatted strings directly, including rate units and exact decimals.
+  function prepareLegend(panel, body) {
+    const legend = body.querySelector(".legend");
+    if (!legend || legend.querySelector(".legend-head")) return;
+    const chips = legend.querySelectorAll(".legend-chip");
+    if (!chips.length) {
+      legend.remove();
+      return;
+    }
+    const fields = ["Current", "Min", "Max", "Mean"];
+    const header = document.createElement("li");
+    header.className = "legend-head";
+    header.setAttribute("aria-hidden", "true");
+    for (const label of ["Series", ...fields]) {
+      const cell = document.createElement("span");
+      cell.textContent = label;
+      header.append(cell);
+    }
+    legend.prepend(header);
+    for (const chip of chips) {
+      const row = chip.querySelector("button") ?? chip;
+      row.classList.add("legend-row");
+      const labels = [chip.dataset.series];
+      for (const label of fields) {
+        const key = label.toLowerCase();
+        const cell = row.querySelector(".legend-" + key) ?? document.createElement("span");
+        cell.className = "legend-" + key;
+        cell.textContent = cell.textContent.replace(/^(current|min|max|mean) /, "") || "—";
+        if (cell.textContent === "—") cell.classList.add("missing");
+        labels.push(label + " " + cell.textContent);
+        row.append(cell);
+      }
+      row.setAttribute("aria-label", labels.join(", "));
+    }
+    if (panel.closest(".focused-chart")) return;
+    legend.id = "legend-" + encodeURIComponent(panel.dataset.panel);
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "legend-toggle";
+    toggle.setAttribute("aria-label", panel.dataset.panel + " legend");
+    toggle.setAttribute("aria-controls", legend.id);
+    toggle.append(document.createElement("span"));
+    function update() {
+      legend.hidden = !panel.hasAttribute("data-legend-open");
+      toggle.setAttribute("aria-expanded", String(!legend.hidden));
+    }
+    toggle.addEventListener("click", () => {
+      panel.toggleAttribute("data-legend-open");
+      update();
+    });
+    update();
+    legend.before(toggle);
   }
 
   function restorePanelView(body) {
@@ -408,6 +467,7 @@
       panel.querySelector(".compact-toggle").setAttribute("aria-pressed", String(compact));
       window.YamaAxis.apply(body, compact);
       if (dynamicShareWarning.has(body)) showDynamicShareWarning(body);
+      prepareLegend(panel, body);
     }
     localizeCharts(body);
     chartLayout?.refresh(body);

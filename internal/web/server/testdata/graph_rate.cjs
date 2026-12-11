@@ -91,7 +91,7 @@ test('a local rate zoom matches a fetched view and retains the reset gap', async
   assert.deepEqual(await plotted(panel), expected);
   assert.equal(await svg.locator('.line').count(), 2);
   assert.equal(await svg.locator('.area').count(), 2);
-  assert.equal(await panel.locator('.legend-mean').textContent(), 'mean 8.75/s');
+  assert.equal(await panel.locator('.legend-mean').textContent(), '8.75/s');
   assert.equal(await panel.locator('.threshold-line').getAttribute('data-threshold-caption'), 'Limit · 15/s');
   const zoomedURL = page.url();
   await panel.locator('rect.hit[data-time="' + stamp(25) + '"]').hover();
@@ -126,9 +126,10 @@ test('fractional rates display two decimals on initial render, local zoom and re
   const samples = [[0, 0, 0], [5, 0, 0], [10, 5.025, 0], [20, 35.01898685050719, 0]];
   const {fixture, page, panel, svg} = await open(t, {samples});
   const latest = panel.locator('rect.hit[data-time="' + stamp(20) + '"]');
+  await panel.locator('.legend-toggle').click();
   const current = panel.locator('.legend-current');
   const assertLatest = async () => {
-    assert.equal(await current.textContent(), 'current 3.00/s');
+    assert.equal(await current.textContent(), '3.00/s');
     assert.ok(Number(await latest.getAttribute('data-value')) < 3);
     await latest.hover();
     assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), commits + ' · 3.00/s');
@@ -136,9 +137,9 @@ test('fractional rates display two decimals on initial render, local zoom and re
   await assertLatest();
 
   await zoomWithoutRequest(page, svg, fixture, 0.11, 0.8);
-  assert.equal(await panel.locator('.legend-min').textContent(), 'min 1.01/s');
-  assert.equal(await panel.locator('.legend-max').textContent(), 'max 3.00/s');
-  assert.equal(await panel.locator('.legend-mean').textContent(), 'mean 2.00/s');
+  assert.equal(await panel.locator('.legend-min').textContent(), '1.01/s');
+  assert.equal(await panel.locator('.legend-max').textContent(), '3.00/s');
+  assert.equal(await panel.locator('.legend-mean').textContent(), '2.00/s');
   await assertLatest();
 
   const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/panels/Rate');

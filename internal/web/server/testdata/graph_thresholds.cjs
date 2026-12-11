@@ -168,7 +168,7 @@ test('thresholds at 80 and 95 survive a quiet local zoom and a fetched chart ref
   assert.equal(fixture.requests.length, requestCount, 'quiet zoom is rendered locally');
   assert.equal(await stable.evaluate(node => node.isConnected), true);
   assert.deepEqual(await graph.locator('.legend-current, .legend-min, .legend-max, .legend-mean').allTextContents(),
-    ['current 42', 'min 36', 'max 42', 'mean 39.00']);
+    ['42', '36', '42', '39.00']);
   await checkThresholds(graph, limits);
 
   const initial = await chart(graph).elementHandle();
@@ -230,6 +230,7 @@ test('transparent dynamic area and columns preserve threshold paint after local 
     const graph = panel(page, name);
     await checkThresholds(graph, dynamicLimits);
     const requestCount = fixture.requests.length;
+    if (page === dashboard) await graph.locator('.legend-toggle').click();
     await graph.locator('button[data-series="CPU"]').press('Enter');
     assert.equal(fixture.requests.length, requestCount, 'selection is rendered locally');
     assert.deepEqual(await chart(graph).locator(layer).evaluateAll(nodes =>
@@ -242,7 +243,7 @@ test('transparent dynamic area and columns preserve threshold paint after local 
 test('recorded zeros keep a threshold plot and an empty window keeps the no-data message', {timeout: 15000}, async t => {
   const zero = await open(t, standalone('Limits', '2026-01-01T00:49:00Z', '2026-01-01T00:51:00Z'));
   await checkThresholds(panel(zero, 'Limits'), limits);
-  assert.equal(await panel(zero, 'Limits').locator('.legend-current').innerText(), 'current 0');
+  assert.equal(await panel(zero, 'Limits').locator('.legend-current').innerText(), '0');
   const empty = await open(t, standalone('Limits', '2026-01-01T00:39:00Z', '2026-01-01T00:41:00Z'));
   assert.equal(await chart(panel(empty, 'Limits')).count(), 0);
   assert.match(await panel(empty, 'Limits').locator('.panel-body').innerText(), /No data in the selected period/);

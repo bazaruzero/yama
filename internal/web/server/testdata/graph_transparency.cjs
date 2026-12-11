@@ -156,6 +156,7 @@ test('dynamic stack paint respects graph opacity and leaves recorded zero inspec
   await invisible(segments, 'fill');
 
   const requests = fixture.requests.length;
+  await columns.locator('.legend-toggle').click();
   await columns.locator('button[data-series="CPU"]').press('Enter');
   assert.equal(fixture.requests.length, requests, 'selection reuses the snapshots');
   assert.deepEqual(await chart(columns).locator('.stack-bar').evaluateAll(bars =>
@@ -192,6 +193,7 @@ test('family line gradients match named lines through local redraws', {timeout: 
   assert.equal(requests(), before, 'complete raw history should zoom without a request');
   await check(plot, 6, 0.045);
 
+  await lines.locator('.legend-toggle').click();
   await lines.locator('button[data-series="CPU"]').press('Enter');
   assert.equal(requests(), before, 'legend isolation should reuse verified history');
   await check(plot, 2, 0.09);
@@ -216,6 +218,7 @@ test('line gradients stay light through selection, local zoom and standalone bod
   const beforeSelection = await plot.elementHandle();
   const selection = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/panels/Lines' && response.request().headers()['hx-request'] === 'true');
+  await lines.locator('.legend-toggle').click();
   await lines.locator('button[data-series="total"]').press('Enter');
   assert.ok((await selection).ok());
   await beforeSelection.waitForElementState('hidden');

@@ -156,30 +156,33 @@ async function traffic(page, action) {
 
 const quiet = {requests: [], agent: []};
 
-async function renderData(target) {
-  return target.locator('.panel-body').evaluate(body => {
+async function renderData(target, comparePanels = false) {
+  return target.locator('.panel-body').evaluate((body, comparePanels) => {
     const svg = body.querySelector('svg.chart');
     const coverage = body.querySelector('.zoom-data');
+    const legend = body.querySelector('.legend').cloneNode(true);
+    if (comparePanels) legend.removeAttribute('id');
     return {
       domain: {...svg.dataset, compact: undefined}, viewBox: svg.getAttribute('viewBox'),
       ticks: [...svg.querySelectorAll('.label-y')].map(node => node.dataset.value),
       plot: [...svg.querySelectorAll('.grid, .line, .hit, .focus-point')].map(node => node.outerHTML),
-      legend: body.querySelector('.legend').outerHTML,
+      legend: legend.outerHTML,
       coverage: coverage ? JSON.parse(coverage.textContent) : null,
     };
-  });
+  }, comparePanels);
 }
 
 test('keyboard toggles only the selected panel without any network or data changes', async t => {
   const page = await newPage(t);
   await open(page);
   const target = panel(page), sibling = panel(page, 'Other');
-  const {coverage: firstCoverage, ...firstPlot} = await renderData(target);
-  const {coverage: secondCoverage, ...secondPlot} = await renderData(sibling);
+  const {coverage: firstCoverage, ...firstPlot} = await renderData(target, true);
+  const {coverage: secondCoverage, ...secondPlot} = await renderData(sibling, true);
   assert.deepEqual(firstPlot, secondPlot, 'the fixture panels have identical plotted data');
   assert.deepEqual(firstCoverage.series, secondCoverage.series);
   await mode(target, false);
   await mode(sibling, false);
+  await target.locator('.legend-toggle').click();
   const before = await renderData(target);
   const siblingHTML = await sibling.innerHTML();
   const initial = [...query(page)];
@@ -202,6 +205,8 @@ test('keyboard toggles only the selected panel without any network or data chang
   await mode(target, false);
   assert.deepEqual([...query(page)], initial);
   assert.deepEqual(await renderData(target), before);
+  assert.equal(await target.locator('.legend-toggle').count(), 1);
+  assert.ok(await target.locator('.legend-head').isVisible());
 });
 
 test('history, reload, and copied or opened native links restore independent exact panel state', async t => {
@@ -418,8 +423,8 @@ test('pending refresh replacements use the latest mode and retain local zoom cov
     await mode(target, desired);
     assert.deepEqual(await boundsOf(target), hour);
     await assertSample(target, 'reads', 30);
-    assert.equal(await target.locator('.legend-current').textContent(), 'current 18000');
-    assert.equal(await target.locator('.legend-mean').textContent(), 'mean 15000.00');
+    assert.equal(await target.locator('button[data-series="reads"] .legend-current').textContent(), '18000');
+    assert.equal(await target.locator('button[data-series="reads"] .legend-mean').textContent(), '15000.00');
   }
   const beforeZoom = await stamp(target);
   assert.deepEqual(await traffic(page, () => drag(target)), quiet);

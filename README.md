@@ -401,9 +401,9 @@ Then open `http://localhost:8081`.
   times after every refresh.
   With JavaScript disabled, the axis shows UTC. The crosshair
   and tooltip follow the pointer and stay visible during automatic refresh.
-  A single-series legend shows the minimum, maximum and current value.
-  Multi-series legends show each metric's current value in its configured
-  color. Visible series also show the mean in the selected range.
+- Dashboard legends start collapsed, even for a single metric. Select the
+  divider below a plot to [inspect its series](#series-visibility).
+  With JavaScript disabled, the server-rendered series summaries stay visible.
 - An empty panel identifies the window that has no readings.
 - If the agent becomes unreachable, a visible banner appears and panels
   switch to an error state; when the agent comes back, everything recovers
@@ -518,8 +518,9 @@ Rolling ranges advance with each refresh, and fixed periods keep their exact
 timestamps.
 
 The plot uses the available viewport space while keeping axis labels the same
-size. The legend stays visible on ordinary desktop screens, and shorter views
-can scroll when the controls and plot need more room. The chart tab has its own
+size. The standalone chart always shows the legend table without a collapse
+control, even if the dashboard legend was closed. Shorter views can scroll
+when the controls and plot need more room. The chart tab has its own
 range, series, zoom and refresh controls. Its changes apply only to that tab,
 and its refresh requests fetch only the chart's visible series. Edits to
 calendar fields enter the link when you select **Apply**.
@@ -540,15 +541,25 @@ their URLs. Graph YAML requires no changes.
 
 ### Series visibility
 
-Chart summaries display full decimal values. Each visible series also shows
-its arithmetic **mean** over all readings in the panel's selected period,
-using its override or the inherited dashboard range. The mean uses the full
-data before rendering reduction and displays two decimal places.
+Click anywhere on the divider with the downward chevron below a plot to
+open its legend. Click again to close it. You can also focus the divider
+and press **Enter** or **Space**. Each dashboard panel remembers this
+choice through refreshes, range changes, zoom and **Reset**. Reloading
+the dashboard closes all legends. Opening or closing a legend leaves the
+series selection and shared link unchanged.
 
-On a multi-series panel, click a legend chip to isolate that metric.
+The table lists **Series**, **Current**, **Min**, **Max** and **Mean**.
+Each row uses the series color. A dash means the statistic is unavailable.
+For example, named metrics show **Min** and **Max** when a single series
+is visible. A measured zero is shown as a number. Values keep their full
+decimal formatting even when the Y-axis uses compact labels. The mean uses
+all readings in the panel's selected period before display averaging and
+shows two decimal places.
+
+On a multi-series panel, click a legend row to isolate that metric.
 Ctrl+click (Cmd+click on macOS) adds or removes a series. Clicking
 the sole visible series, or removing the last selected series restores
-the complete graph. Dimmed chips remain available for selection.
+the complete graph. Dimmed rows remain available for selection.
 
 The server fetches only selected metrics and fits the scale and summaries
 to them. Each metric retains its configured color. Selection is shared by
@@ -605,7 +616,7 @@ the tokens shared by panels, legends, tooltips and dashboard controls.
 
 The chart renderer uses the configured `color_hex` when present and falls
 back to the palette at the series' position in the graph's metric list.
-The matching legend chip receives `--series-color`, which also colors its
+The matching legend row receives `--series-color`, which also colors its
 tooltip marker.
 
 ## How collection is scheduled
@@ -785,11 +796,13 @@ observations. All family plots require one base type per range. The API
 retains signed values and the recorded type. Narrow the range if it includes
 a type change or exceeds the required plot detail.
 
-Click a legend category to isolate it. Ctrl or Cmd click toggles visibility.
+Click a category's row in the legend to isolate it. Ctrl or Cmd click
+toggles visibility.
 The category selection stays in the URL through refresh, zoom, and a separately
 opened chart. If a selection leaves no visible observations, use **Show all
-series** to restore the family. The example's SQL labels sampled sessions
-with no reported wait type as `CPU`. It counts sessions at sampling time.
+series** to restore the family, even with the legend closed. The example's
+SQL labels sampled sessions with no reported wait type as `CPU`. It counts
+sessions at sampling time.
 
 ## Development
 
