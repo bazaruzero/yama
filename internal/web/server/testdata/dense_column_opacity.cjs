@@ -92,28 +92,82 @@ async function bandGeometry(svg, barSelector, sharedWith) {
     const next = marks[middle + 1]?.getBoundingClientRect();
     const commonTop = sharedWith ? Math.max(box.top,
       mark.parentElement.querySelector(sharedWith).getBoundingClientRect().top) : box.top;
-    const grid = Array.from(chart.querySelectorAll('line.grid'), line => line.getBoundingClientRect());
+    const grid = Array.from(chart.querySelectorAll('line.grid'), (line, index) => {
+      const {left, width, y} = line.getBoundingClientRect();
+      // The chart uses non-scaling grid strokes, so this width is in CSS pixels.
+      return {index, left, width, y, strokeWidth: parseFloat(getComputedStyle(line).strokeWidth)};
+    });
     const inside = grid.find(line => line.y > commonTop + 7 && line.y < box.bottom - 7);
     if (!inside) throw new Error('Fixture needs a horizontal grid line inside the color band');
+    // The plot group includes transparent hit targets that extend above the painted bars.
+    let plotTop = Infinity;
+    for (const bar of chart.querySelectorAll('.column-plot :is(.metric-bar, .stack-bar)')) {
+      plotTop = Math.min(plotTop, bar.getBoundingClientRect().top);
+    }
+    const exposed = grid.find(line => line.y < plotTop - 7);
+    if (!exposed) throw new Error('Fixture needs a horizontal grid line above the columns');
     return {width: box.width, gap: next ? next.left - box.right : null, plotWidth: inside.width, left: inside.left, y: inside.y,
-      top: grid[0].y, x: box.left + box.width / 2, fill: getComputedStyle(mark).fill};
+      inside, exposed, x: box.left + box.width / 2, fill: getComputedStyle(mark).fill};
   }, {barSelector, sharedWith});
 }
 
-async function bandPixels(page, svg, barSelector, {sharedWith, span = 100} = {}) {
+function strokeStrip(line, xs, scale) {
+  const center = line.y * scale;
+  // Include a device pixel beyond the nominal stroke to cover antialiasing.
+  const radius = line.strokeWidth * scale / 2 + 1;
+  const first = Math.ceil(center - radius - 0.5);
+  const last = Math.floor(center + radius - 0.5);
+  return Array.from({length: last - first + 1}, (_, row) => {
+    const y = (first + row + 0.5) / scale;
+    return xs.map(x => ({x, y}));
+  }).flat();
+}
+
+function strokeContrast(visible, hidden, columns, scale) {
+  const total = visible.reduce((sum, pixel, index) => sum + Math.max(
+    ...pixel.map((channel, i) => Math.abs(channel - hidden[index][i]))
+  ), 0);
+  // Average the summed row contrast across X and express it per CSS pixel of stroke.
+  return total / (columns * scale);
+}
+
+async function bandPixels(page, svg, barSelector, {sharedWith} = {}) {
   await page.mouse.move(1, 1);
   const geometry = await bandGeometry(svg, barSelector, sharedWith);
   const scale = await page.evaluate(() => devicePixelRatio);
-  const crosses = Array.from({length: span * scale}, (_, index) => geometry.x - span / 2 + index / scale);
-  const paint = await pixels(page, [
-    ...crosses.map(x => ({x, y: geometry.y})),
-    ...crosses.map(x => ({x, y: geometry.y + 5})),
-    {x: geometry.x, y: geometry.top},
-    {x: geometry.x, y: geometry.top + 5},
-  ]);
-  const grid = paint.slice(-2);
-  assert.ok(grid[0].some((channel, i) => Math.abs(channel - grid[1][i]) > 4), 'grid remains visible in open space');
-  return {geometry, onGrid: paint.slice(0, crosses.length), besideGrid: paint.slice(crosses.length, -2)};
+  const span = 100;
+  const firstColumn = Math.floor((geometry.x - span / 2) * scale);
+  const xs = Array.from({length: span * scale}, (_, i) => (firstColumn + i + 0.5) / scale);
+  const inside = strokeStrip(geometry.inside, xs, scale);
+  const exposed = strokeStrip(geometry.exposed, xs, scale);
+  const strips = [...inside, ...exposed];
+  const visible = await pixels(page, [...strips, ...xs.map(x => ({x, y: geometry.y + 5}))]);
+
+  const grid = svg.locator('line.grid');
+  const styles = await grid.evaluateAll((lines, indexes) => indexes.map(index => {
+    const style = lines[index].getAttribute('style');
+    lines[index].style.setProperty('visibility', 'hidden', 'important');
+    return {index, style};
+  }), [geometry.inside.index, geometry.exposed.index]);
+  let hidden;
+  try {
+    hidden = await pixels(page, strips);
+  } finally {
+    await grid.evaluateAll((lines, styles) => {
+      for (const {index, style} of styles) {
+        if (style === null) lines[index].removeAttribute('style');
+        else lines[index].setAttribute('style', style);
+      }
+    }, styles);
+  }
+
+  const onGrid = visible.slice(0, inside.length);
+  const besideGrid = visible.slice(strips.length);
+  const exposedContrast = strokeContrast(visible.slice(inside.length, strips.length), hidden.slice(inside.length),
+    xs.length, scale);
+  assert.ok(exposedContrast > 4, 'grid remains visible in open space');
+  const bandContrast = strokeContrast(onGrid, hidden.slice(0, inside.length), xs.length, scale);
+  return {geometry, onGrid, besideGrid, bandContrast};
 }
 
 async function dragRange(page, svg, start, end) {
@@ -140,6 +194,24 @@ async function swapChart(page, svg, action) {
 
 const lock = '.stack-bar[data-series="we.Lock"]';
 
+test('the open-space check detects a hidden grid', {timeout: 30000}, async t => {
+  const fixture = await launch(t, family, {namedStack: true, graphsYAML});
+  useHistory(fixture, 3);
+  const page = await open(t, fixture, 3);
+  const svg = plot(page);
+  await bandPixels(page, svg, lock);
+
+  const hiddenGrid = await page.addStyleTag({content: '.chart line.grid { visibility: hidden !important; }'});
+  try {
+    await assert.rejects(bandPixels(page, svg, lock), {
+      code: 'ERR_ASSERTION', message: 'grid remains visible in open space',
+    });
+  } finally {
+    await hiddenGrid.evaluate(style => style.remove());
+  }
+  await bandPixels(page, svg, lock);
+});
+
 for (const [hours, resolution, scale] of [[3, 'raw', 1], [6, 'interval', 2]]) {
   test('the Lock band covers the grid in ' + resolution + ' columns at DPR ' + scale, {timeout: 30000}, async t => {
     const fixture = await launch(t, family, {namedStack: true, graphsYAML});
@@ -165,7 +237,9 @@ test('dense single, adjacent and dynamic columns cover the grid in their occupie
   const adjacent = await bandPixels(page, plot(page, 'Adjacent'), '.metric-bar[data-series="we.Lock"]',
     {sharedWith: '.metric-bar[data-series="total"]'});
   for (let i = 0; i < adjacent.onGrid.length; i++) {
-    sameColor([adjacent.onGrid[i]], adjacent.besideGrid[i], 'grid below adjacent colors', 2);
+    // Each row across the stroke samples the same X positions as besideGrid.
+    const beside = adjacent.besideGrid[i % adjacent.besideGrid.length];
+    sameColor([adjacent.onGrid[i]], beside, 'grid below adjacent colors', 2);
     assert.ok(adjacent.onGrid[i][1] < 150, 'covered pixels use the series colors');
   }
 
@@ -321,8 +395,15 @@ test('resizing and local zoom restore individually spaced columns without refetc
   const zoomed = await bandPixels(page, svg, lock);
   assert.ok(zoomed.geometry.gap >= 1);
   assert.ok(zoomed.besideGrid.some(pixel => pixel[1] > 100), 'short raw range exposes column gaps');
-  assert.ok(zoomed.onGrid.some(pixel => pixel.every((channel, i) => channel === lockColor[i])),
-    'zoomed columns still paint their base color over the grid');
+  const columns = zoomed.besideGrid.length;
+  // The stroke samples are row-major. Check one X through every sampled row.
+  const hasSolidColumn = zoomed.besideGrid.some((_, x) => {
+    for (let i = x; i < zoomed.onGrid.length; i += columns) {
+      if (!zoomed.onGrid[i].every((channel, index) => channel === lockColor[index])) return false;
+    }
+    return true;
+  });
+  assert.ok(hasSolidColumn, 'zoomed columns still paint their base color across the grid stroke');
 
   await swapChart(page, svg, () => graph(page, wait).locator('.zoom-reset').click());
   assert.equal(await svg.getAttribute('data-from'), fromBefore);
@@ -359,24 +440,36 @@ test('fetched interval zoom, series selection and refresh preserve paint and int
   sameColor((await bandPixels(page, svg, lock)).onGrid, lockColor, 'refresh keeps the selected band solid');
 });
 
-test('omitted and lower opacity settings still let the grid show through dense columns', {timeout: 30000}, async t => {
-  const settings = [['Default', undefined], ['Half', 50], ['Clear', 0]];
-  const graphsYAML = 'graphs:\n' + settings.map(([name, opacity]) => [
-    '  - name: ' + name,
-    '    column_chart: true',
-    '    metric: we.Lock',
-    '    color_hex: "#F72107"',
-    ...(opacity === undefined ? [] : ['    transparency: ' + opacity]),
-  ].join('\n')).join('\n') + '\n';
-  const fixture = await launch(t, family, {namedStack: true, graphsYAML});
-  useHistory(fixture, 3);
-  const page = await open(t, fixture, 3);
-  for (const [name, opacity] of settings) {
-    const band = await bandPixels(page, plot(page, name), '.metric-bar');
-    const middle = band.besideGrid.length / 2;
-    assert.ok(band.onGrid[middle].some((channel, i) => Math.abs(channel - band.besideGrid[middle][i]) > 4),
-      name + ' shows the grid');
-    if (opacity === 0) sameColor(band.besideGrid, panelColor, 'zero opacity exposes the background');
-    else assert.ok(band.besideGrid.every(pixel => pixel[1] > 85), name + ' keeps its fainter color');
+const settings = [['Default', undefined], ['Half', 50], ['Clear', 0], ['Opaque', 100]];
+const opacityGraphsYAML = 'graphs:\n' + settings.map(([name, opacity]) => [
+  '  - name: ' + name,
+  '    column_chart: true',
+  '    metric: we.Lock',
+  '    color_hex: "#F72107"',
+  ...(opacity === undefined ? [] : ['    transparency: ' + opacity]),
+].join('\n')).join('\n') + '\n';
+
+for (const scale of [1, 2]) {
+  for (const offset of [0, -0.25]) {
+    test(`omitted and lower opacity settings show the grid at DPR ${scale}, offset ${offset}px`, {timeout: 30000}, async t => {
+      const fixture = await launch(t, family, {namedStack: true, graphsYAML: opacityGraphsYAML});
+      useHistory(fixture, 3);
+      const page = await open(t, fixture, 3, {deviceScaleFactor: scale});
+      if (offset) await page.addStyleTag({content: `svg.chart { transform: translateY(${offset}px); }`});
+
+      for (const [name, opacity] of settings) {
+        const band = await bandPixels(page, plot(page, name), '.metric-bar');
+        if (opacity === 100) {
+          assert.ok(band.bandContrast <= 2, 'opaque columns cover the grid, contrast ' + band.bandContrast);
+          sameColor(band.onGrid, lockColor, 'opaque Lock on the grid');
+          sameColor(band.besideGrid, lockColor, 'opaque Lock beside the grid');
+        } else {
+          assert.ok(band.bandContrast > 4, name + ' shows the grid, contrast ' + band.bandContrast);
+          if (opacity === 0) sameColor(band.besideGrid, panelColor, 'zero opacity exposes the background');
+          else assert.ok(band.besideGrid.every(([, green]) => green > 85 && green < panelColor[1] - 6),
+            name + ' keeps its fainter color');
+        }
+      }
+    });
   }
-});
+}
