@@ -421,12 +421,17 @@ Then open `http://localhost:8081`.
 
 ### Source context and shared links
 
-The dashboard and standalone chart headers show **Web UI** (the hostname
-reported by the frontend process), **Agent** (its configured API endpoint),
-and **Metrics source** (the PostgreSQL host, port, and database that own
-the readings). In a container, the Web UI hostname can be the container
-name. Configure the web client with the agent endpoint that serves
-discovery and metric requests directly.
+The dashboard and standalone chart headers give **Metrics source** the
+primary position. It shows the verified PostgreSQL host, port, and database
+as `host:port/database`. **Web UI** shows the frontend process hostname and
+the TCP port bound by `yama-web`. **Agent** shows the configured API host and
+port. On narrow screens, the service addresses appear below the source.
+
+For example, an HTTPS proxy on port `443` can forward to `yama-web` on port
+`8081`, and the header will show `web-01:8081` when the process runs on
+`web-01`. In a container the hostname can be the container name. Configure
+the web client with the agent endpoint that serves discovery and metric
+requests directly.
 
 The source ID depends on the effective values of `postgres.host`,
 `postgres.port`, and `postgres.database`. Returning to the same tuple

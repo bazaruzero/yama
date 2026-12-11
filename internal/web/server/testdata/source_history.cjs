@@ -4,7 +4,7 @@ const {spawn} = require('node:child_process');
 const {once} = require('node:events');
 const {mkdtemp, rm, writeFile} = require('node:fs/promises');
 const http = require('node:http');
-const {tmpdir} = require('node:os');
+const {hostname, tmpdir} = require('node:os');
 const path = require('node:path');
 const {after, before, beforeEach, test: nodeTest} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
@@ -117,6 +117,39 @@ const live = page => page.locator('#dashboard').getAttribute('data-follow-source
 const pinned = page => new URL(page.url()).searchParams.get('source');
 const fragment = request => request.headers()['hx-request'] === 'true';
 
+async function deploymentRows(page, sourceLabel) {
+  const rows = page.locator('.deployment-context > div');
+  const labels = await rows.locator('dt').allTextContents();
+  assert.deepEqual(labels.map(label => label.trim()),
+    ['Metrics source', 'Web UI', 'Agent'], 'the Metrics source is first in reading order');
+  assert.deepEqual(await rows.locator('dd').allTextContents(),
+    [sourceLabel, hostname() + ':' + new URL(origin).port, host + ':' + agent.address().port]);
+  return rows;
+}
+
+async function assertWideDeploymentContext(page, sourceLabel) {
+  const rows = await deploymentRows(page, sourceLabel);
+  const [primary, web, api] = await rows.evaluateAll(groups => groups.map(group => {
+    const {left, right, top, bottom, width} = group.getBoundingClientRect();
+    const label = group.querySelector('dt'), value = group.querySelector('dd');
+    return {left, right, top, bottom, width, labelX: label.getBoundingClientRect().left,
+      valueX: value.getBoundingClientRect().left, valueSize: parseFloat(getComputedStyle(value).fontSize)};
+  }));
+  assert.ok(primary.width > web.width && primary.right <= web.left, 'the source has the wider left section');
+  assert.ok(primary.top <= web.top && primary.bottom >= api.bottom, 'the source sits beside both service rows');
+  assert.ok(web.bottom <= api.top, 'Web UI is above Agent');
+  assert.equal(web.labelX, api.labelX, 'service labels are aligned');
+  assert.equal(web.valueX, api.valueX, 'service addresses are aligned');
+  assert.ok(primary.valueSize > web.valueSize, 'the source address has visual priority');
+  assert.ok(await rows.first().locator('dt svg[aria-hidden="true"]').isVisible(), 'the source has a decorative icon');
+}
+
+async function screenshot(page, name) {
+  if (process.env.YAMA_SOURCE_SCREENSHOTS) {
+    await page.screenshot({path: path.join(process.env.YAMA_SOURCE_SCREENSHOTS, name)});
+  }
+}
+
 async function startDrag(page) {
   await panel(page).locator('svg.chart').evaluate(svg => {
     const {plotLeft, plotRight} = svg.dataset;
@@ -160,6 +193,14 @@ function hold(t) {
       } finally { done.resolve(); }
     },
   };
+}
+
+for (const [view, route] of [['dashboard', '/?'], ['standalone', '/chart?panel=Queries&']]) {
+  test('the wide ' + view + ' gives Metrics source priority beside aligned service rows', async t => {
+    const page = await open(t, route + 'refresh=off&range=1h');
+    await assertWideDeploymentContext(page, firstLabel);
+    await screenshot(page, 'deployment-context-' + view + '-wide.png');
+  });
 }
 
 test('dashboard defaults to Last 15m and polls after 5s with advanced rolling bounds', async t => {
@@ -220,9 +261,7 @@ test('live history and all fragment targets carry the verified source without re
   await panel(page).locator('.compact-toggle').click();
   assert.equal(pinned(page), first.source_id);
   assert.ok(new URL(page.url()).search.includes('keep=a%20b&keep=%2f&bare'));
-  if (process.env.YAMA_SOURCE_SCREENSHOTS) {
-    await page.screenshot({path: path.join(process.env.YAMA_SOURCE_SCREENSHOTS, 'task-4-source-desktop.png')});
-  }
+  await screenshot(page, 'task-4-source-desktop.png');
 });
 
 test('source conflict invalidates held refresh and zoom synchronously before live navigation', async t => {
@@ -399,6 +438,11 @@ for (const explicit of [false, true]) {
     const address = '/chart?panel=Queries&refresh=off&' + fixed + '&' + raw + selected;
     const page = await open(t, address);
     assert.equal(await source(page).innerText(), 'Unavailable');
+    assert.equal(await page.locator('svg.chart').count(), 0, 'no chart precedes verified discovery');
+    if (!explicit) {
+      await assertWideDeploymentContext(page, 'Unavailable');
+      await screenshot(page, 'deployment-context-standalone-unavailable.png');
+    }
     assert.equal(await live(page), String(!explicit));
     const hiddenAddress = new URL(await link(page).getAttribute('href'), origin);
     assert.equal(hiddenAddress.searchParams.get('source'), explicit ? first.source_id : null);
@@ -421,8 +465,9 @@ for (const explicit of [false, true]) {
       assert.equal(metricRequests.length, 0, 'the unbound probe and blocked destination requested no measurements');
     } else {
       await expectLabel(page, secondLabel);
+      await assertWideDeploymentContext(page, secondLabel);
       assert.equal(pinned(page), second.source_id);
-      assert.ok(metricRequests.every(request => request.expected === second.source_id));
+      assert.ok(metricRequests.length && metricRequests.every(request => request.expected === second.source_id));
       assert.equal(await page.locator('.banner-notice').count(), 0, 'first discovery is not a source switch');
     }
   });
@@ -484,22 +529,42 @@ test('neither panel nor banner swaps a success with missing, duplicate, or diffe
   }
 });
 
+async function assertNarrowDeploymentContext(page, sourceLabel) {
+  const rows = await deploymentRows(page, sourceLabel);
+  const [primary, web, api] = await rows.evaluateAll(groups => groups.map(group => {
+    const {top, bottom} = group.getBoundingClientRect();
+    return {top, bottom};
+  }));
+  assert.ok(primary.bottom <= web.top && web.bottom <= api.top, 'the three groups stack in reading order');
+  const values = await rows.locator('dd').evaluateAll(elements => elements.map(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const selected = selection.toString();
+    selection.removeAllRanges();
+    const lines = [...range.getClientRects()];
+    const width = document.documentElement.clientWidth;
+    return {selected, lines: lines.length, selectable: getComputedStyle(element).userSelect !== 'none',
+      insideViewport: lines.every(rect => rect.left >= 0 && rect.right <= width)};
+  }));
+  assert.ok(values[0].lines > 1, 'the IPv6 source wraps across multiple lines');
+  assert.equal(values[0].selected, sourceLabel, 'the wrapped source can be selected in full');
+  for (const value of values) {
+    assert.ok(value.selectable && value.selected && value.lines && value.insideViewport,
+      'each address remains visible and selectable');
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth),
+    'the page has no horizontal overflow');
+}
+
 test('a native chart link opens pinned without JavaScript and the whole source label fits at 320 px', async t => {
   current = second;
   const page = await open(t, '/?refresh=off&' + fixed + '&' + raw, {
     javaScriptEnabled: false, viewport: {width: 320, height: 900},
   });
-  assert.deepEqual(await page.locator('.deployment-context dt').allTextContents(), ['Web UI', 'Agent', 'Metrics source']);
-  assert.equal(await source(page).innerText(), secondLabel);
-  assert.deepEqual(await source(page).evaluate(el => {
-    const text = document.createRange();
-    text.selectNodeContents(el);
-    return [...text.getClientRects()].map(rect => rect.left >= 0 && rect.right <= innerWidth);
-  }), await source(page).evaluate(el => {
-    const text = document.createRange();
-    text.selectNodeContents(el);
-    return [...text.getClientRects()].map(() => true);
-  }));
+  await assertNarrowDeploymentContext(page, secondLabel);
   const native = new URL(await link(page).getAttribute('href'), origin);
   assert.equal(native.searchParams.get('source'), second.source_id);
   assert.equal(native.searchParams.get('p.Queries.series'), 'reads');
@@ -509,9 +574,7 @@ test('a native chart link opens pinned without JavaScript and the whole source l
   await focused.waitForLoadState();
   assert.equal(pinned(focused), second.source_id);
   assert.equal(await live(focused), 'false');
-  assert.equal(await source(focused).innerText(), secondLabel);
   assert.deepEqual(await focused.locator('.panel h2').allTextContents(), ['Queries']);
-  if (process.env.YAMA_SOURCE_SCREENSHOTS) {
-    await focused.screenshot({path: path.join(process.env.YAMA_SOURCE_SCREENSHOTS, 'task-4-source-320.png')});
-  }
+  await assertNarrowDeploymentContext(focused, secondLabel);
+  await screenshot(focused, 'task-4-source-320.png');
 });

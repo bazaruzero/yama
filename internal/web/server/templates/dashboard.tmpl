@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=legend-table-1">
+  <link rel="stylesheet" href="/static/app.css?v=deployment-context-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
   <script src="/static/zoom.js?v=series-labels-1" defer></script>
@@ -55,9 +55,18 @@
     <span id="refresh-feedback" role="status"></span>
     </div>
     <dl class="deployment-context" aria-label="Deployment context">
-      <div><dt>Web UI</dt><dd>{{.WebHost}}</dd></div>
+      <div class="deployment-source">
+        <dt>
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5" rx="8" ry="3"></ellipse>
+            <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path>
+          </svg>
+          Metrics source
+        </dt>
+        <dd id="metrics-source">{{.Source.Endpoint}}</dd>
+      </div>
+      <div><dt>Web UI</dt><dd>{{.WebEndpoint}}</dd></div>
       <div><dt>Agent</dt><dd>{{.AgentHost}}</dd></div>
-      <div><dt>Metrics source</dt><dd id="metrics-source">{{.Source.Endpoint}}</dd></div>
     </dl>
     <form id="absolute-range" class="absolute-range" aria-label="Custom period"{{if .RangeFrom}} data-from="{{.RangeFrom}}" data-to="{{.RangeTo}}"{{end}} novalidate hidden>
       <span id="absolute-timezone"></span>

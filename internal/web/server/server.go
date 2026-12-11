@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -135,7 +136,7 @@ type dashboardView struct {
 	RangeValue                              string
 	RangeFrom, RangeTo                      string
 	Interval                                string
-	WebHost, AgentHost                      string
+	WebEndpoint, AgentHost                  string
 	Source                                  sourceView
 	Panels                                  []panelView
 	SingleChart                             bool
@@ -182,11 +183,15 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		from = global.from.Format(time.RFC3339Nano)
 		to = global.to.Format(time.RFC3339Nano)
 	}
+	webEndpoint := s.webHost
+	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && addr != nil {
+		webEndpoint = agent.FormatEndpoint(s.webHost, addr.Port)
+	}
 	s.render(w, http.StatusOK, "dashboard.tmpl", dashboardView{
 		Interval:     interval.String(),
 		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
 		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(), UpdatedAt: now.Format(time.RFC3339Nano),
-		WebHost:     s.webHost,
+		WebEndpoint: webEndpoint,
 		AgentHost:   s.agentHost,
 		Source:      scope,
 		Presets:     presets,

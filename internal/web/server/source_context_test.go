@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -234,13 +237,45 @@ func TestSourceHeaderRoles(t *testing.T) {
 	if err != nil || host == "" {
 		host = "Unknown"
 	}
+	port := strconv.Itoa(ts.Listener.Addr().(*net.TCPAddr).Port)
+	webEndpoint := html.EscapeString(net.JoinHostPort(host, port))
+	contextMarkup := regexp.MustCompile(`(?s)<dl class="deployment-context"[^>]*>(.*?)</dl>`)
+	roleMarkup := regexp.MustCompile(`(?s)<dt>\s*(?:<svg\b.*?</svg>\s*)?([^<]+?)\s*</dt>\s*<dd[^>]*>([^<]*)</dd>`)
+	roles := []struct{ label, endpointPattern string }{
+		{"Metrics source", regexp.QuoteMeta(`[2001:db8::5]:5432/metrics/&lt;&amp;&gt;`)},
+		{"Web UI", regexp.QuoteMeta(webEndpoint)},
+		{"Agent", `127\.0\.0\.1:[0-9]+`},
+	}
 	for _, path := range []string{"/", "/chart?panel=A&p.A.compact=1"} {
-		page := get(t, ts.URL+path)
-		roles := regexp.MustCompile(`(?s)<dl class="deployment-context"[^>]*>(.*?)</dl>`).FindString(page)
-		for _, want := range []string{"<dt>Web UI</dt>", html.EscapeString(host), "<dt>Agent</dt>", "127.0.0.1:",
-			"<dt>Metrics source</dt>", `[2001:db8::5]:5432/metrics/&lt;&amp;&gt;`} {
-			if !strings.Contains(roles, want) {
-				t.Errorf("%s role descriptions lack %q", path, want)
+		req, err := http.NewRequest(http.MethodGet, ts.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req.URL.Path == "/chart" {
+			req.Host = "proxy.example.test:443"
+			req.Header.Set("X-Forwarded-Port", "443")
+		}
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s: status = %d, want 200", path, resp.StatusCode)
+		}
+		page := string(body)
+		rows := roleMarkup.FindAllStringSubmatch(contextMarkup.FindString(page), -1)
+		if len(rows) != len(roles) {
+			t.Fatalf("GET %s: found %d deployment rows, want %d", path, len(rows), len(roles))
+		}
+		for i, want := range roles {
+			label, endpoint := rows[i][1], rows[i][2]
+			if label != want.label || !regexp.MustCompile(`^`+want.endpointPattern+`$`).MatchString(endpoint) {
+				t.Errorf("GET %s: row %d = %q %q, want %q matching %s", path, i+1, label, endpoint, want.label, want.endpointPattern)
 			}
 		}
 		if !strings.Contains(page, "No data in the last 15m") {
