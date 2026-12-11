@@ -211,7 +211,7 @@ The following settings go in `webui.yaml`.
 | `agent.port` | `8080` | The agent's `api.listen` port |
 | `agent.timeout` | `5s` | Per-request timeout for calls to the agent |
 | `ui.listen` | `:8081` | Dashboard listen address |
-| `refresh.interval` | `10s` | Automatic panel refresh interval |
+| `refresh.interval` | `5s` | Automatic panel refresh interval |
 
 Set `agent.host` and `agent.port` to the agent endpoint. The monitored
 PostgreSQL address comes from source discovery. Both durations accept strings
@@ -393,11 +393,12 @@ Then open `http://localhost:8081`.
 
 ### Behavior
 
-- Each panel starts with the **last hour** of its metrics. Hover over the plot
-  to inspect the nearest sample's local date, time and visible readings. The
-  tooltip groups readings recorded at that timestamp in legend order. Axis labels
-  and hover times use your browser's timezone, including daylight saving
-  transitions. Each viewer sees their own local times after every refresh.
+- By default, each panel starts with the **last 15 minutes** of its metrics.
+  Hover over the plot to inspect the nearest sample's local date, time and
+  visible readings. The tooltip groups readings recorded at that timestamp
+  in legend order. Axis labels and hover times use your browser's timezone,
+  including daylight saving transitions. Each viewer sees their own local
+  times after every refresh.
   With JavaScript disabled, the axis shows UTC. The crosshair
   and tooltip follow the pointer and stay visible during automatic refresh.
   A single-series legend shows the minimum, maximum and current value.
@@ -491,7 +492,8 @@ fractional seconds.
 Use either `range` or a complete, increasing RFC3339 `from` and `to` pair.
 Prefix any of these keys with `p.<graph name>.` for one panel. URL-encode
 graph names and timestamp offsets. Invalid or conflicting panel selections
-inherit the dashboard range; an invalid dashboard range defaults to one hour.
+inherit the dashboard range. The dashboard and standalone charts use a rolling
+15-minute window when the dashboard range is absent or invalid.
 At twelve hours and above, ticks include the local date. Charts draw
 individual readings or rates through 3,000 distinct timestamps and 48,000
 visible values per panel. When either limit is exceeded, the chart uses a
@@ -578,9 +580,10 @@ Press Escape to cancel a selection. This interaction uses a desktop mouse.
 
 Choose Off, 5s, 10s, 30s, 1m or 5m, or enter a custom whole minute/hour
 interval such as `15m` or `2h` (one minute through 24 hours).
-`?refresh=30s` shares the cadence; without a valid parameter the
-`webui.yaml` refresh interval is used. Cadence changes replace the current
-history entry. Off pauses both chart and connectivity polling.
+`?refresh=30s` shares the cadence. Without a valid URL cadence, the dashboard
+uses `refresh.interval` from `webui.yaml`. The interval defaults to `5s` when
+the config omits it. Cadence changes replace the current history entry.
+Off pauses both chart and connectivity polling.
 
 **Refresh now** fetches all selected windows once, including while paused.
 Relative ranges advance to the current time; fixed ranges retain their

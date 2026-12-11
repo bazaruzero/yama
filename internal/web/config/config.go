@@ -41,12 +41,12 @@ type UIConfig struct {
 // RefreshConfig holds the automatic refresh settings.
 type RefreshConfig struct {
 	// Interval is the htmx panel polling interval. nil means unset
-	// (defaults to 10s); an explicit non-positive value is rejected.
+	// (defaults to 5s); an explicit non-positive value is rejected.
 	Interval *Duration `yaml:"interval"`
 }
 
 // EffectiveInterval returns the resolved refresh interval, defaulting to
-// 10s when not set.
+// 5s when not set.
 func (r RefreshConfig) EffectiveInterval() time.Duration {
 	if r.Interval == nil {
 		return defaultRefreshInterval
@@ -66,7 +66,7 @@ const (
 	defaultAgentPort       = 8080
 	defaultAgentTimeout    = 5 * time.Second
 	defaultUIListen        = ":8081"
-	defaultRefreshInterval = 10 * time.Second
+	defaultRefreshInterval = 5 * time.Second
 )
 
 // LoadSystem reads and validates the frontend system configuration file,

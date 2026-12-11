@@ -39,14 +39,15 @@ func TestRefreshSelection(t *testing.T) {
 		query string
 		want  time.Duration
 	}{
-		{"", 10 * time.Second}, {"refresh=off", 0}, {"refresh=30s", 30 * time.Second},
+		{"", 5 * time.Second}, {"refresh=off", 0},
+		{"refresh=10s", 10 * time.Second}, {"refresh=30s", 30 * time.Second},
 		{"refresh=15m", 15 * time.Minute}, {"refresh=2h", 2 * time.Hour},
-		{"refresh=1s", 10 * time.Second}, {"refresh=0m", 10 * time.Second},
-		{"refresh=25h", 10 * time.Second}, {"refresh=1.5m", 10 * time.Second},
-		{"refresh=off&refresh=5s", 10 * time.Second},
+		{"refresh=1s", 5 * time.Second}, {"refresh=0m", 5 * time.Second},
+		{"refresh=25h", 5 * time.Second}, {"refresh=1.5m", 5 * time.Second},
+		{"refresh=off&refresh=10s", 5 * time.Second},
 	} {
 		q, _ := url.ParseQuery(tc.query)
-		if got := refreshInterval(q, 10*time.Second); got != tc.want {
+		if got := refreshInterval(q, 5*time.Second); got != tc.want {
 			t.Errorf("%s: %s want %s", tc.query, got, tc.want)
 		}
 	}

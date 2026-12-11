@@ -37,10 +37,11 @@ before(async () => {
     const metric = /^\/api\/v1\/metrics\/([^/]+)\/data$/.exec(url.pathname)?.[1];
     if (!metric) return response.writeHead(404).end();
     const expected = url.searchParams.get('source');
-    metricRequests.push({metric, expected, current: current?.source_id});
+    const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+    metricRequests.push({metric, expected, current: current?.source_id, from, to});
     if (!current) return response.writeHead(503).end();
     if (expected !== current.source_id) return response.writeHead(409, {[sourceHeader]: current.source_id}).end();
-    const start = Date.parse(url.searchParams.get('from')), end = Date.parse(url.searchParams.get('to'));
+    const start = Date.parse(from), end = Date.parse(to);
     const base = current === first ? 100 : 900;
     const metricOffset = metric === 'writes' ? 60 : metric === 'commits' ? 40 : 0;
     const points = Array.from({length: 3}, (_, i) => ({
@@ -56,7 +57,7 @@ before(async () => {
   const config = path.join(directory, 'webui.yaml'), graphs = path.join(directory, 'graphs.yaml');
   try {
     await writeFile(config, 'agent:\n  host: ' + host + '\n  port: ' + agentPort +
-      '\nui:\n  listen: ' + host + ':' + port + '\nrefresh:\n  interval: 5s\n');
+      '\nui:\n  listen: ' + host + ':' + port + '\n');
     await writeFile(graphs, 'graphs:\n  - name: Queries\n    metric: [writes, reads]\n' +
       '  - name: Other\n    metric: commits\n');
   } finally {
@@ -160,6 +161,44 @@ function hold(t) {
     },
   };
 }
+
+test('dashboard defaults to Last 15m and polls after 5s with advanced rolling bounds', async t => {
+  const page = await open(t, '/', {}, async page => {
+    const now = new Date();
+    await page.clock.install({time: now});
+    await page.clock.pauseAt(new Date(now.getTime() + 60000));
+  });
+  assert.equal(await page.getByLabel('Auto-refresh').inputValue(), '5s');
+  assert.equal(await page.locator('#dashboard-range option:checked').innerText(), 'Last 15m');
+  function checkRequests(requests) {
+    assert.deepEqual(requests.map(request => request.metric).sort(), ['commits', 'reads', 'writes']);
+    for (const {from, to, expected} of requests) {
+      assert.equal(expected, first.source_id);
+      assert.equal(Date.parse(to) - Date.parse(from), 900000);
+      assert.equal(to.slice(19), from.slice(19), 'the bounds preserve the same fractional second');
+    }
+  }
+  const initial = metricRequests.slice();
+  checkRequests(initial);
+
+  const outgoing = [];
+  page.on('request', request => {
+    if (fragment(request)) outgoing.push(request.url());
+  });
+  await page.clock.runFor(4999);
+  assert.deepEqual(outgoing, [], 'no scheduled request before five seconds');
+  const replies = ['/panels/Queries', '/panels/Other', '/banner'].map(pathname => nextFragment(page, pathname));
+  await page.clock.runFor(1);
+  for (const reply of await Promise.all(replies)) assert.equal(reply.status(), 200);
+
+  const refreshed = metricRequests.slice(initial.length);
+  checkRequests(refreshed);
+  for (const request of initial) {
+    const later = refreshed.find(candidate => candidate.metric === request.metric);
+    assert.ok(Date.parse(later.from) > Date.parse(request.from), 'rolling start advances');
+    assert.ok(Date.parse(later.to) > Date.parse(request.to), 'rolling end advances');
+  }
+});
 
 test('live history and all fragment targets carry the verified source without rewriting raw fields', async t => {
   const page = await open(t, '/?refresh=off&' + fixed + '&' + raw + '&source-changed=1');

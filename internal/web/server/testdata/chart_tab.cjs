@@ -793,6 +793,49 @@ test('native links retain rolling overrides and inheritance', async t => {
   assert.equal(new URL(other.url()).searchParams.has('p.Queries.range'), false);
 });
 
+test('an explicit one-hour URL survives refresh, reload and standalone navigation', async t => {
+  const dashboardReads = mark => observed.slice(mark).filter(({metric}) => metric === 'reads');
+  function assertHour(requests) {
+    assert.ok(requests.length > 0, 'the agent received a reads request');
+    for (const {from, to} of requests) assert.equal(nanos(to) - nanos(from), 3600000000000n);
+  }
+
+  let mark = observed.length;
+  const page = await dashboard(t, {range: '1h', refresh: '10s', 'p.Queries.series': 'reads'});
+  assert.equal(await page.getByLabel('Dashboard range').inputValue(), '1h');
+  assert.equal(await page.getByLabel('Auto-refresh').inputValue(), '10s');
+  assertHour(dashboardReads(mark));
+  const target = await panel(page).locator('.panel-body').getAttribute('hx-get');
+  assert.equal(new URL(target, origin).searchParams.get('range'), '1h');
+
+  mark = observed.length;
+  const fragment = await chartRequest(page, '/panels/Queries', () => page.getByRole('button', {name: 'Refresh now'}).click());
+  assert.equal(fragment.searchParams.get('range'), '1h');
+  assert.equal(fragment.searchParams.get('refresh'), '10s');
+  assertHour(dashboardReads(mark));
+
+  mark = observed.length;
+  await page.reload();
+  assert.equal(await page.getByLabel('Dashboard range').inputValue(), '1h');
+  assert.equal(new URL(page.url()).searchParams.get('refresh'), '10s');
+  assert.equal(await page.getByLabel('Auto-refresh').inputValue(), '10s');
+  assertHour(dashboardReads(mark));
+
+  mark = observed.length;
+  const focus = await openChart(page);
+  assert.equal(new URL(focus.url()).searchParams.get('range'), '1h');
+  assert.equal(new URL(focus.url()).searchParams.get('refresh'), '10s');
+  assert.equal(await focus.getByLabel('Dashboard range').inputValue(), '1h');
+  assert.equal(await focus.getByLabel('Auto-refresh').inputValue(), '10s');
+  rollingRequest(mark, 'reads', 60);
+
+  mark = observed.length;
+  const refresh = await chartRequest(focus, '/chart', () => focus.getByRole('button', {name: 'Refresh now'}).click());
+  assert.equal(refresh.searchParams.get('range'), '1h');
+  assert.equal(refresh.searchParams.get('refresh'), '10s');
+  rollingRequest(mark, 'reads', 60);
+});
+
 test('native links work without scripts and focused refresh stays query-addressed', async t => {
   const noScript = await (await newContext(t, {javaScriptEnabled: false})).newPage();
   await noScript.goto(origin + '/?range=3h&refresh=off');
@@ -806,7 +849,7 @@ test('native links work without scripts and focused refresh stays query-addresse
   const page = await (await newContext(t)).newPage();
   for (const [name, metric] of [[punctuation, 'rows'], ['..', 'checks']]) {
     const url = new URL('/chart', origin);
-    url.search = new URLSearchParams({panel: name, refresh: 'off'});
+    url.search = new URLSearchParams({panel: name, range: '1h', refresh: 'off'});
     await page.goto(url.href);
     const mark = observed.length;
     const refresh = await chartRequest(page, '/chart', () => page.getByRole('button', {name: 'Refresh now'}).click());
@@ -818,10 +861,12 @@ test('native links work without scripts and focused refresh stays query-addresse
 test('direct views keep existing invalid-state fallback and error rendering', async t => {
   const page = await (await newContext(t)).newPage();
   let mark = observed.length;
-  await page.goto(origin + '/chart?panel=Queries&refresh=off&range=3h&range=24h&p.Queries.range=invalid&p.Queries.series=unknown');
+  await page.goto(origin + '/chart?panel=Queries&refresh=invalid&range=3h&range=24h&p.Queries.range=invalid&p.Queries.series=unknown');
+  assert.equal(await page.locator('#dashboard-range option:checked').innerText(), 'Last 15m');
+  assert.equal(await page.getByLabel('Auto-refresh').inputValue(), '10s');
   const requests = observed.slice(mark);
   assert.deepEqual(requests.map(r => r.metric).sort(), ['reads', 'writes']);
-  for (const request of requests) assert.equal(nanos(request.to) - nanos(request.from), 3600000000000n);
+  for (const request of requests) assert.equal(nanos(request.to) - nanos(request.from), 900000000000n);
   const copied = (await linkAddress(page)).searchParams;
   assert.deepEqual(copied.getAll('range'), ['3h', '24h']);
   assert.equal(copied.get('p.Queries.range'), 'invalid');
@@ -876,7 +921,7 @@ test('malformed query pairs stay discarded when copying a chart link and changin
   for (const {pair, minutes, values} of [
     {pair: 'range=5m;invalid', minutes: 180n, values: ['3h']},
     {pair: 'range=%ZZ', minutes: 180n, values: ['3h']},
-    {pair: 'range=%FF', minutes: 60n, values: ['3h', '\uFFFD']},
+    {pair: 'range=%FF', minutes: 15n, values: ['3h', '\uFFFD']},
   ]) {
     await t.test(pair, async () => {
       const address = origin + '/?range=3h&' + pair + '&refresh=off&note=%FE';
@@ -887,7 +932,7 @@ test('malformed query pairs stay discarded when copying a chart link and changin
       rollingRequest(mark, 'commits', Number(minutes));
 
       await withScripts.goto(address);
-      assert.equal(await withScripts.locator('#dashboard-range').inputValue(), minutes === 180n ? '3h' : '1h');
+      assert.equal(await withScripts.locator('#dashboard-range').inputValue(), minutes === 180n ? '3h' : '15m');
       const initialized = await linkAddress(withScripts, 'Other');
       await withoutRequests(withScripts, () => withScripts.locator('#refresh-cadence').selectOption('5m'));
       const afterCadence = await linkAddress(withScripts, 'Other');

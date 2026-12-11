@@ -115,9 +115,14 @@ The dashboard SHALL query the read-only agent server-side with the effective pan
 - **WHEN** the viewer selects a range
 - **THEN** the frontend retrieves source-bound data and serves the chart from the dashboard origin
 
-#### Scenario: Agent queried with the one-hour range
+#### Scenario: Agent queried with the default fifteen-minute range
 - **WHEN** the dashboard opens without a valid time range selection and source discovery succeeds
-- **THEN** the frontend queries all configured series for the last hour with the verified source ID
+- **THEN** the frontend queries inheriting panels for the last fifteen minutes with the verified source ID
+- **AND** a subsequent refresh advances both rolling bounds while keeping the same duration
+
+#### Scenario: Agent queried with the one-hour range
+- **WHEN** the dashboard opens with `range=1h` and source discovery succeeds
+- **THEN** the frontend queries inheriting panels for the last hour with the verified source ID
 
 #### Scenario: Fixed period
 - **WHEN** a panel with fixed bounds polls twice with the same current source
@@ -128,7 +133,15 @@ The dashboard SHALL query the read-only agent server-side with the effective pan
 - **THEN** the affected view shows unavailable data and displays no unverified readings
 
 ### Requirement: Automatic refresh without reload
-The dashboard SHALL refresh using the URL-selected cadence or configured default without reloading the page during ordinary refresh for an established source. Source establishment and source transitions SHALL follow the source-aware view requirements. The dashboard SHALL offer Off, 5s, 10s, 30s, 1m, 5m and custom whole minute or hour intervals from one minute to 24 hours. Invalid selections SHALL use the configured default. Cadence changes SHALL replace URL history. Choosing **Custom period** SHALL set **Auto-refresh** to **Off** and pause panel and banner polling before Apply.
+The dashboard SHALL refresh using the URL-selected cadence or configured default without reloading the page during ordinary refresh for an established source. Source establishment and source transitions SHALL follow the source-aware view requirements. The dashboard SHALL offer Off, 5s, 10s, 30s, 1m, 5m and custom whole minute or hour intervals from one minute to 24 hours. An absent or invalid URL cadence SHALL use the configured interval, which defaults to five seconds when omitted. Cadence changes SHALL replace URL history. Choosing **Custom period** SHALL set **Auto-refresh** to **Off** and pause panel and banner polling before Apply.
+
+#### Scenario: Default cadence
+- **WHEN** the viewer opens the dashboard without a valid URL cadence and `refresh.interval` is omitted
+- **THEN** **Auto-refresh** shows **5s** and the dashboard polls at that cadence
+
+#### Scenario: Configured cadence
+- **WHEN** the config specifies a ten-second interval and the URL cadence is absent or invalid
+- **THEN** **Auto-refresh** shows **10s** and the dashboard polls at that cadence
 
 #### Scenario: New point appears automatically
 - **WHEN** automatic refresh is enabled and the established source has a new point
@@ -250,7 +263,15 @@ The dashboard SHALL display axis labels and inspected sample times in the viewin
 - **THEN** each timestamp uses the offset applicable at its own instant
 
 ### Requirement: Shareable time range selection
-The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Each valid panel selection SHALL override the global selection. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Invalid URL selections SHALL fall back to the enclosing scope or the one-hour default. The dashboard SHALL also offer an absolute calendar form that applies both fixed bounds in one action. Invalid form submissions SHALL preserve the last applied range and URL. The URL SHALL reproduce the current selections across navigation, sharing and reload.
+The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Each valid panel selection SHALL override the global selection. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Absent or invalid dashboard selections SHALL use the rolling fifteen-minute default. Absent or invalid panel overrides SHALL inherit the dashboard selection. The dashboard SHALL also offer an absolute calendar form that applies both fixed bounds in one action. Invalid form submissions SHALL preserve the last applied range and URL. The URL SHALL reproduce the current selections across navigation, sharing and reload.
+
+#### Scenario: Default range
+- **WHEN** a dashboard or standalone chart opens without a valid dashboard range
+- **THEN** **Dashboard range** shows **Last 15m** and any inheriting panel uses that rolling window
+
+#### Scenario: Explicit one-hour range
+- **WHEN** the viewer opens a dashboard with `range=1h` or sets a panel override to `1h`
+- **THEN** the affected panels use a rolling one-hour window on initial display, refresh, reload, and in links to standalone charts
 
 #### Scenario: Rolling override
 - **WHEN** the dashboard uses three hours and one panel overrides it with fifteen minutes

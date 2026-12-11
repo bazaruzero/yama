@@ -243,7 +243,7 @@ func TestSourceHeaderRoles(t *testing.T) {
 				t.Errorf("%s role descriptions lack %q", path, want)
 			}
 		}
-		if !strings.Contains(page, "No data in the last hour") {
+		if !strings.Contains(page, "No data in the last 15m") {
 			t.Errorf("%s lost no-data view", path)
 		}
 	}

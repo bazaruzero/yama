@@ -8,4 +8,4 @@ ui:
   listen: ":8081"     # dashboard listen address
 
 refresh:
-  interval: 10s       # automatic panel refresh interval
+  interval: 5s        # automatic panel refresh interval

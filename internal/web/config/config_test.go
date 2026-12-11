@@ -37,8 +37,8 @@ func TestLoadSystemDefaults(t *testing.T) {
 	if cfg.UI.Listen != ":8081" {
 		t.Errorf("listen = %q, want :8081", cfg.UI.Listen)
 	}
-	if got := cfg.Refresh.EffectiveInterval(); got != 10*time.Second {
-		t.Errorf("interval = %s, want 10s", got)
+	if got := cfg.Refresh.EffectiveInterval(); got != 5*time.Second {
+		t.Errorf("interval = %s, want 5s", got)
 	}
 }
 

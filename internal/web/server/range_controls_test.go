@@ -12,7 +12,8 @@ func TestDashboardRangeControls(t *testing.T) {
 	for _, tc := range []struct {
 		query, global, panel string
 	}{
-		{"", "1h", "inherit"},
+		{"", "15m", "inherit"},
+		{"?range=wrong", "15m", "inherit"},
 		{"?range=3h&p.Queries.range=24h", "3h", "24h"},
 		{"?from=2026-10-20T10:00:00Z&to=2026-10-21T10:00:00Z", "fixed", "inherit"},
 	} {

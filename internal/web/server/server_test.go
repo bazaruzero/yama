@@ -152,7 +152,7 @@ func get(t *testing.T, url string) string {
 }
 
 // okAgent serves two fresh data points for any metric, relative to the
-// current time so they always fall inside the one-hour window.
+// current time so they always fall inside the default window.
 func okAgent(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	fmt.Fprintf(w, `[{"timestamp":%q,"value":1},{"timestamp":%q,"value":1}]`,
@@ -337,7 +337,7 @@ func TestPanelFragmentNoData(t *testing.T) {
 	ts := newTestServer(t, agentHandler, []config.Graph{{Name: "Empty", Metric: config.MetricList{"empty_metric"}}, {Name: "Full", Metric: config.MetricList{"m"}}})
 
 	frag := getBound(t, ts.URL+"/panels/Empty")
-	if !strings.Contains(frag, "No data in the last hour") {
+	if !strings.Contains(frag, "No data in the last 15m") {
 		t.Errorf("missing no-data state:\n%s", frag)
 	}
 	// A no-data panel is not a backend failure: the banner must stay clear.
@@ -368,12 +368,12 @@ func TestEmptyPanelRecoversOnNextPoll(t *testing.T) {
 		fmt.Fprint(w, "[]")
 	}, []config.Graph{{Name: "Recover", Metric: config.MetricList{"m"}}})
 	page := get(t, ts.URL+"/")
-	if !strings.Contains(page, "No data in the last hour") || !strings.Contains(page, `hx-get="`+boundFixtureURL(t, "/panels/Recover")+`"`) {
+	if !strings.Contains(page, "No data in the last 15m") || !strings.Contains(page, `hx-get="`+boundFixtureURL(t, "/panels/Recover")+`"`) {
 		t.Fatal("empty panel must keep polling")
 	}
 	populated.Store(true)
 	frag := getBound(t, ts.URL+"/panels/Recover")
-	if !strings.Contains(frag, `class="hit"`) || strings.Contains(frag, "No data in the last hour") {
+	if !strings.Contains(frag, `class="hit"`) || strings.Contains(frag, "No data in the last 15m") {
 		t.Fatal("next poll must restore the inspectable chart")
 	}
 }
@@ -421,7 +421,7 @@ func TestMultiSeriesGraphWithEmptySeriesStillRenders(t *testing.T) {
 	if !strings.Contains(frag, `data-series="m"`) || !strings.Contains(frag, `data-series="empty_metric"`) || !strings.Contains(frag, "—") {
 		t.Errorf("legend must name both series:\n%s", frag)
 	}
-	if strings.Contains(frag, "No data in the last hour") {
+	if strings.Contains(frag, "No data in the last 15m") {
 		t.Errorf("panel with partial data must not show the no-data state:\n%s", frag)
 	}
 }

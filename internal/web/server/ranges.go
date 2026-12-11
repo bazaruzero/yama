@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const defaultRangePreset = "15m"
+
 var presets = []string{"1m", "5m", "15m", "30m", "1h", "3h", "6h", "12h", "24h"}
 
 type timeRange struct {
@@ -35,7 +37,7 @@ func dashboardRange(q url.Values) timeRange {
 	if r, ok := readRange(q, ""); ok {
 		return r
 	}
-	return timeRange{preset: "1h"}
+	return timeRange{preset: defaultRangePreset}
 }
 
 func (r timeRange) value() string {
@@ -68,7 +70,7 @@ func (r timeRange) panelURL(name, sourceID, filter string) string {
 	path := "/panels/" + url.PathEscape(name)
 	q := url.Values{}
 	switch r.preset {
-	case "1h":
+	case defaultRangePreset:
 		// The default range needs no query fields.
 	case "":
 		q.Set("from", r.from.Format(time.RFC3339Nano))
