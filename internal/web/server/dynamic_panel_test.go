@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -773,4 +775,70 @@ func TestDynamicPanelAdmission(t *testing.T) {
 	cancel()
 	<-done
 	<-done
+}
+
+func TestDynamicPanelLineMode(t *testing.T) {
+	graphsPath := filepath.Join(t.TempDir(), "graphs.yaml")
+	graphsYAML := fmt.Sprintf("graphs:\n  - name: Users\n    family: %q\n    chart: line\n", dynamicTestFamily)
+	if err := os.WriteFile(graphsPath, []byte(graphsYAML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadGraphs(graphsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc := fixtureSource(t)
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != dynamicTestRoute || r.URL.Query().Get("family") != dynamicTestFamily {
+			t.Errorf("unexpected agent request %s", r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		writeDynamicHistory(w, r, desc.ID, "[{\"key\":\"application\",\"value\":7},{\"key\":\"postgres\",\"value\":10}]")
+	}, cfg.Graphs)
+	q := url.Values{
+		"source": {desc.ID}, "panel": {"Users"}, "refresh": {"off"},
+		"p.Users.from": {chartTestFrom}, "p.Users.to": {chartTestTo},
+	}
+	for _, route := range []string{"/", "/chart"} {
+		t.Run(route, func(t *testing.T) {
+			body := get(t, ts.URL+route+"?"+q.Encode())
+			for _, user := range []string{"application", "postgres"} {
+				if !strings.Contains(body, `<path class="line" data-series="`+user+`"`) {
+					t.Errorf("%s did not render the configured independent line for %s", route, user)
+				}
+			}
+			if strings.Contains(body, `class="stack-plot`) {
+				t.Error("line panel rendered a stack")
+			}
+		})
+	}
+}
+
+func TestDynamicPanelLineMixedUnmatchedFilter(t *testing.T) {
+	graph := testDynamicGraph("Users")
+	graph.FamilyLines = true
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		from, fromErr := time.Parse(time.RFC3339Nano, r.URL.Query().Get("from"))
+		to, toErr := time.Parse(time.RFC3339Nano, r.URL.Query().Get("to"))
+		if r.URL.Path != dynamicTestRoute || r.URL.Query().Get("family") != dynamicTestFamily || fromErr != nil || toErr != nil {
+			t.Errorf("unexpected agent request %s", r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		writeDynamicSnapshots(w, []dynamic.Snapshot{
+			{Timestamp: from, ValueType: dynamic.Gauge, Observations: []dynamic.Observation{{Key: "gauge", Value: 1}}},
+			{Timestamp: to, ValueType: dynamic.Counter, Observations: []dynamic.Observation{{Key: "counter", Value: 2}}},
+		})
+	}, []config.Graph{graph})
+	token := base64.RawURLEncoding.EncodeToString
+	filter := "include." + token([]byte(dynamicTestFamily)) + "." + token([]byte("retired"))
+	q := url.Values{
+		"source": {fixtureSource(t).ID}, "panel": {"Users"}, "refresh": {"off"},
+		"p.Users.from": {chartTestFrom}, "p.Users.to": {chartTestTo}, "p.Users.dynamic_series": {filter},
+	}
+	body := get(t, ts.URL+"/chart?"+q.Encode())
+	if !strings.Contains(body, "Cannot plot mixed value types") || !strings.Contains(body, `class="dynamic-show-all"`) {
+		t.Error("the mixed-type line state should explain the type change and offer to restore all series")
+	}
 }

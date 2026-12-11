@@ -31,6 +31,10 @@ const graphsYAML = `graphs:
   - name: Opaque line
     metric: total
     transparency: 100
+  - name: Family lines
+    family: wait_activity
+    chart: line
+    transparency: 50
 `;
 
 let browser, fixture;
@@ -172,6 +176,32 @@ function gradientPaint(plot) {
     return Array.from(stops, stop => opacity * Number(getComputedStyle(stop).stopOpacity));
   }));
 }
+
+test('family line gradients match named lines through local redraws', {timeout: 15000}, async t => {
+  const page = await open(t);
+  const lines = panel(page, 'Family lines');
+  const plot = chart(lines);
+  const check = async (chartPlot, runs, peak) => {
+    assert.equal(await chartPlot.locator('path.line').count(), runs);
+    assert.deepEqual(await gradientPaint(chartPlot), Array.from({length: runs}, () => [peak, 0]));
+  };
+  await check(plot, 6, 0.045);
+  const requests = () => fixture.requests.filter(request => request.kind === 'dynamic').length;
+  const before = requests();
+  await drag(page, plot, 0.08, 0.92);
+  assert.equal(requests(), before, 'complete raw history should zoom without a request');
+  await check(plot, 6, 0.045);
+
+  await lines.locator('button[data-series="CPU"]').press('Enter');
+  assert.equal(requests(), before, 'legend isolation should reuse verified history');
+  await check(plot, 2, 0.09);
+
+  const opened = page.context().waitForEvent('page');
+  await lines.locator('.chart-open').click();
+  const focused = await opened;
+  await focused.waitForLoadState();
+  await check(chart(panel(focused, 'Family lines')), 2, 0.09);
+});
 
 test('line gradients stay light through selection, local zoom and standalone body refresh', {timeout: 15000}, async t => {
   const page = await open(t);

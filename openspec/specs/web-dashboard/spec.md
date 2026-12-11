@@ -171,9 +171,9 @@ When the agent cannot be reached, the system SHALL keep serving the dashboard an
 - **THEN** panels resume showing current data and the indication clears without restarting or reloading an already established view
 
 ### Requirement: Chart presentation and inspection
-Named-series graphs in standard mode SHALL render smooth lines with translucent gradient fills. Charts SHALL use rounded value ticks and a horizontal grid. Legend chips SHALL retain each series' identity and color. In raw mode a pointer over the plot SHALL reveal the nearest plotted sample timestamp with a crosshair and list the visible readings recorded at that exact timestamp. In interval mode inspection SHALL identify the interval under the pointer, label each displayed value as its series' mean and show the interval's start and end in browser-local time with UTC fallback. The accessible description SHALL distinguish an interval mean from a raw timestamp and reading. An empty interval SHALL offer no observed values. The chart SHALL highlight the matching legend entries. A single reading SHALL use the existing series and value format. Readings SHALL remain accessible to assistive technology.
+Named-series graphs in standard mode and dynamic family graphs configured for lines SHALL render smooth lines with translucent gradient fills. Each fill SHALL follow its series' line within each continuous run. Charts SHALL use rounded value ticks and a horizontal grid. Legend chips SHALL retain each series' identity and color. In raw mode a pointer over the plot SHALL reveal the nearest plotted sample timestamp with a crosshair and list the visible readings recorded at that exact timestamp. In interval mode inspection SHALL identify the interval under the pointer, label each displayed value as its series' mean and show the interval's start and end in browser-local time with UTC fallback. The accessible description SHALL distinguish an interval mean from a raw timestamp and reading. An empty interval SHALL offer no observed values. The chart SHALL highlight the matching legend entries. A single reading SHALL use the existing series and value format. Readings SHALL remain accessible to assistive technology.
 
-When a graph sets `transparency`, the percentage SHALL set the opacity of its plotted line strokes, solid column and stack fills, and sample marks, using each series' configured or palette color. This applies to named lines, single and adjacent named columns, named stacked columns, dynamic stacked areas, and dynamic stacked columns. Named line fills SHALL remain gradients, fading to zero opacity at the baseline. Their peak opacity SHALL be the configured percentage multiplied by 18% for one visible series or 9% for several. At `0`, the data marks SHALL remain invisible during inspection. Axes, grid, crosshair, controls, legend, tooltip, and reported readings SHALL retain their normal presentation. Column highlighting SHALL respect an explicit opacity, and a graph with the field omitted SHALL retain its existing appearance at rest and during inspection. Opacity SHALL be consistent on the dashboard and in the standalone chart across refresh, selection changes, and local or fetched redraws.
+When a graph sets `transparency`, the percentage SHALL set the opacity of its plotted line strokes, solid column and stack fills, and sample marks, using each series' configured or palette color. This applies to named lines, single and adjacent named columns, named stacked columns, dynamic lines, dynamic stacked areas, and dynamic stacked columns. Line fills SHALL fade from their series color to zero opacity at the baseline. Their default peak opacity SHALL be 18% for one visible series or 9% for several. A configured `transparency` percentage SHALL multiply that peak opacity. At `0`, the data marks SHALL remain invisible during inspection. Axes, grid, crosshair, controls, legend, tooltip, and reported readings SHALL retain their normal presentation. Column highlighting SHALL respect an explicit opacity, and a graph with the field omitted SHALL retain its existing appearance at rest and during inspection. Opacity SHALL be consistent on the dashboard and in the standalone chart across refresh, selection changes, and local or fetched redraws.
 
 For a graph with columns and `transparency: 100`, the frontend SHALL keep the panel background and grid from showing through sustained bands of densely spaced marks at both raw and interval resolution. The interior of a solid band of one series SHALL show its base color at the rendered screen scale. Neighboring painted segments that share a screen pixel SHALL composite without the chart background in their shared interior. A spacing gap of less than one physical display pixel between the painted edges of adjacent columns SHALL qualify for dense paint even when both columns are individually wider than a pixel. The frontend SHALL keep distinct columns and spacing visible where the display can resolve them. Gaps with enough screen space to be seen SHALL reveal the background and grid. This treatment SHALL apply to paint only and preserve each plotted observation, its position, its series, its height, and its inspection at both resolutions. It SHALL follow resizing, refresh, series visibility changes and both local and fetched zoom on the dashboard and standalone chart. Configured threshold lines and the hover crosshair SHALL continue to paint above the data.
 
@@ -226,7 +226,7 @@ For a graph with columns and `transparency: 100`, the frontend SHALL keep the pa
 #### Scenario: Partial opacity survives redrawing
 - **WHEN** a graph sets `transparency: 50` and is opened on the dashboard or in a standalone chart
 - **THEN** its line strokes, solid bar and stack fills, or sample marks render at 50% opacity through refresh and zoom
-- **AND** a named line gradient peaks at 4.5% with several visible series and 9% when only one is visible
+- **AND** a named or dynamic line gradient peaks at 4.5% with several visible series and 9% when only one is visible
 
 #### Scenario: Inspect an interval
 
@@ -285,7 +285,7 @@ The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets glob
 - **AND** the entry remains available in the same position after Apply and preset changes, and panel range selectors retain their existing options
 
 ### Requirement: Dense and long-range chart display
-For every dashboard or standalone time-series panel the web frontend SHALL choose raw or averaged detail automatically for the effective inclusive bounds and current visibility. This SHALL apply to named lines, single and adjacent columns, named stacked columns, dynamic stacked areas and dynamic stacked columns. The raw limits SHALL be 3,000 distinct time positions and 48,000 observed values per panel. Named series SHALL share the union of visible sample times. Dynamic series SHALL share the source snapshot times, including empty snapshots needed to show gaps. Each present visible value, including zero, counts once. Hidden values and absent readings SHALL consume no value slots.
+For every dashboard or standalone time-series panel the web frontend SHALL choose raw or averaged detail automatically for the effective inclusive bounds and current visibility. This SHALL apply to named lines, single and adjacent columns, named stacked columns, dynamic lines, dynamic stacked areas and dynamic stacked columns. The raw limits SHALL be 3,000 distinct time positions and 48,000 observed values per panel. Named series SHALL share the union of visible sample times. Dynamic series SHALL share the source snapshot times, including empty snapshots needed to show gaps. Each present visible value, including zero, counts once. Hidden values and absent readings SHALL consume no value slots.
 
 A nonempty valid range within both inclusive limits SHALL draw every original value at its recorded time. Crossing either limit SHALL draw interval means within both limits. The chart type, series identities, colors, order or dynamic ranking, threshold lines and opacity settings SHALL apply at both resolutions. The axis SHALL fit the displayed values or visible stack totals with the usual baseline, headroom and thresholds. Range legends SHALL use original observations over the effective window. Windows of twelve hours or longer SHALL include the local calendar date on axis labels. A range with more than 48,000 distinct visible identities with readings, even after combining all times, SHALL offer a selection-size message and usable series controls.
 
@@ -646,6 +646,38 @@ A live document opened without a source selector SHALL follow a verified source 
 - **THEN** the displayed source remains associated with its original data without background revalidation
 - **AND** the next data request detects the change without enabling automatic refresh
 
+### Requirement: Independent dynamic family lines
+
+A family panel configured to use lines SHALL draw an independent series for each visible category observed in the verified range. A point SHALL use the category's own recorded value at the snapshot timestamp or its observed mean at the display interval midpoint. The axis SHALL cover the displayed values including finite signed values and configured thresholds. Dynamic counters SHALL use their recorded units. If nonempty snapshots span more than one base type, the panel SHALL explain the type change and keep the series legend available.
+
+In raw mode a line SHALL connect adjacent successful snapshots only when both report the category. In interval mode it SHALL connect adjacent display intervals only when both contain observations of the category. An isolated reading SHALL have a visible mark at its plotted position. A measured zero SHALL be plotted and inspectable. A successful empty snapshot or an interval without observations SHALL supply no plot marks or reading targets. Inspection SHALL list the readings present in the hovered snapshot or interval. Category colors, range statistics from original readings and latest-successful-snapshot current values SHALL follow the existing family legend rules.
+
+The selected mode SHALL apply on dashboard and standalone renders, after refresh, after local and fetched zoom, and after range and series changes. Local and fetched raw renders SHALL agree on category values, gaps and colors for the same verified window.
+
+#### Scenario: Each line uses its own value
+- **WHEN** a snapshot reports postgres at 10, application at 7 and monitoring at 3
+- **THEN** the family line panel places three readings at 10, 7 and 3, and the same history can be displayed as a stacked column of height 20 in another panel
+
+#### Scenario: A category is absent between readings
+- **WHEN** monitoring reports 3 at T1, is absent at T2, and reports 3 at T3
+- **THEN** T1 and T3 have isolated marks, the line and fill have a gap at T2, and inspection at T2 lists only the other observed categories
+
+#### Scenario: Empty snapshot and measured zero
+- **WHEN** a successful empty snapshot precedes a reading of zero and a newly discovered category
+- **THEN** there are no marks or reading targets in the empty frame, the zero and new category are inspectable in the next frame, and the legend displays current values only for the categories present in that frame
+
+#### Scenario: Signed readings and thresholds
+- **WHEN** a line panel shows a finite negative gauge reading and a threshold above the displayed peaks
+- **THEN** the plot includes both levels and exposes the recorded negative value in inspection
+
+#### Scenario: Dense history and close zoom
+- **WHEN** dense history containing explicit zeros and absent categories selects interval resolution
+- **THEN** each line uses its own observed means, gaps remain for unobserved intervals, and zoom within the raw limits recovers the original values and gaps
+
+#### Scenario: Same family in a separate chart view
+- **WHEN** an operator isolates a category, zooms into a raw window and opens the native standalone link
+- **THEN** both views show its independent line geometry and stable color for the same range and selection
+
 ### Requirement: Stacked dynamic family observations
 A dynamic stacked panel SHALL use verified snapshots in its effective range. In raw mode at each timestamp the stack SHALL sum only present visible observations, in descending value order from bottom to top. Equal values SHALL use ascending exact UTF-8 category order. Each layer SHALL retain its category identity and color. Stacked columns SHALL be separate timestamp-aligned bars. At raw resolution the panel SHALL omit absent categories, break the plot at a successful empty snapshot and show isolated positive observations at their recorded times. Recorded zeros SHALL be inspectable, with no painted column segment and a zero mark on a stacked area. Raw inspection SHALL give source-proven original timestamps and readings.
 
@@ -798,7 +830,7 @@ For a graph that renders a plot with thresholds, the shared Y axis SHALL include
 
 Hovering near a threshold anywhere along its span SHALL show its label and numeric value, or just its value if unlabeled, near the pointer. A dashed gap SHALL support inspection. The tooltip SHALL display label content as plain text, fit the viewport and dismiss its threshold detail when the pointer leaves the line. At a shared location, the tooltip SHALL make the threshold and sample readings available together. Keyboard focus and touch SHALL provide access to threshold details. Escape SHALL dismiss the detail. Tapping elsewhere SHALL dismiss the touch detail. Thresholds SHALL allow ordinary drag zoom through their line locations.
 
-These behaviors SHALL apply to named lines, named single and adjacent columns, named stacked columns, and dynamic stacked areas and columns in the dashboard and standalone chart. Thresholds SHALL follow the plotted geometry after refresh, series visibility changes, browser-local and fetched redraws, and resizing.
+These behaviors SHALL apply to named lines, named single and adjacent columns, named stacked columns, and dynamic lines, stacked areas and stacked columns in the dashboard and standalone chart. Thresholds SHALL follow the plotted geometry after refresh, series visibility changes, browser-local and fetched redraws, and resizing.
 
 #### Scenario: Quiet period below both limits
 - **WHEN** a graph with a peak of 91 has thresholds at 80 and 95 and is zoomed into an interval with readings from 36 to 42

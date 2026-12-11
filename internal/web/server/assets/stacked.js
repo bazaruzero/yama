@@ -1,7 +1,8 @@
 // Complete source-bound snapshots retain original membership during local zoom.
 (() => {
   const {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading,
-    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair} = window.YamaPlot;
+    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair,
+    linePanelID, addLineGradient, drawLineRun} = window.YamaPlot;
   const {decimal} = window.YamaAxis;
   const maxRows = 256, maxCategories = 512;
   const encoder = new TextEncoder();
@@ -166,7 +167,7 @@
     });
   }
 
-  function hitColumn(plot, frame, axis, left, edge, at, stackedArea, format) {
+  function hitColumn(plot, frame, axis, left, edge, at, columns, familyLines, format) {
     const time = frame.stamp, records = frame.samples;
     const writeHit = (sample, upper, lower) => {
       const key = sample.category.key, value = format(sample.value);
@@ -174,7 +175,11 @@
         "data-x": coord(at), "data-series": key, "data-time": time, "data-value": value,
         role: "img", "aria-label": [key, time, value].join(" ")});
     };
-    if (!stackedArea) {
+    if (familyLines) {
+      writeLineHitRegions(records, axis, writeHit);
+      return;
+    }
+    if (columns) {
       writeBarHitRegions(records, axis, writeHit);
       return;
     }
@@ -187,6 +192,23 @@
       const lower = j ? Math.max(upper + minHeight, Math.min(bottom - j * minHeight, mid)) : bottom;
       writeHit(sample, upper, lower);
       upper = lower;
+    }
+  }
+
+  function writeLineHitRegions(records, axis, writeHit) {
+    const positions = records.map(sample => Number(coord(axis.y(sample.value))));
+    let topEdge = top;
+    for (let first = 0; first < records.length;) {
+      let next = first + 1;
+      while (next < records.length && positions[next] === positions[first]) next++;
+      const bottomEdge = next === records.length ? bottom : (positions[first] + positions[next]) / 2;
+      // Give observations drawn at the same height equal targets in their band.
+      const height = (bottomEdge - topEdge) / (next - first);
+      for (let i = first; i < next; i++) {
+        writeHit(records[i], topEdge + (i - first) * height, topEdge + (i - first + 1) * height);
+      }
+      topEdge = bottomEdge;
+      first = next;
     }
   }
 
@@ -238,21 +260,68 @@
     }
   }
 
-  function draw(root, family, frames, categories, from, to, start, end, peak, compact, columns, thresholds, format = decimal) {
-    const [low, high] = thresholdBounds(0, peak, thresholds);
-    const axis = valueAxis(low, low === 0 && high === 0 ? 1 : high, true), span = end - start;
-    const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
+  function drawLines(svg, panel, frames, categories, axis, x) {
+    const vertices = new Map();
+    frames.forEach((frame, index) => {
+      const at = x(frame.time);
+      for (const {category, value} of frame.samples) {
+        if (!vertices.has(category)) vertices.set(category, []);
+        vertices.get(category).push({index, x: at, y: axis.y(value)});
+      }
+    });
+    const panelID = linePanelID(panel);
+    const visible = categories.filter(category => vertices.has(category));
+    for (const [index, category] of visible.entries()) {
+      const id = "area-" + panelID + "-" + index;
+      addLineGradient(svg, id, category.color, visible.length);
+      const points = vertices.get(category);
+      let first = 0;
+      for (let end = 1; end <= points.length; end++) {
+        const previous = points[end - 1], next = points[end];
+        if (next && next.index === previous.index + 1 && next.x !== previous.x) continue;
+        drawLineRun(svg, id, category.color, points.slice(first, end), category.key);
+        first = end;
+      }
+    }
+  }
+
+  function familyLineElapsed(start) {
+    const second = 1000000000n;
+    const split = time => {
+      const nanos = (time % second + second) % second;
+      return [(time - nanos) / second, nanos];
+    };
+    const [startSeconds, startNanos] = split(start);
+    // Match the server's floating-point conversion so close readings
+    // collapse to the same horizontal coordinates in both renderers.
+    return time => {
+      const [seconds, nanos] = split(time);
+      return Number(seconds - startSeconds) * 1e9 + Number(nanos - startNanos);
+    };
+  }
+
+  function draw(root, family, frames, categories, from, to, start, end,
+    {panel, low = 0, high, compact, columns, familyLines = false, thresholds, format = decimal}) {
+    const [axisLow, axisHigh] = thresholdBounds(low, high, thresholds);
+    const peak = !familyLines && axisLow === 0 && axisHigh === 0 ? 1 : axisHigh;
+    const axis = valueAxis(axisLow, peak, true), span = end - start;
+    const elapsed = familyLines ? familyLineElapsed(start) : time => Number(time - start);
+    const plotSpan = elapsed(end);
+    const x = time => axis.left + elapsed(time) / plotSpan * (right - axis.left);
     const svg = chartElement(root, from, to, axis.left, compact, family.replaceAll("\0", "\uFFFD"));
     if (family.includes("\0")) svg.dataset.familyIdentity = JSON.stringify(family);
     axes(svg, axis, start, span, x, frames.find(frame => frame.samples.length).time, compact);
-    const plot = element(svg, "g", {class: columns ? "stack-plot column-plot" : "stack-plot"});
-    if (columns) drawBars(plot, frames, axis, x);
-    else drawArea(plot, frames, categories, axis, x);
+    if (familyLines) drawLines(svg, panel, frames, categories, axis, x);
+    const plot = element(svg, "g", familyLines ? {} : {class: columns ? "stack-plot column-plot" : "stack-plot"});
+    if (!familyLines) {
+      if (columns) drawBars(plot, frames, axis, x);
+      else drawArea(plot, frames, categories, axis, x);
+    }
     let left = axis.left;
     frames.forEach((frame, index) => {
       const at = x(frame.time), next = frames[index + 1];
       const edge = next ? Math.max(left + 1e-6, Math.min(right - (frames.length - index - 1) * 1e-6, (at + x(next.time)) / 2)) : right;
-      if (frame.samples.length) hitColumn(plot, frame, axis, left, edge, at, !columns, format);
+      if (frame.samples.length) hitColumn(plot, frame, axis, left, edge, at, columns, familyLines, format);
       left = edge;
     });
     drawThresholds(svg, axis, thresholds);
@@ -304,11 +373,12 @@
       }
       high = Math.max(high, total);
     }
-    draw(root, "", frames, [], from, to, start, end, high, compact, true, thresholds, format);
+    draw(root, "", frames, [], from, to, start, end, {high, compact, columns: true, thresholds, format});
     return true;
   }
 
-  function render({family, panel, snapshots, from, to, visible = () => true, parseInstant, compact = false, columns = false, updatedAt, thresholds = []}) {
+  function render({family, panel, snapshots, from, to, visible = () => true, parseInstant, compact = false,
+    columns = false, familyLines = false, updatedAt, thresholds = []}) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || !family || !panel || !Array.isArray(snapshots)) return null;
     const root = document.createElement("div");
@@ -317,7 +387,8 @@
     to = timestamp(end);
     const state = message => element(root, "div", {class: "state nodata"}, `${message} (${from} – ${to})`);
     const frames = [], categories = new Map();
-    let high = 0, selected = false, negative = false, overflow = false, baseType, mixed = false, count = 0, latest = [];
+    let low = familyLines ? Infinity : 0, high = familyLines ? -Infinity : 0;
+    let selected = false, negative = false, overflow = false, baseType, mixed = false, count = 0, latest = [];
     for (const snapshot of snapshots) {
       const time = utc(snapshot.timestamp, parseInstant);
       if (time === null) return null;
@@ -335,31 +406,39 @@
         const category = categories.get(key);
         category.values.push(value);
         if (!category.visible) continue;
-        negative ||= value < 0;
         frame.samples.push({category, value});
       }
       // Stable sorting keeps the exact key order for equal values.
       frame.samples.sort((a, b) => b.value - a.value);
-      let total = 0;
-      for (const sample of frame.samples) {
-        sample.low = total;
-        total += sample.value;
-        sample.hi = total;
+      if (familyLines) {
+        if (frame.samples.length) {
+          low = Math.min(low, frame.samples.at(-1).value);
+          high = Math.max(high, frame.samples[0].value);
+        }
+      } else {
+        let total = 0;
+        for (const sample of frame.samples) {
+          negative ||= sample.value < 0;
+          sample.low = total;
+          total += sample.value;
+          sample.hi = total;
+        }
+        overflow ||= !Number.isFinite(total);
+        high = Math.max(high, total);
       }
       selected ||= frame.samples.length > 0;
-      overflow ||= !Number.isFinite(total);
-      high = Math.max(high, total);
       frames.push(frame);
     }
     for (const {key, value} of latest) categories.get(key).latest = value;
     const sorted = Array.from(categories.values()).sort((a, b) => compareKeys(a.key, b.key));
     if (!frames.length) state("No data in the selected period");
     else if (!sorted.length) state("No categories observed");
+    else if (familyLines && mixed) state("Cannot plot mixed value types. Select a shorter range");
     else if (!selected) state("No selected categories");
     else if (mixed) state("Cannot stack mixed value types. Select a shorter range");
     else if (negative) state("Cannot stack negative values. Change the category selection or time range");
     else if (overflow) state("Cannot stack a non-finite total. Change the category selection or time range");
-    else draw(root, family, frames, sorted, from, to, start, end, high, compact, columns, thresholds);
+    else draw(root, family, frames, sorted, from, to, start, end, {panel, low, high, compact, columns, familyLines, thresholds});
     if (sorted.length) legend(root, sorted);
     return root;
   }

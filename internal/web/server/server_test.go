@@ -273,7 +273,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=graph-rate-2"`, `href="/static/app.css?v=graph-thresholds-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=family-lines-2"`, `href="/static/app.css?v=graph-thresholds-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -293,10 +293,8 @@ func TestChartScriptOrder(t *testing.T) {
 			switch script {
 			case "axis-labels":
 				asset += "?v=graph-thresholds-1"
-			case "zoom", "app":
-				asset += "?v=graph-rate-2"
-			case "stacked":
-				asset += "?v=graph-rate-1"
+			case "zoom", "stacked", "app":
+				asset += "?v=family-lines-2"
 			case "panel-description", "column-paint":
 				asset += "?v=1"
 			}

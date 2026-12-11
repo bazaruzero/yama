@@ -696,6 +696,7 @@
     const root = window.YamaStacked.render({family, panel: name, snapshots: snapshot.snapshots, from, to,
       visible: key => dynamicVisible(filter, key), parseInstant: epochNanos,
       compact: compactMode(readViewURL(), name), columns: panel.hasAttribute("data-column-chart"),
+      familyLines: panel.hasAttribute("data-family-lines"),
       updatedAt: snapshot.updatedAt, thresholds: snapshot.thresholds});
     if (!root) return false;
     if (filter && !root.querySelector('.legend button[aria-pressed="true"]')) addDynamicShowAll(root);

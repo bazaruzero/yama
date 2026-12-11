@@ -528,8 +528,8 @@ func TestLoadDynamicGraphs(t *testing.T) {
 	const familyRef = "    family: 'pg/wait?実行'\n"
 	const dynamicGraph = familyRef + "    chart: stacked_area\n"
 	for _, tc := range []struct {
-		name, fields, wantField string
-		wantColumns             bool
+		name, fields, wantField, wantDetail string
+		wantColumns, wantLines              bool
 	}{
 		{name: "default area", fields: familyRef},
 		{name: "explicit area", fields: familyRef + "    column_chart: false\n"},
@@ -543,7 +543,12 @@ func TestLoadDynamicGraphs(t *testing.T) {
 		{name: "mixed null metric", fields: dynamicGraph + "    metric: null\n", wantField: "metric"},
 		{name: "chart without family", fields: "    metric: legacy\n    chart: stacked_area\n", wantField: "chart"},
 		{name: "empty chart on regular graph", fields: "    metric: legacy\n    chart: ''\n", wantField: "chart"},
-		{name: "unsupported chart", fields: familyRef + "    chart: line\n", wantField: "chart"},
+		{name: "independent lines", fields: familyRef + "    chart: line\n", wantLines: true},
+		{name: "lines with explicit false", fields: familyRef + "    chart: line\n    column_chart: false\n", wantField: "chart: line", wantDetail: "column_chart"},
+		{name: "lines with explicit true", fields: familyRef + "    chart: line\n    column_chart: true\n", wantField: "chart: line", wantDetail: "column_chart"},
+		{name: "lines with malformed columns", fields: familyRef + "    chart: line\n    column_chart: null\n", wantField: "column_chart", wantDetail: "must be a boolean"},
+		{name: "lines without family", fields: "    metric: legacy\n    chart: line\n", wantField: "chart"},
+		{name: "unsupported chart", fields: familyRef + "    chart: pie\n", wantField: "chart"},
 		{name: "null chart", fields: familyRef + "    chart: null\n", wantField: "chart"},
 		{name: "empty family", fields: "    family: '   '\n    chart: stacked_area\n", wantField: "family"},
 		{name: "null family", fields: "    family: null\n    chart: stacked_area\n", wantField: "family"},
@@ -556,8 +561,9 @@ func TestLoadDynamicGraphs(t *testing.T) {
 			cfg, err := LoadGraphs(path)
 			if tc.wantField != "" {
 				if err == nil || !strings.Contains(err.Error(), path) ||
-					!strings.Contains(err.Error(), "graph \"Waits\"") || !strings.Contains(err.Error(), tc.wantField) {
-					t.Fatalf("expected a named error for %s in %s, got %v", tc.wantField, path, err)
+					!strings.Contains(err.Error(), "graph \"Waits\"") || !strings.Contains(err.Error(), tc.wantField) ||
+					!strings.Contains(err.Error(), tc.wantDetail) {
+					t.Fatalf("expected a named error for %q with detail %q in %s, got %v", tc.wantField, tc.wantDetail, path, err)
 				}
 				return
 			}
@@ -567,6 +573,12 @@ func TestLoadDynamicGraphs(t *testing.T) {
 			if len(cfg.Graphs) != 2 || cfg.Graphs[0].Family != "pg/wait?実行" || cfg.Graphs[0].ColumnChart != tc.wantColumns ||
 				len(cfg.Graphs[0].Metric) != 0 || len(cfg.Graphs[1].Metric) != 2 || cfg.Graphs[1].Family != "" || cfg.Graphs[1].ColumnChart {
 				t.Fatalf("got malformed graph references: %+v", cfg.Graphs)
+			}
+			if cfg.Graphs[0].FamilyLines != tc.wantLines {
+				t.Errorf("family graph FamilyLines = %t, want %t", cfg.Graphs[0].FamilyLines, tc.wantLines)
+			}
+			if cfg.Graphs[1].FamilyLines {
+				t.Error("metric graph has FamilyLines set")
 			}
 		})
 	}

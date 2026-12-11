@@ -28,7 +28,7 @@ The system SHALL load a frontend system configuration file in YAML format contai
 - **THEN** the frontend exits with a non-zero status and an error message identifying the file and parse problem
 
 ### Requirement: Graphs configuration file
-The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field SHALL accept a single series name or a nonempty ordered list of entries. Each entry SHALL be either a string naming the series or an object with a nonblank string `name` and an optional `color_hex` field. The list SHALL accept any mixture of these forms, including plain metric names and multi children, and each series name SHALL occur at most once. A family graph SHALL declare one nonempty dynamic family name. Either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The earlier family `chart` setting SHALL be accepted for compatibility with preview configurations. When `column_chart` is omitted, `chart: stacked_bar` selects columns and `chart: stacked_area` selects areas. An explicit `column_chart` value takes precedence over a valid preview setting. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
+The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field SHALL accept a single series name or a nonempty ordered list of entries. Each entry SHALL be either a string naming the series or an object with a nonblank string `name` and an optional `color_hex` field. The list SHALL accept any mixture of these forms, including plain metric names and multi children, and each series name SHALL occur at most once. A family graph SHALL declare one nonempty dynamic family name. Either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The family-only `chart` setting SHALL accept `line`, `stacked_area` and `stacked_bar`. When `column_chart` is omitted, these values select independent lines, stacked areas and stacked columns respectively. An explicit `column_chart` value takes precedence over `stacked_area` or `stacked_bar`. The frontend SHALL reject `chart: line` combined with either explicit Boolean value for `column_chart`, naming the file, graph and conflicting fields. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
 
 A graph-level `color_hex` SHALL be accepted only with a scalar string `metric`. In a list, each override SHALL occur in the object naming its series. A family graph SHALL reject `color_hex`. A supplied color SHALL be a YAML string consisting of a hash followed by exactly six hexadecimal digits, allowing either case. A null or malformed value SHALL cause startup to fail with an error identifying the file, graph, and color field. A missing name or a malformed, unknown, or duplicate object field SHALL be reported with the file, graph, and affected entry.
 
@@ -103,6 +103,14 @@ Either graph form MAY specify the graph-level field `transparency` as a YAML int
 #### Scenario: Dynamic family graph accepted
 - **WHEN** a graph names one `family` and omits both display settings
 - **THEN** the frontend registers a stacked area panel without requiring category declarations or an agent startup request
+
+#### Scenario: Independent lines and stacks for one family
+- **WHEN** two graphs reference the same family, one with `chart: line` and the other with `column_chart: true`
+- **THEN** the frontend registers the first panel for independent lines and the second for stacked columns
+
+#### Scenario: Conflicting explicit settings fail startup
+- **WHEN** a family graph combines `chart: line` with `column_chart: false` or `column_chart: true`
+- **THEN** startup fails with an error identifying the file, graph and both fields before querying the agent
 
 #### Scenario: Columns are selected per graph
 - **WHEN** one graph sets `column_chart: true` and another sets `column_chart: false` or omits the setting

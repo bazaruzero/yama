@@ -18,7 +18,7 @@ before(async t => {
 after(async () => { await browser?.close(); });
 beforeEach(() => fixture.reset());
 
-const panel = page => page.locator('.panel[data-family]');
+const panel = page => page.locator('.panel[data-panel="Wait activity"][data-family]');
 const body = page => panel(page).locator('.panel-body');
 const chart = page => body(page).locator('svg.chart');
 const chip = (page, name) => body(page).locator(`button[data-series=${JSON.stringify(name)}]`);
@@ -753,4 +753,225 @@ test('compact axis retains actual readings and focused layout fits a narrow view
   assert.deepEqual(await observations(focused), [[format(times[2]), 'Lock', 40000]]);
   await delay(100);
   assert.equal(dynamicRequests().length, before);
+});
+
+const sessionFamily = 'su';
+const lineGraphs = `graphs:
+  - name: Wait activity
+    family: su
+    chart: line
+    transparency: 50
+    thresholds: [{value: 30, label: Capacity}]
+  - name: Sessions total
+    family: su
+    chart: stacked_bar
+`;
+const sessionRows = stamps => stamps.map((stamp, i) => snapshot(stamp, [
+  [['postgres', 10], ['application', 7], ['monitoring', 3]],
+  [['postgres', 8], ['application', 12]],
+  [['postgres', 8], ['application', 0], ['monitoring', 3]],
+  [],
+  [['monitoring', 0], ['reporting', 2]],
+][i]));
+
+const linePaths = target => chart(target).locator('path.line[data-series]');
+const lineColors = target => linePaths(target).evaluateAll(paths =>
+  Object.fromEntries(paths.map(path => [path.dataset.series, getComputedStyle(path).stroke])));
+
+async function lineGeometry(page) {
+  return chart(page).evaluate(svg => {
+    const grid = svg.querySelectorAll('.grid');
+    const ticks = Array.from(svg.querySelectorAll('.label-y'), (label, i) =>
+      [Number(label.dataset.value), grid[i].y1.baseVal.value]);
+    const [min, yMin] = ticks[0], [max, yMax] = ticks.at(-1);
+    const valueAt = y => min + (y - yMin) * (max - min) / (yMax - yMin);
+    const hits = Array.from(svg.querySelectorAll('.hit'));
+    const runs = Array.from(svg.querySelectorAll('path.line[data-series]'), path => {
+      const [move, curve] = path.getAttribute('d').split(' C ');
+      // Each cubic ends at an observed vertex. The singleton's short
+      // stroke begins at its only vertex.
+      const points = [move.split(' ').slice(1, 3).map(Number)];
+      if (curve) {
+        const coordinates = curve.trim().split(/\s+/).map(Number);
+        for (let i = 4; i < coordinates.length; i += 6) points.push(coordinates.slice(i, i + 2));
+      }
+      return [path.dataset.series, points.map(([x, y]) => {
+        const hit = hits.find(node => node.dataset.series === path.dataset.series && Number(node.dataset.x) === x);
+        return [hit?.dataset.time, Math.round(valueAt(y)) || 0];
+      }), path.getTotalLength() > 0, getComputedStyle(path).opacity];
+    });
+    const threshold = svg.querySelector('.threshold-line');
+    return {runs, threshold: [Math.round(valueAt(threshold.y1.baseVal.value)), getComputedStyle(threshold).opacity]};
+  });
+}
+
+test('family lines retain recorded values and gaps after a local zoom', async t => {
+  const engine = await launch(t, sessionFamily, {graphsYAML: lineGraphs});
+  const rows = sessionRows(times);
+  engine.useSnapshots(rows);
+  const page = await open(t, view, {}, engine);
+  const requests = () => engine.requests.filter(r => r.kind === 'dynamic').length;
+  const stamps = times.map(format);
+  const expected = {
+    runs: [
+      ['application', [[stamps[0], 7], [stamps[1], 12], [stamps[2], 0]], true, '0.5'],
+      ['monitoring', [[stamps[0], 3]], true, '0.5'],
+      ['monitoring', [[stamps[2], 3]], true, '0.5'],
+      ['monitoring', [[stamps[4], 0]], true, '0.5'],
+      ['postgres', [[stamps[0], 10], [stamps[1], 8], [stamps[2], 8]], true, '0.5'],
+      ['reporting', [[stamps[4], 2]], true, '0.5'],
+    ],
+    threshold: [30, '1'],
+  };
+  assert.deepEqual(await lineGeometry(page), expected, 'initial line geometry and threshold');
+  const stack = page.locator('.panel[data-panel="Sessions total"] svg.chart');
+  const firstTotal = await stack.evaluate((svg, stamp) => {
+    const labels = svg.querySelectorAll('.label-y');
+    const zero = labels[0], tick = labels[labels.length - 1];
+    const units = (Number(zero.getAttribute('y')) - Number(tick.getAttribute('y'))) / Number(tick.dataset.value);
+    const bars = svg.querySelectorAll(`[data-time="${stamp}"].stack-column .stack-bar`);
+    return Array.from(bars).reduce((sum, bar) => sum + bar.height.baseVal.value, 0) / units;
+  }, stamps[0]);
+  assert.ok(Math.abs(firstTotal - 20) < 0.1, 'first column total is ' + firstTotal);
+  const colors = await lineColors(page);
+  const before = requests();
+  await drag(page, 0.08, 0.92);
+  assert.equal(requests(), before, 'complete raw coverage should zoom without a request');
+  assert.deepEqual(await lineGeometry(page), expected, 'local zoom should preserve every line vertex and gap');
+  assert.deepEqual(await observations(page), expectedObservations(rows));
+  assert.deepEqual(await lineColors(page), colors);
+
+  const readings = panel(page).locator('.chart-tooltip .reading');
+  await chart(page).locator(`.hit[data-time="${stamps[1]}"][data-series="application"]`).hover();
+  assert.deepEqual(await readings.locator('.reading-row').allTextContents(), ['application · 12', 'postgres · 8']);
+  await chart(page).locator(`.hit[data-time="${stamps[2]}"][data-series="application"]`).hover();
+  assert.deepEqual(await readings.locator('.reading-row').allTextContents(),
+    ['application · 0', 'monitoring · 3', 'postgres · 8']);
+  assert.deepEqual(await body(page).locator('.legend-current').allTextContents(), ['0', '2']);
+
+  await fetchPanel(page, () => refresh(page));
+  assert.deepEqual(await lineGeometry(page), expected, 'the same raw window survives a fetched redraw');
+  assert.deepEqual(await lineColors(page), colors);
+  const afterRefresh = requests();
+  await chip(page, 'monitoring').click();
+  const isolated = {...expected, runs: expected.runs.filter(([series]) => series === 'monitoring')};
+  assert.deepEqual(await lineGeometry(page), isolated);
+  assert.deepEqual(await selected(page), ['monitoring']);
+  assert.deepEqual(await lineColors(page), {monitoring: colors.monitoring});
+  assert.equal(requests(), afterRefresh, 'legend isolation should use verified local coverage');
+
+  const opened = page.context().waitForEvent('page');
+  await link(page).click();
+  const focused = await opened;
+  await focused.waitForLoadState();
+  assert.deepEqual(bounds(focused), bounds(page));
+  assert.equal(params(focused).get(field), filter('include', ['monitoring'], sessionFamily));
+  assert.deepEqual(await lineGeometry(focused), isolated);
+  assert.deepEqual(await lineColors(focused), {monitoring: colors.monitoring});
+  const afterOpen = requests();
+  await drag(focused, 0.08, 0.92);
+  assert.equal(requests(), afterOpen, 'focused local zoom should reuse verified coverage');
+  assert.deepEqual(await lineGeometry(focused), isolated);
+  await fetchPanel(page, () => panel(page).locator('.zoom-reset').click());
+  assert.deepEqual(bounds(page), [null, null]);
+  assert.deepEqual(await lineGeometry(page), isolated);
+  await chip(page, 'monitoring').click();
+  assert.deepEqual(await lineGeometry(page), expected);
+});
+
+test('dense family lines fetch original readings on close zoom', async t => {
+  const engine = await launch(t, sessionFamily, {graphsYAML: lineGraphs});
+  const at = ms => new Date(Date.parse(from) + ms).toISOString();
+  const originals = sessionRows([1000, 1005, 1010, 5000, 6000].map(at));
+  const byStamp = new Map(originals.map(row => [row.timestamp, row]));
+  engine.useSnapshots(Array.from({length: 3001}, (_, i) => {
+    const stamp = at(i * 5);
+    return byStamp.get(stamp) ?? snapshot(stamp, []);
+  }));
+  const page = await open(t, '/?' + new URLSearchParams({from, to: at(40000), refresh: 'off'}), {}, engine);
+  assert.equal(await chart(page).getAttribute('data-resolution'), 'interval');
+  const interval = chart(page).locator(`.hit[data-interval-start="${format(at(1000))}"]`);
+  const means = await interval.evaluateAll(nodes => Object.fromEntries(nodes.map(hit =>
+    [hit.dataset.series, [Number(hit.dataset.value), hit.dataset.intervalEnd]])));
+  assert.deepEqual(means, {application: [19 / 3, '2026-01-01T00:00:01.02Z'],
+    monitoring: [3, '2026-01-01T00:00:01.02Z'], postgres: [26 / 3, '2026-01-01T00:00:01.02Z']});
+  assert.equal(await chart(page).locator('path.line[data-series="monitoring"]').count(), 2);
+  const colors = await lineColors(page);
+  const requests = () => engine.requests.filter(r => r.kind === 'dynamic');
+  const before = requests().length;
+  await fetchPanel(page, () => drag(page, 0.01, 0.22));
+  assert.equal(requests().length, before + 1);
+  assert.deepEqual([requests().at(-1).from, requests().at(-1).to], bounds(page));
+  assert.notEqual(await chart(page).getAttribute('data-resolution'), 'interval');
+  const readings = (await observations(page)).map(([stamp, ...values]) => [Date.parse(stamp), ...values]);
+  assert.deepEqual(readings, expectedObservations(originals).map(([stamp, ...values]) => [Date.parse(stamp), ...values]));
+  assert.equal(await chart(page).locator('path.line[data-series="monitoring"]').count(), 3);
+  assert.deepEqual(await lineColors(page), colors);
+
+  await chip(page, 'monitoring').click();
+  assert.equal(requests().length, before + 1);
+  assert.deepEqual(await selected(page), ['monitoring']);
+  assert.equal(await linePaths(page).count(), 3, 'local isolation should keep the three individual monitoring marks');
+  assert.deepEqual(await lineColors(page), {monitoring: colors.monitoring});
+  await fetchPanel(page, () => panel(page).locator('.zoom-reset').click());
+  assert.equal(await chart(page).getAttribute('data-resolution'), 'interval');
+  assert.deepEqual(await lineColors(page), {monitoring: colors.monitoring});
+});
+
+
+test('family lines preserve signed readings and separate coincident hit targets', async t => {
+  const engine = await launch(t, sessionFamily, {graphsYAML: lineGraphs});
+  const [firstStamp, secondStamp, thirdStamp] = times.map(format);
+  const rows = [
+    snapshot(times[0], [['application', -4], ['monitoring', 4], ['postgres', 4]]),
+    snapshot(times[1], [['application', 3]]),
+    snapshot(times[2], [['application', 0]]),
+  ];
+  engine.useSnapshots(rows);
+  const page = await open(t, view, {}, engine);
+  const expected = {
+    runs: [
+      ['application', [[firstStamp, -4], [secondStamp, 3], [thirdStamp, 0]], true, '0.5'],
+      ['monitoring', [[firstStamp, 4]], true, '0.5'],
+      ['postgres', [[firstStamp, 4]], true, '0.5'],
+    ],
+    threshold: [30, '1'],
+  };
+  const hits = () => chart(page).locator(`.hit[data-time="${firstStamp}"]`).evaluateAll(nodes =>
+    nodes.map(node => [node.dataset.series, Number(node.dataset.value), node.y.baseVal.value, node.height.baseVal.value]));
+  assert.deepEqual(await lineGeometry(page), expected);
+  const serverHits = await hits();
+  assert.deepEqual(serverHits.map(([name, value]) => [name, value]),
+    [['monitoring', 4], ['postgres', 4], ['application', -4]]);
+  assert.equal(serverHits[0][3], serverHits[1][3]);
+  await drag(page, 0.08, 0.92);
+  assert.deepEqual(await lineGeometry(page), expected);
+  assert.deepEqual(await hits(), serverHits, 'the local hit bands use the same midpoint and tie order');
+});
+
+test('family lines keep separate marks when wide-window timestamps project to the same position', async t => {
+  const engine = await launch(t, sessionFamily, {graphsYAML: lineGraphs});
+  const wideFrom = '1773-01-01T00:00:00.987654321Z';
+  const wideTo = '2026-07-06T14:13:20.222000002Z';
+  const firstStamp = '2026-06-26T14:13:19.000000176Z';
+  const secondStamp = '2026-06-26T14:13:19.000000177Z';
+  engine.useSnapshots([
+    snapshot(firstStamp, [['application', 2], ['reporting', 4]]),
+    snapshot(secondStamp, [['application', 8]]),
+  ]);
+  const page = await open(t, '/?' + new URLSearchParams({from: wideFrom, to: wideTo, refresh: 'off'}), {}, engine);
+  const marks = () => chart(page).locator('path.line[data-series="application"]').evaluateAll(paths =>
+    paths.map(path => {
+      const length = path.getTotalLength();
+      return length > 0 && length < 1;
+    }));
+  const hits = [[firstStamp, 'application', 2], [secondStamp, 'application', 8]];
+  assert.deepEqual(await marks(), [true, true], 'the server should paint two short marks');
+  assert.deepEqual(await observations(page), [hits[0], [firstStamp, 'reporting', 4], hits[1]]);
+  const before = engine.requests.length;
+  await chip(page, 'application').click();
+  assert.deepEqual(await selected(page), ['application']);
+  assert.deepEqual(await observations(page), hits);
+  assert.equal(engine.requests.length, before, 'isolation should reuse the verified window');
+  assert.deepEqual(await marks(), [true, true], 'local redraw should keep both marks without a vertical connector');
 });

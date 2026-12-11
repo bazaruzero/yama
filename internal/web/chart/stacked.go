@@ -91,13 +91,15 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 		category.min = math.Min(category.min, observation.Value)
 		category.max = math.Max(category.max, observation.Value)
 		if category.visible {
-			p.negative = p.negative || observation.Value < 0
+			p.negative = p.negative || !p.opts.FamilyLines && observation.Value < 0
 			p.readings = append(p.readings, plotReading[*stackCategory]{key: category, value: observation.Value})
 		}
 	}
 	p.selected = p.selected || len(p.readings) != 0
 	rankStack(p.readings)
-	p.overflow = p.overflow || !finiteStackTotal(p.readings)
+	if !p.opts.FamilyLines {
+		p.overflow = p.overflow || !finiteStackTotal(p.readings)
+	}
 	p.plot.addFrame(snapshot.Timestamp, p.readings)
 
 	if p.originals != nil {
@@ -141,6 +143,8 @@ func (p *DynamicPlot) Render(ctx context.Context) View {
 		return View{}
 	}
 	switch {
+	case p.mixed && p.opts.FamilyLines:
+		return chartState(view, "Cannot plot mixed value types. Select a shorter range", p.opts)
 	case !p.selected:
 		return chartState(view, "No selected categories", p.opts)
 	case p.mixed:
@@ -164,6 +168,13 @@ func (p *DynamicPlot) Render(ctx context.Context) View {
 			}
 			rankStack(frame.readings)
 		}
+	}
+	if p.opts.FamilyLines {
+		view.Chart = renderDynamicLineSVG(ctx, p.family, frames, p.opts)
+		if ctx.Err() != nil {
+			return View{}
+		}
+		return view
 	}
 	stacks, earliest, high := prepareStack(ctx, frames, func(category *stackCategory) *stackCategory { return category })
 	if ctx.Err() != nil {
@@ -274,7 +285,7 @@ func escapedIdentity(text string) string {
 	return identityEscapes.Replace(html.EscapeString(text))
 }
 
-// FamilyDataAttributes encodes the family identity on a panel or stacked SVG.
+// FamilyDataAttributes encodes the family identity on a panel or SVG.
 func FamilyDataAttributes(family string) string {
 	if !strings.ContainsRune(family, 0) {
 		return `data-family="` + escapedIdentity(family) + `"`

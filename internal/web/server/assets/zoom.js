@@ -252,6 +252,26 @@
     return path;
   }
 
+  function linePanelID(panel) {
+    return btoa(Array.from(new TextEncoder().encode(panel), b => String.fromCharCode(b)).join(""))
+      .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  }
+
+  function addLineGradient(svg, id, color, visible) {
+    const gradient = element(element(svg, "defs"), "linearGradient", {id, x1: 0, y1: 0, x2: 0, y2: 1});
+    element(gradient, "stop", {"stop-color": color, "stop-opacity": visible === 1 ? "0.18" : "0.09"});
+    element(gradient, "stop", {offset: 1, "stop-color": color, "stop-opacity": 0});
+  }
+
+  function drawLineRun(svg, id, color, points, series) {
+    const path = smoothPath(points);
+    element(svg, "path", {class: "area", fill: "url(#" + id + ")", d: path + " V" + bottom + " H" + coord(points[0].x) + " Z"});
+    const attrs = {class: "line", fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round",
+      style: "stroke:" + color, d: path};
+    if (series !== undefined) attrs["data-series"] = series;
+    element(svg, "path", attrs);
+  }
+
   function hitAreas(svg, hits, left) {
     const group = element(svg, "g", {fill: "transparent"});
     hits.sort((a,b) => a.x - b.x || a.y - b.y);
@@ -416,8 +436,7 @@
     const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
     const svg = chartElement(root, from, to, axis.left, compact);
     axes(svg, axis, start, span, x, earliest, compact);
-    const panelID = btoa(Array.from(new TextEncoder().encode(snapshot.panel), b => String.fromCharCode(b)).join(""))
-      .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    const panelID = linePanelID(snapshot.panel);
     const hits = [];
     for (const s of series) {
       if (!s.points.length) continue;
@@ -428,16 +447,11 @@
       hits.push(...vertices);
       if (columns) continue;
       const id = "area-" + panelID + "-" + s.index;
-      const gradient = element(element(svg, "defs"), "linearGradient", {id, x1: 0, y1: 0, x2: 0, y2: 1});
-      element(gradient, "stop", {"stop-color": color, "stop-opacity": visible.size === 1 ? "0.18" : "0.09"});
-      element(gradient, "stop", {offset: 1, "stop-color": color, "stop-opacity": 0});
+      addLineGradient(svg, id, color, visible.size);
       let first = 0;
       for (let end = 1; end <= vertices.length; end++) {
         if (end < vertices.length && !vertices[end].point.breakBefore) continue;
-        const path = smoothPath(vertices.slice(first, end));
-        element(svg, "path", {class: "area", fill: "url(#" + id + ")", d: path + " V230 H" + coord(vertices[first].x) + " Z"});
-        element(svg, "path", {class: "line", fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round",
-          style: "stroke:" + color, d: path});
+        drawLineRun(svg, id, color, vertices.slice(first, end));
         first = end;
       }
     }
@@ -451,5 +465,6 @@
 
   window.YamaZoom = {read, render};
   window.YamaPlot = {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading, formatTwoDecimals,
-    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair};
+    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair,
+    linePanelID, addLineGradient, drawLineRun};
 })();

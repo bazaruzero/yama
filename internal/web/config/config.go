@@ -104,6 +104,7 @@ func LoadSystem(path string) (*SystemConfig, error) {
 // Metric lists stored series names in configuration order.
 // MetricColors holds explicit color overrides by full series name.
 // A dynamic graph refers to a Family instead.
+// FamilyLines displays a dynamic family as independent lines.
 // Rate displays the per-second increase of each named counter.
 // A nil Transparency uses the chart type's default appearance.
 // Thresholds define reference levels on the shared Y axis.
@@ -113,6 +114,7 @@ type Graph struct {
 	MetricColors map[string]string `yaml:"-"`
 	Description  string            `yaml:"description"`
 	Family       string            `yaml:"family"`
+	FamilyLines  bool              `yaml:"-"`
 	ColumnChart  bool              `yaml:"column_chart"`
 	Rate         bool              `yaml:"rate"`
 	Transparency *int              `yaml:"transparency,omitempty"`
@@ -276,10 +278,15 @@ func (d graphDefinition) graph() (Graph, error) {
 		}
 		if d.Chart.Kind != 0 {
 			mode, ok := graphString(&d.Chart)
-			if !ok || (mode != previewStackedBar && mode != previewStackedArea) {
-				return Graph{}, fmt.Errorf("chart must be stacked_bar or stacked_area for a family")
+			if !ok || (mode != "line" && mode != previewStackedArea && mode != previewStackedBar) {
+				return Graph{}, fmt.Errorf("chart must be line, stacked_area, or stacked_bar for a family")
 			}
-			if d.ColumnChart.Kind == 0 {
+			if mode == "line" {
+				if d.ColumnChart.Kind != 0 {
+					return Graph{}, fmt.Errorf("chart: line cannot be combined with column_chart")
+				}
+				graph.FamilyLines = true
+			} else if d.ColumnChart.Kind == 0 {
 				graph.ColumnChart = mode == previewStackedBar
 			}
 		}

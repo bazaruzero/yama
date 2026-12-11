@@ -27,6 +27,31 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 		high = 1 // Keep the nonnegative axis usable when the entire range is zero.
 	}
 	axis := makeValueAxis(low, high, opts.CompactYAxis, true)
+	var b strings.Builder
+	x := writeFrameAxes(&b, axis, family, earliest, opts, frames[0].interval.present())
+	hitMode := stackAreaHits
+	if opts.Columns {
+		hitMode = stackBarHits
+		b.WriteString(`<g class="stack-plot column-plot">`)
+		writeStackBars(ctx, &b, frames, axis, x)
+	} else {
+		b.WriteString(`<g class="stack-plot">`)
+		writeStackArea(ctx, &b, frames, axis, x)
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	writeFrameHits(ctx, &b, frames, axis, x, hitMode, formatValue)
+	if ctx.Err() != nil {
+		return ""
+	}
+	b.WriteString(`</g>`)
+	writeThresholds(&b, axis, opts)
+	writeChartEnd(&b)
+	return b.String()
+}
+
+func writeFrameAxes(b *strings.Builder, axis valueAxis, family string, earliest time.Time, opts Options, averaged bool) func(time.Time) float64 {
 	from, to := opts.From, opts.To
 	elapsed := func(t time.Time) float64 {
 		return float64(t.Unix()-from.Unix())*1e9 + float64(t.Nanosecond()-from.Nanosecond())
@@ -45,27 +70,9 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 		seconds, fraction := math.Modf(offset / 1e9)
 		return time.Unix(from.Unix()+int64(seconds), int64(from.Nanosecond())+int64(fraction*1e9))
 	}
-	var b strings.Builder
-	writeChartStart(&b, from, to, axis.left, opts.CompactYAxis, family, frames[0].interval.present())
-	writeAxes(&b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest, opts.Rate)
-	if opts.Columns {
-		b.WriteString(`<g class="stack-plot column-plot">`)
-		writeStackBars(ctx, &b, frames, axis, x)
-	} else {
-		b.WriteString(`<g class="stack-plot">`)
-		writeStackArea(ctx, &b, frames, axis, x)
-	}
-	if ctx.Err() != nil {
-		return ""
-	}
-	writeStackHits(ctx, &b, frames, axis, x, !opts.Columns, formatValue)
-	if ctx.Err() != nil {
-		return ""
-	}
-	b.WriteString(`</g>`)
-	writeThresholds(&b, axis, opts)
-	writeChartEnd(&b)
-	return b.String()
+	writeChartStart(b, from, to, axis.left, opts.CompactYAxis, family, averaged)
+	writeAxes(b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest, opts.Rate)
+	return x
 }
 
 func writeStackBars(ctx context.Context, b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64) {
@@ -222,7 +229,15 @@ func writeStackZero(b *strings.Builder, category *stackCategory, at, y float64) 
 	fmt.Fprintf(b, `<circle class="stack-zero" data-series="%s" cx="%s" cy="%s" r="2.5" fill="%s"/>`, category.label, coord(at), coord(y), category.color)
 }
 
-func writeStackHits(ctx context.Context, b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64, stackedArea bool, formatValue func(float64) string) {
+type frameHitMode int
+
+const (
+	stackAreaHits frameHitMode = iota
+	stackBarHits
+	familyLineHits
+)
+
+func writeFrameHits(ctx context.Context, b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64, hitMode frameHitMode, formatValue func(float64) string) {
 	left := axis.left
 	for i, frame := range frames {
 		if ctx.Err() != nil {
@@ -238,14 +253,14 @@ func writeStackHits(ctx context.Context, b *strings.Builder, frames []stackFrame
 			edge = max(left+1e-6, min(plotRight-float64(len(frames)-i-1)*1e-6, mid))
 		}
 		if len(frame.samples) > 0 {
-			writeStackColumn(ctx, b, frame, axis, left, edge, at, stackedArea, formatValue)
+			writeFrameHitRegions(ctx, b, frame, axis, left, edge, at, hitMode, formatValue)
 		}
 		// Empty snapshots reserve a column with no hit targets.
 		left = edge
 	}
 }
 
-func writeStackColumn(ctx context.Context, b *strings.Builder, frame stackFrame, axis valueAxis, left, right, at float64, stackedArea bool, formatValue func(float64) string) {
+func writeFrameHitRegions(ctx context.Context, b *strings.Builder, frame stackFrame, axis valueAxis, left, right, at float64, hitMode frameHitMode, formatValue func(float64) string) {
 	stamp := utcTimestamp(frame.time)
 	writeHit := func(sample stackSample, upper, lower float64) {
 		label := sample.category.label
@@ -257,7 +272,11 @@ func writeStackColumn(ctx context.Context, b *strings.Builder, frame stackFrame,
 		fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`,
 			left, upper, right-left, lower-upper, coord(at), label, stamp, value, label, stamp, value)
 	}
-	if !stackedArea {
+	switch hitMode {
+	case familyLineHits:
+		writeLineHitRegions(ctx, frame.samples, axis, writeHit)
+		return
+	case stackBarHits:
 		writeBarHitRegions(ctx, frame.samples, axis, frame.interval.present(), writeHit)
 		return
 	}

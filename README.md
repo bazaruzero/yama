@@ -241,6 +241,7 @@ graphs:
         color_hex: "#F72107"
   - name: "Wait Activity"
     family: wait_activity
+    chart: line
     transparency: 50
 ```
 
@@ -255,7 +256,7 @@ graphs:
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
 | `thresholds` | Optional list of horizontal reference lines for the graph |
 | `column_chart` | YAML boolean, defaults to `false` |
-| `chart` | Legacy family-only setting. Accepts `stacked_bar` or `stacked_area`. An explicit `column_chart` takes precedence |
+| `chart` | Family-only display mode. Accepts `line`, `stacked_area`, or `stacked_bar` |
 
 For a scalar `metric`, an optional `color_hex` belongs at the graph level.
 In a metric list, each entry is a plain name or an object with `name` and
@@ -271,17 +272,17 @@ assign category colors automatically. A threshold on either graph type can
 set its own `color_hex` within the `thresholds` list.
 
 `transparency` sets the opacity of plotted marks across the panel. It applies
-to named lines, columns, and stacks, as well as dynamic stacked areas and
-columns. At `0`, plotted marks are invisible and values remain inspectable in
-the tooltip and legend. At `100`, strokes, solid fills, and sample marks show
-the full base color from `color_hex` or the palette. Columns with spacing below
-one screen pixel keep solid colors over the grid, including after zoom and at
-both original and interval-mean resolution. The grid remains visible in gaps
-that the display can resolve. Named line fills keep a
-light gradient that fades to zero at the baseline. The gradient peaks at 18%
-of the configured opacity with one visible series or 9% with several. Hover
-respects an explicit setting. If omitted, the chart uses its default appearance
-both at rest and during inspection.
+to named lines, columns, and stacks, as well as dynamic lines, stacked areas,
+and stacked columns. At `0`, plotted marks are invisible and values remain
+inspectable in the tooltip and legend. At `100`, strokes, solid fills, and
+sample marks show the full base color from `color_hex` or the palette.
+Columns with spacing below one screen pixel keep solid colors over the grid,
+including after zoom and at both original and interval-mean resolution. The
+grid remains visible in gaps that the display can resolve. Named and dynamic line
+fills use a light gradient that fades to zero at the baseline. The gradient peaks
+at 18% of the configured opacity with one visible series or 9% with several.
+Hover respects an explicit setting. If omitted, the chart uses its default
+appearance both at rest and during inspection.
 
 Define thresholds alongside `metric` or `family`. This example uses the
 `active_sessions` metric from `configs/metrics.yaml.example`.
@@ -336,6 +337,21 @@ only positive readings paint a shape. A recorded zero stays available in the
 tooltip and summaries. An absent reading contributes no segment or tooltip
 value. A negative visible value or non-finite total shows a panel message.
 Named lines and adjacent columns support signed readings.
+
+Family graphs default to stacked areas. Set `chart: stacked_bar` for stacked
+columns or `chart: line` for independent category lines. An explicit
+`column_chart` overrides `chart: stacked_area` or `chart: stacked_bar`. Combining
+`chart: line` with either `column_chart: true` or `column_chart: false` is a
+configuration error.
+
+A category line plots its own recorded values, including signed readings and
+measured zeros. Dynamic counters use their recorded units. The line and its
+gradient fill connect consecutive snapshots that report the category. Isolated
+readings have a visible mark. An absent category breaks its line and fill, and
+a successful empty snapshot breaks every line. In dense history, each line uses
+the mean of that category's observed values in each interval. An interval without
+observations for the category leaves a gap. One value type is required across
+the selected range.
 
 #### Counter rates
 
@@ -761,10 +777,10 @@ keeps its color when its position changes. An empty result leaves a gap.
 A recorded zero stays in hover and summaries. Stacked areas also mark
 recorded zeros on the plot. The legend shows a current value only for
 categories present in the latest successful snapshot. Category names and
-range statistics remain available. The chart uses nonnegative observations
-of one base type per range. The API retains signed values and the recorded
-type. Narrow the range if it includes a type change or exceeds the required
-plot detail.
+range statistics remain available. Stacked plots require nonnegative
+observations. All family plots require one base type per range. The API
+retains signed values and the recorded type. Narrow the range if it includes
+a type change or exceeds the required plot detail.
 
 Click a legend category to isolate it. Ctrl or Cmd click toggles visibility.
 The category selection stays in the URL through refresh, zoom, and a separately

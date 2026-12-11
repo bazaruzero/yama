@@ -40,6 +40,8 @@ type Options struct {
 	CompactYAxis bool
 	// Columns selects a column chart. Dynamic categories stack within each column.
 	Columns bool
+	// FamilyLines selects independent lines for a dynamic family.
+	FamilyLines bool
 	// StackColumns records the shared column mode for a named multi graph.
 	StackColumns bool
 	// Rate interprets each named series as a cumulative counter.
@@ -245,11 +247,7 @@ func Render(series []Series, opts Options) View {
 			continue
 		}
 		id := fmt.Sprintf("area-%s-%d", panelID, i)
-		opacity := "0.18"
-		if visible > 1 {
-			opacity = "0.09"
-		}
-		fmt.Fprintf(&b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
+		writeLineGradient(&b, id, color, visible)
 		// An empty interval or reset breaks both the fill and the line.
 		for start := 0; start < len(points); {
 			end := start + 1
@@ -264,12 +262,7 @@ func Render(series []Series, opts Options) View {
 			for j, p := range points[start:end] {
 				verts[j] = [2]float64{plotPosition(p.Timestamp, p.interval, xOf), axis.y(p.Value)}
 			}
-			path := smoothPath(verts)
-			if len(verts) == 1 {
-				path += " h0.01"
-			}
-			fmt.Fprintf(&b, `<path class="area" fill="url(#%s)" d="%s V%g H%s Z"/>`, id, path, plotBottom, coord(verts[0][0]))
-			fmt.Fprintf(&b, `<path class="line" fill="none" stroke-linejoin="round" stroke-linecap="round" style="stroke:%s" d="%s"/>`, color, path)
+			writeLineRun(&b, id, color, "", verts)
 			start = end
 		}
 	}
@@ -483,9 +476,39 @@ func writeIntervalHit(b *strings.Builder, series string, at, left, right, top, b
 		left, top, right-left, bottom-top, coord(at), series, start, end, value, series, value, start, end)
 }
 
-// coord rounds geometry to hundredths of a view-box unit for compact SVG.
+// roundCoord rounds geometry to hundredths of a view-box unit for compact SVG.
+func roundCoord(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
 func coord(v float64) string {
-	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+	return strconv.FormatFloat(roundCoord(v), 'f', -1, 64)
+}
+
+func writeLineGradient(b *strings.Builder, id, color string, visible int) {
+	opacity := "0.18"
+	if visible > 1 {
+		opacity = "0.09"
+	}
+	fmt.Fprintf(b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
+}
+
+func writeLineRun(b *strings.Builder, id, color, escapedSeries string, points [][2]float64) {
+	path := linePath(points)
+	fmt.Fprintf(b, `<path class="area" fill="url(#%s)" d="%s V%g H%s Z"/>`, id, path, plotBottom, coord(points[0][0]))
+	seriesAttribute := ""
+	if escapedSeries != "" {
+		seriesAttribute = ` data-series="` + escapedSeries + `"`
+	}
+	fmt.Fprintf(b, `<path class="line"%s fill="none" stroke-linejoin="round" stroke-linecap="round" style="stroke:%s" d="%s"/>`, seriesAttribute, color, path)
+}
+
+func linePath(vertices [][2]float64) string {
+	path := smoothPath(vertices)
+	if len(vertices) == 1 {
+		path += " h0.01"
+	}
+	return path
 }
 
 // smoothPath returns a smooth SVG path through the vertices: a monotone

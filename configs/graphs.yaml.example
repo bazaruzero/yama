@@ -12,7 +12,7 @@
 # Set transparency for a metric or family panel as an integer from 0 to 100.
 # At 0, marks are invisible and values stay inspectable. At 100, marks use
 # their full base color, including dense columns drawn over the chart grid.
-# Named line fills keep a light, scaled gradient.
+# Named and dynamic line fills keep a light, scaled gradient.
 # Hover honors the setting. Omit it for the default appearance.
 # Add optional thresholds at graph level. Each entry needs a finite numeric
 # value in Y-axis units. Use 80 for percentages or 0.8 for ratios from 0 to 1.
@@ -88,7 +88,7 @@ graphs:
   #   transparency: 50
   #   description: "Sampled active client sessions by observed wait category"
 
-  # Optional dynamic stacked columns. Both family panels can share one family.
+  # Optional dynamic stacked columns. Several panels can share one family.
   # Stacks require nonnegative readings. A dynamic range requires one value type.
   # - name: "Wait Activity Columns"
   #   family: wait_activity
@@ -96,5 +96,16 @@ graphs:
   #   thresholds:
   #     - value: 10
   #   description: "Sampled waits as stacked columns"
-  # Legacy family graphs accept chart: stacked_bar or chart: stacked_area.
-  # An explicit column_chart value takes precedence.
+  # Family graphs default to stacked areas. For stacks, use chart: stacked_area
+  # or chart: stacked_bar. An explicit column_chart overrides either stack
+  # setting and conflicts with chart: line.
+
+  # Optional independent category lines with light gradient fills.
+  # Signed readings and zeros are plotted.
+  # A missing category breaks its line. An empty snapshot breaks every line.
+  # In dense ranges, a category uses its own interval means and leaves gaps
+  # in intervals with no observations for that category.
+  # - name: "Wait Activity Lines"
+  #   family: wait_activity
+  #   chart: line
+  #   description: "Independent lines for observed wait categories"
