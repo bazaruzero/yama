@@ -12,7 +12,7 @@ The vertical chart domain SHALL reserve at least eight percent of the observed v
 - **THEN** its upper tick is above 2 and its reported maximum remains 2
 
 ### Requirement: Decimal chart summaries and range mean
-Tooltip and legend values SHALL display large numbers in full decimal notation. For recorded metric values, the current, minimum, maximum and tooltip displays SHALL retain their existing precision. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible named series or dynamic category with readings SHALL show its arithmetic mean over all its observations within the effective panel range, before rendering reduction. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL display two decimal places, with halfway values rounded away from zero. Out-of-range readings and missing observations SHALL NOT contribute.
+Tooltip and legend values SHALL display large numbers in full decimal notation. For recorded metric values, the current, minimum, maximum and tooltip displays SHALL retain their existing precision. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible named series or dynamic category with readings SHALL show its minimum, maximum and arithmetic mean over its own observations within the effective panel range, before display averaging. A named rate series SHALL use valid unrounded rates from pairs inside that range. A stacked series SHALL use its individual values, independent of the other layers. A measured zero SHALL count. A named series with no usable observations SHALL have no numeric range statistics. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL display two decimal places, with halfway values rounded away from zero. Out-of-range readings and missing observations SHALL NOT contribute.
 
 #### Scenario: Large current value
 - **WHEN** a visible series has a current value of 1809010
@@ -26,8 +26,23 @@ Tooltip and legend values SHALL display large numbers in full decimal notation. 
 - **WHEN** compact mode displays a tick for 12000 as 12K
 - **THEN** a sample of 12000 retains its existing full decimal tooltip and legend formatting, with unchanged numeric domain and original sample positions
 
+#### Scenario: Named wait counts in one stack
+- **WHEN** a selected range contains CPU readings of 0, 2 and 1 and Lock readings of 8 and 4 with one missing observation
+- **THEN** CPU shows a minimum of 0, a maximum of 2 and a mean of 1.00
+- **AND** Lock shows a minimum of 4, a maximum of 8 and a mean of 6.00
+
+#### Scenario: Rates with a reset and a constant counter
+- **WHEN** over the selected period a transaction series has valid rates of 20, 5 and 0 per second followed by a reset and a second series has only valid rates of zero
+- **THEN** the first series has no current rate and shows a minimum of 0.00/s, a maximum of 20.00/s and a mean of 8.33/s
+- **AND** the second series shows 0.00/s for its current value and all three statistics
+
+#### Scenario: Zoom and refresh with several selected series
+- **WHEN** an operator narrows a chart with multiple named series to exclude an earlier peak
+- **THEN** the dashboard and standalone legends use only the new range for each series' minimum, maximum and mean on local redraw, refresh and a fetched view of the same bounds
+- **AND** hidden named series and those with no usable points display no numeric statistics
+
 ### Requirement: Dashboard page from graphs config
-The system SHALL serve a single HTML dashboard page at the root path on the configured listen address, with one titled panel per configured graph, in configuration order. A named metric graph SHALL render one line per referenced series by default. With columns selected, a named multi group SHALL render stacked columns, and other named series SHALL render side-by-side columns on a common zero baseline. Series SHALL share a common absolute Y axis. The panel SHALL use the configured series order, show the single-series min/max/current legend or a multi-series identity and current-value legend, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to the initial dashboard, focused chart tab, refreshed panels, and browser-local redraws.
+The system SHALL serve a single HTML dashboard page at the root path on the configured listen address, with one titled panel per configured graph, in configuration order. A named metric graph SHALL render one line per referenced series by default. With columns selected, a named multi group SHALL render stacked columns, and other named series SHALL render side-by-side columns on a common zero baseline. Series SHALL share a common absolute Y axis. The panel SHALL use the configured series order, identify each named series in its legend with its available current value and per-series range statistics regardless of the number of visible series, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to the initial dashboard, focused chart tab, refreshed panels, and browser-local redraws.
 
 Each panel with a nonblank configured `description` SHALL show a circled **i** button immediately after the title on the dashboard and in the standalone chart view. The description SHALL start hidden. Omitted, empty, and whitespace-only descriptions SHALL use the same compact header without the button. The popover SHALL show the configured text and its line breaks as plain text, retain the plot position, and keep the text readable in narrow views.
 
@@ -73,7 +88,7 @@ The dashboard SHALL retain the light warm theme, at most two panels per row, and
 
 #### Scenario: Multi-series graph renders one panel
 - **WHEN** a graph references three series without overrides and data exists for all of them
-- **THEN** the dashboard renders one panel containing three differently colored lines with a legend naming each series and its current value
+- **THEN** the dashboard renders one panel containing three differently colored lines with the name, current value, minimum, maximum and mean for each series
 
 #### Scenario: Partial no-data series in a multi-series panel
 - **WHEN** a graph references two series and only one has data points in the display window

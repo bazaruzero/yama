@@ -126,7 +126,7 @@ func TestZoomAssetDelivery(t *testing.T) {
 	for _, path := range []string{
 		"/static/htmx.min.js",
 		"/static/axis-labels.js?v=graph-thresholds-1",
-		"/static/zoom.js?v=family-lines-2",
+		"/static/zoom.js?v=series-min-max-1",
 		"/static/stacked.js?v=family-lines-2",
 		"/static/column-paint.js?v=1",
 		"/static/app.js?v=legend-table-1",

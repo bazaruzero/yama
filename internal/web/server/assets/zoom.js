@@ -143,10 +143,8 @@
         : "—";
       summary("strong", "current", current);
       if (!values.length) continue;
-      if (visible === 1) {
-        summary("span", "min", "min " + format(Math.min(...values)) + suffix);
-        summary("span", "max", "max " + format(Math.max(...values)) + suffix);
-      }
+      summary("span", "min", "min " + format(Math.min(...values)) + suffix);
+      summary("span", "max", "max " + format(Math.max(...values)) + suffix);
       summary("span", "mean", "mean " + mean(values) + suffix);
     }
   }

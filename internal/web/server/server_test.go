@@ -295,7 +295,9 @@ func TestChartScriptOrder(t *testing.T) {
 				asset += "?v=graph-thresholds-1"
 			case "app":
 				asset += "?v=legend-table-1"
-			case "zoom", "stacked":
+			case "zoom":
+				asset += "?v=series-min-max-1"
+			case "stacked":
 				asset += "?v=family-lines-2"
 			case "panel-description", "column-paint":
 				asset += "?v=1"

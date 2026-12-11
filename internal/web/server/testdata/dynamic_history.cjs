@@ -202,7 +202,7 @@ test('dashboard dividers disclose each legend independently without changing the
   assert.deepEqual(await expanded(), ['Total']);
   await toggle('Totals').tap();
   await checkTable(multi);
-  assert.deepEqual(await multi.locator('button[data-series="balance"] > *').allTextContents(), ['balance', '-1.25', '—', '—', '-1.63']);
+  assert.deepEqual(await multi.locator('button[data-series="balance"] > *').allTextContents(), ['balance', '-1.25', '-2', '-1.25', '-1.63']);
   assert.deepEqual(await state(), before);
   assert.deepEqual(await observations(page), plots);
   assert.deepEqual(requests, []);
@@ -269,7 +269,8 @@ test('named columns share a timestamp without summing independently sampled seri
     await plot(current).locator(`.hit[data-time="${format(times[0])}"][data-series="balance"]`).hover();
     assert.deepEqual(await named(current).locator('.chart-tooltip .reading-row').allTextContents(), ['total · 10.00', 'balance · -2.00']);
     assert.ok(await plot(current).locator('.chart-column[data-inspected]').count());
-    assert.equal(await named(current).locator('.legend-chip[data-series="balance"] .legend-mean').innerText(), '-1.63');
+    assert.deepEqual(await named(current).locator('button[data-series="balance"] > *').allTextContents(),
+      ['balance', '-1.25', '-2', '-1.25', '-1.63']);
   };
   await checkColumns(page);
   assert.ok(await chart(page).locator('path.stack-layer').count(), 'the other panel retains its default');
@@ -320,6 +321,9 @@ test('named multi columns keep one stack through zoom, refresh and focus', async
     await plot(current).locator(`.hit[data-time="${format(times[0])}"][data-series="we.Lock"]`).hover();
     assert.deepEqual(await graph(current).locator('.chart-tooltip .reading-row').allTextContents(),
       ['we.CPU · 1.00', 'we.IO · 1.00', 'we.Lock · 8.00']);
+    for (const row of [['we.CPU', '0', '0', '2', '1.00'], ['we.IO', '1', '0', '1', '0.67'], ['we.Lock', '4', '4', '8', '6.00']]) {
+      assert.deepEqual(await graph(current).locator(`button[data-series="${row[0]}"] > *`).allTextContents(), row);
+    }
   };
   await check(page);
   const requests = engine.requests.length;

@@ -120,15 +120,19 @@ func TestRenderLineIsSmoothedWithRoundJoins(t *testing.T) {
 func TestRenderMultiSeries(t *testing.T) {
 	series := []Series{
 		{Name: "commits", Points: []agent.Point{
+			{Timestamp: winFrom.Add(-time.Second), Value: 200},
 			{Timestamp: at(0, 0), Value: 0},
 			{Timestamp: at(30, 0), Value: 4},
 		}},
 		{Name: "reads", Points: []agent.Point{
 			{Timestamp: at(0, 0), Value: 1},
 			{Timestamp: at(30, 0), Value: 9},
+			{Timestamp: winTo.Add(time.Second), Value: -200},
 		}},
+		{Name: "idle", Points: []agent.Point{{Timestamp: winFrom.Add(-time.Second), Value: 42}}},
 	}
-	got := renderMarkup(series, Options{From: winFrom, To: winTo})
+	view := Render(series, Options{From: winFrom, To: winTo})
+	got := view.Chart
 
 	if n := strings.Count(got, `<path class="line"`); n != 2 {
 		t.Errorf("line paths = %d, want 2:\n%s", n, got)
@@ -149,13 +153,11 @@ func TestRenderMultiSeries(t *testing.T) {
 	if strings.Count(got, "<linearGradient") != 2 || strings.Contains(got, "<circle") {
 		t.Error("expected gradient per line and no sample dots")
 	}
-	// Per-series legend: name + current value for each series.
-	if !strings.Contains(got, `commits</span> <strong class="legend-current">4</strong>`) || !strings.Contains(got, `reads</span> <strong class="legend-current">9</strong>`) {
-		t.Errorf("missing per-series legend:\n%s", got)
-	}
-	if strings.Contains(got, "min ") && strings.Contains(got, "max ") {
-		t.Errorf("multi-series legend must not be min/max/current:\n%s", got)
-	}
+	assertStackedLegend(t, stackedNodes(t, view.Legend), []stackedLegendReading{
+		{Key: "commits", Latest: "4", Min: "min 0", Max: "max 4", Mean: "mean 2.00"},
+		{Key: "reads", Latest: "9", Min: "min 1", Max: "max 9", Mean: "mean 5.00"},
+		{Key: "idle", Latest: "—"},
+	})
 
 	// The shared nice-number domain extends to ten.
 	if !strings.Contains(got, ">10<") {

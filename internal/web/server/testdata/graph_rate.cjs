@@ -17,11 +17,11 @@ const sample = [
 const commits = 'we.CPU';
 const rollbacks = 'we.IO';
 
-async function open(t, {columns = false, end = 40, dense = false, samples = sample} = {}) {
+async function open(t, {columns = false, multiple = columns, end = 40, dense = false, samples = sample} = {}) {
   const graphsYAML = [
     'graphs:',
     '  - name: Rate',
-    '    metric: ' + (columns ? '[we.CPU, we.IO]' : commits),
+    '    metric: ' + (multiple ? '[we.CPU, we.IO]' : commits),
     '    rate: true',
     '    column_chart: ' + columns,
     '    thresholds: [{value: 15, label: Limit}]',
@@ -65,6 +65,11 @@ async function plotted(panel) {
     [dataset.time, dataset.series, Number(dataset.value)]).sort());
 }
 
+function rateRows(panel) {
+  return panel.locator('.legend-chip > button').evaluateAll(rows => rows.map(row =>
+    Array.from(row.children, cell => cell.textContent)));
+}
+
 async function zoomWithoutRequest(page, svg, fixture, start, end) {
   const requests = fixture.requests.length;
   const updated = await svg.getAttribute('data-from');
@@ -106,6 +111,25 @@ test('a local rate zoom matches a fetched view and retains the reset gap', async
   assert.equal(await svg.locator('.line').count(), 2);
 });
 
+test('named rate lines show independent range statistics on local zoom and fetch', async t => {
+  const {fixture, page, panel, svg} = await open(t, {multiple: true});
+  await panel.locator('.legend-toggle').click();
+  const initialRows = await rateRows(panel);
+  await zoomWithoutRequest(page, svg, fixture, 0.16, 0.91);
+  const localRows = await rateRows(panel);
+  assert.ok((await page.reload()).ok());
+  const fetchedRows = await rateRows(panel);
+  assert.deepEqual(localRows, [
+    [commits, '10.00/s', '0.00/s', '10.00/s', '5.00/s'],
+    [rollbacks, '1.00/s', '1.00/s', '2.00/s', '1.50/s'],
+  ], 'local zoom excludes the earlier 20/s peak');
+  assert.deepEqual(fetchedRows, localRows, 'fetched bounds produce the same per-series statistics');
+  assert.deepEqual(initialRows, [
+    [commits, '10.00/s', '0.00/s', '20.00/s', '9.00/s'],
+    [rollbacks, '1.00/s', '0.00/s', '2.00/s', '1.17/s'],
+  ]);
+});
+
 test('a local stacked rate zoom omits only the reset series at the ending sample', async t => {
   const {fixture, page, panel, svg} = await open(t, {columns: true});
   await zoomWithoutRequest(page, svg, fixture, 0.11, 0.81);
@@ -116,10 +140,14 @@ test('a local stacked rate zoom omits only the reset series at the ending sample
     [stamp(30), rollbacks, 1],
   ];
   assert.deepEqual(await plotted(panel), expected);
-  assert.equal(await panel.locator('.legend-chip[data-series="' + commits + '"] .legend-current').textContent(), '—');
-  assert.equal(await panel.locator('.legend-chip[data-series="' + rollbacks + '"] .legend-current').textContent(), '1.00/s');
+  const rows = [
+    [commits, '—', '0.00/s', '20.00/s', '8.33/s'],
+    [rollbacks, '1.00/s', '0.00/s', '2.00/s', '1.25/s'],
+  ];
+  assert.deepEqual(await rateRows(panel), rows);
   await page.reload();
   assert.deepEqual(await plotted(panel), expected);
+  assert.deepEqual(await rateRows(panel), rows);
 });
 
 test('fractional rates display two decimals on initial render, local zoom and refresh', async t => {

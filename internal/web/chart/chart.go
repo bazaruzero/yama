@@ -315,15 +315,13 @@ func Legend(series []Series) string {
 			}
 			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, current)
 			if len(s.Points) > 0 {
-				if visible == 1 {
-					low, high := s.Points[0].Value, s.Points[0].Value
-					for _, p := range s.Points[1:] {
-						low = min(low, p.Value)
-						high = max(high, p.Value)
-					}
-					fmt.Fprintf(&b, ` <span class="legend-min">min %s%s</span> <span class="legend-max">max %s%s</span>`,
-						format(low), suffix, format(high), suffix)
+				low, high := s.Points[0].Value, s.Points[0].Value
+				for _, p := range s.Points[1:] {
+					low = min(low, p.Value)
+					high = max(high, p.Value)
 				}
+				fmt.Fprintf(&b, ` <span class="legend-min">min %s%s</span> <span class="legend-max">max %s%s</span>`,
+					format(low), suffix, format(high), suffix)
 				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s.Points), suffix)
 			}
 		}

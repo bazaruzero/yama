@@ -201,9 +201,10 @@ func TestColumnRateChartOmitsOnlyTheResetSeries(t *testing.T) {
 			if !maps.Equal(values, want) {
 				t.Errorf("rates = %v, want %v", values, want)
 			}
-			if !strings.Contains(view.Legend, ">—<") || !strings.Contains(view.Legend, ">mean 10.00/s<") {
-				t.Errorf("reset lost the historical summary or left a current rate: %s", view.Legend)
-			}
+			assertStackedLegend(t, stackedNodes(t, view.Legend), []stackedLegendReading{
+				{Key: "db.commits", Latest: "—", Min: "min 10.00/s", Max: "max 10.00/s", Mean: "mean 10.00/s"},
+				{Key: "db.rollbacks", Latest: "4.00/s", Min: "min 0.00/s", Max: "max 4.00/s", Mean: "mean 2.00/s"},
+			})
 		})
 	}
 }

@@ -550,11 +550,15 @@ series selection and shared link unchanged.
 
 The table lists **Series**, **Current**, **Min**, **Max** and **Mean**.
 Each row uses the series color. A dash means the statistic is unavailable.
-For example, named metrics show **Min** and **Max** when a single series
-is visible. A measured zero is shown as a number. Values keep their full
-decimal formatting even when the Y-axis uses compact labels. The mean uses
-all readings in the panel's selected period before display averaging and
-shows two decimal places.
+Each visible series has its own minimum, maximum and arithmetic mean for
+the panel's selected period. These statistics use the original observations
+before display averaging, even in a stack. Measured zeros count. Missing
+observations are excluded. **Mean** shows two decimal places.
+
+For [counter rates](#counter-rates), all three statistics use the valid
+per-second rates in the selected period, rounded only for display. If the
+counter resets at the latest sample, **Current** shows a dash and earlier
+valid rates still contribute to **Min**, **Max** and **Mean**.
 
 On a multi-series panel, click a legend row to isolate that metric.
 Ctrl+click (Cmd+click on macOS) adds or removes a series. Clicking
