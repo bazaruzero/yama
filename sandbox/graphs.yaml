@@ -1,5 +1,6 @@
 graphs:
   - name: "Connection Utilization %"
+    category: "Activity"
     metric: cu
     thresholds:
       - value: 80
@@ -11,19 +12,23 @@ graphs:
         color_hex: "#C63D49"
         line_style: solid
 
-  - name: "Transactions"
+  - name: "Transaction Rate"
+    category: "Activity"
     metric: [tx.total, tx.commits, tx.rollbacks]
     rate: true
     description: "TPS"
 
   - name: "Sessions by State"
+    category: "Activity"
     metric: [ss.starting, ss.active, ss.idle, ss.idle_in_transaction, ss.idle_in_transaction_aborted, ss.fastpath_function_call, ss.disabled]
 
   - name: "Session by User"
+    category: "Activity"
     family: su
-    column_chart: true
+    chart: line
 
   - name: "Wait Event Types"
+    category: "Activity"
     column_chart: true
     transparency: 100
     metric:
@@ -49,6 +54,15 @@ graphs:
         color_hex: "#4F340B"
 
   - name: "Wait Events"
+    category: "Activity"
     family: we
     column_chart: true
     transparency: 100
+
+  - name: "Autovacuum Workers"
+    category: "Vacuum"
+    metric: [avw.max, avw.curr]
+
+  - name: "Dead Tuples"
+    category: "Vacuum"
+    metric: dt
