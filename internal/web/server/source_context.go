@@ -63,6 +63,7 @@ func (s *Server) loadDashboardSource(r *http.Request, q url.Values, focused *pan
 	}
 	if focused != nil {
 		focused.State = stateError
+		focused.from, focused.to = focused.selected.bounds(s.now().UTC())
 	}
 	return view
 }

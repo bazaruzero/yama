@@ -113,6 +113,33 @@ func writeChartStart(b *strings.Builder, from, to time.Time, left float64, compa
 	b.WriteByte('>')
 }
 
+func timeScale(from, to time.Time, left float64) (func(time.Time) float64, func(int, int) time.Time) {
+	span := to.Sub(from)
+	x := func(ts time.Time) float64 { return left + float64(ts.Sub(from))/float64(span)*(plotRight-left) }
+	tickAt := func(k, divisions int) time.Time {
+		if k == divisions {
+			return to
+		}
+		return from.Add(time.Duration(float64(span) * float64(k) / float64(divisions)))
+	}
+	return x, tickAt
+}
+
+// EmptyFrame draws the selected time axis without a value domain or data marks.
+func EmptyFrame(from, to time.Time) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg class="empty-chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Time axis, UTC" pointer-events="none" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g">`, width, height, utcTimestamp(from), utcTimestamp(to), padL, plotRight, padTop, plotBottom)
+	const divisions = 4
+	for i := 0; i <= divisions; i++ {
+		y := padTop + float64(i)*(plotBottom-padTop)/divisions
+		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/>`, padL, y, plotRight, y)
+	}
+	x, tickAt := timeScale(from, to, padL)
+	writeTimeLabels(&b, x, tickAt, to.Sub(from) >= 12*time.Hour)
+	b.WriteString("</svg>")
+	return b.String()
+}
+
 func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, tickAt func(int, int) time.Time, long, note bool, earliest time.Time, rate bool) {
 	for i, value := range axis.ticks {
 		y := math.Round(axis.y(value))
@@ -124,6 +151,17 @@ func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, ti
 		}
 		fmt.Fprintf(b, ` role="img" aria-label="%s"><tspan aria-hidden="true">%s</tspan></text>`, full, caption)
 	}
+	writeTimeLabels(b, x, tickAt, long)
+	if note {
+		message := "No earlier samples"
+		if rate {
+			message = "No earlier rates"
+		}
+		fmt.Fprintf(b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">%s</text>`, (axis.left+x(earliest))/2, (padTop+plotBottom)/2, message)
+	}
+}
+
+func writeTimeLabels(b *strings.Builder, x func(time.Time) float64, tickAt func(int, int) time.Time, long bool) {
 	layout, formatAttr, divisions := "15:04", "", 6
 	if long {
 		layout, formatAttr, divisions = "01-02 15:04", ` data-time-format="date-time"`, 2
@@ -137,13 +175,6 @@ func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, ti
 			anchor = "end"
 		}
 		fmt.Fprintf(b, `<text class="label label-x" x="%g" y="%g" text-anchor="%s"%s data-time="%s">%s</text>`, math.Round(x(ts)), plotBottom+18, anchor, formatAttr, ts.Format(time.RFC3339Nano), ts.Format(layout))
-	}
-	if note {
-		message := "No earlier samples"
-		if rate {
-			message = "No earlier rates"
-		}
-		fmt.Fprintf(b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">%s</text>`, (axis.left+x(earliest))/2, (padTop+plotBottom)/2, message)
 	}
 }
 

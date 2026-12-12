@@ -208,15 +208,7 @@
         "text-anchor": "end", "data-value": full});
       setCaption(node, captions?.[index] ?? full, full);
     });
-    const long = span >= 43200000000000n, divisions = long ? 2 : 6;
-    for (let k = 0; k <= divisions; k++) {
-      const time = start + BigInt(Math.trunc(Number(span) * k / divisions));
-      const iso = timestamp(time);
-      const attrs = {class: "label label-x", x: round(x(time)), y: bottom + 18,
-        "text-anchor": k === 0 ? "start" : k === divisions ? "end" : "middle", "data-time": iso};
-      if (long) attrs["data-time-format"] = "date-time";
-      element(svg, "text", attrs, (long ? iso.slice(5,10) + " " : "") + iso.slice(11,16));
-    }
+    timeLabels(svg, start, span, x);
     if (earliest - start >= span / 2n) {
       const center = (axis.left + x(earliest)) / 2;
       const even = Number.isInteger(center - 0.5) ? Math.round(center / 2) * 2 : round(center);
@@ -224,6 +216,33 @@
       element(svg, "text", {class: "coverage-note", "text-anchor": "middle", "dominant-baseline": "middle",
         x: even, y: (top + bottom) / 2}, message);
     }
+  }
+
+  function timeLabels(svg, start, span, x) {
+    const long = span >= 43200000000000n, divisions = long ? 2 : 6;
+    for (let k = 0; k <= divisions; k++) {
+      const time = start + (k === divisions ? span : BigInt(Math.trunc(Number(span) * k / divisions)));
+      const iso = timestamp(time);
+      const attrs = {class: "label label-x", x: round(x(time)), y: bottom + 18,
+        "text-anchor": k === 0 ? "start" : k === divisions ? "end" : "middle", "data-time": iso};
+      if (long) attrs["data-time-format"] = "date-time";
+      element(svg, "text", attrs, (long ? iso.slice(5,10) + " " : "") + iso.slice(11,16));
+    }
+  }
+
+  function emptyPlot(root, start, end, message, state = "nodata") {
+    const frame = element(root, "div", {class: "empty-plot"});
+    const left = 48, span = end - start;
+    const svg = element(frame, "svg", {class: "empty-chart", viewBox: "0 0 800 260", xmlns: svgNS,
+      role: "group", "aria-label": "Time axis, UTC", "pointer-events": "none",
+      "data-from": timestamp(start), "data-to": timestamp(end), "data-plot-left": left,
+      "data-plot-right": right, "data-plot-top": top, "data-plot-bottom": bottom});
+    for (let i = 0; i <= 4; i++) {
+      const y = top + i * (bottom - top) / 4;
+      element(svg, "line", {class: "grid", x1: left, y1: y, x2: right, y2: y});
+    }
+    timeLabels(svg, start, span, time => left + Number(time - start) / Number(span) * (right - left));
+    return element(frame, "div", {class: "state " + state}, message);
   }
 
   function smoothPath(points) {
@@ -421,8 +440,8 @@
       if (p.time < earliest) earliest = p.time;
     }
     if (low === Infinity) {
-      element(root, "div", {class: "state nodata"}, "No data in the selected period");
-      if (series.length > 1) legend(root, series, visible.size);
+      emptyPlot(root, start, end, "No data in the selected period");
+      legend(root, series, visible.size);
       return root;
     }
     if (columns) {
@@ -464,6 +483,6 @@
 
   window.YamaZoom = {read, render};
   window.YamaPlot = {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading, formatTwoDecimals,
-    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair,
+    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
     linePanelID, addLineGradient, drawLineRun};
 })();

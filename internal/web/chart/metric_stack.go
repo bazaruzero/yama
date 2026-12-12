@@ -12,9 +12,8 @@ import (
 // The legend retains every configured series and its original clipped readings.
 func RenderMetricStack(series []Series, opts Options) View {
 	series = namedPlotSeries(series, opts)
-	view := View{Legend: Legend(series)}
 	if !opts.From.Before(opts.To) {
-		return chartState(view, "Invalid time range", opts)
+		return chartState(View{Legend: Legend(series)}, "Invalid time range", opts)
 	}
 	categories := make([]stackCategory, len(series))
 	for i, s := range series {
@@ -44,9 +43,10 @@ func RenderMetricStack(series []Series, opts Options) View {
 		return true
 	})
 	if invalid != "" {
-		return chartState(view, invalid, opts)
+		return chartState(View{Legend: Legend(series)}, invalid, opts)
 	}
 	frames, averaged, fits := plot.result()
+	view := View{Legend: namedLegend(series, fits && len(frames) == 0)}
 	if !fits {
 		return chartState(view, plotSeriesLimitMessage, opts)
 	}

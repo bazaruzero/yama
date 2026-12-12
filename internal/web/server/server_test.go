@@ -36,7 +36,7 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/app.css", "text/css", ".chart .coverage-note"},
 		{"/static/app.css", "text/css", ".legend-current"},
 		{"/static/axis-labels.js", "text/javascript", "YamaAxis"},
-		{"/static/chart-layout.js", "text/javascript", "YamaChartLayout"},
+		{"/static/chart-layout.js?v=empty-chart-1", "text/javascript", "YamaChartLayout"},
 		{"/static/column-paint.js", "text/javascript", "YamaColumnPaint"},
 		{"/static/panel-description.js", "text/javascript", "aria-expanded"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
@@ -359,7 +359,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=graph-categories-1"`, `href="/static/app.css?v=graph-categories-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=empty-chart-2"`, `href="/static/app.css?v=empty-chart-3"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -380,9 +380,9 @@ func TestChartScriptOrder(t *testing.T) {
 			case "axis-labels":
 				asset += "?v=graph-thresholds-1"
 			case "app":
-				asset += "?v=graph-categories-1"
-			case "zoom", "stacked":
-				asset += "?v=series-labels-1"
+				asset += "?v=empty-chart-2"
+			case "zoom", "stacked", "chart-layout":
+				asset += "?v=empty-chart-1"
 			case "panel-description", "column-paint":
 				asset += "?v=1"
 			}
@@ -414,9 +414,36 @@ func TestPanelFragmentChart(t *testing.T) {
 	}
 }
 
+func assertEmptyFrame(t *testing.T, body, from, to string) {
+	t.Helper()
+	start := strings.Index(body, `<svg class="empty-chart"`)
+	if start < 0 || strings.Count(body, `class="empty-plot"`) != 1 || strings.Contains(body, `class="chart"`) {
+		t.Fatal("expected a single empty plot instead of an interactive chart")
+	}
+	frame, rest, ok := strings.Cut(body[start:], "</svg>")
+	if !ok || !strings.Contains(rest, `class="state `) || strings.Contains(body[:start], `class="legend"`) {
+		t.Fatal("empty frame must precede the panel state and any legend")
+	}
+	for _, forbidden := range []string{"label-y", "data-value=", "tabindex=", "crosshair", "threshold-line", `class="hit"`, "<path", "<rect"} {
+		if strings.Contains(frame, forbidden) {
+			t.Errorf("empty frame contains %q", forbidden)
+		}
+	}
+	if strings.Count(frame, `class="grid"`) < 2 || !strings.Contains(frame, `viewBox="0 0 800 260"`) {
+		t.Error("empty plot is missing the normal canvas or grid")
+	}
+	for _, want := range []string{`data-from="` + from + `"`, `data-to="` + to + `"`, `data-time="` + from + `"`, `data-time="` + to + `"`} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("empty time axis missing %q", want)
+		}
+	}
+}
+
 func TestPanelFragmentNoData(t *testing.T) {
+	bounds := make(chan url.Values, 2)
 	agentHandler := func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "empty_metric") {
+			bounds <- r.URL.Query()
 			fmt.Fprint(w, "[]")
 			return
 		}
@@ -425,12 +452,64 @@ func TestPanelFragmentNoData(t *testing.T) {
 	ts := newTestServer(t, agentHandler, []config.Graph{{Name: "Empty", Metric: config.MetricList{"empty_metric"}}, {Name: "Full", Metric: config.MetricList{"m"}}})
 
 	frag := getBound(t, ts.URL+"/panels/Empty")
+	if len(bounds) != 1 {
+		t.Fatalf("empty panel made %d history requests, want one", len(bounds))
+	}
+	q := <-bounds
+	assertEmptyFrame(t, frag, q.Get("from"), q.Get("to"))
+	if strings.Count(frag, `class="label label-x"`) != 7 || strings.Contains(frag, "data-time-format") {
+		t.Error("short window must retain the ordinary time ticks")
+	}
+	for _, want := range []string{`data-updated-at="`, `class="zoom-data"`, `class="legend-name">empty_metric<`, ">mean —<"} {
+		if !strings.Contains(frag, want) {
+			t.Errorf("successful empty fragment missing %q", want)
+		}
+	}
 	if !strings.Contains(frag, "No data in the last 15m") {
 		t.Errorf("missing no-data state:\n%s", frag)
 	}
 	// A no-data panel is not a backend failure: the banner must stay clear.
 	if banner := getBound(t, ts.URL+"/banner"); strings.Contains(banner, "unreachable") {
 		t.Errorf("banner down for no-data metric:\n%s", banner)
+	}
+}
+
+func TestEmptyFixedRateAndMeasuredZero(t *testing.T) {
+	const to = "2026-01-02T13:25:00.987654321Z"
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `[{"timestamp":%q,"value":0}]`, to)
+	}, []config.Graph{
+		{Name: "Rate", Metric: config.MetricList{"writes"}, Rate: true, Thresholds: []config.Threshold{{Value: 5, ColorHex: "#123abc"}}},
+		{Name: "Total", Metric: config.MetricList{"writes"}},
+	})
+	body := get(t, ts.URL+"/chart?panel=Rate&range=5m&p.Rate.from="+chartTestFrom+"&p.Rate.to="+to)
+	assertEmptyFrame(t, body, chartTestFrom, to)
+	for _, want := range []string{"No data in the selected period", ">01-01 00:15<", ">01-02 13:25<", `class="legend-name">writes<`, ">current —<", `"value":0`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("standalone baseline missing %q", want)
+		}
+	}
+	if strings.Count(body, `data-time-format="date-time"`) != 3 {
+		t.Error("long window must show date-aware time labels")
+	}
+	total := getBound(t, ts.URL+"/panels/Total?from="+chartTestFrom+"&to="+to)
+	if strings.Contains(total, "empty-plot") || !strings.Contains(total, `class="hit"`) || !strings.Contains(total, ">current 0<") {
+		t.Error("a measured zero must keep its plot and summary")
+	}
+}
+
+func TestEmptyStandaloneDiscoveryFailure(t *testing.T) {
+	ts := newRawTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/source" {
+			t.Errorf("unexpected history request %s", r.URL)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
+	page := get(t, ts.URL+"/chart?panel=A&from="+chartTestFrom+"&to="+chartTestTo)
+	assertEmptyFrame(t, page, chartTestFrom, chartTestTo)
+	assertNoSourceReadings(t, page)
+	if !strings.Contains(page, `class="state error">Data unavailable`) {
+		t.Error("missing discovery error")
 	}
 }
 

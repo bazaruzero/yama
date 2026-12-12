@@ -29,6 +29,9 @@ func renderMarkup(series []Series, opts Options) string {
 }
 
 func TestRenderEmpty(t *testing.T) {
+	if view := Render(nil, Options{From: winFrom, To: winTo}); view.Legend != "" {
+		t.Error("absent series produced an empty legend control")
+	}
 	if got := renderMarkup(nil, Options{From: winFrom, To: winTo}); got != "" {
 		t.Errorf("renderMarkup(nil) = %q, want empty string", got)
 	}
@@ -46,6 +49,48 @@ func TestRenderEmpty(t *testing.T) {
 	}
 	if got := renderMarkup(allEmpty, Options{From: winFrom, To: winTo}); got != "" {
 		t.Errorf("renderMarkup(all-series-empty) = %q, want empty string", got)
+	}
+}
+
+func TestEmptyNamedLegend(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rate bool
+		at   time.Time
+	}{
+		{"clipped sample", false, winFrom.Add(-time.Nanosecond)},
+		{"rate without a pair", true, winFrom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			series := []Series{{Name: "db.reads", ColorHex: "#123abc", Points: []agent.Point{{Timestamp: tc.at, Value: 42}}}}
+			view := Render(series, Options{From: winFrom, To: winTo, Rate: tc.rate})
+			if view.Chart != "" || strings.Contains(view.Legend, "<button") {
+				t.Fatal("a single series without readings must not create plot or series controls")
+			}
+			for _, want := range []string{`--series-color:#123abc`, ">db.reads<", ">current —<", ">min —<", ">max —<", ">mean —<"} {
+				if !strings.Contains(view.Legend, want) {
+					t.Fatalf("missing %q from empty legend: %s", want, view.Legend)
+				}
+			}
+		})
+	}
+}
+
+func TestEmptyNamedSelection(t *testing.T) {
+	series := []Series{
+		{Name: "db.reads", Label: "reads", Hidden: true, Points: []agent.Point{{Timestamp: winFrom, Value: 8}}},
+		{Name: "db.writes", Label: "writes"},
+	}
+	for _, render := range []func([]Series, Options) View{Render, RenderMetricStack} {
+		view := render(series, Options{From: winFrom, To: winTo})
+		if view.Chart != "" || strings.Count(view.Legend, "—") != 4 {
+			t.Errorf("expected only the selected series to have four placeholders: %s", view.Legend)
+		}
+		for _, want := range []string{`data-series="db.reads" aria-pressed="false"`, ">reads<", `data-series="db.writes" aria-pressed="true"`, ">writes<", "--series-color:#3f72af"} {
+			if !strings.Contains(view.Legend, want) {
+				t.Errorf("missing %q from selection: %s", want, view.Legend)
+			}
+		}
 	}
 }
 

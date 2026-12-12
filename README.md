@@ -444,7 +444,14 @@ labeled series summaries.
   Inspection follows the current plot after resize and refresh.
 - Dashboard legends start collapsed, even for a single metric. Select the
   divider below a plot to [inspect its series](#series-visibility).
-- An empty panel identifies the window that has no readings.
+- In a two-column layout, neighboring panels with closed legends stay
+  aligned even while one is loading, empty or showing an error. Opening
+  a legend makes only its own panel taller. Both plots stay in place.
+- An empty plot shows a message over the grid and keeps the time axis
+  for the selected period. Open the legend to see configured metric names
+  and colors. A dash marks an unavailable reading or statistic. A recorded
+  zero counts as a measured value. A dynamic family with no known series
+  has no legend divider.
 - If the agent becomes unreachable, the next refresh shows a banner
   and open panels can report unavailable data. Refresh after the agent
   returns or wait for a scheduled update. The frontend can also start
@@ -573,7 +580,7 @@ Rolling ranges advance with each refresh, and fixed periods keep their exact
 timestamps.
 
 The plot uses the available viewport space while keeping axis labels the same
-size. The standalone chart always shows the legend table without a collapse
+size. The standalone chart shows all known legend entries without a collapse
 control, even if the dashboard legend was closed. Shorter views can scroll
 when the controls and plot need more room. The chart tab has its own
 range, series, zoom and refresh controls. Its changes apply only to that tab,
@@ -900,6 +907,7 @@ node --test internal/web/server/testdata/compact_axis_labels.cjs
 node --test internal/web/server/testdata/compact_axis_toggle.cjs
 node --test internal/web/server/testdata/source_history.cjs
 node --test internal/web/server/testdata/graph_categories.cjs
+node --test internal/web/server/testdata/empty_chart_panels.cjs
 node --test internal/web/server/testdata/dynamic_history.cjs
 node --test internal/web/server/testdata/graph_rate.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs

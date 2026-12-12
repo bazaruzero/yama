@@ -97,7 +97,7 @@
     const top = 14, right = width - 12, bottom = height - 26;
     if (right <= 16 || bottom <= top || originalRight <= originalLeft || originalBottom <= originalTop) return;
     const {plot, vertical, time, notes} = layouts.get(chart) ?? prepare(chart);
-    const left = valueAxisGutter(vertical, right, chart.dataset.compact === "true");
+    const left = vertical.length ? valueAxisGutter(vertical, right, chart.dataset.compact === "true") : 16;
 
     const sx = (right - left) / (originalRight - originalLeft);
     const sy = (bottom - top) / (originalBottom - originalTop);
@@ -119,7 +119,7 @@
   }
 
   function refresh(root) {
-    for (const chart of root.querySelectorAll("svg.chart")) reflow(chart);
+    for (const chart of root.querySelectorAll("svg.chart, svg.empty-chart")) reflow(chart);
   }
 
   function surface(chart) {

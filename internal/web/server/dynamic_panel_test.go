@@ -521,6 +521,35 @@ func TestDynamicPanelSourceConflict(t *testing.T) {
 	}
 }
 
+func TestEmptyFamilyFrame(t *testing.T) {
+	desc := fixtureSource(t)
+	token := base64.RawURLEncoding.EncodeToString
+	filter := "include." + token([]byte(dynamicTestFamily)) + "." + token([]byte("retired"))
+	for _, tc := range []struct {
+		name, observations, message string
+	}{
+		{"unknown", "[]", "No categories observed"},
+		{"filtered", `[{"key":"known","value":1}]`, "No selected categories"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				writeDynamicHistory(w, r, desc.ID, tc.observations)
+			}, []config.Graph{testDynamicGraph("Waits")})
+			body := getBound(t, ts.URL+"/panels/Waits?from="+chartTestFrom+"&to="+chartTestTo+"&p.Waits.dynamic_series="+filter)
+			assertEmptyFrame(t, body, chartTestFrom, chartTestTo)
+			for _, want := range []string{tc.message, `class="dynamic-show-all"`, `class="dynamic-zoom-data"`, "data-updated-at="} {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing %q in filtered family", want)
+				}
+			}
+			if strings.Contains(body, `class="legend"`) != (tc.name == "filtered") ||
+				strings.Contains(body, `data-series="known"`) != (tc.name == "filtered") || strings.Contains(body, `data-series="retired"`) {
+				t.Error("legend must contain only observed categories")
+			}
+		})
+	}
+}
+
 func TestDynamicPanelErrors(t *testing.T) {
 	const fixed = "&from=2026-01-01T00:00:00Z&to=2026-01-01T00:00:00.000000001Z"
 	desc := fixtureSource(t)
@@ -569,6 +598,7 @@ func TestDynamicPanelErrors(t *testing.T) {
 				t.Errorf("missing scoped error fragment: %d, %s", status, body)
 			}
 			assertNoSourceReadings(t, body)
+			assertEmptyFrame(t, body, "2026-01-01T00:00:00Z", "2026-01-01T00:00:00.000000001Z")
 			if banner := get(t, ts.URL+"/banner?source="+desc.ID); strings.TrimSpace(banner) != "" {
 				t.Errorf("dynamic refusal marked the verified backend down: %s", banner)
 			}

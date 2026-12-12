@@ -133,6 +133,12 @@ type panelView struct {
 	ShowAllDynamicSeries    bool
 	filter                  dynamicFilter
 	selected                timeRange
+	from, to                time.Time
+}
+
+// EmptyFrame uses the exact request bounds, even when a rolling fetch was slow.
+func (p panelView) EmptyFrame() template.HTML {
+	return template.HTML(chart.EmptyFrame(p.from, p.to))
 }
 
 type categoryView struct {
@@ -331,10 +337,10 @@ func (s *Server) fetchPanel(ctx context.Context, view panelView, q url.Values, s
 func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFunc, view panelView, q url.Values, sourceID string) panelView {
 	view.State = stateError
 	g := view.Graph
-	from, to := view.selected.bounds(s.now().UTC())
+	view.from, view.to = view.selected.bounds(s.now().UTC())
 	prefix := g.SharedMetricPrefix()
 	window := chart.Options{
-		From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact,
+		From: view.from, To: view.to, Panel: g.Name, CompactYAxis: view.Compact,
 		Columns: g.ColumnChart, StackColumns: g.ColumnChart && prefix != "",
 		FamilyLines: g.FamilyLines, Rate: g.Rate, Thresholds: g.Thresholds,
 	}
@@ -355,7 +361,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 			continue
 		}
 		wg.Go(func() {
-			points, err := s.client.SourcePoints(ctx, sourceID, name, from, to)
+			points, err := s.client.SourcePoints(ctx, sourceID, name, window.From, window.To)
 			series[i].Points = points
 			if err != nil {
 				failed[i] = true
@@ -383,7 +389,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	if snapshot, err := chart.ZoomSnapshot(series, window, sourceID); err != nil {
-		s.log.Warn("panel zoom snapshot encoding failed", "graph", g.Name, "from", from, "to", to, "error", err)
+		s.log.Warn("panel zoom snapshot encoding failed", "graph", g.Name, "from", window.From, "to", window.To, "error", err)
 	} else {
 		// ZoomSnapshot marshals JSON with markup escapes for the script element.
 		view.ZoomData = template.JS(snapshot)

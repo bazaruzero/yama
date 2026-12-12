@@ -212,11 +212,7 @@ func Render(series []Series, opts Options) View {
 		}
 	}
 	if first {
-		var view View
-		if len(in) > 1 {
-			view.Legend = Legend(in)
-		}
-		return view
+		return View{Legend: namedLegend(in, true)}
 	}
 
 	if opts.Columns {
@@ -225,15 +221,10 @@ func Render(series []Series, opts Options) View {
 	axis := plotValueAxis(vmin, vmax, opts, opts.Columns || averaged)
 	left := axis.left
 	span := to.Sub(from)
-	xOf := func(ts time.Time) float64 { return left + float64(ts.Sub(from))/float64(span)*(plotRight-left) }
+	xOf, tickAt := timeScale(from, to, left)
 	var b strings.Builder
 	writeChartStart(&b, from, to, left, opts.CompactYAxis, "", averaged)
-	writeAxes(&b, axis, xOf, func(k, divisions int) time.Time {
-		if k == divisions {
-			return to
-		}
-		return from.Add(time.Duration(float64(span) * float64(k) / float64(divisions)))
-	}, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest, opts.Rate)
+	writeAxes(&b, axis, xOf, tickAt, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest, opts.Rate)
 
 	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
 	visible := 0
@@ -296,6 +287,13 @@ func Render(series []Series, opts Options) View {
 // Pass the same window-clipped points used to render the chart. A multi-series
 // panel can also use this legend to change selection while it has no data.
 func Legend(series []Series) string {
+	return namedLegend(series, false)
+}
+
+func namedLegend(series []Series, emptyWindow bool) string {
+	if len(series) == 0 {
+		return ""
+	}
 	var b strings.Builder
 	visible := 0
 	for _, s := range series {
@@ -312,7 +310,10 @@ func Legend(series []Series) string {
 			fmt.Fprintf(&b, `<button type="button" data-series="%s" aria-pressed="%t">`, name, !s.Hidden)
 		}
 		fmt.Fprintf(&b, `<span class="legend-name">%s</span>`, escapedIdentity(s.displayLabel()))
-		if !s.Hidden {
+		if !s.Hidden && emptyWindow {
+			// Keep the fallback summaries labeled even without the browser's legend table.
+			b.WriteString(` <strong class="legend-current">current —</strong> <span class="legend-min">min —</span> <span class="legend-max">max —</span> <span class="legend-mean">mean —</span>`)
+		} else if !s.Hidden {
 			suffix := ""
 			format := decimalValue
 			if s.rate {

@@ -104,7 +104,7 @@
   const localizedIntervals = new WeakSet();
 
   function localizeCharts(root) {
-    for (const chart of root.querySelectorAll("svg.chart")) {
+    for (const chart of root.querySelectorAll("svg.chart, svg.empty-chart")) {
       for (const tick of chart.querySelectorAll(".label-x[data-time]")) {
         const date = localDate(tick.dataset.time);
         const day = tick.dataset.timeFormat === "date-time"
@@ -113,6 +113,10 @@
       }
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (zone !== "UTC") {
+        if (chart.matches(".empty-chart")) {
+          chart.setAttribute("aria-label", "Time axis, " + zone);
+          continue;
+        }
         const intervals = chart.dataset.resolution === "interval";
         chart.setAttribute("aria-label", "Metric chart, " + (intervals ? "interval means, " : "") + zone +
           " time axis." + (intervals ? "" : " Sample descriptions in UTC."));
@@ -719,7 +723,9 @@
       button.className = "dynamic-show-all";
       button.type = "button";
       button.textContent = "Show all series";
-      root.insertBefore(button, root.querySelector(".legend"));
+      const frame = root.querySelector(".empty-plot");
+      if (frame) frame.append(button);
+      else root.insertBefore(button, root.querySelector(".legend"));
     }
   }
 
@@ -1044,12 +1050,52 @@
     }
   });
 
+  // While a custom period is being edited, the previous selection still applies.
+  let appliedSelection;
+
+  function pendingPanelInstant(value) {
+    // The fixed picker has already passed Go's time parser. Accept its extra
+    // input forms here without relaxing validation of any snapshot timestamps.
+    const normalized = value?.replace(/T(\d):/, "T0$1:").replace(/[,.](\d{1,9})\d*/, ".$1");
+    return epochNanos(normalized);
+  }
+
   function panelMessage(body, loading) {
-    const message = document.createElement("div");
-    message.className = loading ? "state loading" : "state error";
+    const panel = body.closest(".panel");
+    const choice = panel.querySelector(".panel-range").value;
+    const range = choice === "inherit" ? appliedSelection : choice;
+    let start, end;
+    if (choice === "fixed") {
+      const prefix = "p." + panel.dataset.panel + ".";
+      const {searchParams} = readViewURL();
+      start = pendingPanelInstant(searchParams.get(prefix + "from"));
+      end = pendingPanelInstant(searchParams.get(prefix + "to"));
+    } else if (range === "fixed") {
+      const {from, to} = document.getElementById("absolute-range").dataset;
+      start = epochNanos(from);
+      end = epochNanos(to);
+    } else {
+      const minutes = parseInt(range, 10) * (range.endsWith("h") ? 60 : 1);
+      end = BigInt(Date.now()) * 1000000n;
+      start = end - BigInt(minutes) * 60000000000n;
+    }
+    const root = document.createElement("div");
+    const text = loading ? "Loading…" : "Data unavailable";
+    const state = loading ? "loading" : "error";
+    const message = start !== null && end !== null && start < end
+      ? window.YamaPlot.emptyPlot(root, start, end, text, state)
+      : window.YamaPlot.element(root, "div", {class: "state " + state}, text);
     message.setAttribute("role", "status");
-    message.textContent = loading ? "Loading…" : "Data unavailable";
-    body.replaceChildren(message);
+    const previous = body.querySelector(".empty-plot");
+    if (previous) {
+      // Retain the legend and filter recovery action, but retry on reopening.
+      delete body.firstElementChild.dataset.updatedAt;
+      const action = previous.querySelector(".dynamic-show-all");
+      if (action) message.after(action);
+      previous.replaceWith(...root.children);
+    } else body.replaceChildren(root);
+    localizeCharts(body);
+    chartLayout?.refresh(body);
   }
 
   function closePanel(body) {
@@ -1061,6 +1107,26 @@
     clear(panel);
     htmx.trigger(body, "htmx:abort");
     if (stalePanels.has(body)) discardSelection(body);
+  }
+
+  function alignHeaders(category) {
+    // Observe the natural content boxes. Only pad the shorter header, keeping
+    // the cards independent when one of their legends expands.
+    const headers = category.querySelectorAll(".panel-header");
+    for (let i = 1; i < headers.length; i += 2) {
+      const left = headers[i - 1], right = headers[i];
+      let a = 0, b = 0;
+      const observer = new ResizeObserver(entries => {
+        for (const entry of entries) {
+          if (entry.target === left) a = entry.contentRect.height;
+          else b = entry.contentRect.height;
+        }
+        left.style.setProperty("--header-gap", Math.max(0, b - a) + "px");
+        right.style.setProperty("--header-gap", Math.max(0, a - b) + "px");
+      });
+      observer.observe(left);
+      observer.observe(right);
+    }
   }
 
   function setupCategories(updateStatus) {
@@ -1082,6 +1148,7 @@
     // Native toggle events cover both manual and bulk changes. HTMX binds
     // the fragment triggers at DOMContentLoaded, after deferred scripts run.
     for (const category of categories) {
+      alignHeaders(category);
       category.addEventListener("toggle", () => sync(category));
       if (category.open) sync(category);
     }
@@ -1281,7 +1348,7 @@
     const timezoneLabel = document.getElementById("absolute-timezone");
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     timezoneLabel.textContent = "Timezone: " + timezone;
-    let appliedSelection = picker.value;
+    appliedSelection = picker.value;
     let timezoneChanged = false;
     let invalidControl;
 
@@ -1391,8 +1458,8 @@
       url.searchParams.delete("to");
       url.searchParams.set("range", value);
       setRangePicker(picker, value);
-      applyRangeChange(url, rangeKeys);
       appliedSelection = value;
+      applyRangeChange(url, rangeKeys);
     });
 
     function checkVisibleTimezone() {
@@ -1426,8 +1493,10 @@
       url.searchParams.set("from", from.timestamp);
       url.searchParams.set("to", to.timestamp);
       setRangePicker(picker, "fixed", picker.firstElementChild);
-      applyRangeChange(url, rangeKeys, {unchanged});
       appliedSelection = "fixed";
+      form.dataset.from = from.timestamp;
+      form.dataset.to = to.timestamp;
+      applyRangeChange(url, rangeKeys, {unchanged});
       start.rememberApplied(from.timestamp);
       end.rememberApplied(to.timestamp);
     });
@@ -1459,7 +1528,15 @@
     restore();
   });
   for (const type of ["htmx:responseError", "htmx:sendError", "htmx:timeout"]) {
-    document.addEventListener(type, event => zoomSnapshots.delete(event.detail.target));
+    document.addEventListener(type, event => {
+      const body = event.detail.target;
+      zoomSnapshots.delete(body);
+      // An empty result describes only its original range. Keep real readings
+      // available for inspection and leave intentional aborts alone.
+      if (!suspended && displayed(body) && body.matches(".panel-body") && body.querySelector(".state.nodata")) {
+        panelMessage(body, false);
+      }
+    });
   }
   // Polls and immediate redraws read the same URL, including after a panel
   // switches from a fixed period back to an inherited rolling range.
@@ -1486,8 +1563,10 @@
   });
   document.addEventListener("htmx:afterRequest", event => {
     const body = event.detail.target;
-    if (!suspended && body.matches(".panel-body") && body.firstElementChild?.matches(".loading")) {
-      panelMessage(body, false);
+    const message = body.matches(".panel-body") && body.querySelector(".state.loading");
+    if (!suspended && message) {
+      message.classList.replace("loading", "error");
+      message.textContent = "Data unavailable";
     }
   });
   document.addEventListener("change", event => {

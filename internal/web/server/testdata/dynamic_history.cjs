@@ -847,6 +847,18 @@ test('a URL overflow keeps the old view and native link and offers a keyboard re
   assert.ok(await body(page).getByRole('status').isVisible());
   assert.equal(await body(page).getByRole('status').innerText(), 'Selection is too large to share');
   assert.deepEqual(await selected(page), keys.slice(23));
+  const both = page.locator('.panel');
+  for (const width of [1280, 901]) {
+    await page.setViewportSize({width, height: 920});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const [left, right] = await both.evaluateAll(cards => cards.map(card => [
+      card.querySelector('svg.chart').getBoundingClientRect().top,
+      card.querySelector('.label-x').getBoundingClientRect().bottom,
+      card.querySelector('.legend-toggle').getBoundingClientRect().top,
+      card.getBoundingClientRect().bottom,
+    ]));
+    left.forEach((value, i) => assert.ok(Math.abs(value - right[i]) <= 1, `misaligned warning at ${width}: ${left} vs ${right}`));
+  }
   await body(page).getByRole('button', {name: 'Show all series'}).press('Enter');
   assert.ok(await divider(page).evaluate(button => document.activeElement === button));
   assert.equal(params(page).has(field), false);

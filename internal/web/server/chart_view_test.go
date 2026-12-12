@@ -125,10 +125,13 @@ func TestChartView(t *testing.T) {
 			}
 			switch {
 			case tc.empty:
+				assertEmptyFrame(t, body, req.from, req.to)
 				if !strings.Contains(body, `class="state nodata"`) {
 					t.Error("missing no-data state")
 				}
 			case tc.agentCode != 0:
+				assertEmptyFrame(t, body, req.from, req.to)
+				assertNoSourceReadings(t, body)
 				if !strings.Contains(body, `class="state error"`) || (!tc.hx && !strings.Contains(body, `class="banner-down"`)) {
 					t.Error("missing backend error state")
 				}

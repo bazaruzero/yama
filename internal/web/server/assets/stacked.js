@@ -1,7 +1,7 @@
 // Complete source-bound snapshots retain original membership during local zoom.
 (() => {
   const {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading,
-    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, drawThresholds, crosshair,
+    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
     linePanelID, addLineGradient, drawLineRun} = window.YamaPlot;
   const {decimal} = window.YamaAxis;
   const maxRows = 256, maxCategories = 512;
@@ -330,7 +330,7 @@
 
   function drawNamedColumns(root, series, from, to, start, end, compact, thresholds, format = reading) {
     const byTime = new Map();
-    const state = message => element(root, "div", {class: "state nodata"}, message);
+    const state = message => emptyPlot(root, start, end, message);
     const invalid = reason => state(`Cannot stack ${reason}. Change the series selection or time range (${timestamp(start)} – ${timestamp(end)})`);
     let observations = 0, negative = false;
     for (const {name, label, color, points} of series) {
@@ -385,7 +385,7 @@
     if (updatedAt) root.dataset.updatedAt = updatedAt;
     from = timestamp(start);
     to = timestamp(end);
-    const state = message => element(root, "div", {class: "state nodata"}, `${message} (${from} – ${to})`);
+    const state = message => emptyPlot(root, start, end, `${message} (${from} – ${to})`);
     const frames = [], categories = new Map();
     let low = familyLines ? Infinity : 0, high = familyLines ? -Infinity : 0;
     let selected = false, negative = false, overflow = false, baseType, mixed = false, count = 0, latest = [];

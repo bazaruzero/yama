@@ -248,6 +248,7 @@ h1 {
 }
 .category > .grid { margin: 12px 0 4px; }
 .category .panel { align-self: start; }
+.category .panel-header { padding-block-end: var(--header-gap, 0); }
 .category .panel-body:empty { min-height: 0; }
 main.grid, .category > .grid {
   display: grid;
@@ -256,6 +257,7 @@ main.grid, .category > .grid {
 }
 @media (max-width: 900px) {
   main.grid, .category > .grid { grid-template-columns: minmax(0, 1fr); }
+  .category .panel-header { padding-block-end: 0; }
 }
 @media (max-width: 640px) {
   .category > summary { font-size: 15px; }
@@ -373,10 +375,10 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
 }
 .panel-header, .legend { overflow-wrap: anywhere; }
 .panel-body { min-height: 10rem; }
-.chart { width: 100%; height: auto; display: block; }
-.chart .grid { stroke: var(--grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
+:is(.chart, .empty-chart) { width: 100%; height: auto; display: block; }
+:is(.chart, .empty-chart) .grid { stroke: var(--grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .chart .line { stroke-width: 1; vector-effect: non-scaling-stroke; }
-.chart .label {
+:is(.chart, .empty-chart) .label {
   fill: var(--muted);
   font: 13px var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -388,10 +390,10 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px), (min-width: 901px) and (max-width: 1050px) {
   .chart .label-y { font-size: 20px; }
-  .chart .label-x { font-size: 23px; }
+  :is(.chart, .empty-chart) .label-x { font-size: 23px; }
   .chart .coverage-note { font-size: 20px; }
-  .chart .label-x[text-anchor="middle"] { visibility: hidden; }
-  .chart .label-x:nth-child(4 of .label-x) { visibility: visible; }
+  :is(.chart, .empty-chart) .label-x[text-anchor="middle"] { visibility: hidden; }
+  :is(.chart, .empty-chart) .label-x:nth-child(4 of .label-x) { visibility: visible; }
 }
 .focused-chart { height: 100dvh; max-width: none; }
 .focused-chart #dashboard {
@@ -412,13 +414,18 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   flex: 1 0 auto;
   min-width: 0;
 }
-.focused-chart .chart {
+.focused-chart :is(.chart, .empty-plot) {
   /* Keep intrinsic viewBox dimensions out of the flex calculation. */
   flex: 1 0 12rem;
   height: 0;
 }
-.focused-chart .chart :is(.label, .coverage-note) { font-size: 13px; }
-.focused-chart .chart .label-x { visibility: visible; }
+.focused-chart :is(.chart, .empty-chart) :is(.label, .coverage-note) { font-size: 13px; }
+.focused-chart :is(.chart, .empty-chart) .label-x { visibility: visible; }
+@media (scripting: none) and (max-width: 640px) {
+  /* No pixel-based reflow is available without the standalone layout script. */
+  .focused-chart .empty-chart .label-x { font-size: 31px; transform: translateY(4px); }
+  .focused-chart .empty-chart .label-x[text-anchor="middle"] { visibility: hidden; }
+}
 .chart :is(.crosshair, .crosshair-horizontal) {
   pointer-events: none;
   stroke: var(--muted);
@@ -440,10 +447,10 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   vector-effect: non-scaling-stroke;
   pointer-events: none;
 }
-/* Reserve only the divider while the deferred script prepares the dashboard. */
+/* Also leave the closed divider's space when there are no legend entries. */
 @media (scripting: enabled) {
   body:not(.focused-chart) .legend:not(:has(.legend-head)) { display: none; }
-  body:not(.focused-chart) .panel-body:has(.legend-chip):not(:has(.legend-toggle))::after {
+  .category .panel-body:not(:empty):not(:has(.legend-toggle, .dynamic-share-feedback))::after {
     content: "";
     display: block;
     height: 38px;
@@ -581,6 +588,20 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   color: var(--error);
   font-size: var(--font-detail);
 }
+/* Share the existing divider row with rejected filter edits. */
+@media (width > 900px) {
+  .category .panel-body > div:has(> .dynamic-share-feedback) {
+    display: grid;
+    grid-template-columns: min(44%, 11rem) 1fr min(44%, 11rem);
+    grid-template-rows: auto 38px;
+  }
+  .category .panel-body > div:has(> .dynamic-share-feedback) > :is(.chart, .empty-plot, .legend) {
+    grid-column: 1 / -1;
+  }
+  .category .dynamic-share-feedback { grid-area: 2 / 1; align-self: center; margin-top: 10px; font-size: 0.75rem; }
+  .category .dynamic-share-feedback ~ .dynamic-show-all { grid-area: 2 / 3; justify-self: end; }
+  .category .panel-body > div:has(> .dynamic-share-feedback) > .legend-toggle { grid-area: 2 / 2; }
+}
 .chart-tooltip {
   position: fixed;
   z-index: 5;
@@ -637,14 +658,33 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   border-radius: 50%;
   background: var(--series-color, var(--muted));
 }
+.empty-plot {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  aspect-ratio: 800 / 260;
+  /* Center the message within the grid's 14, 12, 30 and 48 unit gutters. */
+  padding: 1.75% 1.5% 3.75% 6%;
+}
+.empty-chart { position: absolute; inset: 0; height: 100%; }
+.focused-chart .empty-plot {
+  aspect-ratio: auto;
+  padding: 14px 12px 26px 16px;
+}
+.empty-plot > *:not(svg) { position: relative; }
 .state {
-  display: grid;
-  place-items: center;
-  min-height: 11.25rem;
   color: var(--muted);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
+  background: var(--panel);
+  text-align: center;
+  overflow-wrap: anywhere;
+  padding-inline: var(--space-2);
   font-size: var(--font-detail);
+}
+@media (max-width: 480px) {
+  .state { font-size: 0.75rem; line-height: 1.15; padding-inline: 0; }
+  .empty-plot .dynamic-show-all { margin-block-start: 2px; min-height: 25px; padding-block: 0; }
 }
 .banner-down, .state.error { color: var(--error); }
 .banner-down, .banner-notice {
