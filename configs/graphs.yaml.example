@@ -1,5 +1,9 @@
 # Dashboard panels. Copy to graphs.yaml and edit. Restart yama-web to reload it.
 # Each panel needs a unique name and either metric or family.
+# Optional category groups named and family graphs. Names are case-sensitive
+# after trimming surrounding spaces. Omit category or use "" for Default.
+# Default appears first when populated, then groups in order of first use.
+# Panels keep file order within each group. Open a group to load its graphs.
 # Read the optional description from the info button beside the panel title.
 # Enable the matching optional metrics in metrics.yaml first.
 # metric accepts a string or a nonempty ordered list of distinct series names.
@@ -77,6 +81,7 @@ graphs:
   # The first listed series starts at the bottom. The palette supplies we.IO's color.
   # Recorded zeros stay in hover and statistics. Only positive segments are drawn.
   # - name: "Wait Event Types"
+  #   category: Waits
   #   column_chart: true
   #   metric:
   #     - name: we.CPU
@@ -90,6 +95,7 @@ graphs:
   # Dynamic stacks order the reported categories by descending value at each
   # timestamp. Equal values use ascending category order.
   # - name: "Wait Activity"
+  #   category: Waits
   #   family: wait_activity
   #   transparency: 50
   #   description: "Sampled active client sessions by observed wait category"
@@ -97,6 +103,7 @@ graphs:
   # Optional dynamic stacked columns. Several panels can share one family.
   # Stacks require nonnegative readings. A dynamic range requires one value type.
   # - name: "Wait Activity Columns"
+  #   category: Waits
   #   family: wait_activity
   #   column_chart: true
   #   thresholds:
@@ -112,6 +119,7 @@ graphs:
   # In dense ranges, a category uses its own interval means and leaves gaps
   # in intervals with no observations for that category.
   # - name: "Wait Activity Lines"
+  #   category: Waits
   #   family: wait_activity
   #   chart: line
   #   description: "Independent lines for observed wait categories"

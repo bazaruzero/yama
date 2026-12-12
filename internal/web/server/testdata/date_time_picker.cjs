@@ -9,6 +9,7 @@ const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 
 const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
 
@@ -105,6 +106,7 @@ function dashboardURL(range = {range: '1h'}) {
 async function openDashboard(t, timezoneId, range, viewport) {
   const page = await newDashboardPage(t, timezoneId, viewport);
   await page.goto(dashboardURL(range));
+  await showGraphs(page);
   return page;
 }
 
@@ -306,7 +308,7 @@ test('Choosing Custom period stops the scheduled panel and banner polling', asyn
   assert.equal(params(page).get('refresh'), 'off');
 
   since = requests.length;
-  const refreshNow = page.getByRole('button', {name: 'Refresh now'});
+  const refreshNow = page.getByRole('button', {name: 'Refresh', exact: true});
   await expectDashboardRequests(page, ['/banner', '/panels/Inherited', '/panels/Override'], () =>
     panelResponses(page, ['Override', 'Inherited'], () => refreshNow.click()));
   assertRequests(since, {reads: moscowBounds, commits: overrideBounds});
@@ -402,6 +404,7 @@ async function openTimezoneChangeDashboard(t) {
   const setTimezone = timezoneId => session.send('Emulation.setTimezoneOverride', {timezoneId});
   await setTimezone('UTC');
   await page.goto(dashboardURL());
+  await showGraphs(page);
   return {page, setTimezone};
 }
 
@@ -432,6 +435,7 @@ test('A browser timezone change between bounds blocks Apply until reload', async
   });
 
   await page.reload();
+  await showGraphs(page);
   await picker.open();
   assert.equal(await picker.form.getByText('Timezone: America/New_York', {exact: true}).isVisible(), true);
   assert.equal(await picker.feedback.innerText(), '');
@@ -630,6 +634,7 @@ test('Reload and Back restore the applied controls and actual query bounds', asy
 
   let since = requests.length;
   await page.reload();
+  await showGraphs(page);
   assertRequests(since, {reads: moscowBounds, commits: overrideBounds});
   assert.equal(await page.getByLabel('Dashboard range').inputValue(), 'fixed');
   assert.equal(await picker.start.inputValue(), '2026-01-01T12:00:01');
@@ -640,6 +645,7 @@ test('Reload and Back restore the applied controls and actual query bounds', asy
   await page.goBack();
   await restored;
   await page.waitForLoadState('load');
+  await showGraphs(page);
   assert.equal(page.url(), originalURL);
   assert.equal(await page.getByLabel('Dashboard range').inputValue(), '1h');
   assert.equal(await picker.form.isVisible(), false);
@@ -689,7 +695,7 @@ test('Refresh keeps fixed ranges and returning to 1h restores rolling requests',
   await panelResponse(page, 'Inherited', () => picker.apply.click());
 
   let since = requests.length;
-  const refreshNow = page.getByRole('button', {name: 'Refresh now'});
+  const refreshNow = page.getByRole('button', {name: 'Refresh', exact: true});
   await panelResponses(page, ['Override', 'Inherited'], () => refreshNow.click());
   assertRequests(since, {reads: moscowBounds, commits: overrideBounds});
 

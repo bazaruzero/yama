@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -151,6 +153,22 @@ func get(t *testing.T, url string) string {
 	return sb.String()
 }
 
+// getPanelBody follows the actual source-bound fragment URL from the shell.
+func getPanelBody(t *testing.T, origin, page, name string) string {
+	t.Helper()
+	for _, match := range regexp.MustCompile(`class="panel-body" hx-get="([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		target, err := url.Parse(html.UnescapeString(match[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if target.Path == "/panels/"+name {
+			return get(t, origin+target.String())
+		}
+	}
+	t.Fatalf("no fragment URL for %q", name)
+	return ""
+}
+
 // okAgent serves two fresh data points for any metric, relative to the
 // current time so they always fall inside the default window.
 func okAgent(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +177,75 @@ func okAgent(w http.ResponseWriter, r *http.Request) {
 		now.Add(-2*time.Second).Format(time.RFC3339Nano), now.Add(-time.Second).Format(time.RFC3339Nano))
 }
 
-func TestDashboardRendersPanelsInConfigOrder(t *testing.T) {
+func TestDashboardCategories(t *testing.T) {
+	const label = "Sessions <script> & I/O"
+	graphs := []config.Graph{
+		{Name: "A", Category: label, Description: "First", Metric: config.MetricList{"m"}},
+		{Name: "B", Category: "Waits", Description: "Second", Family: dynamicTestFamily},
+		{Name: "C", Description: "Third", Metric: config.MetricList{"n"}},
+		{Name: "D", Category: label, Metric: config.MetricList{"p"}},
+		{Name: "E", Category: "Default", Metric: config.MetricList{"q"}},
+		{Name: "F", Category: "waits", Metric: config.MetricList{"r"}},
+	}
+	var histories atomic.Int32
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		histories.Add(1)
+		okAgent(w, r)
+	}, graphs)
+	page := get(t, ts.URL+"/?refresh=off&range=1h&p.A.range=5m")
+	if got := histories.Load(); got != 0 {
+		t.Errorf("dashboard made %d history requests, want none", got)
+	}
+	assertNoSourceReadings(t, page)
+	if !regexp.MustCompile(`id="refresh-now">Refresh</button>\s*<button [^>]*id="toggle-categories">Show All</button>`).MatchString(page) ||
+		strings.Count(page, `id="toggle-categories"`) != 1 {
+		t.Error("expected one Show All button immediately after Refresh")
+	}
+	if got := len(regexp.MustCompile(`<div class="panel-body"[^>]*></div>`).FindAllString(page, -1)); got != len(graphs) {
+		t.Errorf("empty panel bodies = %d, want %d", got, len(graphs))
+	}
+	for i := range 3 {
+		id := fmt.Sprintf("panel-description-%d", i)
+		if strings.Count(page, `id="`+id+`"`) != 1 || strings.Count(page, `aria-controls="`+id+`"`) != 1 {
+			t.Errorf("missing or duplicate description binding %s", id)
+		}
+	}
+	want := []struct{ label, panels string }{
+		{"Default", "CE"}, {"Sessions &lt;script&gt; &amp; I/O", "AD"}, {"Waits", "B"}, {"waits", "F"},
+	}
+	groups := regexp.MustCompile(`(?s)<details class="category">\s*<summary>(.*?)</summary>\s*<div class="grid">(.*?)</details>`).FindAllStringSubmatch(page, -1)
+	if len(groups) != len(want) || strings.Count(page, "<details") != len(want) || strings.Count(page, `class="grid"`) != len(want) {
+		t.Fatalf("got %d closed categories with grids, want %d", len(groups), len(want))
+	}
+	for i, group := range groups {
+		var panels string
+		for _, panel := range regexp.MustCompile(`data-panel="([^"]+)"`).FindAllStringSubmatch(group[2], -1) {
+			panels += panel[1]
+		}
+		if group[1] != want[i].label || panels != want[i].panels {
+			t.Errorf("category %d = %q with %q, want %+v", i, group[1], panels, want[i])
+		}
+	}
+	link := renderedLink(t, groups[1][2], "chart-open")
+	if link != "/chart?p.A.range=5m&panel=A&range=1h&refresh=off&source="+fixtureSource(t).ID {
+		t.Errorf("unfaithful chart link %s", link)
+	}
+	chart := get(t, ts.URL+link)
+	if histories.Load() != 1 || !strings.Contains(chart, `class="legend"`) || !strings.Contains(chart, `id="refresh-now">Refresh</button>`) ||
+		strings.Contains(chart, "<details") || strings.Contains(chart, "toggle-categories") {
+		t.Error("native chart link must open an eager standalone view with summaries and Refresh only")
+	}
+}
+
+func TestDashboardCategoryWithoutDefault(t *testing.T) {
+	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Category: "IO", Metric: config.MetricList{"m"}}})
+	page := get(t, ts.URL+"/")
+	if strings.Count(page, "<details") != 1 || !strings.Contains(page, "<summary>IO</summary>") {
+		t.Error("expected only the populated IO category")
+	}
+}
+
+func TestDashboardLegacyCategory(t *testing.T) {
 	graphs := []config.Graph{
 		{Name: "Zeta", Metric: config.MetricList{"m_z"}, Description: "last panel by config"},
 		{Name: "Alpha", Metric: config.MetricList{"m_a"}, Description: "first panel by config"},
@@ -177,18 +263,18 @@ func TestDashboardRendersPanelsInConfigOrder(t *testing.T) {
 	if !strings.Contains(page, `data-refresh-seconds="3"`) || strings.Contains(page, `hx-trigger="every`) {
 		t.Errorf("dashboard scheduler must own the configured interval:\n%s", page)
 	}
-	if !strings.Contains(page, "<svg") {
-		t.Errorf("initial page render missing chart svg:\n%s", page)
+	if strings.Count(page, "<details") != 1 || !strings.Contains(page, "<summary>Default</summary>") {
+		t.Error("legacy graphs must share a Default category")
 	}
 	if strings.Contains(page, "banner-down") {
 		t.Errorf("banner shown with healthy agent:\n%s", page)
 	}
 }
 
-func TestDashboardEmptyGraphs(t *testing.T) {
+func TestDashboardEmptyGraphsHaveNoCategories(t *testing.T) {
 	ts := newTestServer(t, okAgent, nil)
 	page := get(t, ts.URL+"/")
-	if strings.Contains(page, "<h2>") {
+	if strings.Contains(page, "<h2>") || strings.Contains(page, "<details") || strings.Contains(page, "toggle-categories") {
 		t.Errorf("unexpected panel in empty dashboard:\n%s", page)
 	}
 }
@@ -273,7 +359,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=chart-hover-crosshair-1"`, `href="/static/app.css?v=deployment-context-alignment-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=graph-categories-1"`, `href="/static/app.css?v=graph-categories-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -294,7 +380,7 @@ func TestChartScriptOrder(t *testing.T) {
 			case "axis-labels":
 				asset += "?v=graph-thresholds-1"
 			case "app":
-				asset += "?v=chart-hover-crosshair-1"
+				asset += "?v=graph-categories-1"
 			case "zoom", "stacked":
 				asset += "?v=series-labels-1"
 			case "panel-description", "column-paint":
@@ -370,7 +456,8 @@ func TestEmptyPanelRecoversOnNextPoll(t *testing.T) {
 		fmt.Fprint(w, "[]")
 	}, []config.Graph{{Name: "Recover", Metric: config.MetricList{"m"}}})
 	page := get(t, ts.URL+"/")
-	if !strings.Contains(page, "No data in the last 15m") || !strings.Contains(page, `hx-get="`+boundFixtureURL(t, "/panels/Recover")+`"`) {
+	if !strings.Contains(getPanelBody(t, ts.URL, page, "Recover"), "No data in the last 15m") ||
+		!strings.Contains(page, `hx-get="`+boundFixtureURL(t, "/panels/Recover")+`"`) {
 		t.Fatal("empty panel must keep polling")
 	}
 	populated.Store(true)
@@ -388,14 +475,15 @@ func TestMultiSeriesGraphRendersOnePanel(t *testing.T) {
 	})
 	page := get(t, ts.URL+"/")
 
-	if got := strings.Count(page, `<path class="line"`); got != 2 {
-		t.Errorf("line paths = %d, want 2 (one per series, one panel):\n%s", got, page)
+	fragment := getPanelBody(t, ts.URL, page, "DB activity")
+	if got := strings.Count(fragment, `<path class="line"`); got != 2 {
+		t.Errorf("line paths = %d, want 2 (one per series, one panel):\n%s", got, fragment)
 	}
 	if strings.Count(page, "<h2>") != 1 {
 		t.Errorf("panels = %d, want 1", strings.Count(page, "<h2>"))
 	}
-	if !strings.Contains(page, `data-series="db_stats.commits"`) || !strings.Contains(page, `data-series="db_stats.reads"`) || !strings.Contains(page, `class="legend"`) {
-		t.Errorf("missing per-series legend:\n%s", page)
+	if !strings.Contains(fragment, `data-series="db_stats.commits"`) || !strings.Contains(fragment, `data-series="db_stats.reads"`) || !strings.Contains(fragment, `class="legend"`) {
+		t.Errorf("missing per-series legend:\n%s", fragment)
 	}
 }
 
@@ -450,6 +538,31 @@ func TestMultiSeriesOneSeriesFailureIsErrorState(t *testing.T) {
 	assertNoSourceReadings(t, frag)
 	if banner := getBound(t, ts.URL+"/banner"); !strings.Contains(banner, "unreachable") {
 		t.Errorf("banner must be down when a series fetch fails:\n%s", banner)
+	}
+}
+
+func TestCanceledHistoryDoesNotShowFailureBanner(t *testing.T) {
+	for _, path := range []string{"/panels/A", "/chart?panel=A"} {
+		t.Run(path, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				// Cancel the browser request only once the history read is in flight.
+				cancel()
+				<-r.Context().Done()
+			}, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
+
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, boundFixtureURL(t, path), nil)
+			ts.Config.Handler.ServeHTTP(httptest.NewRecorder(), req)
+			if ctx.Err() == nil {
+				t.Fatal("history read never started")
+			}
+			for _, next := range []string{"/banner", "/"} {
+				if strings.Contains(getBound(t, ts.URL+next), "banner-down") {
+					t.Errorf("%s reported a backend failure after cancellation", next)
+				}
+			}
+		})
 	}
 }
 
@@ -514,8 +627,9 @@ func TestDashboardWithAgentDownStillServesPage(t *testing.T) {
 	if !strings.Contains(page, "<h2>A</h2>") {
 		t.Errorf("page missing panel header while agent down:\n%s", page)
 	}
-	if !strings.Contains(page, "Data unavailable") {
-		t.Errorf("page missing error state while agent down:\n%s", page)
+	assertNoSourceReadings(t, page)
+	if !strings.Contains(get(t, ts.URL+"/chart?panel=A"), "Data unavailable") {
+		t.Error("standalone chart missing error state while agent down")
 	}
 	if !strings.Contains(page, "unreachable") {
 		t.Errorf("page missing down banner while agent down:\n%s", page)

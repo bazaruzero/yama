@@ -9,6 +9,7 @@ const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 
 const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
 
@@ -119,6 +120,7 @@ async function dashboard(t, query = fixed, setup, timezoneId = 'Europe/Moscow') 
   t.after(() => assert.deepEqual(errors, [], 'uncaught browser errors'));
   if (setup) await setup(page);
   await page.goto(origin + '/?' + new URLSearchParams(query));
+  await showGraphs(page);
   return page;
 }
 
@@ -178,7 +180,7 @@ test('configured line color survives local zoom and refresh', async t => {
   await checkColors();
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
   await checkColors();
-  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
   assert.deepEqual(refresh.agent.filter(r => r.metric === 'writes'), expectedAgent(['writes'], five));
   await checkColors();
 });
@@ -416,11 +418,11 @@ function withMetadata(original, change) {
   });
 }
 
-function modifyDocument(change) {
-  return page => page.route(url => url.pathname === '/', async route => {
+function modifyInitialPanel(change) {
+  return page => page.route(url => url.pathname === '/panels/Metrics', async route => {
     const response = await route.fetch();
     await route.fulfill({response, body: withMetadata(await response.text(), change)});
-  });
+  }, {times: 1});
 }
 
 test('fallback requests exact bounds for missing, partial and malformed coverage', async t => {
@@ -444,7 +446,7 @@ test('fallback requests exact bounds for missing, partial and malformed coverage
     ['over budget', d => { d.series[1].points = denseSeries(3001, 1); }],
   ]) {
     await t.test(name, async t => {
-      const page = await dashboard(t, fixed, modifyDocument(change));
+      const page = await dashboard(t, fixed, modifyInitialPanel(change));
       await expectFetch(page, () => drag(page), ['reads']);
       // The fallback's valid response becomes this panel's new source.
       assert.deepEqual(await traffic(page, () => drag(page, 120, 600)), quiet);
@@ -464,10 +466,12 @@ test('mixed complete and dense visible series fetch, hidden dense series does no
     const params = new URLSearchParams(query);
     selection.forEach(name => params.append('p.Metrics.series', name));
     await page.goto(origin + '/?' + params);
+    await showGraphs(page);
     await expectFetch(page, () => drag(page), ['writes', 'reads']);
   }
   const mark = observed.length;
   await page.goto(origin + '/?' + new URLSearchParams(fixed));
+  await showGraphs(page);
   assert.deepEqual(observed.slice(mark).map(r => r.metric).sort(), ['commits', 'reads']);
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
   assert.equal(await panel(page).locator('[data-series-index="1"]').getAttribute('style'), '--series-color:#3f72af');
@@ -603,7 +607,7 @@ test('a later incomplete response replaces the old coverage', async t => {
   originalData(t, 'reads', Array.from({length: 3001}, (_, value) => ({
     timestamp: '2026-01-01T00:17:00.' + String(value).padStart(9, '0') + 'Z', value,
   })));
-  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
   assert.deepEqual(refresh.agent.filter(r => r.metric === 'reads'), expectedAgent(['reads'], five));
   await expectFetch(page, () => drag(page, 120, 600), ['reads']);
 });
@@ -615,7 +619,7 @@ test('a refreshed fragment with missing coverage clears local eligibility', asyn
     const response = await route.fetch();
     await route.fulfill({response, body: withMetadata(await response.text(), () => null)});
   }, {times: 1});
-  await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  await traffic(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
   await expectFetch(page, () => drag(page, 120, 600), ['reads']);
 });
 
@@ -624,7 +628,7 @@ test('local zoom interrupts a pending request and its release cannot overwrite t
   const target = panel(page);
   const initial = await target.locator('[data-updated-at]').getAttribute('data-updated-at');
   const gate = holdNext(t, 'reads');
-  await page.getByRole('button', {name: 'Refresh now'}).click();
+  await page.getByRole('button', {name: 'Refresh', exact: true}).click();
   await gate.seen;
   assert.deepEqual(await traffic(page, async () => {
     await drag(page);
@@ -682,7 +686,7 @@ test('manual and scheduled refresh advance freshness at the selected fixed bound
   assert.equal(await body.getAttribute('data-last-success'), source);
   assert.equal(await globalTime.getAttribute('datetime'), initialGlobal);
   originalData(t, 'reads', points.map(p => ({...p, value: p.value + 100})));
-  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
   assert.deepEqual(refresh.browser.sort(), ['/banner','/panels/Metrics','/panels/Other']);
   assert.deepEqual(refresh.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(['reads','commits'], five));
   const manual = await body.getAttribute('data-last-success');
@@ -714,7 +718,10 @@ test('Reset fetches the original fixed range, Reload and Back restore the select
   const page = await dashboard(t, {...fixed, 'p.Metrics.from': hour[0], 'p.Metrics.to': hour[1]});
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
   const selectedURL = page.url();
-  const reload = await traffic(page, () => page.reload());
+  const reload = await traffic(page, async () => {
+    await page.reload();
+    await showGraphs(page);
+  });
   assert.deepEqual(reload.agent.filter(r => r.metric === 'reads'), expectedAgent(['reads'], five));
   const reset = await traffic(page, () => panel(page).locator('.zoom-reset').click());
   assert.deepEqual(reset, {browser: ['/panels/Metrics'], agent: expectedAgent(['reads'], hour)});
@@ -724,6 +731,7 @@ test('Reset fetches the original fixed range, Reload and Back restore the select
     await page.goBack();
     await loaded;
     await page.waitForLoadState('load');
+    await showGraphs(page);
   });
   assert.equal(page.url(), selectedURL);
   assert.equal(await panel(page).locator('svg.chart').getAttribute('data-from'), five[0]);
@@ -763,7 +771,7 @@ for (const status of [503, 204]) {
     const page = await dashboard(t);
     await page.route('**/panels/Metrics?**', route => route.fulfill({status}), {times: 1});
     const completed = page.waitForResponse(r => new URL(r.url()).pathname === '/panels/Metrics');
-    await traffic(page, () => page.getByRole('button', {name: 'Refresh now'}).click());
+    await traffic(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
     assert.equal((await completed).status(), status);
     await panel(page).locator('.legend-toggle').click();
     const focusedSeries = panel(page).locator('button[data-series="reads"]');

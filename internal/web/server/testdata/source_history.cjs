@@ -9,6 +9,7 @@ const path = require('node:path');
 const {after, before, beforeEach, test: nodeTest} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 const {descriptor, pointHeaders, serveSource, sourceHeader} = require('./source_fixture.cjs');
 
 const test = (name, fn) => nodeTest(name, {timeout: 12000}, fn);
@@ -107,6 +108,7 @@ async function open(t, address, options = {}, setup) {
   });
   if (setup) await setup(page);
   await page.goto(origin + address);
+  if (address.startsWith('/?') && options.javaScriptEnabled !== false) await showGraphs(page);
   return page;
 }
 
@@ -175,7 +177,7 @@ async function expectLabel(page, label) {
 }
 
 function refresh(page) {
-  return page.getByRole('button', {name: 'Refresh now'}).evaluate(button => button.click());
+  return page.getByRole('button', {name: 'Refresh', exact: true}).evaluate(button => button.click());
 }
 
 function hold(t) {
@@ -208,7 +210,7 @@ for (const [view, route] of [['dashboard', '/?'], ['standalone', '/chart?panel=Q
 test('the dashboard centers the deployment divider as the chart columns reflow', async t => {
   const height = 960;
   const page = await open(t, '/?refresh=off&range=1h', {viewport: {width: 1826, height}});
-  const cards = () => page.locator('main.grid > .panel').evaluateAll(panels =>
+  const cards = () => page.locator('.category > .grid > .panel').evaluateAll(panels =>
     panels.map(panel => panel.getBoundingClientRect().toJSON()));
   const divider = page.locator('.deployment-source');
 
@@ -246,6 +248,8 @@ test('dashboard defaults to Last 15m and polls after 5s with advanced rolling bo
       assert.equal(to.slice(19), from.slice(19), 'the bounds preserve the same fractional second');
     }
   }
+  assert.deepEqual(metricRequests, [], 'no history before expansion');
+  await showGraphs(page, {clockPaused: true});
   const initial = metricRequests.slice();
   checkRequests(initial);
 
@@ -352,6 +356,7 @@ test('source conflict invalidates held refresh and zoom synchronously before liv
   assert.equal(pinned(page), second.source_id);
   assert.equal(new URL(page.url()).searchParams.has('source-changed'), false);
   assert.equal(await page.locator('.banner-notice').innerText(), 'Metrics source changed');
+  await showGraphs(page);
   const readings = await panel(page).locator('.hit').evaluateAll(hits => hits.map(hit => Number(hit.dataset.value)));
   assert.ok(readings.length && readings.every(value => value >= 900 && value <= 902), 'only B readings survive');
 });
@@ -478,12 +483,20 @@ for (const explicit of [false, true]) {
     const failed = await unavailable;
     assert.equal(failed.status(), 503);
     assert.equal(new URL(failed.url()).searchParams.has('source'), false);
+    // Finish both the chart and banner probes before changing the agent.
+    await failed.finished();
+    await page.waitForFunction(() => !document.querySelector('.htmx-request'));
     assert.equal(page.url(), origin + address);
     assert.equal(metricRequests.length, 0);
     current = second;
+    // Either 409 cancels the other probe. Let the chart establish the source
+    // first so we can inspect its wire selector and the actual conflict.
+    const banner = hold(t);
+    await page.route(url => url.pathname === '/banner', route => banner.intercept(route), {times: 1});
     const established = nextFragment(page, '/chart');
     await refresh(page);
     const reply = await established;
+    banner.release();
     assert.equal(reply.status(), 409);
     assert.equal(new URL(reply.url()).searchParams.has('source'), false);
     if (explicit) {
@@ -522,7 +535,7 @@ test('a paused dashboard makes no periodic discovery and reuses the source snaps
 for (const badSource of [undefined, second.source_id]) {
   test('a ' + (badSource ? 'different-source' : 'source-less') + ' snapshot requires a scoped zoom request', async t => {
     const page = await open(t, '/?refresh=off&' + fixed + '&' + raw, {}, page =>
-      page.route(url => url.pathname === '/', async route => {
+      page.route(url => url.pathname === '/panels/Queries', async route => {
         const response = await route.fetch();
         const body = (await response.text()).replace(/(<script class="zoom-data" type="application\/json">)(.*?)(<\/script>)/gs,
           (_, start, data, end) => start + JSON.stringify({...JSON.parse(data), sourceId: badSource}) + end);
@@ -591,6 +604,7 @@ test('a native chart link opens pinned without JavaScript and the whole source l
   const page = await open(t, '/?refresh=off&' + fixed + '&' + raw, {
     javaScriptEnabled: false, viewport: {width: 320, height: 900},
   });
+  await page.locator('details.category > summary').click();
   await assertNarrowDeploymentContext(page, secondLabel);
   const native = new URL(await link(page).getAttribute('href'), origin);
   assert.equal(native.searchParams.get('source'), second.source_id);

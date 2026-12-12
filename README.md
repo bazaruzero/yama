@@ -220,8 +220,9 @@ on the dashboard to pause polling.
 
 #### Graph settings
 
-`graphs.yaml` defines one panel per entry in file order, with at most two
-panels per row. The [graph example](configs/graphs.yaml.example) includes
+`graphs.yaml` defines one panel per entry. Within each category, panels
+follow file order, with up to two per row on wide screens and one on narrow
+screens. The [graph example](configs/graphs.yaml.example) includes
 optional panels for the metrics in [metrics.yaml.example](configs/metrics.yaml.example).
 Use `graphs: []` for a dashboard with no panels.
 
@@ -232,6 +233,7 @@ graphs:
     color_hex: "#3EA31C"
     transparency: 65
   - name: "Wait Event Types"
+    category: Waits
     column_chart: true
     metric:
       - name: we.CPU
@@ -240,6 +242,7 @@ graphs:
       - name: we.Lock
         color_hex: "#F72107"
   - name: "Wait Activity"
+    category: Waits
     family: wait_activity
     chart: line
     transparency: 50
@@ -247,7 +250,8 @@ graphs:
 
 | Field | Rule |
 | --- | --- |
-| `name` | Required unique panel title |
+| `name` | Required panel title, unique across all categories |
+| `category` | Optional string on a `metric` or `family` graph. Omitted or blank strings use `Default`. Non-string values, including explicit null, fail startup. |
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name. Choose either `metric` or `family` for each graph |
@@ -257,6 +261,14 @@ graphs:
 | `thresholds` | Optional list of horizontal reference lines for the graph |
 | `column_chart` | YAML boolean, defaults to `false` |
 | `chart` | Family-only display mode. Accepts `line`, `stacked_area`, or `stacked_bar` |
+
+The dashboard trims surrounding whitespace from category names and preserves
+case and internal spaces. Graphs with the same category appear together
+even when separated in the file. **Default** appears first when populated,
+including graphs explicitly assigned to it. Other categories follow their
+first appearance. In the example, **Default** contains Active Sessions
+and **Waits** contains Wait Event Types and Wait Activity. Grouping graphs
+leaves the series in a dynamic family unchanged.
 
 For a scalar `metric`, an optional `color_hex` belongs at the graph level.
 In a metric list, each entry is a plain name or an object with `name` and
@@ -399,6 +411,26 @@ Then open `http://localhost:8081`.
 
 ### Behavior
 
+Every new dashboard document checks the metrics source and starts with
+all categories closed. It reads no metric history until you open a row.
+Click or tap a category, or focus it and press **Enter** or **Space**.
+**Show All** opens the remaining groups. Once all are open, **Hide All**
+closes them. These actions leave the URL and browser history unchanged.
+Reload, Back and Forward restore the URL settings with categories closed.
+
+Opening a category fetches its graphs even with **Auto-refresh** set to
+**Off**. Closing it keeps completed results, legend choices, zoom and
+series settings in that document. Reopening with the same selection and
+source shows the cached readings and their original update time, even for
+a rolling range. Use **Refresh** for current readings or wait for the next
+scheduled update. A changed dashboard range takes effect on reopening
+for graphs that inherit it. Graphs with an unchanged override keep their
+results. An interrupted first load can retry on reopening.
+
+Without JavaScript, expand a category and use the new-tab icon beside
+the graph title. Each standalone chart loads immediately and shows
+labeled series summaries.
+
 - By default, each panel starts with the **last 15 minutes** of its metrics.
   Hover over the plot to inspect the nearest sample's local date, time and
   visible readings. The tooltip groups readings recorded at that timestamp
@@ -412,12 +444,11 @@ Then open `http://localhost:8081`.
   Inspection follows the current plot after resize and refresh.
 - Dashboard legends start collapsed, even for a single metric. Select the
   divider below a plot to [inspect its series](#series-visibility).
-  With JavaScript disabled, the server-rendered series summaries stay visible.
 - An empty panel identifies the window that has no readings.
-- If the agent becomes unreachable, a visible banner appears and panels
-  switch to an error state; when the agent comes back, everything recovers
-  automatically — no frontend restart needed. The frontend also starts
-  fine while the agent is down.
+- If the agent becomes unreachable, the next refresh shows a banner
+  and open panels can report unavailable data. Refresh after the agent
+  returns or wait for a scheduled update. The frontend can also start
+  while the agent is down.
 - The page uses a light warm theme; all assets (including the vendored
   htmx) are embedded in the binary and served by the frontend itself — no
   CDN, no external requests, no Node/npm toolchain.
@@ -445,15 +476,22 @@ resumes its attributed history. A different tuple has its own history.
 Changing the physical cluster behind the same configured address keeps
 the same ID.
 
-A live dashboard follows a detected change on refresh and displays a
-source-change notice. Use **Refresh now** to check with polling off.
+A live dashboard follows a detected change on refresh, clears cached
+graphs even in closed categories and displays a source-change notice.
+Use **Refresh** to check with polling off.
 Reloading or opening a source-bound link verifies the requested source.
 If the agent has moved to a different source, choose **Use current
 source** to reopen the view for that target.
 
 ### Upgrade and rollback
 
-Stop the existing processes and back up the inactive Badger directory.
+For graph categories alone, restart the upgraded `yama-web` and reload
+open tabs. Existing graphs appear under **Default**. You can add
+`category` fields gradually. Remove them before returning to a web
+version whose strict configuration parser predates categories.
+
+When upgrading from a version without source verification, stop the
+existing processes and back up the inactive Badger directory.
 Start the upgraded `yama` on the existing directory, then start the upgraded
 `yama-web` and reload open dashboard tabs. The existing config files still
 apply. The upgraded agent writes attributed samples alongside legacy
@@ -478,14 +516,14 @@ In **Dashboard range**, choose **Custom period** below **Last 24h** to enter
 a **Start** and **End** to the second in the displayed browser timezone.
 Choosing **Custom period** sets **Auto-refresh** to **Off** and stops polling.
 The menu shows **Custom period** while you edit. The current chart range
-stays applied until you select **Apply**. A successful Apply refreshes inheriting
-panels and keeps their series selections and all panel overrides. Automatic
-and manual refreshes reuse the fixed bounds. Choose a dashboard preset to
-resume a rolling range and hide the calendar. Choose **Custom period** again
-to reopen the calendar with its draft still filled in. Choosing the already
-applied preset closes the calendar without refreshing the charts. Auto-refresh
-stays Off after Apply or a preset change until you choose a cadence. **Refresh
-now** is available while paused.
+stays applied until you select **Apply**. Applying a new period refreshes
+open panels that inherit the dashboard range and keeps all series settings
+and panel overrides. Automatic and manual refreshes reuse the fixed bounds.
+Choose a dashboard preset to resume a rolling range and hide the calendar.
+Choose **Custom period** again to reopen the calendar with its draft intact.
+Choosing the already applied preset closes the calendar without refreshing
+the charts. Auto-refresh stays Off after Apply or a preset change until you
+choose a cadence. You can still use **Refresh** while paused.
 
 If a clock change skips a local time, choose another time. When a time
 occurs twice, choose the occurrence by its UTC offset and timestamp. The
@@ -502,7 +540,7 @@ fractional seconds.
 
 | Example query | Result |
 | --- | --- |
-| `?range=3h` | All panels show the last three hours. |
+| `?range=3h` | Each panel shows the last three hours when opened. |
 | `?range=3h&p.Active%20Sessions.range=15m` | Active Sessions shows fifteen minutes and other panels inherit three hours. |
 | `?from=2026-10-20T18:00:00Z&to=2026-10-20T21:00:00Z` | Polls repeatedly fetch the same fixed period. |
 
@@ -615,11 +653,20 @@ interval such as `15m` or `2h` (one minute through 24 hours).
 `?refresh=30s` shares the cadence. Without a valid URL cadence, the dashboard
 uses `refresh.interval` from `webui.yaml`. The interval defaults to `5s` when
 the config omits it. Cadence changes replace the current history entry.
-Off pauses both chart and connectivity polling.
 
-**Refresh now** fetches all selected windows once, including while paused.
-Relative ranges advance to the current time; fixed ranges retain their
-bounds. The last-updated time uses your browser timezone and remains visible while paused. Failed updates retain the last successful time.
+Scheduled updates and **Refresh** check connectivity and the metrics
+source even when all categories are closed. **Off** stops both status
+and chart polling. **Refresh** runs one update even while paused. Both
+manual and scheduled updates fetch only graphs in open categories or
+the single standalone chart. Relative ranges advance to the current
+time and fixed ranges retain their bounds.
+
+**Last updated** shows the oldest successful update among the displayed
+panels in your browser's timezone. It shows a dash with all categories
+closed and **Awaiting data** while any displayed panel lacks a first
+success. Pausing preserves each panel's update time. If a panel fails
+to refresh, it keeps its last successful update time. **Last updated**
+can still advance when another panel with older data refreshes successfully.
 
 ### Dashboard design tokens
 
@@ -852,10 +899,14 @@ node --test internal/web/server/testdata/date_time_picker.cjs
 node --test internal/web/server/testdata/compact_axis_labels.cjs
 node --test internal/web/server/testdata/compact_axis_toggle.cjs
 node --test internal/web/server/testdata/source_history.cjs
+node --test internal/web/server/testdata/graph_categories.cjs
 node --test internal/web/server/testdata/dynamic_history.cjs
+node --test internal/web/server/testdata/graph_rate.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
 node --test internal/web/server/testdata/dense_column_opacity.cjs
 node --test internal/web/server/testdata/graph_thresholds.cjs
+CHROME_PATH=$(node -p 'require(process.env.PLAYWRIGHT_MODULE).chromium.executablePath()') \
+  node --test internal/web/server/testdata/stacked_vectors.cjs
 ```
 
 Set `YAMA_WEB_BINARY` to use a different built executable, `PLAYWRIGHT_MODULE`

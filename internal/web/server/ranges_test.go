@@ -44,7 +44,10 @@ func TestPanelRequestBounds(t *testing.T) {
 	}
 	q := url.Values{"range": {"3h"}, "p.A.B.from": {"2026-10-01T00:00:00.123456789Z"}, "p.A.B.to": {"2026-10-02T00:00:00.987654321Z"}}
 	for _, path := range []string{"/", "/panels/A.B"} {
-		getBound(t, ts.URL+path+"?"+q.Encode())
+		page := getBound(t, ts.URL+path+"?"+q.Encode())
+		if path == "/" {
+			getPanelBody(t, ts.URL, page, "A.B")
+		}
 		seen := <-received
 		if seen.Get("from") != q.Get("p.A.B.from") || seen.Get("to") != q.Get("p.A.B.to") {
 			t.Errorf("%s lost fixed bounds: %v", path, seen)
@@ -75,7 +78,9 @@ func TestPanelRefreshKeepsExplicitHour(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page := get(t, ts.URL+"/?"+tc.query)
-			agentQuery(t, "dashboard load")
+			if len(received) != 0 {
+				t.Fatal("dashboard queried the agent before opening")
+			}
 			matches := hxGet.FindStringSubmatch(page)
 			if matches == nil {
 				t.Fatal("missing panel refresh URL")

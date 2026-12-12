@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 const {family, from, launch, second, snapshot} = require('./dynamic_fixture.cjs');
 
 let browser;
@@ -42,6 +43,7 @@ async function open(t, {columns = false, multiple = columns, end = 40, dense = f
   const query = new URLSearchParams({from, to: stamp(end), refresh: 'off'});
   if (columns) query.set('panel', 'Rate');
   assert.ok((await page.goto(fixture.origin + (columns ? '/chart?' : '/?') + query)).ok());
+  if (!columns) await showGraphs(page);
   const panel = page.locator('[data-panel="Rate"]');
   return {fixture, page, panel, svg: panel.locator('svg.chart')};
 }
@@ -108,6 +110,7 @@ test('a local rate zoom matches a fetched view and retains the reset gap', async
   assert.equal(await svg.count(), 0);
   assert.match(await panel.locator('.state.nodata').textContent(), /No data/);
   assert.ok((await page.goto(zoomedURL)).ok());
+  await showGraphs(page);
   assert.deepEqual(await plotted(panel), expected);
   assert.equal(await svg.locator('.line').count(), 2);
 });
@@ -119,6 +122,7 @@ test('named rate lines show independent range statistics on local zoom and fetch
   await zoomWithoutRequest(page, svg, fixture, 0.16, 0.91);
   const localRows = await rateRows(panel);
   assert.ok((await page.reload()).ok());
+  await showGraphs(page);
   const fetchedRows = await rateRows(panel);
   assert.deepEqual(localRows, [
     ['CPU', '10.00/s', '0.00/s', '10.00/s', '5.00/s'],
@@ -172,7 +176,7 @@ test('fractional rates display two decimals on initial render, local zoom and re
   await assertLatest();
 
   const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/panels/Rate');
-  await page.getByRole('button', {name: 'Refresh now'}).click();
+  await page.getByRole('button', {name: 'Refresh', exact: true}).click();
   assert.ok((await refreshed).ok());
   await assertLatest();
 });
@@ -212,8 +216,9 @@ test('a rate panel starts from a fresh baseline when the PostgreSQL source chang
   const {fixture, page, panel, svg} = await open(t);
   fixture.useSource(second);
   fixture.useSnapshots([snapshot(stamp(35), [['CPU', 10_000]])]);
-  await page.getByRole('button', {name: 'Refresh now'}).click();
+  await page.getByRole('button', {name: 'Refresh', exact: true}).click();
   await page.waitForURL(url => url.searchParams.get('source') === second.source_id);
+  await showGraphs(page);
   await panel.locator('.state.nodata').waitFor();
   assert.equal(await svg.count(), 0);
 });

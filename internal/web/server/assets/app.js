@@ -12,6 +12,9 @@
   const thresholdSelector = ".threshold-lines > .threshold-line";
   const thresholdTolerance = 4;
   const zoomSnapshots = new WeakMap();
+  // A pending selection can leave the previous plot available for inspection.
+  // Reuse requires a matching local or network redraw.
+  const stalePanels = new WeakSet();
   const dynamicShareWarning = new WeakSet();
   const chartLayout = window.YamaChartLayout;
   const dashboard = document.getElementById("dashboard");
@@ -35,12 +38,7 @@
     focusedThreshold = undefined;
     cancelDrag(false);
     clear();
-    for (const body of document.querySelectorAll(".panel-body")) {
-      zoomSnapshots.delete(body);
-      panelFocus.delete(body);
-      delete body.dataset.lastSuccess;
-      body.replaceChildren();
-    }
+    for (const body of document.querySelectorAll(".panel-body")) discardSelection(body);
     for (const tooltip of document.querySelectorAll(".chart-tooltip")) tooltip.hidden = true;
     for (const link of document.querySelectorAll(".chart-open")) link.hidden = true;
     document.getElementById("metrics-source").textContent = "Unavailable";
@@ -394,11 +392,24 @@
     return chartLayout ? chartLayout.surface(chart) : chart;
   }
 
+  function displayed(body) {
+    return !body.closest(".category:not([open])");
+  }
+
+  function discardSelection(body) {
+    zoomSnapshots.delete(body);
+    panelFocus.delete(body);
+    delete body.dataset.lastSuccess;
+    body.replaceChildren();
+  }
+
   function redrawPanel(panel) {
     if (suspended) return;
     const body = panel.querySelector(".panel-body");
+    stalePanels.add(body);
     htmx.trigger(body, "htmx:abort");
-    htmx.trigger(body, "rangeChanged");
+    if (displayed(body)) htmx.trigger(body, "rangeChanged");
+    else discardSelection(body);
   }
 
   function selectedSeries(url, key, names) {
@@ -795,6 +806,7 @@
     // A view action can start another request while a zoom gesture is in progress.
     htmx.trigger(body, "htmx:abort");
     rememberPanelFocus(body);
+    stalePanels.delete(body);
     body.replaceChildren(root);
     restorePanelView(body);
   }
@@ -1001,7 +1013,7 @@
     }
     // HTMX processes a completed 204 here and keeps the old panel in the DOM.
     if (event.detail.xhr.status === 204) zoomSnapshots.delete(body);
-    if (drag?.body === body) event.detail.shouldSwap = false;
+    if (drag?.body === body || !displayed(body)) event.detail.shouldSwap = false;
     if (event.detail.shouldSwap && body.matches(".panel-body")) rememberPanelFocus(body);
   });
   document.addEventListener("click", event => {
@@ -1032,6 +1044,53 @@
     }
   });
 
+  function panelMessage(body, loading) {
+    const message = document.createElement("div");
+    message.className = loading ? "state loading" : "state error";
+    message.setAttribute("role", "status");
+    message.textContent = loading ? "Loading…" : "Data unavailable";
+    body.replaceChildren(message);
+  }
+
+  function closePanel(body) {
+    const panel = body.closest(".panel");
+    if (pointer?.panel === panel) pointer = undefined;
+    if (touch?.panel === panel) touch = undefined;
+    if (body.contains(focusedThreshold?.line)) focusedThreshold = undefined;
+    if (drag?.body === body) cancelDrag(false);
+    clear(panel);
+    htmx.trigger(body, "htmx:abort");
+    if (stalePanels.has(body)) discardSelection(body);
+  }
+
+  function setupCategories(updateStatus) {
+    const button = document.getElementById("toggle-categories");
+    if (!button) return;
+    const categories = Array.from(document.querySelectorAll("details.category"));
+    const allOpen = () => categories.every(category => category.open);
+    function sync(category) {
+      button.textContent = allOpen() ? "Hide All" : "Show All";
+      for (const body of category.querySelectorAll(".panel-body")) {
+        if (!category.open) closePanel(body);
+        else if (suspended) panelMessage(body, false);
+        else if (!body.firstElementChild?.dataset.updatedAt && !body.classList.contains("htmx-request")) {
+          htmx.trigger(body, "refreshTick");
+        }
+      }
+      updateStatus();
+    }
+    // Native toggle events cover both manual and bulk changes. HTMX binds
+    // the fragment triggers at DOMContentLoaded, after deferred scripts run.
+    for (const category of categories) {
+      category.addEventListener("toggle", () => sync(category));
+      if (category.open) sync(category);
+    }
+    button.addEventListener("click", () => {
+      const open = !allOpen();
+      for (const category of categories) category.open = open;
+    });
+  }
+
   function setupRefresh() {
     const dashboard = document.getElementById("dashboard");
     if (!dashboard) return;
@@ -1058,7 +1117,7 @@
     function refresh(automatic) {
       if (suspended) return;
       for (const target of [...bodies, document.getElementById("banner")]) {
-        if (target === drag?.body) continue;
+        if (!displayed(target) || target === drag?.body) continue;
         // A slow request covers this tick. Keep manual and range events available.
         if (automatic && target.classList.contains("htmx-request")) continue;
         htmx.trigger(target, "refreshTick");
@@ -1067,19 +1126,28 @@
 
     function recordSuccess(body) {
       const time = body.firstElementChild?.dataset.updatedAt;
-      if (time) body.dataset.lastSuccess = time;
+      if (time) {
+        stalePanels.delete(body);
+        body.dataset.lastSuccess = time;
+      }
     }
     function updateStatus() {
       // The oldest successful panel gives a conservative dashboard freshness.
       // A failed response leaves that panel's previous success in place.
       let earliest;
       for (const body of bodies) {
+        if (!displayed(body)) continue;
         const time = body.dataset.lastSuccess;
-        if (!time) return;
-        if (!earliest || Date.parse(time) < Date.parse(earliest)) earliest = time;
+        if (!time) {
+          stamp.removeAttribute("datetime");
+          stamp.textContent = "Awaiting data";
+          return;
+        }
+        if (!earliest || epochNanos(time) < epochNanos(earliest)) earliest = time;
       }
       if (!earliest) {
-        stamp.textContent = "No panels";
+        stamp.removeAttribute("datetime");
+        stamp.textContent = bodies.length ? "—" : "No panels";
         return;
       }
       stamp.dateTime = earliest;
@@ -1087,6 +1155,7 @@
     }
     bodies.forEach(recordSuccess);
     updateStatus();
+    document.addEventListener("DOMContentLoaded", () => setupCategories(updateStatus));
     document.addEventListener("htmx:afterSwap", event => {
       const body = event.detail.target;
       if (body.matches(".panel-body")) {
@@ -1157,12 +1226,13 @@
     };
   }
 
-  function applyRangeChange(url, editedKeys, panel) {
+  function applyRangeChange(url, editedKeys, {panel, unchanged} = {}) {
     if (suspended) return;
     writeViewHistory(url, editedKeys);
     const panels = panel ? [panel] : document.querySelectorAll(".panel");
     for (const target of panels) {
       if (!panel && target.querySelector(".panel-range").value !== "inherit") continue;
+      if (unchanged && !displayed(target)) continue;
       if (target === drag?.panel) cancelDrag(false);
       if (target.hasAttribute("data-family")) zoomSnapshots.delete(target.querySelector(".panel-body"));
       redrawPanel(target);
@@ -1350,11 +1420,13 @@
         return;
       }
       const url = readViewURL();
+      const unchanged = appliedSelection === "fixed" && from.nanos === epochNanos(url.searchParams.get("from"))
+        && to.nanos === epochNanos(url.searchParams.get("to"));
       url.searchParams.delete("range");
       url.searchParams.set("from", from.timestamp);
       url.searchParams.set("to", to.timestamp);
       setRangePicker(picker, "fixed", picker.firstElementChild);
-      applyRangeChange(url, rangeKeys);
+      applyRangeChange(url, rangeKeys, {unchanged});
       appliedSelection = "fixed";
       start.rememberApplied(from.timestamp);
       end.rememberApplied(to.timestamp);
@@ -1393,17 +1465,30 @@
   // switches from a fixed period back to an inherited rolling range.
   document.addEventListener("htmx:configRequest", event => {
     if (event.detail.elt.matches(".panel-body, #banner")) {
-      if (suspended) {
+      if (suspended || !displayed(event.detail.elt)) {
         event.preventDefault();
         return;
       }
       const endpoint = new URL(event.detail.path, location.href);
-      const fields = sourceFields(viewQueryFields(), sourceId);
+      let fields = sourceFields(viewQueryFields(), sourceId);
+      if (endpoint.pathname === "/chart" && event.detail.elt.closest(".category")) {
+        // Only the panel's own link selects a graph for this dashboard fragment.
+        fields = fields.filter(field => queryFieldName(field) !== "panel");
+        fields.push(new URLSearchParams({panel: endpoint.searchParams.get("panel")}).toString());
+      }
       event.detail.path = endpoint.pathname + (fields.length ? "?" + fields.join("&") : "");
     }
   });
   document.addEventListener("htmx:beforeRequest", event => {
-    if (suspended) event.preventDefault();
+    const body = event.detail.target;
+    if (suspended || !displayed(body)) event.preventDefault();
+    else if (body.matches(".panel-body") && !body.firstElementChild?.dataset.updatedAt) panelMessage(body, true);
+  });
+  document.addEventListener("htmx:afterRequest", event => {
+    const body = event.detail.target;
+    if (!suspended && body.matches(".panel-body") && body.firstElementChild?.matches(".loading")) {
+      panelMessage(body, false);
+    }
   });
   document.addEventListener("change", event => {
     if (suspended) return;
@@ -1416,7 +1501,7 @@
     for (const key of editedKeys) url.searchParams.delete(key);
     setPanelPicker(panel, select.value);
     if (select.value !== "inherit") url.searchParams.set(prefix + "range", select.value);
-    applyRangeChange(url, editedKeys, panel);
+    applyRangeChange(url, editedKeys, {panel});
   });
   function reloadPinnedView() {
     // History changes location before the replacement document is ready.

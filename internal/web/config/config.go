@@ -110,6 +110,7 @@ func LoadSystem(path string) (*SystemConfig, error) {
 // Thresholds define reference levels on the shared Y axis.
 type Graph struct {
 	Name         string            `yaml:"name"`
+	Category     string            `yaml:"category,omitempty"`
 	Metric       MetricList        `yaml:"metric"`
 	MetricColors map[string]string `yaml:"-"`
 	Description  string            `yaml:"description"`
@@ -176,6 +177,7 @@ type GraphsConfig struct {
 // Nodes distinguish omissions from explicit null and prevent YAML coercion.
 type graphDefinition struct {
 	Name         string    `yaml:"name"`
+	Category     yaml.Node `yaml:"category"`
 	Description  string    `yaml:"description"`
 	Metric       yaml.Node `yaml:"metric"`
 	ColorHex     yaml.Node `yaml:"color_hex"`
@@ -226,6 +228,13 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 
 func (d graphDefinition) graph() (Graph, error) {
 	graph := Graph{Name: d.Name, Description: d.Description}
+	if d.Category.Kind != 0 {
+		category, ok := graphString(&d.Category)
+		if !ok {
+			return Graph{}, fmt.Errorf("category must be a string")
+		}
+		graph.Category = strings.TrimSpace(category)
+	}
 	thresholds, err := graphThresholds(&d.Thresholds)
 	if err != nil {
 		return Graph{}, err

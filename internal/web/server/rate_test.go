@@ -36,6 +36,9 @@ func TestRateGraphHTTPViews(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			query := url.Values{"from": {from}, "to": {to}, "panel": {"Rates"}}
 			body := getBound(t, ts.URL+tc.route+"?"+query.Encode())
+			if tc.dashboard {
+				body = getPanelBody(t, ts.URL, body, "Totals") + getPanelBody(t, ts.URL, body, "Rates")
+			}
 			if !strings.Contains(body, ">current 10.00/s<") {
 				t.Error("rate panel did not display a per-second value")
 			}

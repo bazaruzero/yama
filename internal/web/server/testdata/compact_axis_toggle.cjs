@@ -9,6 +9,7 @@ const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 
 const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
 
@@ -120,6 +121,7 @@ async function newPage(t, options) {
 async function open(page, pathname = '/', params = {}, suffix = '') {
   const result = await page.goto(origin + pathname + '?' + new URLSearchParams({...fixed, ...params}) + suffix);
   assert.equal(result.status(), 200);
+  if (pathname === '/') await showGraphs(page);
 }
 
 async function mode(target, active, hasChart = true) {
@@ -216,15 +218,18 @@ test('history, reload, and copied or opened native links restore independent exa
   await mode(other, true);
   await control(target).click();
   await page.reload();
+  await showGraphs(page);
   await mode(target, true);
   const compactURL = page.url();
   await control(target).click();
   const fullURL = page.url();
   // A history move changes the URL before the dashboard's popstate reload.
   await Promise.all([page.waitForEvent('load'), page.goBack()]);
+  await showGraphs(page);
   assert.equal(page.url(), compactURL);
   await mode(target, true);
   await Promise.all([page.waitForEvent('load'), page.goForward()]);
+  await showGraphs(page);
   assert.equal(page.url(), fullURL);
   await mode(target, false);
 

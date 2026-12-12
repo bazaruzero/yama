@@ -126,7 +126,7 @@ h1 {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
 }
-.panel-actions { display: flex; align-items: center; gap: var(--space-2); }
+.refresh-buttons, .panel-actions { display: flex; align-items: center; gap: var(--space-2); }
 .chart-open { display: inline-grid; place-items: center; }
 .chart-open[hidden] { display: none; }
 .chart-open svg { width: 16px; height: 16px; }
@@ -142,18 +142,19 @@ h1 {
   min-height: 30px;
 }
 .dashboard-controls button, .absolute-range button, .zoom-reset, .compact-toggle, .dynamic-show-all { cursor: pointer; font-weight: 550; }
-#refresh-now {
+#refresh-now, #toggle-categories {
   appearance: none;
   min-height: 30px;
   padding: var(--space-1) var(--space-3);
   background: var(--surface-soft);
   border-color: var(--border);
-  color: var(--accent);
+  color: #a05027;
   font-size: 0.75rem;
   font-weight: 600;
   box-shadow: none;
 }
-#refresh-now:hover { background: var(--panel); border-color: var(--accent); }
+#toggle-categories { min-width: 79px; color: #8a4928; }
+#refresh-now:hover, #toggle-categories:hover { background: var(--panel); border-color: var(--accent); }
 .dashboard-controls button:hover, .absolute-range button:hover, .zoom-reset:hover, .chart-open:hover, .dynamic-show-all:hover { background: var(--surface-soft); border-color: var(--accent); }
 .dashboard-controls button:focus-visible, .absolute-range button:focus-visible, .zoom-reset:focus-visible, .compact-toggle:focus-visible, .chart-open:focus-visible, .range-control input:focus-visible, .dynamic-show-all:focus-visible {
   outline: 2px solid var(--accent);
@@ -195,13 +196,83 @@ h1 {
   color: var(--muted);
 }
 #last-updated { margin: calc(-1 * var(--space-3)) 0 var(--space-4); font-variant-numeric: tabular-nums; }
-main.grid {
+.categories {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.category > summary {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  position: relative;
+  min-height: 48px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font: 650 1rem/1.4 var(--font-ui);
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  cursor: pointer;
+}
+.category > summary::-webkit-details-marker { display: none; }
+.category > summary:hover { border-color: #cfac8a; background: #fef9f2; }
+.category > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.category > summary::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  margin: 0 4.5px;
+  border: solid #89664c;
+  border-width: 2px 2px 0 0;
+  transform: translateX(-2px) rotate(45deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .category > summary::before { transition: transform 0.14s ease; }
+}
+.category[open] > summary { background: #fbefe3; border-color: #e5c7ac; color: #824121; }
+.category[open] > summary::before { border-color: #a95325; transform: translateY(-2px) rotate(135deg); }
+.category[open] > summary::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  width: 4px;
+  top: 6px;
+  bottom: 6px;
+  background: var(--accent);
+  border-radius: 0 3px 3px 0;
+}
+.category > .grid { margin: 12px 0 4px; }
+.category .panel { align-self: start; }
+.category .panel-body:empty { min-height: 0; }
+main.grid, .category > .grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-4);
 }
 @media (max-width: 900px) {
-  main.grid { grid-template-columns: 1fr; }
+  main.grid, .category > .grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .category > summary { font-size: 15px; }
+  .category > .grid { gap: 10px; }
+  .dashboard-controls, .category .panel-controls { column-gap: 12px; }
+  .category .panel-controls { width: 100%; justify-content: space-between; }
+  .category .range-control { gap: 5px; }
+  .category .panel-title h2 { font-size: 1rem; }
+}
+@media (max-width: 385px) {
+  .category .panel-controls .range-control { display: grid; }
+  .category .panel-controls { align-items: flex-end; }
+}
+@media (scripting: none) {
+  .categories :is(.compact-toggle, .zoom-reset, .panel-controls .range-control),
+  #toggle-categories { display: none; }
+  .category .panel-header { margin-bottom: 0; }
 }
 main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
 .panel {

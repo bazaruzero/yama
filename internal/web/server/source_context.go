@@ -5,11 +5,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/web/agent"
-	"github.com/bazaruzero/yama/internal/web/config"
 )
 
 type sourceView struct {
@@ -24,7 +22,7 @@ type bannerView struct {
 	SourceError, UseCurrentSourceURL              string
 }
 
-func (s *Server) loadDashboardSource(r *http.Request, graphs []config.Graph, interval time.Duration, q url.Values, global timeRange, now time.Time) (sourceView, []panelView) {
+func (s *Server) loadDashboardSource(r *http.Request, q url.Values, focused *panelView) sourceView {
 	expected, pinned, err := source.ParseSelector(r.URL.RawQuery)
 	view := sourceView{Follow: !pinned, Endpoint: "Unavailable", requestedID: expected}
 	if err != nil {
@@ -41,18 +39,21 @@ func (s *Server) loadDashboardSource(r *http.Request, graphs []config.Graph, int
 				view.Banner.SourceError = "The selected metrics source does not match the agent’s current source."
 				break
 			}
-			panels, conflict := s.fetchPanels(r.Context(), graphs, interval, q, r.URL.RawQuery, global, now, desc.ID)
-			if conflict != nil {
-				continue
+			if focused != nil {
+				panel, conflict := s.fetchPanel(r.Context(), *focused, q, desc.ID)
+				if conflict != nil {
+					continue
+				}
+				*focused = panel
+				view.Banner.BackendDown = panel.State == stateError
+				s.conn.set(r.Context(), desc.ID, !view.Banner.BackendDown)
+			} else {
+				view.Banner.BackendDown = s.conn.failed(desc.ID)
 			}
 			view.ID = desc.ID
 			view.Endpoint = agent.FormatEndpoint(desc.Host, desc.Port) + "/" + desc.Database
 			view.Banner.SourceChanged = !pinned && q.Get("source-changed") == "1"
-			for _, panel := range panels {
-				view.Banner.BackendDown = view.Banner.BackendDown || panel.State == stateError
-			}
-			s.conn.set(desc.ID, !view.Banner.BackendDown)
-			return view, panels
+			return view
 		}
 	}
 	if view.Blocked {
@@ -60,8 +61,10 @@ func (s *Server) loadDashboardSource(r *http.Request, graphs []config.Graph, int
 	} else {
 		view.Banner.SourceUnavailable = true
 	}
-	panels, _ := s.fetchPanels(r.Context(), graphs, interval, q, r.URL.RawQuery, global, now, "")
-	return view, panels
+	if focused != nil {
+		focused.State = stateError
+	}
+	return view
 }
 
 // useCurrentSourceURL preserves all other query fields verbatim, including

@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 const {family, from, launch, snapshot} = require('./dynamic_fixture.cjs');
 
 const wait = 'Wait Event Types';
@@ -57,6 +58,7 @@ async function open(t, fixture, hours, {deviceScaleFactor = 1, panel, width = 88
   });
   const route = panel ? 'chart' + view(hours) + '&panel=' + encodeURIComponent(panel) : view(hours);
   assert.ok((await page.goto(fixture.origin + '/' + route)).ok());
+  if (!panel) await showGraphs(page);
   return page;
 }
 
@@ -259,7 +261,7 @@ test('close timestamps keep the existing spacing elsewhere in a sparse plot', {t
   assert.ok(sparse.besideGrid.some(pixel => pixel[1] > 170), 'sparse fixture shows column gaps');
 
   fixture.useSnapshots([...history.slice(0, 60), snapshot(timestamp(2361), readings()), ...history.slice(60)]);
-  await swapChart(page, svg, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  await swapChart(page, svg, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
   const mixed = await bandPixels(page, svg, selected);
   for (let i = 0; i < mixed.besideGrid.length; i++) {
     sameColor([mixed.besideGrid[i]], sparse.besideGrid[i], 'spacing in the spacious part of the chart', 4);
@@ -436,7 +438,7 @@ test('fetched interval zoom, series selection and refresh preserve paint and int
   await swapChart(page, svg, () => graph(page, wait).locator('button[data-series="we.Lock"]').press('Enter'));
   assert.equal(await svg.locator('.stack-bar[data-series="we.CPU"]').count(), 0);
   sameColor((await bandPixels(page, svg, lock)).onGrid, lockColor, 'selected Lock retains its color');
-  await swapChart(page, svg, () => page.getByRole('button', {name: 'Refresh now'}).click());
+  await swapChart(page, svg, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
   sameColor((await bandPixels(page, svg, lock)).onGrid, lockColor, 'refresh keeps the selected band solid');
 });
 

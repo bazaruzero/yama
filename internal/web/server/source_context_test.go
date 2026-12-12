@@ -40,7 +40,7 @@ func sourcePoint(w http.ResponseWriter, r *http.Request, id string, value int) {
 	fmt.Fprintf(w, `[{"timestamp":%q,"value":%d}]`, to.Add(-time.Second).Format(time.RFC3339Nano), value)
 }
 
-func TestSourceConflictDuringInitialRender(t *testing.T) {
+func TestSourceConflictDuringStandaloneRender(t *testing.T) {
 	a := testSource(t, "db-a", "before")
 	b := testSource(t, "db-b", "after")
 	for _, tc := range []struct {
@@ -64,7 +64,7 @@ func TestSourceConflictDuringInitialRender(t *testing.T) {
 			var mu sync.Mutex
 			selectors := make(map[int32][]string)
 			held := make(chan struct{})
-			conflict := make(chan struct{})
+			canceled := make(chan struct{})
 			arrived := map[int32]chan struct{}{1: make(chan struct{}), 2: make(chan struct{})}
 			ts := newRawTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v1/source" {
@@ -88,12 +88,8 @@ func TestSourceConflictDuringInitialRender(t *testing.T) {
 				switch {
 				case n == 1 && strings.Contains(r.URL.Path, "/held/"):
 					close(held)
-					select {
-					case <-conflict:
-					case <-r.Context().Done():
-						return
-					}
-					sourcePoint(w, r, a.ID, 8117)
+					<-r.Context().Done()
+					close(canceled)
 				case n == 1 && strings.Contains(r.URL.Path, "/changed/"):
 					select {
 					case <-held:
@@ -107,8 +103,6 @@ func TestSourceConflictDuringInitialRender(t *testing.T) {
 					}
 					w.Header().Set(source.IDHeader, b.ID)
 					w.WriteHeader(http.StatusConflict)
-					w.(http.Flusher).Flush()
-					close(conflict)
 				case n <= 1:
 					sourcePoint(w, r, a.ID, 8117)
 				case tc.secondConflict && strings.Contains(r.URL.Path, "/changed/"):
@@ -123,14 +117,18 @@ func TestSourceConflictDuringInitialRender(t *testing.T) {
 					sourcePoint(w, r, tc.rediscovery.ID, 8229)
 				}
 			}, []config.Graph{
-				{Name: "First", Metric: config.MetricList{"held", "changed"}},
-				{Name: "Second", Metric: config.MetricList{"independent"}},
+				{Name: "First", Metric: config.MetricList{"held", "changed", "independent"}},
 			})
-			path := "/?refresh=off"
+			path := "/chart?panel=First&refresh=off"
 			if tc.pin {
 				path += "&source=" + a.ID
 			}
 			page := get(t, ts.URL+path)
+			select {
+			case <-canceled:
+			case <-time.After(time.Second):
+				t.Fatal("source conflict did not cancel the overlapping history request")
+			}
 			if got := discovered.Load(); got != 2 {
 				t.Errorf("discovered %d times, want one initial discovery and one retry", got)
 			}
@@ -181,13 +179,15 @@ func TestBoundChartLinkSourceMismatch(t *testing.T) {
 		}
 		metrics.Add(1)
 		if r.URL.Query().Get("source") != desc.ID {
-			t.Error("successful page used a metric selector different from its discovery")
+			w.Header().Set(source.IDHeader, desc.ID)
+			w.WriteHeader(http.StatusConflict)
+			return
 		}
 		sourcePoint(w, r, desc.ID, 3927)
 	}, []config.Graph{{Name: "A", Metric: config.MetricList{"m", "n"}}})
 
 	page := get(t, ts.URL+"/?range=15m&refresh=off&p.A.series=m&p.A.compact=1&source-changed=1")
-	if discoveries.Load() != 1 || metrics.Load() != 1 || !strings.Contains(page, `data-follow-source="true"`) ||
+	if discoveries.Load() != 1 || metrics.Load() != 0 || !strings.Contains(page, `data-follow-source="true"`) ||
 		!strings.Contains(page, "Metrics source changed") {
 		t.Errorf("initial live load made %d discoveries and %d metric requests or lacked the live flag or notice", discoveries.Load(), metrics.Load())
 	}
@@ -196,11 +196,18 @@ func TestBoundChartLinkSourceMismatch(t *testing.T) {
 	if link != want {
 		t.Errorf("native link = %q, want %q", link, want)
 	}
+	if chart := get(t, ts.URL+link); metrics.Load() != 1 || !strings.Contains(chart, `data-value="3927.00"`) {
+		t.Error("native link did not fetch the selected series from its verified source")
+	}
 	current.Store(&b)
+	status, header, body := requestChartView(t, ts.URL+"/panels/A?p.A.series=m&source="+a.ID, true)
+	if status != http.StatusConflict || header.Get(source.IDHeader) != b.ID || body != "" {
+		t.Error("first panel fetch did not reject a source change after discovery")
+	}
 	for _, rawSource := range []string{"source=" + a.ID, "source=", "source=" + b.ID + "&%73ource=%ZZ"} {
 		query := "panel=A&range=15m&refresh=off&p.A.series=m&p.A.compact=1&notes=%2f&" + rawSource + "&source-changed=1"
 		page := get(t, ts.URL+"/chart?"+query)
-		if metrics.Load() != 1 {
+		if metrics.Load() != 2 {
 			t.Error("a blocked document requested metric data")
 		}
 		assertNoSourceReadings(t, page)
@@ -277,6 +284,9 @@ func TestSourceHeaderRoles(t *testing.T) {
 			if label != want.label || !regexp.MustCompile(`^`+want.endpointPattern+`$`).MatchString(endpoint) {
 				t.Errorf("GET %s: row %d = %q %q, want %q matching %s", path, i+1, label, endpoint, want.label, want.endpointPattern)
 			}
+		}
+		if path == "/" {
+			page = getPanelBody(t, ts.URL, page, "A")
 		}
 		if !strings.Contains(page, "No data in the last 15m") {
 			t.Errorf("%s lost no-data view", path)

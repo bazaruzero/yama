@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const {after, before, beforeEach, test: nodeTest} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 const {family, first, second, from, to, times, view, sample, snapshot, launch} = require('./dynamic_fixture.cjs');
 
 const field = 'p.Wait activity.dynamic_series';
@@ -42,6 +43,7 @@ async function open(t, address = view, options = {}, engine = fixture) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await page.goto(engine.origin + address);
+  if (address.startsWith('/?') && options.javaScriptEnabled !== false) await showGraphs(page);
   return page;
 }
 
@@ -65,6 +67,7 @@ async function followHistory(page, direction) {
   await page[direction]();
   await response;
   await loaded;
+  await showGraphs(page);
 }
 
 function completed(promise, description) {
@@ -74,7 +77,7 @@ function completed(promise, description) {
 }
 
 function refresh(page) {
-  return page.getByRole('button', {name: 'Refresh now'}).click();
+  return page.getByRole('button', {name: 'Refresh', exact: true}).click();
 }
 
 async function drag(page, start, end, target = chart(page)) {
@@ -109,22 +112,46 @@ test('dashboard entries stay collapsed while scripts load and remain readable wi
     await ready;
     await route.continue();
   });
-  const heights = () => page.locator('.panel').evaluateAll(nodes => nodes.map(node => node.offsetHeight));
-  let initial;
   try {
     await page.goto(fixture.origin + view, {waitUntil: 'commit'});
-    await page.waitForFunction(() => document.readyState === 'interactive' && document.querySelector('.legend-chip') &&
-      getComputedStyle(document.querySelector('.panel')).paddingTop !== '0px');
-    initial = await heights();
-    assert.equal(await page.locator('.legend-chip:visible').count(), 0);
+    await page.waitForFunction(() => document.readyState === 'interactive' && document.querySelector('.category'));
+    assert.equal(await page.locator('.category[open], .legend-chip').count(), 0);
+    assert.ok(fixture.requests.every(request => request.kind === 'discover'));
   } finally {
     release();
   }
   await page.waitForLoadState();
-  assert.deepEqual(await heights(), initial, 'the controls replace reserved space without moving later panels');
+  // Measure each first fragment before the dashboard installs its legend divider.
+  await page.evaluate(() => {
+    document.addEventListener('htmx:afterSwap', event => {
+      const panel = event.detail.target.closest('.panel');
+      panel.dataset.initialHeight = panel.offsetHeight;
+      panel.dataset.visibleEntries = panel.querySelector('.legend-chip').offsetHeight;
+    }, true);
+  });
+  await showGraphs(page);
+  for (const graph of await page.locator('.panel').all()) {
+    assert.equal(await graph.getAttribute('data-visible-entries'), '0');
+    assert.ok(await graph.locator('.legend-toggle').isVisible());
+    assert.equal(await graph.evaluate(node => node.offsetHeight), Number(await graph.getAttribute('data-initial-height')),
+      'the controls replace reserved space without moving later panels');
+  }
+  assert.equal(await page.locator('.legend-chip:visible').count(), 0);
+
   const fallback = await open(t, view, {javaScriptEnabled: false});
-  assert.equal(await fallback.locator('.legend-chip:visible').count(), 4);
-  assert.match(await chip(fallback, 'CPU').innerText(), /min 0.*max 2.*mean 1.00/);
+  await fallback.locator('details.category > summary').click();
+  for (const [name, count, summary] of [
+    ['Wait activity', 3, /CPU.*min 0.*max 2.*mean 1.00/],
+    ['Total', 1, /total.*current 0.*min 0.*max 10.*mean 3.80/],
+  ]) {
+    const popup = fallback.waitForEvent('popup');
+    await fallback.getByRole('link', {name: 'Open chart ' + name + ' in a new tab'}).click();
+    const standalone = await popup;
+    await standalone.waitForLoadState();
+    assert.equal(await standalone.locator('.legend-chip:visible').count(), count);
+    assert.match(await standalone.locator('.legend').innerText(), summary);
+    await standalone.close();
+  }
 });
 
 async function checkTable(graph) {
@@ -207,6 +234,8 @@ test('dashboard dividers disclose each legend independently without changing the
   assert.deepEqual(await observations(page), plots);
   assert.deepEqual(requests, []);
   await page.reload();
+  await showGraphs(page);
+  assert.equal(await page.locator('.legend').count(), 3);
   assert.deepEqual(await expanded(), []);
 });
 
@@ -795,6 +824,7 @@ test('malformed and wrong-family filters fall back to all in local redraws and n
   await fetchPanel(page, () => refresh(page));
   assert.deepEqual(await selected(page), ['CPU', 'IO', 'Lock'], 'the malformed duplicate must keep its fallback across requests');
   await page.goto(fixture.origin + view + '&' + urlField(field, filter('include', ['CPU'], 'other')));
+  await showGraphs(page);
   assert.equal(new URL(await link(page).getAttribute('href'), fixture.origin).searchParams.has(field), false);
   await divider(page).click();
   await chip(page, 'Lock').press('Enter');
@@ -934,7 +964,7 @@ test('source transition freezes dynamic and ordinary panels before a late old-so
   }, {times: 1});
   fixture.useSource(second);
   // Dispatch before awaiting the deliberately held navigation.
-  await page.getByRole('button', {name: 'Refresh now'}).evaluate(button => button.click());
+  await page.getByRole('button', {name: 'Refresh', exact: true}).evaluate(button => button.click());
   await completed(navigationReady.promise, 'navigation to the replacement source');
   oldGate.resolve();
   await completed(oldDone.promise, 'delivery of the cancelled A fragment');
@@ -943,6 +973,7 @@ test('source transition freezes dynamic and ordinary panels before a late old-so
   const frozen = await page.evaluate(() => JSON.parse(sessionStorage.getItem('source-transition-counts') ?? '[]'));
   assert.ok(frozen.length && frozen.every(count => count === 0), 'the old document clears both charts and stays empty');
   assert.equal(params(page).get('source'), second.source_id);
+  await showGraphs(page);
   assert.deepEqual(await selected(page), ['CPU', 'Timeout']);
   assert.deepEqual(bounds(page), [new URL(zoomed).searchParams.get(prefix + 'from'), new URL(zoomed).searchParams.get(prefix + 'to')]);
   assert.deepEqual(new Set((await observations(page)).map(row => row[2])), new Set([9, 3]));

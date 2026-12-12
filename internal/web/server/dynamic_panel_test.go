@@ -453,12 +453,14 @@ func TestDynamicPanelSplitCancellation(t *testing.T) {
 }
 
 func TestDynamicPanelSourceConflict(t *testing.T) {
-	for _, conflictRoute := range []string{dynamicTestRoute, "/api/v1/metrics/named/data"} {
-		t.Run(conflictRoute, func(t *testing.T) {
+	for _, tc := range []struct{ panel, route, reading string }{
+		{"Waits", dynamicTestRoute, `data-series="replacement"`},
+		{"Named", "/api/v1/metrics/named/data", `data-value="7282.00"`},
+	} {
+		t.Run(tc.panel, func(t *testing.T) {
 			a := testSource(t, "db-a", "before")
 			b := testSource(t, "db-b", "after")
 			var discoveries, replacementReads atomic.Int32
-			held, canceled := make(chan struct{}), make(chan struct{})
 			ts := newRawTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v1/source":
@@ -468,7 +470,7 @@ func TestDynamicPanelSourceConflict(t *testing.T) {
 						json.NewEncoder(w).Encode(b)
 					}
 					return
-				case dynamicTestRoute, "/api/v1/metrics/named/data":
+				case tc.route:
 				default:
 					t.Errorf("unexpected agent path %s", r.URL.Path)
 					http.NotFound(w, r)
@@ -478,19 +480,8 @@ func TestDynamicPanelSourceConflict(t *testing.T) {
 					if id := r.URL.Query().Get("source"); id != a.ID {
 						t.Errorf("initial read used source %q", id)
 					}
-					if r.URL.Path == conflictRoute {
-						select {
-						case <-held:
-						case <-r.Context().Done():
-							return
-						}
-						w.Header().Set(source.IDHeader, b.ID)
-						w.WriteHeader(http.StatusConflict)
-					} else {
-						close(held)
-						<-r.Context().Done()
-						close(canceled)
-					}
+					w.Header().Set(source.IDHeader, b.ID)
+					w.WriteHeader(http.StatusConflict)
 					return
 				}
 				replacementReads.Add(1)
@@ -503,19 +494,12 @@ func TestDynamicPanelSourceConflict(t *testing.T) {
 					sourcePoint(w, r, b.ID, 7282)
 				}
 			}, []config.Graph{testDynamicGraph("Waits"), {Name: "Named", Metric: config.MetricList{"named"}}})
-			page := get(t, ts.URL+"/?refresh=off")
-			if discoveries.Load() != 2 || replacementReads.Load() != 2 {
-				t.Fatalf("got %d discovery calls and %d replacement reads, want 2 of each", discoveries.Load(), replacementReads.Load())
+			page := get(t, ts.URL+"/chart?refresh=off&panel="+tc.panel)
+			if discoveries.Load() != 2 || replacementReads.Load() != 1 {
+				t.Fatalf("got %d discovery calls and %d replacement reads, want 2 and 1", discoveries.Load(), replacementReads.Load())
 			}
-			select {
-			case <-canceled:
-			case <-time.After(time.Second):
-				t.Fatal("the overlapping request for A was not canceled")
-			}
-			if !strings.Contains(page, "data-source-id=\""+b.ID+"\"") ||
-				!strings.Contains(page, "data-series=\"replacement\"") || !strings.Contains(page, "data-value=\"7282.00\"") ||
-				strings.Contains(page, a.ID) {
-				t.Error("the page did not replace the entire batch with B's readings")
+			if !strings.Contains(page, "data-source-id=\""+b.ID+"\"") || !strings.Contains(page, tc.reading) || strings.Contains(page, a.ID) {
+				t.Error("the standalone chart did not replace A with B's readings")
 			}
 		})
 	}
@@ -574,7 +558,9 @@ func TestDynamicPanelErrors(t *testing.T) {
 				}
 			}, []config.Graph{testDynamicGraph("Waits"), {Name: "Named", Metric: config.MetricList{"named"}}})
 			page := get(t, ts.URL+"/?refresh=off"+strings.ReplaceAll(fixed, "&", "&p.Waits."))
-			if !strings.Contains(page, tc.want) || !strings.Contains(page, "data-value=\"7282.00\"") || strings.Contains(page, "banner-down") {
+			waits := getPanelBody(t, ts.URL, page, "Waits")
+			named := getPanelBody(t, ts.URL, page, "Named")
+			if !strings.Contains(waits, tc.want) || !strings.Contains(named, "data-value=\"7282.00\"") || strings.Contains(page, "banner-down") {
 				t.Error("the dynamic state did not stay local alongside verified ordinary data")
 			}
 			status, headers, body := requestChartView(t, ts.URL+"/panels/Waits?source="+desc.ID+fixed, true)
@@ -677,16 +663,17 @@ func TestDynamicNativeLink(t *testing.T) {
 					t.Error("the independent focused view lost its pin or category filter")
 				}
 			}
-			if got := strings.Contains(page, "class=\"dynamic-show-all\""); got != tc.showAll {
+			fragment := getPanelBody(t, ts.URL, page, panel)
+			if got := strings.Contains(fragment, "class=\"dynamic-show-all\""); got != tc.showAll {
 				t.Errorf("Show all action present = %t, want %t", got, tc.showAll)
 			}
-			if got := strings.Contains(page, "data-series=\"a,b./+\" aria-pressed=\"true\""); got != (tc.projected == "") {
+			if got := strings.Contains(fragment, "data-series=\"a,b./+\" aria-pressed=\"true\""); got != (tc.projected == "") {
 				t.Error("category visibility differs from the validated native filter")
 			}
-			if tc.showAll && !strings.Contains(page, "No selected categories") {
+			if tc.showAll && !strings.Contains(fragment, "No selected categories") {
 				t.Error("missing empty-selection state")
 			}
-			coverage := regexp.MustCompile("<div data-updated-at=\"[^\"]+\"><script class=\"dynamic-zoom-data\" type=\"application/json\">([^<]+)</script>").FindStringSubmatch(page)
+			coverage := regexp.MustCompile("<div data-updated-at=\"[^\"]+\"><script class=\"dynamic-zoom-data\" type=\"application/json\">([^<]+)</script>").FindStringSubmatch(fragment)
 			if len(coverage) != 2 || !json.Valid([]byte(coverage[1])) || !strings.Contains(coverage[1], "\"key\":\"a,b./+\",\"value\":0") ||
 				!strings.Contains(coverage[1], "\"sourceId\":\""+desc.ID+"\"") {
 				t.Error("complete original snapshots are missing from the fresh fragment root")
@@ -803,6 +790,12 @@ func TestDynamicPanelLineMode(t *testing.T) {
 	for _, route := range []string{"/", "/chart"} {
 		t.Run(route, func(t *testing.T) {
 			body := get(t, ts.URL+route+"?"+q.Encode())
+			if route == "/" {
+				if !strings.Contains(body, "data-family-lines") {
+					t.Error("dashboard lost line mode before first expansion")
+				}
+				body = getPanelBody(t, ts.URL, body, "Users")
+			}
 			for _, user := range []string{"application", "postgres"} {
 				if !strings.Contains(body, `<path class="line" data-series="`+user+`"`) {
 					t.Errorf("%s did not render the configured independent line for %s", route, user)

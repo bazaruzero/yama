@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 const {family, from, launch, snapshot, times, to, view} = require('./dynamic_fixture.cjs');
 
 const warningMarkup = 'Warning </script> <em>&</em>';
@@ -81,6 +82,7 @@ async function open(t, url = view, options) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   assert.ok((await page.goto(fixture.origin + url)).ok());
+  if (url.startsWith('/?')) await showGraphs(page);
   return page;
 }
 
@@ -174,7 +176,7 @@ test('thresholds at 80 and 95 survive a quiet local zoom and a fetched chart ref
   const initial = await chart(graph).elementHandle();
   const refreshed = page.waitForResponse(response =>
     new URL(response.url()).pathname === '/panels/Limits' && response.request().headers()['hx-request'] === 'true');
-  await page.getByRole('button', {name: 'Refresh now'}).click();
+  await page.getByRole('button', {name: 'Refresh', exact: true}).click();
   assert.ok((await refreshed).ok());
   await initial.waitForElementState('hidden');
   await checkThresholds(graph, limits);
@@ -189,7 +191,7 @@ test('thresholds at 80 and 95 survive a quiet local zoom and a fetched chart ref
   const original = await chart(standalonePanel).elementHandle();
   const reply = focused.waitForResponse(response =>
     new URL(response.url()).pathname === '/chart' && response.request().headers()['hx-request'] === 'true');
-  await focused.getByRole('button', {name: 'Refresh now'}).click();
+  await focused.getByRole('button', {name: 'Refresh', exact: true}).click();
   assert.ok((await reply).ok());
   await original.waitForElementState('hidden');
   await focused.setViewportSize({width: 820, height: 700});

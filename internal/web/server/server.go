@@ -45,9 +45,13 @@ type connectivity struct {
 	ok       bool
 }
 
-func (c *connectivity) set(sourceID string, ok bool) {
+func (c *connectivity) set(ctx context.Context, sourceID string, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Closing a category can cancel the request while the agent is healthy.
+	if ctx.Err() != nil {
+		return
+	}
 	c.sourceID = sourceID
 	c.ok = ok
 }
@@ -111,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 type panelView struct {
+	Index                   int
 	UpdatedAt               string
 	Legend                  template.HTML
 	Presets                 []string
@@ -118,7 +123,7 @@ type panelView struct {
 	Graph                   config.Graph
 	PanelURL                string
 	ChartURL                string
-	Interval                string
+	ChartAvailable          bool
 	State                   string
 	Compact                 bool
 	Chart                   template.HTML
@@ -126,21 +131,45 @@ type panelView struct {
 	DynamicZoomData         template.JS
 	Message                 string
 	ShowAllDynamicSeries    bool
-	dynamicFilter           string
+	filter                  dynamicFilter
+	selected                timeRange
+}
+
+type categoryView struct {
+	Name   string
+	Panels []*panelView
+}
+
+func groupPanels(views []panelView) []categoryView {
+	groups := []categoryView{{Name: "Default"}}
+	index := map[string]int{"": 0, "Default": 0}
+	for i := range views {
+		name := views[i].Graph.Category
+		n, found := index[name]
+		if !found {
+			n = len(groups)
+			index[name] = n
+			groups = append(groups, categoryView{Name: name})
+		}
+		groups[n].Panels = append(groups[n].Panels, &views[i])
+	}
+	if len(groups[0].Panels) == 0 {
+		groups = groups[1:]
+	}
+	return groups
 }
 
 type dashboardView struct {
-	RefreshValue, DefaultRefresh, UpdatedAt string
-	RefreshSeconds, DefaultRefreshSeconds   float64
-	Presets                                 []string
-	RangeValue                              string
-	RangeFrom, RangeTo                      string
-	Interval                                string
-	WebEndpoint, AgentHost                  string
-	Source                                  sourceView
-	Panels                                  []panelView
-	SingleChart                             bool
-	PageTitle                               string
+	RefreshValue, DefaultRefresh          string
+	RefreshSeconds, DefaultRefreshSeconds float64
+	Presets                               []string
+	RangeValue                            string
+	RangeFrom, RangeTo                    string
+	WebEndpoint, AgentHost                string
+	Source                                sourceView
+	Categories                            []categoryView
+	SingleChart                           *panelView
+	PageTitle                             string
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
@@ -148,14 +177,25 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	s.renderDashboard(w, r, s.graphs, false)
 }
 
-// renderDashboard fetches initial panel content concurrently so a slow
-// agent cannot serialize the page's data requests.
+// Dashboard panels need their controls and source-bound links on entry.
+// Only a standalone chart needs history before the first interaction.
 func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs []config.Graph, singleChart bool) {
 	q := r.URL.Query()
 	interval := refreshInterval(q, s.cfg.Refresh.EffectiveInterval())
 	global := dashboardRange(q)
-	now := s.now().UTC()
-	scope, views := s.loadDashboardSource(r, graphs, interval, q, global, now)
+	views := make([]panelView, len(graphs))
+	for i, graph := range graphs {
+		views[i] = panelMetadata(graph, q, r.URL.RawQuery, global)
+		views[i].Index = i
+	}
+	var focused *panelView
+	var categories []categoryView
+	if singleChart {
+		focused = &views[0]
+	} else {
+		categories = groupPanels(views)
+	}
+	scope := s.loadDashboardSource(r, q, focused)
 	q.Del("source")
 	if scope.ID != "" {
 		q.Set("source", scope.ID)
@@ -165,18 +205,27 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		q.Set("source", scope.requestedID)
 	}
 	for i := range views {
-		views[i].ChartURL = chartViewURL(views[i].Graph.Name, q, views[i].dynamicFilter)
+		panel := &views[i]
+		panel.ChartAvailable = scope.ID != ""
+		panel.ChartURL = chartViewURL(panel.Graph.Name, q, panel.filter.value)
+		switch panel.Graph.Name {
+		case ".", "..", "/":
+			// These names can be normalized away as path segments.
+			panel.PanelURL = panel.ChartURL
+		default:
+			panel.PanelURL = panel.selected.panelURL(panel.Graph.Name, scope.ID, panel.filter.value)
+		}
 	}
 
 	title := "YAMA Dashboard"
-	if singleChart {
-		views[0].PanelURL = views[0].ChartURL
+	if focused != nil {
+		focused.PanelURL = focused.ChartURL
 		if scope.ID == "" {
 			// A discovery probe is unbound. Leave the browser URL pinned.
 			q.Del("source")
-			views[0].PanelURL = chartViewURL(graphs[0].Name, q, views[0].dynamicFilter)
+			focused.PanelURL = chartViewURL(focused.Graph.Name, q, focused.filter.value)
 		}
-		title = graphs[0].Name + " — YAMA"
+		title = focused.Graph.Name + " — YAMA"
 	}
 	var from, to string
 	if global.preset == "" {
@@ -188,9 +237,8 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		webEndpoint = agent.FormatEndpoint(s.webHost, addr.Port)
 	}
 	s.render(w, http.StatusOK, "dashboard.tmpl", dashboardView{
-		Interval:     interval.String(),
 		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
-		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(), UpdatedAt: now.Format(time.RFC3339Nano),
+		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(),
 		WebEndpoint: webEndpoint,
 		AgentHost:   s.agentHost,
 		Source:      scope,
@@ -198,8 +246,8 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		RangeValue:  global.value(),
 		RangeFrom:   from,
 		RangeTo:     to,
-		Panels:      views,
-		SingleChart: singleChart,
+		Categories:  categories,
+		SingleChart: focused,
 		PageTitle:   title,
 	})
 }
@@ -224,16 +272,17 @@ func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, g config.Gr
 		return
 	}
 	q := r.URL.Query()
-	views, conflict := s.fetchPanels(r.Context(), []config.Graph{g}, s.cfg.Refresh.EffectiveInterval(), q, r.URL.RawQuery, dashboardRange(q), s.now().UTC(), id)
+	panel := panelMetadata(g, q, r.URL.RawQuery, dashboardRange(q))
+	view, conflict := s.fetchPanel(r.Context(), panel, q, id)
 	if conflict != nil {
 		writeSourceConflict(w, conflict.CurrentID)
 		return
 	}
-	if views[0].State != stateDynamicUnavailable {
-		s.conn.set(id, views[0].State != stateError)
+	if view.State != stateDynamicUnavailable {
+		s.conn.set(r.Context(), id, view.State != stateError)
 	}
 	w.Header().Set(source.IDHeader, id)
-	s.render(w, http.StatusOK, "panelbody.tmpl", views[0])
+	s.render(w, http.StatusOK, "panelbody.tmpl", view)
 }
 
 // handleBanner returns the connectivity banner fragment: a visible
@@ -248,29 +297,7 @@ func (s *Server) handleBanner(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "banner.tmpl", bannerView{BackendDown: s.conn.failed(id)})
 }
 
-// fetchPanels shares one source and cancellation context across the load.
-// A verified conflict invalidates the entire set, even if a series succeeded.
-func (s *Server) fetchPanels(ctx context.Context, graphs []config.Graph, interval time.Duration, q url.Values, rawQuery string, global timeRange, now time.Time, sourceID string) ([]panelView, *agent.SourceConflict) {
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	views := make([]panelView, len(graphs))
-	var wg sync.WaitGroup
-	for i, graph := range graphs {
-		wg.Go(func() {
-			views[i] = s.fetchPanel(ctx, cancel, graph, interval, q, rawQuery, global, now, sourceID)
-		})
-	}
-	wg.Wait()
-	var conflict *agent.SourceConflict
-	errors.As(context.Cause(ctx), &conflict)
-	return views, conflict
-}
-
-// fetchPanel builds the panel view for one graph, fetching every series'
-// points for the effective display window from the agent concurrently. Any
-// series fetch failing marks the panel as error; a chart renders when at
-// least one series has data in the window.
-func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc, g config.Graph, interval time.Duration, q url.Values, rawQuery string, selected timeRange, now time.Time, sourceID string) panelView {
+func panelMetadata(g config.Graph, q url.Values, rawQuery string, selected timeRange) panelView {
 	value := "inherit"
 	if override, ok := readRange(q, "p."+g.Name+"."); ok {
 		selected = override
@@ -280,21 +307,31 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 	if g.Family != "" {
 		filter = readDynamicFilter(q, rawQuery, g.Name, g.Family)
 	}
-	view := panelView{
-		Graph:         g,
-		PanelURL:      selected.panelURL(g.Name, sourceID, filter.value),
-		Presets:       presets,
-		RangeValue:    value,
-		WindowLabel:   selected.label(),
-		Interval:      interval.String(),
-		State:         stateError,
-		Compact:       compactMode(q, g.Name),
-		dynamicFilter: filter.value,
+	return panelView{
+		Graph:       g,
+		Presets:     presets,
+		RangeValue:  value,
+		WindowLabel: selected.label(),
+		Compact:     compactMode(q, g.Name),
+		filter:      filter,
+		selected:    selected,
 	}
-	if sourceID == "" {
-		return view
-	}
-	from, to := selected.bounds(now)
+}
+
+// A verified source conflict invalidates every series in the panel.
+func (s *Server) fetchPanel(ctx context.Context, view panelView, q url.Values, sourceID string) (panelView, *agent.SourceConflict) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	view = s.fetchHistory(ctx, cancel, view, q, sourceID)
+	var conflict *agent.SourceConflict
+	errors.As(context.Cause(ctx), &conflict)
+	return view, conflict
+}
+
+func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFunc, view panelView, q url.Values, sourceID string) panelView {
+	view.State = stateError
+	g := view.Graph
+	from, to := view.selected.bounds(s.now().UTC())
 	prefix := g.SharedMetricPrefix()
 	window := chart.Options{
 		From: from, To: to, Panel: g.Name, CompactYAxis: view.Compact,
@@ -302,7 +339,7 @@ func (s *Server) fetchPanel(ctx context.Context, cancel context.CancelCauseFunc,
 		FamilyLines: g.FamilyLines, Rate: g.Rate, Thresholds: g.Thresholds,
 	}
 	if g.Family != "" {
-		return s.fetchDynamicPanel(ctx, cancel, view, filter, window, sourceID)
+		return s.fetchDynamicPanel(ctx, cancel, view, view.filter, window, sourceID)
 	}
 
 	visible := visibleSeries(q, g.Name, g.Metric)

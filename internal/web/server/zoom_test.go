@@ -129,7 +129,7 @@ func TestZoomAssetDelivery(t *testing.T) {
 		"/static/zoom.js?v=series-labels-1",
 		"/static/stacked.js?v=series-labels-1",
 		"/static/column-paint.js?v=1",
-		"/static/app.js?v=chart-hover-crosshair-1",
+		"/static/app.js?v=graph-categories-1",
 	} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(ts.URL + path)
@@ -172,7 +172,7 @@ func TestPanelZoomSnapshot(t *testing.T) {
 	empty := []observation{}
 	metadata := regexp.MustCompile(`(?s)<div data-updated-at="([^"]+)">\s*<script class="zoom-data" type="application/json">(.*?)</script>`)
 
-	for _, route := range []struct{ name, path string }{{"dashboard", "/"}, {"fragment", "/panels/Queries"}} {
+	for _, route := range []struct{ name, path string }{{"standalone", "/chart"}, {"fragment", "/panels/Queries"}} {
 		for _, tc := range []struct {
 			name, wantFrom, wantTo string
 			state                  string
@@ -210,6 +210,9 @@ func TestPanelZoomSnapshot(t *testing.T) {
 					}
 				}, []config.Graph{{Name: "Queries", Metric: config.MetricList{"loaded", hidden, "secondary"}}})
 				query := url.Values{"from": {from}, "to": {to}, "p.Queries.series": {"loaded", "secondary"}}
+				if route.path == "/chart" {
+					query.Set("panel", "Queries")
+				}
 				if tc.wantFrom != from {
 					query.Set("p.Queries.from", tc.wantFrom)
 					query.Set("p.Queries.to", tc.wantTo)

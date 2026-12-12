@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs} = require('./dashboard_fixture.cjs');
 const {family, from, launch, sample, snapshot, times, view} = require('./dynamic_fixture.cjs');
 
 const graphsYAML = `graphs:
@@ -60,6 +61,7 @@ async function open(t) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   assert.ok((await page.goto(fixture.origin + view)).ok());
+  await showGraphs(page);
   return page;
 }
 
@@ -243,7 +245,7 @@ test('line gradients stay light through selection, local zoom and standalone bod
   const originalBody = await chart(graph).elementHandle();
   const reply = focused.waitForResponse(response =>
     new URL(response.url()).pathname === '/chart' && response.request().headers()['hx-request'] === 'true');
-  await focused.getByRole('button', {name: 'Refresh now'}).click();
+  await focused.getByRole('button', {name: 'Refresh', exact: true}).click();
   assert.ok((await reply).ok());
   await originalBody.waitForElementState('hidden');
   await check(graph, [0.5], [[0.09, 0]]);

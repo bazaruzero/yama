@@ -162,6 +162,56 @@ graphs:
 	}
 }
 
+func TestLoadGraphsCategory(t *testing.T) {
+	path := writeConfig(t, "graphs.yaml", `
+graphs:
+  - {name: A, metric: count}
+  - {name: B, family: waits, category: "   "}
+  - {name: C, metric: count, category: " Sessions  & IO "}
+  - {name: D, family: waits, category: "Sessions  & IO"}
+  - {name: E, metric: count, category: "sessions  & IO"}
+  - {name: F, family: waits, category: Default}
+  - {name: G, metric: count, category: ""}
+`)
+	cfg, err := LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"", "", "Sessions  & IO", "Sessions  & IO", "sessions  & IO", "Default", ""}
+	if len(cfg.Graphs) != len(want) || cfg.Graphs[3].Family != "waits" || !slices.Equal(cfg.Graphs[2].Metric, MetricList{"count"}) {
+		t.Fatalf("categories changed configured graphs: %+v", cfg.Graphs)
+	}
+	for i, g := range cfg.Graphs {
+		if g.Category != want[i] {
+			t.Errorf("graph %s category = %q, want %q", g.Name, g.Category, want[i])
+		}
+	}
+}
+
+func TestLoadGraphsCategoryRejections(t *testing.T) {
+	for _, value := range []string{"42", "false", "null", "~", "[IO]", "{key: IO}"} {
+		t.Run(value, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Sessions\n    family: waits\n    category: "+value+"\n")
+			_, err := LoadGraphs(path)
+			if err == nil || !strings.Contains(err.Error(), "graphs.yaml") ||
+				!strings.Contains(err.Error(), "Sessions") || !strings.Contains(err.Error(), "category") {
+				t.Fatalf("expected file, graph and category diagnostic, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadGraphsCategoryDoesNotScopeNames(t *testing.T) {
+	path := writeConfig(t, "graphs.yaml", `
+graphs:
+  - {name: A, metric: count, category: Stats}
+  - {name: A, family: waits, category: Sessions}
+`)
+	if _, err := LoadGraphs(path); err == nil || !strings.Contains(err.Error(), `duplicate graph name "A"`) {
+		t.Fatalf("expected duplicate graph error across categories, got %v", err)
+	}
+}
+
 func TestLoadGraphsMetricList(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -82,9 +82,13 @@ func TestCompactAxisHTTPView(t *testing.T) {
 
 			query := "?" + shared.Encode() + tc.query
 			page := get(t, ts.URL+"/"+query)
-			assertRequests(read, other)
+			assertRequests()
 			firstPanel, _, _ := strings.Cut(page, `<section class="panel" data-panel="Other">`)
-			assertMode(firstPanel, true)
+			if !strings.Contains(firstPanel, `class="compact-toggle" aria-pressed="`+strconv.FormatBool(tc.active)+`"`) {
+				t.Error("panel lost compact setting before expansion")
+			}
+			getPanelBody(t, ts.URL, page, "Other")
+			assertRequests(other)
 			link := regexp.MustCompile(`<a class="chart-open" href="([^"]+)"`).FindStringSubmatch(firstPanel)
 			if len(link) < 2 {
 				t.Fatal("selected panel has no native link")
