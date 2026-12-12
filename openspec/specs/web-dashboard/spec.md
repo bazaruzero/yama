@@ -657,11 +657,19 @@ Compact captions SHALL use decimal K/M/B/T suffixes at 10^3/10^6/10^9/10^12, wit
 - **THEN** existing configuration behavior is preserved and unsupported fields remain rejected
 
 ### Requirement: Deployment context in chart headers
-The dashboard and standalone chart SHALL show a compact deployment panel. **Metrics source** SHALL show the verified PostgreSQL host, port, and database behind the readings. **Web UI** SHALL show the frontend process hostname and bound TCP port. **Agent** SHALL show the configured API host and port. On narrow pages the fields SHALL stack in that order. Labels and full values SHALL be readable and selectable without hover. Standalone desktop charts SHALL retain their viewport fit.
+The dashboard and standalone chart SHALL show a compact deployment panel. **Metrics source** SHALL show the verified PostgreSQL host, port, and database behind the readings. **Web UI** SHALL show the frontend process hostname and bound TCP port. **Agent** SHALL show the configured API host and port. When the panel displays the fields side by side, the source and service sections SHALL have equal width. When the dashboard displays two columns of charts, the panel divider SHALL align with the center of the gap between them. On narrow pages the fields SHALL stack in that order. Labels and full values SHALL be readable and selectable without hover. Standalone desktop charts SHALL retain their viewport fit.
 
 #### Scenario: Three distinct hosts
 - **WHEN** the frontend, agent, and PostgreSQL run on separate hosts
-- **THEN** both the dashboard and standalone chart show the same three labeled endpoints, with the Metrics source icon and emphasized address in the wider left section and Web UI above Agent in aligned rows on the right at wide widths
+- **THEN** both the dashboard and standalone chart show the same three labeled endpoints, with the Metrics source icon and emphasized address on the left and Web UI above Agent in aligned rows on the right at widths that allow side-by-side sections
+
+#### Scenario: Two columns of dashboard charts
+- **WHEN** the dashboard displays two columns of chart cards, including after a resize
+- **THEN** the panel stays continuous and its divider is centered over the gap between the chart cards
+
+#### Scenario: One column with a side-by-side header
+- **WHEN** a standalone chart or a one-column dashboard displays the header sections side by side
+- **THEN** the divider bisects the panel
 
 #### Scenario: Web UI behind a reverse proxy
 - **WHEN** users reach the Web UI through a proxy on port `443` while `yama-web` listens on port `9081`

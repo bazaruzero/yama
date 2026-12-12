@@ -428,7 +428,10 @@ The dashboard and standalone chart headers give **Metrics source** the
 primary position. It shows the verified PostgreSQL host, port, and database
 as `host:port/database`. **Web UI** shows the frontend process hostname and
 the TCP port bound by `yama-web`. **Agent** shows the configured API host and
-port. On narrow screens, the service addresses appear below the source.
+port. When the source and services are side by side, their sections are
+equally wide. On a two-column dashboard, the divider lines up with the
+center of the gap between chart columns. On narrow screens, the service
+addresses appear below the source.
 
 For example, an HTTPS proxy on port `443` can forward to `yama-web` on port
 `8081`, and the header will show `web-01:8081` when the process runs on

@@ -135,7 +135,9 @@ async function assertWideDeploymentContext(page, sourceLabel) {
     return {left, right, top, bottom, width, labelX: label.getBoundingClientRect().left,
       valueX: value.getBoundingClientRect().left, valueSize: parseFloat(getComputedStyle(value).fontSize)};
   }));
-  assert.ok(primary.width > web.width && primary.right <= web.left, 'the source has the wider left section');
+  assert.ok(Math.abs(primary.width - web.width) <= 1,
+    `the source and service sections are equally wide (${primary.width}px and ${web.width}px)`);
+  assert.equal(primary.right, web.left, 'the source meets the service section on its right');
   assert.ok(primary.top <= web.top && primary.bottom >= api.bottom, 'the source sits beside both service rows');
   assert.ok(web.bottom <= api.top, 'Web UI is above Agent');
   assert.equal(web.labelX, api.labelX, 'service labels are aligned');
@@ -202,6 +204,31 @@ for (const [view, route] of [['dashboard', '/?'], ['standalone', '/chart?panel=Q
     await screenshot(page, 'deployment-context-' + view + '-wide.png');
   });
 }
+
+test('the dashboard centers the deployment divider as the chart columns reflow', async t => {
+  const height = 960;
+  const page = await open(t, '/?refresh=off&range=1h', {viewport: {width: 1826, height}});
+  const cards = () => page.locator('main.grid > .panel').evaluateAll(panels =>
+    panels.map(panel => panel.getBoundingClientRect().toJSON()));
+  const divider = page.locator('.deployment-source');
+
+  for (const width of [1826, 1365, 901]) {
+    if (width !== 1826) await page.setViewportSize({width, height});
+    const [leftCard, rightCard] = await cards();
+    assert.equal(leftCard.top, rightCard.top, `the cards share a row at ${width}px`);
+    assert.ok(leftCard.right < rightCard.left, `the cards have a gap at ${width}px`);
+    const gapCenter = (leftCard.right + rightCard.left) / 2;
+    const dividerX = await divider.evaluate(source => source.getBoundingClientRect().right);
+    assert.ok(Math.abs(dividerX - gapCenter) <= 1,
+      `the divider at ${dividerX}px aligns with the gap center at ${gapCenter}px at ${width}px`);
+  }
+
+  await page.setViewportSize({width: 900, height});
+  const [firstCard, secondCard] = await cards();
+  assert.equal(firstCard.left, secondCard.left, 'the cards share a column at 900px');
+  assert.ok(firstCard.bottom <= secondCard.top, 'the cards stack at 900px');
+  await assertWideDeploymentContext(page, firstLabel);
+});
 
 test('dashboard defaults to Last 15m and polls after 5s with advanced rolling bounds', async t => {
   const page = await open(t, '/', {}, async page => {
