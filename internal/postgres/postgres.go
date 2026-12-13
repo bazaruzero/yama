@@ -45,6 +45,7 @@ func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration)
 	if err != nil {
 		return nil, err
 	}
+	poolCfg.ConnConfig.RuntimeParams["application_name"] = cfg.ApplicationName
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: invalid connection config: %w", err)

@@ -177,6 +177,7 @@ binaries. Restart the affected binary directly when keeping existing history.
 | `postgres.user` | Required | Role with permission to execute the configured queries |
 | `postgres.password` | `PG_PASSWORD` if empty or omitted | Connection password |
 | `postgres.sslmode` | `prefer` | PostgreSQL connection SSL mode |
+| `postgres.application_name` | `PGAPPNAME`, then `yama monitoring` | Session name in `pg_stat_activity` |
 | `postgres.max_db_connections` | `1` | Maximum concurrent PostgreSQL connections, integer at least 1 |
 | `collector.interval` | `10s` | Default collection interval |
 | `collector.query_timeout` | `3s` | Default timeout per metric query |
@@ -188,6 +189,25 @@ Use duration strings such as `5s` or integer seconds. A metric's effective
 `query_timeout` must be at most its effective `interval`, after applying
 any overrides. For example, use `interval: 1s` and `query_timeout: 1s`
 together when the global timeout is `3s`.
+
+#### Finding agent sessions
+
+At startup, `yama` uses the first nonblank value from `postgres.application_name`,
+`PGAPPNAME`, and `yama monitoring`, in that order. It sends the name on every
+PostgreSQL connection, including replacements. Restart `yama` to apply a new
+name. Changing the name alone preserves the source ID and metric history.
+
+Run this query on the monitored instance to find sessions using the default name.
+
+```sql
+SELECT pid, application_name
+FROM pg_stat_activity
+WHERE application_name = 'yama monitoring';
+```
+
+For a custom name, filter on the value shown in `pg_stat_activity`. To avoid
+truncation or escaping on standard PostgreSQL builds, use at most 63 printable
+ASCII characters.
 
 ## Web Dashboard (yama-web)
 

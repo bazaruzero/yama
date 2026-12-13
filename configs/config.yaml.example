@@ -7,6 +7,8 @@ postgres:
   user: "yama"         # required, with access to run the configured queries
   # password: ""       # empty or omitted reads PG_PASSWORD
   sslmode: "prefer"    # default prefer
+  # A blank or omitted name falls back to PGAPPNAME, then "yama monitoring".
+  # application_name: "yama"
   # max_db_connections: 1  # connection ceiling, integer at least 1
 
 # Use duration strings or integer seconds. Omitted settings use these defaults.

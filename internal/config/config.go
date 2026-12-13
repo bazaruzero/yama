@@ -15,12 +15,13 @@ import (
 
 // PostgresConfig holds the connection fields for the monitored database.
 type PostgresConfig struct {
-	Host     string `yaml:"host"`
-	Port     int    `yaml:"port"`
-	Database string `yaml:"database"`
-	User     string `yaml:"user"`
-	Password string `yaml:"password"`
-	SSLMode  string `yaml:"sslmode"`
+	Host            string `yaml:"host"`
+	Port            int    `yaml:"port"`
+	Database        string `yaml:"database"`
+	User            string `yaml:"user"`
+	Password        string `yaml:"password"`
+	SSLMode         string `yaml:"sslmode"`
+	ApplicationName string `yaml:"application_name"`
 	// MaxDBConnections caps the number of concurrent PostgreSQL connections.
 	// nil means unset (defaults to 1); an explicit value below 1 is rejected.
 	MaxDBConnections *int `yaml:"max_db_connections"`
@@ -62,18 +63,20 @@ type AgentConfig struct {
 }
 
 const (
-	defaultPort         = 5432
-	defaultDatabase     = "postgres"
-	defaultSSLMode      = "prefer"
-	defaultInterval     = 10 * time.Second
-	defaultQueryTimeout = 3 * time.Second
-	defaultDataDir      = "./data"
-	defaultListen       = ":8080"
+	defaultPort            = 5432
+	defaultDatabase        = "postgres"
+	defaultSSLMode         = "prefer"
+	defaultApplicationName = "yama monitoring"
+	defaultInterval        = 10 * time.Second
+	defaultQueryTimeout    = 3 * time.Second
+	defaultDataDir         = "./data"
+	defaultListen          = ":8080"
 )
 
 // LoadAgent reads and validates the agent configuration file, applying
-// documented defaults for all optional fields. The postgres password falls
-// back to the PG_PASSWORD environment variable when not set in the file.
+// documented defaults for all optional fields. The PostgreSQL password falls
+// back to PG_PASSWORD. A blank application name falls back to PGAPPNAME
+// before the default is applied.
 func LoadAgent(path string) (*AgentConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -116,6 +119,16 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	}
 	if cfg.Postgres.Password == "" {
 		cfg.Postgres.Password = os.Getenv("PG_PASSWORD")
+	}
+	if strings.TrimSpace(cfg.Postgres.ApplicationName) == "" {
+		if name := os.Getenv("PGAPPNAME"); strings.TrimSpace(name) != "" {
+			cfg.Postgres.ApplicationName = name
+		} else {
+			cfg.Postgres.ApplicationName = defaultApplicationName
+		}
+	}
+	if strings.ContainsRune(cfg.Postgres.ApplicationName, 0) {
+		return nil, fmt.Errorf("agent config %q: postgres.application_name must not contain a NUL byte", path)
 	}
 	if cfg.Collector.Interval.Duration == 0 {
 		cfg.Collector.Interval = Duration{defaultInterval}

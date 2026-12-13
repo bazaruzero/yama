@@ -86,6 +86,80 @@ postgres:
 	}
 }
 
+func TestLoadAgentApplicationNameRejectsZeroByte(t *testing.T) {
+	path := writeTemp(t, `
+postgres:
+  host: h
+  user: u
+  application_name: "yama\0production"
+`)
+	_, err := LoadAgent(path)
+	if err == nil {
+		t.Fatal("expected error for a NUL byte in postgres.application_name")
+	}
+	for _, want := range []string{fmt.Sprintf("%q", path), "postgres.application_name", "NUL"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+func TestLoadAgentApplicationName(t *testing.T) {
+	tests := []struct {
+		name  string
+		field string
+		env   string
+		want  string
+	}{
+		{
+			name:  "file overrides environment",
+			field: `application_name: '  yama "sales"\db  '`,
+			env:   "service",
+			want:  `  yama "sales"\db  `,
+		},
+		{
+			name: "omitted field uses environment",
+			env:  `  service 'prod'\db  `,
+			want: `  service 'prod'\db  `,
+		},
+		{
+			name:  "empty field uses environment",
+			field: `application_name: ""`,
+			env:   "service",
+			want:  "service",
+		},
+		{
+			name:  "whitespace field uses environment",
+			field: `application_name: " \t "`,
+			env:   "service",
+			want:  "service",
+		},
+		{
+			name: "omitted field and empty environment use default",
+			want: "yama monitoring",
+		},
+		{
+			name:  "blank field and environment use default",
+			field: `application_name: "   "`,
+			env:   "\t ",
+			want:  "yama monitoring",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PGAPPNAME", tt.env)
+			path := writeTemp(t, "postgres:\n  host: h\n  user: u\n  "+tt.field+"\n")
+			cfg, err := LoadAgent(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Postgres.ApplicationName; got != tt.want {
+				t.Errorf("postgres.application_name = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadAgentMalformedYAML(t *testing.T) {
 	path := writeTemp(t, "postgres:\n\tbad indent")
 	if _, err := LoadAgent(path); err == nil {

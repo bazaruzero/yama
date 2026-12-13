@@ -47,13 +47,43 @@ func TestPoolConfigSatisfiesPgxParse(t *testing.T) {
 }
 
 func TestOpenParsesExactDatabaseName(t *testing.T) {
+	const want = "reporting team's db"
+	connectErr := openWithMissingSocket(t, want, "")
+	if got := connectErr.Config.Database; got != want {
+		t.Errorf("parsed database = %q, want %q", got, want)
+	}
+}
+
+func TestOpenApplicationName(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		want string
+	}{
+		{name: "default", want: "yama monitoring"},
+		{name: "configured name overrides environment", env: "service", want: `  yama 'sales'\db  `},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("PGAPPNAME", tt.env)
+			connectErr := openWithMissingSocket(t, "postgres", tt.want)
+			if got := connectErr.Config.RuntimeParams["application_name"]; got != tt.want {
+				t.Errorf("application_name = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func openWithMissingSocket(t *testing.T, database, applicationName string) *pgconn.ConnectError {
+	t.Helper()
 	// An empty temporary socket directory ensures the connection cannot succeed.
 	cfg := config.PostgresConfig{
-		Host:     t.TempDir(),
-		Port:     5432,
-		User:     "monitor",
-		Database: "reporting team's db",
-		SSLMode:  "disable",
+		Host:            t.TempDir(),
+		Port:            5432,
+		User:            "monitor",
+		Database:        database,
+		ApplicationName: applicationName,
+		SSLMode:         "disable",
 	}
 	pool, err := Open(context.Background(), cfg, time.Second)
 	if err == nil {
@@ -64,9 +94,7 @@ func TestOpenParsesExactDatabaseName(t *testing.T) {
 	if !errors.As(err, &connectErr) {
 		t.Fatalf("expected parsed config to reach the connection attempt: %v", err)
 	}
-	if got := connectErr.Config.Database; got != cfg.Database {
-		t.Errorf("parsed database = %q, want %q", got, cfg.Database)
-	}
+	return connectErr
 }
 
 func TestBuildRowMap(t *testing.T) {

@@ -7,6 +7,8 @@ Defines how the agent loads and validates its two YAML configuration files (agen
 ### Requirement: Agent configuration file
 The system SHALL load an agent configuration file in YAML format containing at minimum: the PostgreSQL connection fields for the monitored database (`host` and `user` are required; `port` defaults to 5432, `database` defaults to `postgres`, `password` is optional and MAY be supplied via the `PG_PASSWORD` environment variable, `sslmode` defaults to `prefer`, `max_db_connections` is optional and defaults to 1 and SHALL be an integer of at least 1), the global metric collection interval, the data directory for local storage, and the HTTP listen address for the API. The system SHALL apply documented defaults for every optional field. If `max_db_connections` is explicitly set to a value less than 1 (including 0), the system SHALL exit with a non-zero status and an error naming the field.
 
+The agent SHALL accept an optional `postgres.application_name` string. At startup it SHALL choose the first nonblank name from this field, the `PGAPPNAME` environment variable and the default `yama monitoring`, in that order. Empty and whitespace-only values SHALL count as absent. The agent SHALL preserve the selected value exactly and SHALL reject a name containing a NUL byte before opening storage or connecting to PostgreSQL.
+
 The optional top-level `sql_dir` SHALL be a nonblank string when present. An omitted `sql_dir` provides no default directory. Resolve a relative path from the agent's working directory. Whenever configured, the path SHALL identify an existing directory that the running agent can open and search. The agent SHALL report an invalid or inaccessible directory before initializing storage, PostgreSQL or collection, including when no enabled metric needs a file. The agent MUST NOT create the directory or require write access.
 
 #### Scenario: Valid minimal config starts the agent
@@ -44,6 +46,22 @@ The optional top-level `sql_dir` SHALL be a nonblank string when present. An omi
 #### Scenario: Invalid directory fails even with no file queries
 - **WHEN** `sql_dir` is explicitly null or blank, points to a nonexistent path or to a file, or cannot be opened and searched by the agent
 - **THEN** the agent exits with non-zero status and an error naming the agent configuration, `sql_dir` and the cause
+
+#### Scenario: File overrides the environment
+- **WHEN** `postgres.application_name` is `yama production` and `PGAPPNAME` is `service`
+- **THEN** the agent selects `yama production`
+
+#### Scenario: Environment supplies the name
+- **WHEN** the configuration omits the name or supplies only whitespace and `PGAPPNAME` contains a nonblank name
+- **THEN** the agent selects the environment value with its spaces and punctuation intact
+
+#### Scenario: No usable application name
+- **WHEN** both the configured name and `PGAPPNAME` are missing or blank
+- **THEN** the agent selects `yama monitoring`
+
+#### Scenario: Invalid startup parameter
+- **WHEN** `postgres.application_name` contains a NUL byte
+- **THEN** the agent exits with a non-zero status and reports the configuration file, `postgres.application_name` and the cause before opening storage or connecting to PostgreSQL
 
 ### Requirement: Metrics configuration file
 The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, a `query`, and a type of `counter`, `gauge`, `multi`, or `dynamic`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Unknown fields SHALL be rejected.
