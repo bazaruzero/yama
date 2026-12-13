@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
-  <link rel="stylesheet" href="/static/app.css?v=agents-2">
+  <link rel="stylesheet" href="/static/app.css?v=agents-4">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
   <script src="/static/zoom.js?v=empty-chart-1" defer></script>
@@ -66,6 +66,7 @@
           Metrics source
         </dt>
         <dd id="metrics-source">{{.Source.Endpoint}}</dd>
+        <dd id="last-updated">Last updated <time>{{if .Categories}}—{{else}}Awaiting data{{end}}</time></dd>
       </div>
       <div><dt>Web UI</dt><dd>{{.WebEndpoint}}</dd></div>
       <div><dt>Agent</dt><dd>{{.AgentHost}}{{if .AgentID}} <span class="agent-id">{{.AgentID}}</span>{{end}}</dd></div>
@@ -94,7 +95,6 @@
       <div id="absolute-feedback" role="status"></div>
     </form>
   </header>
-  <p id="last-updated">Last updated <time>{{if .Categories}}—{{else}}Awaiting data{{end}}</time></p>
   <div id="banner" hx-get="{{.Prefix}}/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
   {{with .SingleChart}}
   <main class="grid grid-single-chart">

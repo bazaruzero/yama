@@ -137,7 +137,8 @@ The directory, each dashboard and each standalone chart SHALL display one access
 - **THEN** Dashboard range and its category action occupy the first row and Auto-refresh and Refresh occupy the second
 - **AND** selectors and buttons line up in their respective columns with the top and bottom of the group aligned to the standard logo
 - **AND** the tab order follows the controls in reading order
-- **AND** the deployment information starts below them with a uniform gap
+- **AND** when all three elements fit, the deployment panel sits between the logo and the two rows of controls with equal space on either side
+- **AND** at narrower widths the panel starts below the logo and controls with a uniform gap
 
 #### Scenario: Chart without categories
 - **WHEN** a standalone chart opens
@@ -771,7 +772,9 @@ Compact captions SHALL use decimal K/M/B/T suffixes at 10^3/10^6/10^9/10^12, wit
 - **THEN** existing configuration behavior is preserved and unsupported fields remain rejected
 
 ### Requirement: Deployment context in chart headers
-The dashboard and standalone chart SHALL show a compact deployment panel. **Metrics source** SHALL show the verified PostgreSQL host, port, and database behind the readings. **Web UI** SHALL show the frontend process hostname and bound TCP port. **Agent** SHALL show the configured API host and port. When the panel displays the fields side by side, the source and service sections SHALL have equal width. When the dashboard displays two columns of charts, the panel divider SHALL align with the center of the gap between them. On narrow pages the fields SHALL stack in that order. Labels and full values SHALL be readable and selectable without hover. Standalone desktop charts SHALL retain their viewport fit.
+The dashboard and standalone chart SHALL show a compact deployment panel. **Metrics source** SHALL show the verified PostgreSQL host, port, and database behind the readings. **Web UI** SHALL show the frontend process hostname and bound TCP port. **Agent** SHALL show the configured API host, port and agent ID. When the panel displays the fields side by side, the source and service sections SHALL have equal width. At desktop widths with sufficient space, the panel SHALL fill the space between the logo and the controls, and its divider SHALL bisect the panel. When the controls require additional room, the panel MAY occupy a full row below them. A full-width panel above two columns of charts SHALL keep its divider aligned with the center of their gap. On narrow pages the fields SHALL stack in that order. Labels and full values SHALL be readable and selectable without hover. Standalone desktop charts SHALL retain their viewport fit.
+
+On both pages, **Last updated** SHALL appear directly below the database address inside **Metrics source**. It SHALL retain its existing meaning and placeholder states. It SHALL remain readable and selectable as the source changes or the view narrows. The timestamp SHALL NOT occupy a separate row between the header and the data.
 
 #### Scenario: Three distinct hosts
 - **WHEN** the frontend, agent, and PostgreSQL run on separate hosts
@@ -779,7 +782,8 @@ The dashboard and standalone chart SHALL show a compact deployment panel. **Metr
 
 #### Scenario: Two columns of dashboard charts
 - **WHEN** the dashboard displays two columns of chart cards, including after a resize
-- **THEN** the panel stays continuous and its divider is centered over the gap between the chart cards
+- **THEN** the panel stays continuous and its divider remains centered in the panel
+- **AND** when the panel spans the full dashboard width its divider aligns with the chart gutter
 
 #### Scenario: One column with a side-by-side header
 - **WHEN** a standalone chart or a one-column dashboard displays the header sections side by side
@@ -804,6 +808,32 @@ The dashboard and standalone chart SHALL show a compact deployment panel. **Metr
 #### Scenario: Standalone desktop chart
 - **WHEN** an operator opens a chart on its own at a supported desktop viewport size
 - **THEN** the deployment panel, chart, and complete legend fit in the viewport
+
+#### Scenario: Desktop header with the usual controls
+- **WHEN** the agent dashboard or a standalone chart opens at 1280 or 1920 CSS pixels with ordinary endpoints and the standard refresh choices
+- **THEN** one deployment panel fits beside the logo and the controls without overlaps
+- **AND** the logo, panel and controls share a row with no extra deployment row
+- **AND** the timestamp fits within the standard header height and aligns with the left edge of the database address
+- **AND** in the absence of a banner the first category or chart starts 12 CSS pixels below the header at default font size
+
+#### Scenario: A change in displayed panels
+- **WHEN** the operator expands a dashboard category, receives data and closes all categories again
+- **THEN** the same line under the address goes from a dash to the displayed panels' last update time and back to a dash
+- **AND** a standalone chart awaiting its first successful update shows its initial placeholder in the same location
+
+#### Scenario: A change in source availability
+- **WHEN** the source becomes unavailable or its address changes
+- **THEN** the timestamp line remains under the source, independent of the endpoint text
+- **AND** any status banner remains visible between the header and the data
+
+#### Scenario: Expanded control groups
+- **WHEN** the operator edits the refresh interval, triggers a validation error or opens a custom period
+- **THEN** the information and controls remain readable without clipping or horizontal page scrolling
+- **AND** the period editor uses a separate row below the logo, controls and deployment details
+
+#### Scenario: Resizing a narrow view
+- **WHEN** a narrow view with the deployment panel below the logo and controls grows to a desktop width that can fit them together
+- **THEN** the same source and agent appear between the logo and controls without reloading or losing the selected range
 
 ### Requirement: Source ownership of all visible chart data
 Every panel, legend, tooltip, freshness indication, and reusable local sample set SHALL belong to the verified source of the view. A verified conflict SHALL immediately invalidate the previous display, sample sets, gestures, and pending requests. Responses from an invalidated view SHALL be ignored even if a request could not be cancelled. Reestablishing a view after conflict SHALL use newly verified results. A failed refresh without a verified conflict SHALL preserve the attribution and last successful timestamp of any retained readings.

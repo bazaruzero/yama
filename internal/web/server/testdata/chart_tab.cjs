@@ -450,6 +450,10 @@ test('both views load the accessible logo, align the controls and fit a narrow s
       const refresh = page.getByRole('button', {name: 'Refresh', exact: true});
       const bulk = page.getByRole('button', {name: 'Show All', exact: true});
       const deployment = page.locator('.deployment-context');
+      assert.equal(await deployment.count(), 1);
+      // Keep the header height independent of the machine hostname.
+      await deployment.locator('div').filter({has: page.locator('dt', {hasText: /^Web UI$/})})
+        .locator('dd').evaluate(value => { value.textContent = 'web.test:8080'; });
       assert.equal(await logo.count(), 1, 'the shared heading has one accessible logo');
       await logo.evaluate(image => image.decode());
       const controls = [range, cadence, refresh];
@@ -472,7 +476,9 @@ test('both views load the accessible logo, align the controls and fit a narrow s
       }
 
       assert.equal(await logo.evaluate(image => image.currentSrc), origin + '/static/yama.svg?v=3');
-      for (const [width, custom] of [[1280, false], [1280, true], [540, false], [768, false]]) {
+      for (const [width, custom] of [
+        [1280, false], [901, false], [540, false], [1920, false], [1280, true], [768, false],
+      ]) {
         await t.test(`two rows beside the logo at ${width}px${custom ? ' with custom refresh' : ''}`, async () => {
           await page.setViewportSize({width, height: 800});
           await cadence.selectOption(custom ? 'custom' : 'off');
@@ -494,21 +500,42 @@ test('both views load the accessible logo, align the controls and fit a narrow s
             assert.equal(box.y + box.height, expectedBottom, `${label} aligns with the bottom of the logo`);
           }
           const contextBox = await deployment.boundingBox();
-          assert.equal(contextBox.y - expectedBottom, 8,
-            'the deployment context starts 8 px below the aligned header');
+          const header = await page.locator('.dashboard-header').boundingBox();
+          assert.equal(normal.x, header.x);
+          if (width >= 1200 && !custom) {
+            const actions = await page.locator('.dashboard-actions').boundingBox();
+            const leftGap = contextBox.x - normal.x - normal.width;
+            const rightGap = actions.x - contextBox.x - contextBox.width;
+            assert.equal(contextBox.y, normal.y, 'deployment context shares the logo row');
+            assert.equal(contextBox.height, normal.height);
+            assert.ok(leftGap > 0 && rightGap > 0 && Math.abs(leftGap - rightGap) < 1,
+              `balanced deployment spacing (${leftGap}px and ${rightGap}px)`);
+            assert.equal(header.height, normal.height, 'Last updated fits in the logo row');
+            assert.equal((await page.locator('main').boundingBox()).y - header.y - header.height, 12,
+              'content follows the header without a separate timestamp row');
+          } else {
+            assert.equal(contextBox.y - expectedBottom, 8, 'deployment context follows the controls');
+            assert.equal(contextBox.x, header.x);
+            assert.equal(contextBox.width, header.width);
+          }
           const actionBox = await lowerRow.at(-1)[1].boundingBox();
-          assert.equal(actionBox.x + actionBox.width, contextBox.x + contextBox.width,
+          assert.equal(actionBox.x + actionBox.width, header.x + header.width,
             'the empty refresh status leaves no gap after the last action');
         });
       }
 
-      await t.test('interval feedback keeps the two rows aligned at 768px', async () => {
-        await cadence.selectOption('custom');
-        await page.locator('#custom-refresh button').click();
-        assert.ok(await page.locator('#refresh-feedback').isVisible());
-        assert.equal((await range.boundingBox()).y, (await logo.boundingBox()).y);
-        await cadence.selectOption('off');
-      });
+      for (const width of [768, 1280]) {
+        await t.test(`interval feedback keeps the two rows aligned at ${width}px`, async () => {
+          await page.setViewportSize({width, height: 800});
+          await cadence.selectOption('custom');
+          await page.locator('#custom-refresh button').click();
+          const feedback = await page.locator('#refresh-feedback').boundingBox();
+          assert.ok(feedback && feedback.width > 0 && feedback.x >= 0 && feedback.x + feedback.width <= width);
+          assert.ok(feedback.y + feedback.height <= (await deployment.boundingBox()).y);
+          assert.equal((await range.boundingBox()).y, (await logo.boundingBox()).y);
+          await cadence.selectOption('off');
+        });
+      }
 
       await page.setViewportSize({width: 320, height: 640});
       await range.selectOption('custom');
@@ -551,9 +578,16 @@ test('the logo leaves room for the focused plot, twelve legend rows and the cust
         panel: 'Magnitudes', 'p.Magnitudes.from': hour[0], 'p.Magnitudes.to': hour[1],
       }, {viewport: {width, height}});
       const logo = page.getByRole('img', {name: 'YAMA — Yet Another Monitoring Agent', exact: true});
-      assert.equal((await logo.boundingBox()).height, height < 750 ? 48 : 68);
+      const artwork = await logo.boundingBox();
+      assert.equal(artwork.height, height < 750 ? 48 : 68);
       await withoutRequests(page, () => page.locator('#dashboard-range').selectOption('custom'));
-      assert.equal(await page.locator('#absolute-range').isVisible(), true);
+      const refresh = await page.locator('#refresh-now').boundingBox();
+      assert.equal(artwork.y + artwork.height, refresh.y + refresh.height);
+      const context = await page.locator('.deployment-context').boundingBox();
+      assert.equal(context.y, (await page.locator('#dashboard-range').boundingBox()).y);
+      const picker = await page.locator('#absolute-range').boundingBox();
+      assert.ok(picker && picker.y >= context.y + context.height && picker.x === artwork.x);
+      assert.equal(picker.x + picker.width, refresh.x + refresh.width);
       assert.equal(await page.locator('.legend-chip').count(), 12);
       const layout = await chartGeometry(page);
       assert.equal(layout.scrollWidth, width);

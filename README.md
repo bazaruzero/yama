@@ -576,14 +576,16 @@ agent ID travels with every chart and refresh, so separate tabs can show
 different agents even when they both report `localhost:5432/postgres`
 and therefore have the same source ID.
 
-The dashboard and standalone chart headers give **Metrics source** the
-primary position. It shows the verified PostgreSQL host, port, and database
+On wide screens, the dashboard and standalone chart show the deployment
+panel between the YAMA logo and the range and refresh controls. The panel
+moves below them when space is tight. On phones, the service addresses
+appear below the database address.
+
+**Metrics source** shows the verified PostgreSQL host, port and database
 as `host:port/database`. **Web UI** shows the frontend process hostname and
 the TCP port bound by `yama-web`. **Agent** shows the configured API host,
-port and agent ID. When the source and services are side by side, their sections are
-equally wide. On a two-column dashboard, the divider lines up with the
-center of the gap between chart columns. On narrow screens, the service
-addresses appear below the source.
+port and agent ID. When shown side by side, the source and services each
+occupy half of the panel.
 
 For example, an HTTPS proxy on port `443` can forward to `yama-web` on port
 `8081`, and the header will show `web-01:8081` when the process runs on
@@ -795,12 +797,14 @@ manual and scheduled updates fetch only graphs in open categories or
 the single standalone chart. Relative ranges advance to the current
 time and fixed ranges retain their bounds.
 
-**Last updated** shows the oldest successful update among the displayed
-panels in your browser's timezone. It shows a dash with all categories
-closed and **Awaiting data** while any displayed panel lacks a first
-success. Pausing preserves each panel's update time. If a panel fails
-to refresh, it keeps its last successful update time. **Last updated**
-can still advance when another panel with older data refreshes successfully.
+On the dashboard and standalone chart, **Last updated** appears below
+the database address in **Metrics source**. It shows the oldest successful
+update among the displayed panels in your browser's timezone. It shows a
+dash with all categories closed and **Awaiting data** while any displayed
+panel lacks a first success. Pausing preserves each panel's update time.
+If a panel fails to refresh, it keeps its last successful update time.
+**Last updated** can still advance when another panel with older data
+refreshes successfully.
 
 ### Dashboard design tokens
 
