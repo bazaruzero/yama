@@ -1,11 +1,29 @@
 # Frontend (dashboard) configuration — copy to webui.yaml and edit.
-agent:
-  host: "localhost"   # host of the running YAMA agent to visualize
-  port: 8080          # the agent's api.listen port
-  # timeout: 5s       # per-request timeout for calls to the agent (default 5s)
+agents:
+  agent-prod:
+    host: "localhost"       # YAMA API host, separate from the PostgreSQL host
+    port: 8080              # optional, from the agent's api.listen
+    timeout: 5s             # optional deadline for a request to this agent
+    description: "Main billing database"
+    environment: "Production"
+    group: "Billing"
+
+  agent-uat:
+    host: "localhost"       # YAMA API host, separate from the PostgreSQL host
+    port: 8081              # optional, from the agent's api.listen
+    timeout: 5s             # optional deadline for a request to this agent
+    description: "Test database"
+    environment: "UAT"
+    group: "Pay"
+    graphs: graphs_uat.yaml
+
+
+# agent:
+#  host: "localhost"   # host of the running YAMA agent to visualize
+#  port: 8080          # the agent's api.listen port
 
 ui:
-  listen: ":8081"     # dashboard listen address
+  listen: ":8089"     # dashboard listen address
 
 refresh:
   interval: 5s        # automatic panel refresh interval

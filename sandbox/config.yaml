@@ -2,11 +2,12 @@
 postgres:
   host: "localhost"
   port: 5415
-  database: "postgres"
+  database: "mydb"
   user: "monitor"
   password: "pass123"        # or set PG_PASSWORD in the environment
   sslmode: "prefer"
   max_db_connections: 2      # max concurrent connections to PostgreSQL (default 1, minimum 1)
+  application_name: "yama monitoring"
 
 collector:
   interval: 5s          # global collection interval (per-metric override in metrics.yaml)

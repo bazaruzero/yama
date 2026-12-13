@@ -1,0 +1,21 @@
+graphs:
+  - name: "Connection Utilization %"
+    category: "Activity"
+    metric: cu
+    thresholds:
+      - value: 80
+        label: "WARNING"
+        color_hex: "#B45309"
+        line_style: dashed
+      - value: 95
+        label: "CRITICAL"
+        color_hex: "#C63D49"
+        line_style: solid
+
+  - name: "Autovacuum Workers"
+    category: "Vacuum"
+    metric: [avw.max, avw.curr]
+
+  - name: "Dead Tuples"
+    category: "Vacuum"
+    metric: dt
