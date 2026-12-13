@@ -429,6 +429,11 @@ display rates with two decimal places.
 
 Then open `http://localhost:8081`.
 
+The dashboard and standalone charts use the same [YAMA logo](logo/README.md).
+The SVG is built into `yama-web`. The first row of controls pairs
+**Dashboard range** with **Show All** or **Hide All** when categories are
+available. The second row pairs **Auto-refresh** with **Refresh**.
+
 ### Behavior
 
 Every new dashboard document checks the metrics source and starts with
@@ -981,5 +986,6 @@ internal/collect/      Metric collector and scheduler
 internal/store/        BadgerDB storage layer
 internal/api/          REST API handlers
 internal/web/          Dashboard frontend (config, agent client, chart, server)
+logo/                  YAMA logo in SVG and transparent PNG
 configs/               Example configuration files
 ```

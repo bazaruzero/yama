@@ -32,12 +32,6 @@ body {
   color: var(--text);
   font: 1rem/1.45 var(--font-ui);
 }
-h1 {
-  font-size: clamp(1.375rem, 2.5vw, 2rem);
-  font-weight: 650;
-  letter-spacing: -0.035em;
-  margin: 0;
-}
 .dashboard-header, .panel-header {
   display: flex;
   align-items: baseline;
@@ -45,7 +39,17 @@ h1 {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
 }
-.dashboard-header { margin-bottom: var(--space-6); }
+.dashboard-header { align-items: flex-start; margin-bottom: var(--space-6); }
+.dashboard-header h1 { margin: 0; font-size: var(--font-detail); }
+.dashboard-logo { display: block; width: auto; height: 68px; }
+@media (width > 520px) {
+  /* Align compact artwork with the two primary rows even if interval feedback wraps. */
+  .focused-chart .dashboard-header h1 { display: grid; align-items: end; min-height: 68px; }
+}
+@media (max-width: 640px) and (max-height: 640px) {
+  .focused-chart .dashboard-header { row-gap: var(--space-1); margin-bottom: var(--space-4); }
+  .focused-chart .dashboard-logo { height: 48px; }
+}
 .deployment-context {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -120,13 +124,28 @@ h1 {
   padding: var(--space-1) var(--space-2);
 }
 .range-control select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dashboard-actions {
+  display: grid;
+  grid-template-columns: auto max-content max-content;
+  gap: var(--space-2);
+}
+.dashboard-actions label { grid-column: 1; }
+.dashboard-actions select { min-height: 30px; }
 .dashboard-controls, .panel-controls, #custom-refresh {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
 }
-.refresh-buttons, .panel-actions { display: flex; align-items: center; gap: var(--space-2); }
+.panel-actions { display: flex; align-items: center; gap: var(--space-2); }
+.dashboard-controls, #custom-refresh { align-items: flex-end; }
+.dashboard-controls {
+  flex: 1 1 19rem;
+  justify-content: flex-end;
+}
+@media (max-width: 520px) {
+  .dashboard-controls { flex-basis: 100%; justify-content: flex-start; }
+}
 .chart-open { display: inline-grid; place-items: center; }
 .chart-open[hidden] { display: none; }
 .chart-open svg { width: 16px; height: 16px; }
@@ -195,6 +214,7 @@ h1 {
   font-size: 0.75rem;
   color: var(--muted);
 }
+#refresh-feedback:empty { position: absolute; }
 #last-updated { margin: calc(-1 * var(--space-3)) 0 var(--space-4); font-variant-numeric: tabular-nums; }
 .categories {
   display: grid;
@@ -262,12 +282,13 @@ main.grid, .category > .grid {
 @media (max-width: 640px) {
   .category > summary { font-size: 15px; }
   .category > .grid { gap: 10px; }
-  .dashboard-controls, .category .panel-controls { column-gap: 12px; }
-  .category .panel-controls { width: 100%; justify-content: space-between; }
+  .category .panel-controls { width: 100%; justify-content: space-between; column-gap: 12px; }
   .category .range-control { gap: 5px; }
   .category .panel-title h2 { font-size: 1rem; }
 }
 @media (max-width: 385px) {
+  .dashboard-actions { column-gap: var(--space-1); }
+  .dashboard-actions select { padding-inline: var(--space-1); }
   .category .panel-controls .range-control { display: grid; }
   .category .panel-controls { align-items: flex-end; }
 }
@@ -564,10 +585,17 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   }
 }
 /* Leave room for the date picker, a usable plot and the full desktop table. */
-@media (min-width: 901px) and (max-height: 840px) {
+@media (min-width: 901px) and (height < 900px) {
   .focused-chart:has(.legend-chip:nth-child(n+10)) {
     padding-block: var(--space-2);
     .dashboard-header { margin-bottom: var(--space-4); }
+    @media (height < 750px) {
+      padding-block: var(--space-1);
+      .dashboard-header h1 { min-height: 64px; }
+      .dashboard-logo { height: 48px; }
+      .dashboard-actions { row-gap: var(--space-1); }
+      :is(.chart, .empty-plot) { flex-basis: 11.25rem; }
+    }
     .absolute-range:not([hidden]) {
       display: grid;
       grid-template-columns: max-content minmax(0, 1fr);

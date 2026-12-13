@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=empty-chart-3">
+  <link rel="stylesheet" href="/static/app.css?v=yama-logo-3">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
   <script src="/static/zoom.js?v=empty-chart-1" defer></script>
@@ -25,37 +25,35 @@
   </svg>
   <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}">
   <header class="dashboard-header">
-    <h1>YAMA</h1>
+    <h1><img class="dashboard-logo" src="/static/yama.svg?v=3" alt="YAMA — Yet Another Monitoring Agent" width="1252" height="514"></h1>
     <div class="dashboard-controls">
-    <label class="range-control">Dashboard range
-      <select id="dashboard-range" aria-controls="absolute-range">
-        {{template "range-options" .}}
-        <option value="custom">Custom period</option>
-      </select>
-    </label>
-    <label class="range-control">Auto-refresh
-      <select id="refresh-cadence">
-        <option value="off"{{if eq .RefreshValue "off"}} selected{{end}}>Off</option>
-        <option value="5s"{{if eq .RefreshValue "5s"}} selected{{end}}>5s</option>
-        <option value="10s"{{if eq .RefreshValue "10s"}} selected{{end}}>10s</option>
-        <option value="30s"{{if eq .RefreshValue "30s"}} selected{{end}}>30s</option>
-        <option value="1m"{{if eq .RefreshValue "1m"}} selected{{end}}>1m</option>
-        <option value="5m"{{if eq .RefreshValue "5m"}} selected{{end}}>5m</option>
-        {{if and (ne .RefreshValue "off") (ne .RefreshValue "5s") (ne .RefreshValue "10s") (ne .RefreshValue "30s") (ne .RefreshValue "1m") (ne .RefreshValue "5m")}}<option value="{{.RefreshValue}}" selected>{{.RefreshValue}}</option>{{end}}
-        <option value="custom">Custom…</option>
-      </select>
-    </label>
-    <form id="custom-refresh" hidden>
-      <label class="range-control">Interval
-        <input id="custom-cadence" type="text" size="5" maxlength="12" placeholder="15m" aria-describedby="refresh-feedback">
-      </label>
-      <button type="submit">Apply</button>
-    </form>
-    <div class="refresh-buttons">
-      <button type="button" id="refresh-now">Refresh</button>
-      {{if .Categories}}<button type="button" id="toggle-categories">Show All</button>{{end}}
-    </div>
-    <span id="refresh-feedback" role="status"></span>
+      <div class="range-control dashboard-actions">
+        <label for="dashboard-range">Dashboard range</label>
+        <select id="dashboard-range" aria-controls="absolute-range">
+          {{template "range-options" .}}
+          <option value="custom">Custom period</option>
+        </select>
+        {{if .Categories}}<button type="button" id="toggle-categories">Show All</button>{{end}}
+        <label for="refresh-cadence">Auto-refresh</label>
+        <select id="refresh-cadence">
+          <option value="off"{{if eq .RefreshValue "off"}} selected{{end}}>Off</option>
+          <option value="5s"{{if eq .RefreshValue "5s"}} selected{{end}}>5s</option>
+          <option value="10s"{{if eq .RefreshValue "10s"}} selected{{end}}>10s</option>
+          <option value="30s"{{if eq .RefreshValue "30s"}} selected{{end}}>30s</option>
+          <option value="1m"{{if eq .RefreshValue "1m"}} selected{{end}}>1m</option>
+          <option value="5m"{{if eq .RefreshValue "5m"}} selected{{end}}>5m</option>
+          {{if and (ne .RefreshValue "off") (ne .RefreshValue "5s") (ne .RefreshValue "10s") (ne .RefreshValue "30s") (ne .RefreshValue "1m") (ne .RefreshValue "5m")}}<option value="{{.RefreshValue}}" selected>{{.RefreshValue}}</option>{{end}}
+          <option value="custom">Custom…</option>
+        </select>
+        <button type="button" id="refresh-now">Refresh</button>
+      </div>
+      <form id="custom-refresh" hidden>
+        <label class="range-control">Interval
+          <input id="custom-cadence" type="text" size="5" maxlength="12" placeholder="15m" aria-describedby="refresh-feedback">
+        </label>
+        <button type="submit">Apply</button>
+      </form>
+      <span id="refresh-feedback" role="status"></span>
     </div>
     <dl class="deployment-context" aria-label="Deployment context">
       <div class="deployment-source">

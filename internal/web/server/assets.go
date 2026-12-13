@@ -2,7 +2,10 @@ package server
 
 import (
 	"embed"
+	"io"
 	"net/http"
+
+	"github.com/bazaruzero/yama/logo"
 )
 
 //go:embed assets/htmx.min.js assets/app.css assets/axis-labels.js assets/zoom.js assets/stacked.js assets/chart-layout.js assets/column-paint.js assets/panel-description.js assets/app.js
@@ -11,6 +14,10 @@ var assetsFS embed.FS
 // staticHandler serves the embedded page assets at fixed same-origin paths.
 func staticHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /static/yama.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = io.WriteString(w, logo.SVG)
+	})
 	mux.HandleFunc("GET /static/htmx.min.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "htmx.min.js", "text/javascript; charset=utf-8")
 	})

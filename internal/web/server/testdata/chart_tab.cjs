@@ -434,6 +434,136 @@ async function chartGeometry(page) {
 
 const desktopViewports = [[1280, 720], [1366, 768], [1920, 900]];
 
+test('both views load the accessible logo, align the controls and fit a narrow screen', async t => {
+  const name = 'YAMA — Yet Another Monitoring Agent';
+  for (const [route, title, dashboard] of [
+    ['/?refresh=off', 'YAMA Dashboard', true], ['/chart?panel=Queries&refresh=off', 'Queries — YAMA', false],
+  ]) {
+    await t.test(title, async t => {
+      const page = await (await newContext(t)).newPage();
+      await page.goto(origin + route);
+      assert.equal(await page.title(), title);
+      const heading = page.getByRole('heading', {level: 1, name, exact: true});
+      const logo = heading.getByRole('img', {name, exact: true});
+      const range = page.getByRole('combobox', {name: 'Dashboard range'});
+      const cadence = page.getByRole('combobox', {name: 'Auto-refresh'});
+      const refresh = page.getByRole('button', {name: 'Refresh', exact: true});
+      const bulk = page.getByRole('button', {name: 'Show All', exact: true});
+      const deployment = page.locator('.deployment-context');
+      assert.equal(await logo.count(), 1, 'the shared heading has one accessible logo');
+      await logo.evaluate(image => image.decode());
+      const controls = [range, cadence, refresh];
+      assert.equal(await bulk.count(), dashboard ? 1 : 0);
+      if (dashboard) controls.push(bulk);
+
+      async function checkRows() {
+        const first = await range.boundingBox(), second = await cadence.boundingBox();
+        const action = await refresh.boundingBox();
+        assert.equal(first.height, 30);
+        assert.equal(second.y - first.y - first.height, 8, 'Auto-refresh is below Dashboard range');
+        assert.equal(second.x, first.x);
+        assert.ok(second.x + second.width < action.x);
+        assert.equal(action.y, second.y);
+        assert.equal(action.height, second.height);
+        if (dashboard) {
+          assert.equal(first.width, second.width);
+          assert.deepEqual(await bulk.boundingBox(), {...action, y: first.y}, 'Show All sits directly above Refresh');
+        }
+      }
+
+      assert.equal(await logo.evaluate(image => image.currentSrc), origin + '/static/yama.svg?v=3');
+      for (const [width, custom] of [[1280, false], [1280, true], [540, false], [768, false]]) {
+        await t.test(`two rows beside the logo at ${width}px${custom ? ' with custom refresh' : ''}`, async () => {
+          await page.setViewportSize({width, height: 800});
+          await cadence.selectOption(custom ? 'custom' : 'off');
+          await settleLayout(page);
+          await checkRows();
+          const normal = await logo.boundingBox();
+          assert.equal(normal.height, 68);
+          assert.ok(Math.abs(normal.width - 68 * 1252 / 514) < 0.02);
+          assert.equal((await range.boundingBox()).y, normal.y);
+          const expectedBottom = normal.y + normal.height;
+          const lowerRow = [['Auto-refresh', cadence], ['Refresh', refresh]];
+          if (custom) {
+            lowerRow.push(['Interval', page.getByRole('textbox', {name: 'Interval'})],
+              ['Apply interval', page.locator('#custom-refresh').getByRole('button', {name: 'Apply'})]);
+          }
+          for (const [label, element] of lowerRow) {
+            const box = await element.boundingBox();
+            assert.ok(box && box.x >= normal.x + normal.width, `${label} fits beside the logo`);
+            assert.equal(box.y + box.height, expectedBottom, `${label} aligns with the bottom of the logo`);
+          }
+          const contextBox = await deployment.boundingBox();
+          assert.equal(contextBox.y - expectedBottom, 8,
+            'the deployment context starts 8 px below the aligned header');
+          const actionBox = await lowerRow.at(-1)[1].boundingBox();
+          assert.equal(actionBox.x + actionBox.width, contextBox.x + contextBox.width,
+            'the empty refresh status leaves no gap after the last action');
+        });
+      }
+
+      await t.test('interval feedback keeps the two rows aligned at 768px', async () => {
+        await cadence.selectOption('custom');
+        await page.locator('#custom-refresh button').click();
+        assert.ok(await page.locator('#refresh-feedback').isVisible());
+        assert.equal((await range.boundingBox()).y, (await logo.boundingBox()).y);
+        await cadence.selectOption('off');
+      });
+
+      await page.setViewportSize({width: 320, height: 640});
+      await range.selectOption('custom');
+      await settleLayout(page);
+      const widths = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      assert.equal(widths[0], widths[1], 'the narrow page fits without horizontal scrolling');
+      const narrowLogo = await logo.boundingBox();
+      assert.equal(narrowLogo.height, dashboard ? 68 : 48);
+      await checkRows();
+      assert.ok((await range.boundingBox()).y >= narrowLogo.y + narrowLogo.height, 'the range control wraps below the logo');
+      for (const element of [logo, ...controls,
+        page.getByRole('form', {name: 'Custom period'}).getByRole('button', {name: 'Apply'})]) {
+        const rect = await element.boundingBox();
+        assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= widths[1], 'the logo and controls fit the narrow page');
+      }
+
+      await page.route(url => url.pathname === '/static/yama.svg', route => route.abort());
+      await page.reload();
+      assert.equal(await heading.count(), 1, 'the accessible heading survives an unavailable image');
+    });
+  }
+});
+
+test('the compact logo stays aligned with Refresh when the interval editor and its error wrap', async t => {
+  const page = await focusedChart(t, {panel: 'Magnitudes'}, {viewport: {width: 540, height: 640}});
+  const bottom = selector => page.locator(selector).evaluate(node => node.getBoundingClientRect().bottom);
+  const expected = await bottom('#refresh-now');
+  const edges = async () => [await bottom('.dashboard-logo'), await bottom('#refresh-now')];
+  await page.selectOption('#refresh-cadence', 'custom');
+  const editing = await edges();
+  await page.click('#custom-refresh button');
+  assert.ok(await page.locator('#refresh-feedback').isVisible());
+  assert.deepEqual([editing, await edges()], [[expected, expected], [expected, expected]]);
+});
+
+test('the logo leaves room for the focused plot, twelve legend rows and the custom period controls', async t => {
+  for (const [width, height] of [[1280, 720], [1920, 841], [1920, 900]]) {
+    await t.test(width + 'x' + height, async t => {
+      const page = await focusedChart(t, {
+        panel: 'Magnitudes', 'p.Magnitudes.from': hour[0], 'p.Magnitudes.to': hour[1],
+      }, {viewport: {width, height}});
+      const logo = page.getByRole('img', {name: 'YAMA — Yet Another Monitoring Agent', exact: true});
+      assert.equal((await logo.boundingBox()).height, height < 750 ? 48 : 68);
+      await withoutRequests(page, () => page.locator('#dashboard-range').selectOption('custom'));
+      assert.equal(await page.locator('#absolute-range').isVisible(), true);
+      assert.equal(await page.locator('.legend-chip').count(), 12);
+      const layout = await chartGeometry(page);
+      assert.equal(layout.scrollWidth, width);
+      assert.equal(layout.scrollHeight, height);
+      assert.ok(layout.legend.bottom <= height);
+      assert.ok(layout.bottom - layout.top >= 140, 'the calendar leaves a usable plot');
+    });
+  }
+});
+
 test('the focused plot uses the remaining viewport and leaves its complete legend visible', async t => {
   for (const [width, height] of desktopViewports) {
     await t.test(width + 'x' + height, async t => {

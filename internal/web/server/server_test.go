@@ -40,6 +40,7 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/column-paint.js", "text/javascript", "YamaColumnPaint"},
 		{"/static/panel-description.js", "text/javascript", "aria-expanded"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
+		{"/static/yama.svg?v=3", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
 	} {
 		resp, err := http.Get(ts.URL + tc.path)
 		if err != nil {
@@ -177,6 +178,54 @@ func okAgent(w http.ResponseWriter, r *http.Request) {
 		now.Add(-2*time.Second).Format(time.RFC3339Nano), now.Add(-time.Second).Format(time.RFC3339Nano))
 }
 
+func TestSharedLogo(t *testing.T) {
+	graphs := []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}}
+	online := newTestServer(t, okAgent, graphs)
+	offline := newRawTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "offline", http.StatusServiceUnavailable)
+	}, graphs)
+	heading := regexp.MustCompile(`<h1\b[^>]*>(.*?)</h1>`)
+	for _, tc := range []struct {
+		name, origin, path, title, offlineState string
+	}{
+		{"dashboard", online.URL, "/", "YAMA Dashboard", ""},
+		{"chart", online.URL, "/chart?panel=A", "A — YAMA", ""},
+		{"dashboard offline", offline.URL, "/", "YAMA Dashboard", "banner-down"},
+		{"chart offline", offline.URL, "/chart?panel=A", "A — YAMA", "Data unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := get(t, tc.origin+tc.path)
+			if !strings.Contains(page, "<title>"+tc.title+"</title>") {
+				t.Errorf("missing tab title %q", tc.title)
+			}
+			if tc.offlineState != "" && !strings.Contains(page, tc.offlineState) {
+				t.Errorf("missing offline state %q", tc.offlineState)
+			}
+			matches := heading.FindAllStringSubmatch(page, -1)
+			if len(matches) != 1 || strings.Count(matches[0][1], "<img ") != 1 {
+				t.Fatalf("expected one image in the page heading, got %v", matches)
+			}
+			for _, want := range []string{`src="/static/yama.svg?v=3"`, `alt="YAMA — Yet Another Monitoring Agent"`, `width="1252" height="514"`} {
+				if !strings.Contains(matches[0][1], want) {
+					t.Errorf("heading is missing %s", want)
+				}
+			}
+			body := get(t, tc.origin+"/static/yama.svg?v=3")
+			for _, want := range []string{
+				`viewBox="94 71 1252 514" width="1252" height="514"`,
+				`fill="#493B30"`,
+				`<path d="M0 433V432.55L284.5 159.5 506.8 364 866.2 0 1252 432.55`,
+				`<circle cx="514" cy="189.8" r="58.5" fill="#C56D3A"`,
+				`aria-label="YET ANOTHER MONITORING AGENT"`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("same-origin logo is missing %s", want)
+				}
+			}
+		})
+	}
+}
+
 func TestDashboardCategories(t *testing.T) {
 	const label = "Sessions <script> & I/O"
 	graphs := []config.Graph{
@@ -197,9 +246,16 @@ func TestDashboardCategories(t *testing.T) {
 		t.Errorf("dashboard made %d history requests, want none", got)
 	}
 	assertNoSourceReadings(t, page)
-	if !regexp.MustCompile(`id="refresh-now">Refresh</button>\s*<button [^>]*id="toggle-categories">Show All</button>`).MatchString(page) ||
-		strings.Count(page, `id="toggle-categories"`) != 1 {
-		t.Error("expected one Show All button immediately after Refresh")
+	if strings.Count(page, `id="toggle-categories"`) != 1 {
+		t.Error("expected one category button")
+	}
+	controls := page
+	for _, control := range []string{`id="dashboard-range"`, `id="toggle-categories">Show All</button>`, `id="refresh-cadence"`, `id="refresh-now">Refresh</button>`} {
+		var found bool
+		_, controls, found = strings.Cut(controls, control)
+		if !found {
+			t.Fatalf("missing or out-of-order dashboard control %s", control)
+		}
 	}
 	if got := len(regexp.MustCompile(`<div class="panel-body"[^>]*></div>`).FindAllString(page, -1)); got != len(graphs) {
 		t.Errorf("empty panel bodies = %d, want %d", got, len(graphs))
@@ -359,7 +415,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=empty-chart-2"`, `href="/static/app.css?v=empty-chart-3"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=empty-chart-2"`, `href="/static/app.css?v=yama-logo-3"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}

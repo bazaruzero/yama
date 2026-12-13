@@ -308,7 +308,11 @@ test('native keyboard and touch disclosure keeps focus visible, skips hidden cha
   const row = await summary.boundingBox();
   assert.equal(row.height, 48);
   assert.equal((await next.boundingBox()).y - row.y - row.height, 12);
-  await page.focus('#toggle-categories');
+  await page.focus('#dashboard-range');
+  for (const id of ['toggle-categories', 'refresh-cadence', 'refresh-now']) {
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), id);
+  }
   await page.keyboard.press('Tab');
   assert.ok(await summary.evaluate(node => node === document.activeElement && getComputedStyle(node).outlineStyle !== 'none'));
   await page.keyboard.press('Enter');
@@ -328,8 +332,9 @@ test('native keyboard and touch disclosure keeps focus visible, skips hidden cha
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const refresh = await page.locator('#refresh-now').boundingBox();
     const bulk = await page.locator('#toggle-categories').boundingBox();
-    assert.equal(refresh.y, bulk.y);
-    assert.ok(refresh.x + refresh.width < bulk.x);
+    assert.equal(refresh.x, bulk.x);
+    assert.equal(refresh.width, bulk.width);
+    assert.ok(bulk.y + bulk.height < refresh.y);
   }
 });
 
