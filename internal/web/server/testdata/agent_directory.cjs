@@ -149,6 +149,71 @@ test('each tab has the same locally decodable SVG icon even during an outage', a
   }
 });
 
+test('directory header keeps controls beside the logo and results directly below', async t => {
+  const agent = await backend(t);
+  const agents = Object.fromEntries(Array.from({length: 100}, (_, i) => ['id' + i, {host, port: agent.port}]));
+  const {page, origin} = await directory(t, agents);
+  await page.goto(origin);
+  await button(page, /UP\s*100/).waitFor();
+  const endpoint = page.locator('#caption code');
+  await endpoint.evaluate(el => el.textContent = 'web-monitor-001:18181');
+  const controls = ['#search', '#env', '#group', '.status-switch', '#expand', '#refresh'];
+  const labelsFit = () => page.evaluate(() => {
+    const canvas = document.createElement('canvas').getContext('2d');
+    return ['search', 'env', 'group'].every(id => {
+      const el = document.getElementById(id), style = getComputedStyle(el);
+      canvas.font = style.font;
+      const text = el.placeholder || el.selectedOptions[0].text;
+      const inset = ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']
+        .reduce((sum, key) => sum + parseFloat(style[key]), 0);
+      return canvas.measureText(text).width <= el.getBoundingClientRect().width - inset;
+    });
+  });
+  for (const width of [1500, 1920, 1280]) {
+    await page.setViewportSize({width, height: 900});
+    const box = selector => page.locator(selector).boundingBox();
+    const logo = await box('.dashboard-logo');
+    assert.equal(logo.height, 68);
+    const hostBox = await box('#caption'), stamp = await box('.stamp');
+    let right = hostBox.x + hostBox.width;
+    for (const selector of controls) {
+      const rect = await box(selector);
+      assert.ok(rect.y >= logo.y && rect.y + rect.height <= logo.y + logo.height, selector + ' beside logo at ' + width);
+      if (width === 1280) continue;
+      assert.ok(rect.x > right && rect.x + rect.width <= width, selector + ' in order at ' + width);
+      assert.ok(Math.abs(rect.y + rect.height / 2 - logo.y - logo.height / 2) < 1, selector + ' centered');
+      right = rect.x + rect.width;
+    }
+    assert.equal(hostBox.x, stamp.x);
+    assert.ok(hostBox.y + hostBox.height <= stamp.y);
+    assert.ok(await labelsFit(), 'default labels fit at ' + width);
+    const header = await box('header');
+    assert.equal((await box('.groupbar')).y - header.y - header.height, 12);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  assert.doesNotMatch(await page.locator('body').innerText(), /\d+ agents?\s*·\s*\d+ groups?/i);
+  await page.setViewportSize({width: 1500, height: 900});
+  await button(page, /^UP\b/).click();
+  assert.ok(await labelsFit(), 'search hint fits with active filters');
+  await button(page, 'Clear filters').click();
+  await endpoint.evaluate(el => el.textContent = 'long'.repeat(35) + ':18181');
+  await page.getByRole('searchbox').fill('id');
+  await button(page, 'Collapse all').click();
+  for (const width of [1500, 1024, 880, 390, 320]) {
+    await page.setViewportSize({width, height: 900});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await page.getByText('Web UI', {exact: true}).isVisible());
+    assert.ok(await endpoint.evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('.stamp').getBoundingClientRect().top));
+    assert.ok(await button(page, 'Clear filters').isVisible());
+  }
+  await page.getByLabel('Sort agents').selectOption('id:-1');
+  await button(page, 'Expand all').click();
+  assert.equal((await ids(page))[0], 'id99');
+  await button(page, 'Clear filters').click();
+  assert.equal(await page.getByRole('searchbox').inputValue(), '');
+  assert.deepEqual(await ids(page), []);
+});
+
 test('the fast result arrives during a slow check, and loss distinguishes a retained source from no history', async t => {
   const fast = await backend(t), slow = await backend(t);
   const gate = Promise.withResolvers();
@@ -162,14 +227,27 @@ test('the fast result arrives during a slow check, and loss distinguishes a reta
   await label(row(page, 'fast'), 'UP');
   await label(row(page, 'slow'), 'Checking');
   assert.ok(await button(page, 'Refresh').isDisabled());
+  const checked = page.locator('#checked');
+  assert.equal(await checked.innerText(), '—');
   assert.equal(await row(page, 'slow').locator('a').getAttribute('href'), '/agents/slow/chart?panel=Readings&x=%2f&x=a');
   gate.resolve();
   await label(row(page, 'slow'), 'Unavailable');
-  await page.getByText(/Next check in (30|2\d)s/).waitFor();
-  assert.match(await page.locator('#checked').innerText(), /^\d\d:\d\d:\d\d$/);
+  await page.waitForFunction(() => !document.querySelector('#refresh').disabled);
+  assert.match(await checked.innerText(), /^\d\d:\d\d:\d\d$/);
+  assert.doesNotMatch(await page.locator('header').innerText(), /Next check/i);
+  assert.equal(await page.locator('header .clock').count(), 0);
+  const finished = await checked.getAttribute('datetime');
+  const next = Promise.withResolvers();
+  t.after(next.resolve);
+  slow.hold = next.promise;
   fast.source = null;
   await button(page, 'Refresh').click();
   await label(row(page, 'fast'), 'DOWN');
+  assert.equal(await button(page, 'Refresh').getAttribute('aria-busy'), 'true');
+  assert.equal(await checked.getAttribute('datetime'), finished);
+  next.resolve();
+  await page.waitForFunction(() => !document.querySelector('#refresh').disabled);
+  assert.notEqual(await checked.getAttribute('datetime'), finished);
   assert.match(await row(page, 'fast').innerText(), /fixture.postgres:5432\/observations[\s\S]*Last known · \d\d:\d\d:\d\d/);
   fast.source = descriptor('new.test', 5432, 'newDB');
   await button(page, 'Refresh').click();
@@ -270,6 +348,9 @@ test('keyboard disclosure, combined filters and counts survive manual checks', a
   assert.deepEqual(await ids(page), ['master', 'staging']);
   await search.fill('rePLica');
   await page.getByLabel('Group', {exact: true}).selectOption('West');
+  await button(page, 'Clear search').click();
+  assert.deepEqual(await ids(page), ['replica', 'staging']);
+  await search.fill('rePLica');
   await page.getByLabel('Environment', {exact: true}).selectOption('QA');
   await button(page, /DOWN\s*1/).click();
   await west.press('Space');
@@ -278,9 +359,22 @@ test('keyboard disclosure, combined filters and counts survive manual checks', a
   assert.deepEqual(await ids(page), []);
   assert.match(await west.innerText(), /1 DOWN/);
   assert.equal(await search.inputValue(), 'rePLica');
+  const status = page.getByRole('status');
+  assert.equal(await status.count(), 1, 'empty-results live region is available before filtering');
+  assert.equal(await status.textContent(), '');
+  const changes = await status.evaluateHandle(el => {
+    const messages = [];
+    new MutationObserver(() => messages.push(el.textContent))
+      .observe(el, {childList: true, subtree: true, characterData: true});
+    return messages;
+  });
   await search.fill('nowhere');
-  await label(page, 'No matching agents');
+  assert.ok(await page.getByRole('heading', {name: 'No matching agents', level: 2}).isVisible());
+  await button(page, 'Refresh').click();
+  await page.waitForFunction(() => !document.querySelector('#refresh').disabled);
+  assert.deepEqual(await changes.jsonValue(), ['No matching agents']);
   await button(page, 'Clear filters').last().click();
+  assert.equal(await status.textContent(), '');
   assert.equal(await search.inputValue(), '');
   assert.deepEqual(await ids(page), ['master']);
   await button(page, 'Expand all').click();
@@ -330,7 +424,7 @@ test('the five approved columns sort their own data and reordering keeps a focus
   await button(page, 'Refresh').click();
   await row(page, 'alpha').locator('a').focus();
   loss.resolve();
-  await label(page, 'No matching agents');
+  await page.getByRole('heading', {name: 'No matching agents', level: 2}).waitFor();
   assert.ok(await up.evaluate(el => el === document.activeElement), 'focus returns to UP when its last row disappears');
 
   const recovery = Promise.withResolvers();

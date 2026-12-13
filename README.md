@@ -479,9 +479,14 @@ hover and keyboard focus. Activate it on any page to return to the list.
 
 ### Find an agent
 
-Each group shows the number of agents and their availability while
-collapsed. Select a group heading or focus it and press **Enter** or
-**Space** to open it. Use **Expand all** to compare groups.
+On wide screens, the directory header puts search, filters, **Expand all**
+and **Refresh** beside the YAMA logo and frontend address. The controls
+wrap on smaller screens. **All**, **UP** and **DOWN** show how many agents
+match the current search, environment and group.
+
+Each group shows its own agent count and availability even when collapsed.
+Select a group heading or focus it and press **Enter** or **Space** to
+open it. Use **Expand all** to compare groups.
 
 Search by name, description, address or database. Combine the environment
 and group filters with **DOWN** to find unavailable agents. Matching
@@ -497,8 +502,12 @@ requests up to six checks at a time. The frontend runs at most twelve
 directory checks across all viewers. An agent's `timeout` covers waiting
 for a server slot as well as connecting and reading the response. A check
 that exceeds the deadline reports **DOWN**. Slow agents can make a full
-pass take longer than the interval. Results appear as they arrive. The
-countdown to the next pass starts when the current one finishes.
+pass take longer than the interval. Results appear as they arrive.
+
+**Last check** appears below **Web UI**. It shows a dash until the first
+pass finishes, then the local time of the last completed pass. It stays
+unchanged while a new check is in progress. The next interval starts
+when that pass finishes.
 
 | Agent status | Meaning |
 |---|---|

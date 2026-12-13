@@ -42,6 +42,8 @@
   for (const {section} of groups) section.ontoggle = updateExpandButton;
 
   const count = (n, label) => n + ' ' + label + (n === 1 ? '' : 's');
+  const searchHint = search.placeholder;
+  const emptyActions = byID('empty-actions');
   let filtered = false;
   function applyFilters(edited = false) {
     const focused = document.activeElement;
@@ -49,7 +51,7 @@
     const wasFiltered = filtered;
     filtered = !!(terms.length || environment.value || groupFilter.value || statusFilter !== 'all');
     const totals = {all: 0, up: 0, down: 0, checking: 0};
-    let visible = 0, groupCount = 0;
+    let hasResults = false;
     for (const group of groups) {
       // Save the original choices once. Health updates never change disclosure.
       if (edited) {
@@ -72,8 +74,7 @@
       }
       group.section.hidden = matches.all === 0;
       if (group.section.hidden) continue;
-      visible += matches.all;
-      groupCount++;
+      hasResults = true;
       group.toggle.querySelector('small').textContent = count(matches.all, 'agent');
       for (const state of ['up', 'down']) {
         const tally = group.toggle.querySelector('.tally.' + state);
@@ -85,12 +86,17 @@
       button.setAttribute('aria-pressed', button.dataset.state === statusFilter);
       button.querySelector('.num').textContent = totals[button.dataset.state];
     }
-    const summary = (filtered ? visible + ' of ' : '') + count(agents.length, 'agent') +
-      (groupCount ? ' · ' + count(groupCount, 'group') : '');
-    if (byID('count').textContent !== summary) byID('count').textContent = summary;
-    byID('clear').hidden = !filtered;
-    byID('empty').hidden = visible > 0;
-    byID('sortBy').hidden = expand.hidden = !visible;
+    if (wasFiltered !== filtered) {
+      byID('clear').hidden = !filtered;
+      search.placeholder = filtered ? 'Search agents' : searchHint;
+    }
+    if (emptyActions.hidden !== hasResults) {
+      emptyActions.hidden = hasResults;
+      const status = byID('empty-status');
+      if (hasResults) status.replaceChildren();
+      else status.appendChild(document.createElement('h2')).textContent = 'No matching agents';
+    }
+    byID('sortBy').hidden = expand.hidden = !hasResults;
     updateExpandButton();
     if (focused?.closest('[hidden]')) {
       document.querySelector('[data-state][aria-pressed="true"]').focus();
@@ -209,9 +215,7 @@
     if (document.hidden || active) return;
     const remaining = due - Date.now();
     if (remaining <= 0) return checkAll();
-    byID('eta').textContent = 'Next check in ' + Math.ceil(remaining / 1000) + 's';
-    byID('progress').setAttribute('stroke-dashoffset', 1 - remaining / interval);
-    timer = setTimeout(schedule, Math.min(1000, remaining));
+    timer = setTimeout(schedule, Math.min(remaining, 2147483647));
   }
   async function checkAll() {
     if (document.hidden || active) return;
@@ -220,7 +224,6 @@
     const {signal} = active;
     refresh.disabled = true;
     refresh.setAttribute('aria-busy', 'true');
-    byID('eta').textContent = 'Checking agents…';
     // Workers share one cursor. A stalled agent occupies just one slot.
     let next = 0;
     async function worker() {
