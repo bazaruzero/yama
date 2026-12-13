@@ -1,5 +1,4 @@
-// yama-web — the YAMA dashboard frontend. Connects to a running YAMA
-// agent's read-only metric API and serves a live dashboard of its metrics.
+// yama-web serves a directory of configured YAMA agents and their dashboards.
 package main
 
 import (
@@ -15,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	webagent "github.com/bazaruzero/yama/internal/web/agent"
 	webconfig "github.com/bazaruzero/yama/internal/web/config"
 	webserver "github.com/bazaruzero/yama/internal/web/server"
 )
@@ -38,15 +36,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	graphs, err := webconfig.LoadGraphs(*graphsPath)
+	graphs, err := webconfig.LoadAgentGraphs(cfg, *configPath, *graphsPath)
 	if err != nil {
 		return err
 	}
 
-	// The dashboard discovers the source on demand and can serve a page
-	// while the configured agent is unavailable.
-	client := webagent.NewClient(cfg.Agent.Host, cfg.Agent.Port, cfg.Agent.EffectiveTimeout())
-	srv, err := webserver.NewServer(*cfg, graphs.Graphs, client, log)
+	srv, err := webserver.NewDirectory(*cfg, graphs, log)
 	if err != nil {
 		return err
 	}
@@ -56,10 +51,9 @@ func run() error {
 		return fmt.Errorf("listen on ui.listen %s: %w", cfg.UI.Listen, err)
 	}
 	log.Info("dashboard listening",
-		"address", cfg.UI.Listen,
-		"agent", webagent.FormatEndpoint(cfg.Agent.Host, cfg.Agent.Port),
-		"refresh_interval", cfg.Refresh.EffectiveInterval(),
-		"panels", len(graphs.Graphs))
+		"address", listener.Addr(),
+		"agents", len(cfg.Agents),
+		"refresh_interval", cfg.Refresh.EffectiveInterval())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

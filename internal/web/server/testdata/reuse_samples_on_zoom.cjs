@@ -9,7 +9,7 @@ const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const {showGraphs} = require('./dashboard_fixture.cjs');
+const {showGraphs, isBrowserTabIcon} = require('./dashboard_fixture.cjs');
 
 const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
 
@@ -119,7 +119,7 @@ async function dashboard(t, query = fixed, setup, timezoneId = 'Europe/Moscow') 
   page.on('pageerror', error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, [], 'uncaught browser errors'));
   if (setup) await setup(page);
-  await page.goto(origin + '/?' + new URLSearchParams(query));
+  await page.goto(origin + '/agents/default/?' + new URLSearchParams(query));
   await showGraphs(page);
   return page;
 }
@@ -154,7 +154,9 @@ async function drag(page, start, end, cancel = false) {
 
 async function traffic(page, action) {
   const browser = [], mark = observed.length;
-  const watch = request => browser.push(new URL(request.url()).pathname);
+  const watch = request => {
+    if (!isBrowserTabIcon(request, origin)) browser.push(new URL(request.url()).pathname);
+  };
   page.on('request', watch);
   try {
     await action();
@@ -370,7 +372,7 @@ test('detached renderer agrees with Go on identical selected observations', asyn
         ...samples, {timestamp: five[1].replace('789Z', '790Z'), value: 12}]);
       const page = await dashboard(t);
       const selected = new URLSearchParams({...fixed, 'p.Metrics.from': five[0], 'p.Metrics.to': five[1], source: fixtureSource.source_id});
-      const reference = await fetch(origin + '/panels/Metrics?' + selected).then(r => r.text());
+      const reference = await fetch(origin + '/agents/default/panels/Metrics?' + selected).then(r => r.text());
       const result = await page.evaluate(({reference, five}) => {
         const parse = text => {
           const [second, fraction] = text.slice(0, -1).split('.');
@@ -403,7 +405,7 @@ function expectedAgent(metrics, [from, to]) {
   return metrics.map(metric => ({metric, from, to})).sort((a,b) => a.metric.localeCompare(b.metric));
 }
 
-async function expectFetch(page, action, metrics, endpoint = '/panels/Metrics') {
+async function expectFetch(page, action, metrics, endpoint = '/agents/default/panels/Metrics') {
   const actual = await traffic(page, action);
   assert.deepEqual(actual.browser, [endpoint]);
   assert.deepEqual(actual.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(metrics, bounds(page)));
@@ -419,7 +421,7 @@ function withMetadata(original, change) {
 }
 
 function modifyInitialPanel(change) {
-  return page => page.route(url => url.pathname === '/panels/Metrics', async route => {
+  return page => page.route(url => url.pathname === '/agents/default/panels/Metrics', async route => {
     const response = await route.fetch();
     await route.fulfill({response, body: withMetadata(await response.text(), change)});
   }, {times: 1});
@@ -465,12 +467,12 @@ test('mixed complete and dense visible series fetch, hidden dense series does no
   for (const selection of [['bogus'], ['reads', 'reads']]) {
     const params = new URLSearchParams(query);
     selection.forEach(name => params.append('p.Metrics.series', name));
-    await page.goto(origin + '/?' + params);
+    await page.goto(origin + '/agents/default/?' + params);
     await showGraphs(page);
     await expectFetch(page, () => drag(page), ['writes', 'reads']);
   }
   const mark = observed.length;
-  await page.goto(origin + '/?' + new URLSearchParams(fixed));
+  await page.goto(origin + '/agents/default/?' + new URLSearchParams(fixed));
   await showGraphs(page);
   assert.deepEqual(observed.slice(mark).map(r => r.metric).sort(), ['commits', 'reads']);
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
@@ -499,7 +501,7 @@ test('wide chart shows interval means, zooms to raw and restores its original in
   const end = '2026-01-02T00:00:00.123456789Z';
   for (const view of ['dashboard', 'standalone']) await t.test(view, async t => {
     const page = await dashboard(t, {...fixed, to: end});
-    const endpoint = view === 'standalone' ? '/chart' : '/panels/Metrics';
+    const endpoint = view === 'standalone' ? '/agents/default/chart' : '/agents/default/panels/Metrics';
     if (view === 'standalone') {
       const href = await panel(page).locator('.chart-open').getAttribute('href');
       await page.goto(new URL(href, origin).href);
@@ -654,7 +656,7 @@ test('a legend request started during a drag cannot overwrite the completed loca
     await page.keyboard.press('Enter');
     await gate.seen;
   });
-  assert.deepEqual(selection, {browser: ['/panels/Metrics'], agent: expectedAgent(['reads'], hour)});
+  assert.deepEqual(selection, {browser: ['/agents/default/panels/Metrics'], agent: expectedAgent(['reads'], hour)});
 
   async function assertSelectedView() {
     assert.deepEqual(bounds(page), five);
@@ -687,13 +689,13 @@ test('manual and scheduled refresh advance freshness at the selected fixed bound
   assert.equal(await globalTime.getAttribute('datetime'), initialGlobal);
   originalData(t, 'reads', points.map(p => ({...p, value: p.value + 100})));
   const refresh = await traffic(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
-  assert.deepEqual(refresh.browser.sort(), ['/banner','/panels/Metrics','/panels/Other']);
+  assert.deepEqual(refresh.browser.sort(), ['/agents/default/banner','/agents/default/panels/Metrics','/agents/default/panels/Other']);
   assert.deepEqual(refresh.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(['reads','commits'], five));
   const manual = await body.getAttribute('data-last-success');
   assert.ok(nanos(manual) > nanos(source));
   assert.equal(await body.locator('button[data-series="reads"] .legend-current').innerText(), '120');
   const scheduled = await traffic(page, async () => {
-    const next = page.waitForResponse(r => new URL(r.url()).pathname === '/panels/Metrics', {timeout: 10000});
+    const next = page.waitForResponse(r => new URL(r.url()).pathname === '/agents/default/panels/Metrics', {timeout: 10000});
     await page.getByLabel('Auto-refresh').selectOption('5s');
     await toggle.focus();
     const original = await toggle.elementHandle();
@@ -702,7 +704,7 @@ test('manual and scheduled refresh advance freshness at the selected fixed bound
     assert.ok(await toggle.evaluate(button => button === document.activeElement), 'poll restores divider focus');
     await page.getByLabel('Auto-refresh').selectOption('off');
   });
-  assert.deepEqual(scheduled.browser.sort(), ['/banner','/panels/Metrics','/panels/Other']);
+  assert.deepEqual(scheduled.browser.sort(), ['/agents/default/banner','/agents/default/panels/Metrics','/agents/default/panels/Other']);
   assert.deepEqual(scheduled.agent.sort((a,b) => a.metric.localeCompare(b.metric)), expectedAgent(['reads','commits'], five));
   assert.ok(nanos(await body.getAttribute('data-last-success')) > nanos(manual));
   assert.deepEqual(bounds(page), five);
@@ -724,7 +726,7 @@ test('Reset fetches the original fixed range, Reload and Back restore the select
   });
   assert.deepEqual(reload.agent.filter(r => r.metric === 'reads'), expectedAgent(['reads'], five));
   const reset = await traffic(page, () => panel(page).locator('.zoom-reset').click());
-  assert.deepEqual(reset, {browser: ['/panels/Metrics'], agent: expectedAgent(['reads'], hour)});
+  assert.deepEqual(reset, {browser: ['/agents/default/panels/Metrics'], agent: expectedAgent(['reads'], hour)});
   assert.deepEqual(bounds(page), hour);
   const back = await traffic(page, async () => {
     const loaded = page.waitForResponse(r => r.url() === selectedURL && r.request().isNavigationRequest());
@@ -746,7 +748,7 @@ test('Reset reevaluates the inherited rolling hour', async t => {
   const source = observed.slice(mark).find(r => r.metric === 'reads');
   assert.deepEqual(await traffic(page, () => drag(page)), quiet);
   const reset = await traffic(page, () => panel(page).locator('.zoom-reset').click());
-  assert.deepEqual(reset.browser, ['/panels/Metrics']);
+  assert.deepEqual(reset.browser, ['/agents/default/panels/Metrics']);
   assert.equal(reset.agent.length, 1);
   const fresh = reset.agent[0];
   assert.equal(fresh.metric, 'reads');
@@ -770,7 +772,7 @@ for (const status of [503, 204]) {
   test('panel HTTP ' + status + ' clears eligibility while the previous plot is visible', async t => {
     const page = await dashboard(t);
     await page.route('**/panels/Metrics?**', route => route.fulfill({status}), {times: 1});
-    const completed = page.waitForResponse(r => new URL(r.url()).pathname === '/panels/Metrics');
+    const completed = page.waitForResponse(r => new URL(r.url()).pathname === '/agents/default/panels/Metrics');
     await traffic(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
     assert.equal((await completed).status(), status);
     await panel(page).locator('.legend-toggle').click();

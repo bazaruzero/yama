@@ -1,14 +1,30 @@
-# Dashboard configuration. Copy to webui.yaml and edit the agent endpoint.
-# All settings below are optional and shown with their defaults.
-# Use positive durations such as 5s or integer seconds for timeout and interval.
-# Restart yama-web after changing this file or graphs.yaml.
-agent:
-  host: "localhost"   # YAMA agent host, separate from the monitored PostgreSQL host
-  port: 8080           # port from the agent's api.listen
-  timeout: 5s          # deadline for a request to the agent
+# Copy to webui.yaml. Restart yama-web after editing the configuration or graphs.
+# Use stable agent IDs in links. Each named agent needs its API host.
+agents:
+  local:
+    host: "localhost"       # YAMA API host, separate from the PostgreSQL host
+    port: 8080              # optional, from the agent's api.listen
+    timeout: 5s             # optional deadline for a request to this agent
+    # description: "Main billing database"
+    # environment: "Production"
+    # group: "Billing"
+
+  # billing-replica:
+  #   host: "db02.example.com"
+  #   description: "Read replica"
+  #   environment: "Production"
+  #   group: "Billing"
+  #   graphs: "graphs/replica.yaml"  # relative to webui.yaml, replaces --graphs
+
+# The legacy single-agent format also works. Use it in place of agents above.
+# agent:
+#   host: "localhost"
+#   port: 8080
 
 ui:
   listen: ":8081"      # yama-web bind address, use 127.0.0.1:8081 for loopback
 
 refresh:
-  interval: 5s        # default polling cadence, change or pause it from the dashboard
+  # Use positive duration strings or integer seconds for intervals and timeouts.
+  interval: 5s                     # default polling cadence inside a dashboard
+  agent_healthcheck_interval: 30s  # visible directory checks, separate from charts

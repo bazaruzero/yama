@@ -9,7 +9,7 @@ const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const {showGraphs} = require('./dashboard_fixture.cjs');
+const {showGraphs, isBrowserTabIcon} = require('./dashboard_fixture.cjs');
 
 const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
 
@@ -118,10 +118,10 @@ async function newPage(t, options) {
   return context.newPage();
 }
 
-async function open(page, pathname = '/', params = {}, suffix = '') {
+async function open(page, pathname = '/agents/default/', params = {}, suffix = '') {
   const result = await page.goto(origin + pathname + '?' + new URLSearchParams({...fixed, ...params}) + suffix);
   assert.equal(result.status(), 200);
-  if (pathname === '/') await showGraphs(page);
+  if (pathname === '/agents/default/') await showGraphs(page);
 }
 
 async function mode(target, active, hasChart = true) {
@@ -145,7 +145,9 @@ async function mode(target, active, hasChart = true) {
 async function traffic(page, action) {
   const mark = observed.length;
   const requests = [];
-  const collect = request => requests.push(new URL(request.url()).pathname);
+  const collect = request => {
+    if (!isBrowserTabIcon(request, origin)) requests.push(new URL(request.url()).pathname);
+  };
   page.on('request', collect);
   try {
     await action();
@@ -213,7 +215,7 @@ test('keyboard toggles only the selected panel without any network or data chang
 
 test('history, reload, and copied or opened native links restore independent exact panel state', async t => {
   const page = await newPage(t);
-  await open(page, '/', {[key('Other')]: '1', note: 'keep'});
+  await open(page, '/agents/default/', {[key('Other')]: '1', note: 'keep'});
   const target = panel(page), other = panel(page, 'Other');
   await mode(other, true);
   await control(target).click();
@@ -267,7 +269,7 @@ test('compact query parsing and native projection preserve Go-compatible raw fie
     {suffix: '&p.Metrics.compact=1&p.Metrics.compact=%FF', values: ['1', '\uFFFD'], raw: 'p.Metrics.compact=%FF'},
     {suffix: '&p.Metrics.compact=1+', values: ['1 ']},
   ]) {
-    await open(page, '/', {[key('Other')]: '1'}, suffix + '&note=%FE');
+    await open(page, '/agents/default/', {[key('Other')]: '1'}, suffix + '&note=%FE');
     const target = panel(page);
     await mode(target, active);
     const projected = new URL(await link(target).getAttribute('href'), page.url());
@@ -283,10 +285,10 @@ test('compact query parsing and native projection preserve Go-compatible raw fie
 
 test('actual compact Go markup equals the detached local renderer for identical observations', async t => {
   const page = await newPage(t);
-  await open(page, '/', {[key('Metrics')]: '1'});
+  await open(page, '/agents/default/', {[key('Metrics')]: '1'});
   const bounds = [points[15].timestamp, points[20].timestamp];
   const params = new URLSearchParams({...fixed, [key('Metrics')]: '1', 'p.Metrics.from': bounds[0], 'p.Metrics.to': bounds[1], source: fixtureSource.source_id});
-  const reference = await fetch(origin + '/panels/Metrics?' + params).then(response => {
+  const reference = await fetch(origin + '/agents/default/panels/Metrics?' + params).then(response => {
     assert.equal(response.status, 200);
     return response.text();
   });
@@ -317,7 +319,7 @@ test('actual compact Go markup equals the detached local renderer for identical 
 
 test('range and cadence controls preserve the selected compact key', async t => {
   const page = await newPage(t);
-  await open(page, '/chart', {panel: 'Metrics', [key('Metrics')]: '1'});
+  await open(page, '/agents/default/chart', {panel: 'Metrics', [key('Metrics')]: '1'});
   const target = panel(page);
   assert.deepEqual(await traffic(page, () => page.locator('#refresh-cadence').selectOption('5m')), quiet);
   assert.equal(query(page).get('refresh'), '5m');
@@ -412,12 +414,12 @@ async function assertSample(target, metric, minute) {
 
 test('pending refresh replacements use the latest mode and retain local zoom coverage', async t => {
   const page = await newPage(t);
-  await open(page, '/chart', {panel: 'Metrics'});
+  await open(page, '/agents/default/chart', {panel: 'Metrics'});
   const target = panel(page);
   for (const desired of [true, false, true]) {
     const previous = await stamp(target);
     const gate = holdNext(t, 'reads');
-    const request = page.waitForRequest(request => new URL(request.url()).pathname === '/chart');
+    const request = page.waitForRequest(request => new URL(request.url()).pathname === '/agents/default/chart');
     await page.locator('#refresh-now').click();
     assert.deepEqual(new URL((await request).url()).searchParams.getAll(key('Metrics')), desired ? [] : ['1']);
     await gate.seen;
@@ -443,13 +445,13 @@ test('pending refresh replacements use the latest mode and retain local zoom cov
     await target.getByRole('button', {name: 'Reset time range for Metrics'}).click();
     await waitForReplacement(target, beforeZoom);
   });
-  assert.deepEqual(reset, {requests: ['/chart'], agent: [{metric: 'reads', from: hour[0], to: hour[1]}]});
+  assert.deepEqual(reset, {requests: ['/agents/default/chart'], agent: [{metric: 'reads', from: hour[0], to: hour[1]}]});
   await mode(target, true);
 });
 
 test('fetched dense zoom, series changes, and error or no-data recovery keep compact mode', async t => {
   const page = await newPage(t);
-  await open(page, '/chart', {panel: 'Metrics', 'p.Metrics.series': 'dense'});
+  await open(page, '/agents/default/chart', {panel: 'Metrics', 'p.Metrics.series': 'dense'});
   const target = panel(page);
   const raw = await renderData(target);
   assert.equal(raw.domain.resolution, 'interval');
@@ -467,7 +469,7 @@ test('fetched dense zoom, series changes, and error or no-data recovery keep com
     await waitForReplacement(target, previous);
   });
   const zoomed = await boundsOf(target);
-  assert.deepEqual(changed, {requests: ['/chart'], agent: [{metric: 'dense', from: zoomed[0], to: zoomed[1]}]});
+  assert.deepEqual(changed, {requests: ['/agents/default/chart'], agent: [{metric: 'dense', from: zoomed[0], to: zoomed[1]}]});
   await mode(target, true);
   assert.deepEqual(query(page).getAll(key('Metrics')), ['1']);
 
@@ -501,7 +503,7 @@ test('fetched dense zoom, series changes, and error or no-data recovery keep com
 
 test('focused resize and keyboard toggle cancel a held drag and preserve usable hover and zoom', async t => {
   const page = await newPage(t);
-  await open(page, '/chart', {panel: 'Metrics'});
+  await open(page, '/agents/default/chart', {panel: 'Metrics'});
   const target = panel(page), button = control(target);
   assert.deepEqual(await traffic(page, async () => {
     await button.focus();
@@ -540,7 +542,7 @@ test('focused resize and keyboard toggle cancel a held drag and preserve usable 
 
 test('toggle during a held drag resumes its interrupted series request using the new mode', async t => {
   const page = await newPage(t);
-  await open(page, '/chart', {panel: 'Metrics'});
+  await open(page, '/agents/default/chart', {panel: 'Metrics'});
   const target = panel(page);
   const previous = await stamp(target);
   const gate = holdNext(t, 'writes');
@@ -554,7 +556,7 @@ test('toggle during a held drag resumes its interrupted series request using the
     await page.mouse.up();
     await waitForReplacement(target, previous);
   });
-  assert.deepEqual(recovered, {requests: ['/chart'], agent: [{metric: 'writes', from: hour[0], to: hour[1]}]});
+  assert.deepEqual(recovered, {requests: ['/agents/default/chart'], agent: [{metric: 'writes', from: hour[0], to: hour[1]}]});
   gate.release();
   await mode(target, true);
   assert.deepEqual(await boundsOf(target), hour);

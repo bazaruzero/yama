@@ -82,12 +82,12 @@ async function open(t, url = view, options) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   assert.ok((await page.goto(fixture.origin + url)).ok());
-  if (url.startsWith('/?')) await showGraphs(page);
+  if (url.startsWith('/agents/default/?')) await showGraphs(page);
   return page;
 }
 
 function standalone(name, lower = from, upper = to) {
-  return '/chart?' + new URLSearchParams({panel: name, from: lower, to: upper, refresh: 'off'});
+  return '/agents/default/chart?' + new URLSearchParams({panel: name, from: lower, to: upper, refresh: 'off'});
 }
 
 async function drag(page, plot, start, end) {
@@ -175,7 +175,7 @@ test('thresholds at 80 and 95 survive a quiet local zoom and a fetched chart ref
 
   const initial = await chart(graph).elementHandle();
   const refreshed = page.waitForResponse(response =>
-    new URL(response.url()).pathname === '/panels/Limits' && response.request().headers()['hx-request'] === 'true');
+    new URL(response.url()).pathname === '/agents/default/panels/Limits' && response.request().headers()['hx-request'] === 'true');
   await page.getByRole('button', {name: 'Refresh', exact: true}).click();
   assert.ok((await refreshed).ok());
   await initial.waitForElementState('hidden');
@@ -185,12 +185,12 @@ test('thresholds at 80 and 95 survive a quiet local zoom and a fetched chart ref
   await graph.locator('.chart-open').click();
   const focused = await opened;
   await focused.waitForLoadState();
-  assert.equal(new URL(focused.url()).pathname, '/chart');
+  assert.equal(new URL(focused.url()).pathname, '/agents/default/chart');
   const standalonePanel = panel(focused, 'Limits');
   await checkThresholds(standalonePanel, limits);
   const original = await chart(standalonePanel).elementHandle();
   const reply = focused.waitForResponse(response =>
-    new URL(response.url()).pathname === '/chart' && response.request().headers()['hx-request'] === 'true');
+    new URL(response.url()).pathname === '/agents/default/chart' && response.request().headers()['hx-request'] === 'true');
   await focused.getByRole('button', {name: 'Refresh', exact: true}).click();
   assert.ok((await reply).ok());
   await original.waitForElementState('hidden');
@@ -291,7 +291,7 @@ const details = graph => graph.locator('.chart-tooltip .threshold-details');
 async function refreshStandalone(page, graph) {
   const original = await chart(graph).elementHandle();
   const reply = page.waitForResponse(response =>
-    new URL(response.url()).pathname === '/chart' && response.request().headers()['hx-request'] === 'true');
+    new URL(response.url()).pathname === '/agents/default/chart' && response.request().headers()['hx-request'] === 'true');
   await graph.locator('.panel-body').evaluate(body => window.htmx.trigger(body, 'refreshTick'));
   assert.ok((await reply).ok());
   await original.waitForElementState('hidden');

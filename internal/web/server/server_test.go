@@ -41,6 +41,7 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/panel-description.js", "text/javascript", "aria-expanded"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
 		{"/static/yama.svg?v=3", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
+		{"/static/favicon.svg?v=1", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
 	} {
 		resp, err := http.Get(ts.URL + tc.path)
 		if err != nil {
@@ -128,7 +129,7 @@ func newRawTestServer(t *testing.T, agentHandler http.HandlerFunc, graphs []conf
 		Agent:   config.AgentConfig{Host: u.Hostname(), Port: port},
 		Refresh: config.RefreshConfig{Interval: interval},
 	}
-	srv, err := NewServer(cfg, graphs, agent.NewClient(u.Hostname(), port, time.Second), nil)
+	srv, err := NewServer(cfg, graphs, agent.NewClient(u.Hostname(), port, cfg.Agent.EffectiveTimeout()), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +196,9 @@ func TestSharedLogo(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page := get(t, tc.origin+tc.path)
+			if !strings.Contains(page, `<link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">`) {
+				t.Error("missing local SVG tab icon")
+			}
 			if !strings.Contains(page, "<title>"+tc.title+"</title>") {
 				t.Errorf("missing tab title %q", tc.title)
 			}
@@ -415,7 +419,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=empty-chart-2"`, `href="/static/app.css?v=yama-logo-3"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=agents-1"`, `href="/static/app.css?v=agents-2"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -436,7 +440,7 @@ func TestChartScriptOrder(t *testing.T) {
 			case "axis-labels":
 				asset += "?v=graph-thresholds-1"
 			case "app":
-				asset += "?v=empty-chart-2"
+				asset += "?v=agents-1"
 			case "zoom", "stacked", "chart-layout":
 				asset += "?v=empty-chart-1"
 			case "panel-description", "column-paint":

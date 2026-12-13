@@ -57,7 +57,7 @@ async function open(t, fixture, hours, {deviceScaleFactor = 1, panel, width = 88
     assert.deepEqual(errors, [], 'uncaught browser errors');
   });
   const route = panel ? 'chart' + view(hours) + '&panel=' + encodeURIComponent(panel) : view(hours);
-  assert.ok((await page.goto(fixture.origin + '/' + route)).ok());
+  assert.ok((await page.goto(fixture.origin + '/agents/default/' + route)).ok());
   if (!panel) await showGraphs(page);
   return page;
 }
@@ -188,7 +188,7 @@ async function dragRange(page, svg, start, end) {
 async function swapChart(page, svg, action) {
   const original = await svg.elementHandle();
   const response = page.waitForResponse(reply =>
-    new URL(reply.url()).pathname === '/chart' && reply.request().headers()['hx-request'] === 'true');
+    new URL(reply.url()).pathname === '/agents/default/chart' && reply.request().headers()['hx-request'] === 'true');
   await action();
   assert.ok((await response).ok());
   await original.waitForElementState('hidden');

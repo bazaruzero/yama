@@ -1,6 +1,6 @@
 ## Purpose
 
-Defines the frontend's dashboard server: it turns any running, unmodified agent's read-only metric API into a live, Grafana-style web page with a light warm theme, served by a standalone binary, including refresh behavior and degraded states.
+Defines how a standalone web frontend lists configured agents and uses their read-only APIs to show live dashboards and charts, including refresh behavior and degraded states.
 
 ## Requirements
 
@@ -42,7 +42,7 @@ Tooltip and legend values SHALL display large numbers in full decimal notation. 
 - **AND** hidden named series and those with no usable points display no numeric statistics
 
 ### Requirement: Dashboard page from graphs config
-The system SHALL serve a single HTML dashboard page at the root path on the configured listen address, with one titled panel per configured graph inside its category, in file order within that category. A named metric graph SHALL render one line per referenced series by default. With columns selected, a named multi group SHALL render stacked columns, and other named series SHALL render side-by-side columns on a common zero baseline. Series SHALL share a common absolute Y axis. The panel SHALL use the configured series order, identify each named series in its legend with its available current value and per-series range statistics regardless of the number of visible series, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to first expansion, focused chart tab, refreshed panels, and browser-local redraws.
+The system SHALL serve an HTML dashboard for each configured agent at `/agents/{id}/` on the configured listen address, with one titled panel per configured graph inside its category, in file order within that category. A named metric graph SHALL render one line per referenced series by default. With columns selected, a named multi group SHALL render stacked columns, and other named series SHALL render side-by-side columns on a common zero baseline. Series SHALL share a common absolute Y axis. The panel SHALL use the configured series order, identify each named series in its legend with its available current value and per-series range statistics regardless of the number of visible series, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to first expansion, focused chart tab, refreshed panels, and browser-local redraws.
 
 Each panel with a nonblank configured `description` SHALL show a circled **i** button immediately after the title on the dashboard and in the standalone chart view. The description SHALL start hidden. Omitted, empty, and whitespace-only descriptions SHALL use the same compact header without the button. The popover SHALL show the configured text and its line breaks as plain text, retain the plot position, and keep the text readable in narrow views.
 
@@ -56,7 +56,7 @@ Each named series SHALL use its configured `color_hex` within its graph when sup
 The dashboard SHALL retain the light warm theme, at most two panels per row, and one panel per row on narrow screens. The frontend SHALL serve all assets itself and start even when the agent is unreachable.
 
 #### Scenario: Dashboard renders all configured panels
-- **WHEN** the graphs config defines three graphs and the browser opens the dashboard root
+- **WHEN** the graphs config defines three graphs and the browser opens that agent’s dashboard
 - **THEN** the page shows collapsed categories and opening them exposes all three panels, each with its configured title and a description control if it has description text
 
 #### Scenario: Preview and keep a graph description open
@@ -125,7 +125,7 @@ The dashboard SHALL retain the light warm theme, at most two panels per row, and
 
 ### Requirement: YAMA logo in the shared page heading
 
-The dashboard and standalone chart SHALL display one accessible YAMA heading. Its logo SHALL show a coffee-brown ridge rising from a lower left peak to a higher right peak, a copper sun between the peaks and the words “YET ANOTHER MONITORING AGENT” on one line below. The lettering SHALL share the color and width of the ridge. The header SHALL use two rows of controls. The bottom row SHALL align with the bottom of the logo when both fit side by side. All artwork SHALL load from the dashboard origin without separately installed files or fonts. Existing tab titles and chart controls SHALL remain available.
+The directory, each dashboard and each standalone chart SHALL display one accessible YAMA heading with a native link to `/`. Its logo SHALL show a coffee-brown ridge rising from a lower left peak to a higher right peak, a copper sun between the peaks and the words “YET ANOTHER MONITORING AGENT” on one line below. The lettering SHALL share the color and width of the ridge. The dashboard and standalone chart header SHALL use two rows of controls. The bottom row SHALL align with the bottom of the logo when both fit side by side. All artwork SHALL load from the dashboard origin without separately installed files or fonts. Existing tab titles and chart controls SHALL remain available.
 
 #### Scenario: Dashboard and chart tab
 - **WHEN** an operator views the metrics page and opens a standalone chart
@@ -153,6 +153,20 @@ The dashboard and standalone chart SHALL display one accessible YAMA heading. It
 - **WHEN** the operator uses a narrow phone or a desktop chart with twelve series and an open period picker
 - **THEN** the header keeps its controls accessible without horizontal page scrolling
 - **AND** at 1280 by 720 desktop pixels the chart and complete legend still fit the viewport
+
+#### Scenario: Return to the directory
+- **WHEN** a viewer activates the logo on a dashboard or standalone chart by keyboard or pointer
+- **THEN** the bare agent directory opens without the previous investigation query
+
+#### Scenario: Recognizable home link
+- **WHEN** the viewer hovers over the logo or reaches it by keyboard in any of the three views
+- **THEN** the logo SHALL visibly respond without changing the position or dimensions of the header
+- **AND** the link SHALL retain a visible keyboard focus indicator
+
+#### Scenario: Identify a YAMA tab
+- **WHEN** a directory, dashboard or chart opens, including during an agent outage
+- **THEN** it SHALL advertise the same embedded, same-origin SVG tab icon with a stylized Y in the YAMA palette
+- **AND** the frontend SHALL serve the icon as image/svg+xml without installed fonts or agent requests
 
 ### Requirement: Independent graph categories
 
@@ -1176,3 +1190,86 @@ Adjacent cards in one two-column dashboard row SHALL align their plot areas, tim
 #### Scenario: Standalone empty view
 - **WHEN** an operator opens an empty or unavailable chart in a separate tab
 - **THEN** the plot uses the standalone viewport, shows its status and readable time axis and keeps any known legend entries visible without a disclosure control
+
+### Requirement: Grouped agent directory
+
+A bare GET / SHALL show the grouped agent directory for any positive number of agents. The frontend SHALL render configured information and usable links immediately without waiting on agent requests. It SHALL show the frontend hostname and bound port, agent names, optional descriptions, agent endpoints, health, PostgreSQL sources and environments in the existing warm theme. The table columns SHALL appear in this order — Agent, Environment, Agent endpoint, Metrics source, Status. Missing or blank group labels SHALL belong to Default. Groups SHALL open independently, support expand and collapse all and expose agent and health totals while closed. Start with all groups collapsed and sort by group and agent name. All agents SHALL remain selectable, including during checks and outages.
+
+Search SHALL match names, descriptions, endpoints and sources without case sensitivity. Users SHALL be able to combine search with group, environment and All, UP or DOWN filters, sort within groups, clear filters and distinguish empty results. Filter edits SHALL reveal matching groups. Check results SHALL respect the current controls and disclosure choices. Keyboard, pointer and narrow displays SHALL support selection and readable addresses.
+
+#### Scenario: One legacy deployment
+- **WHEN** the only configured backend is a legacy agent
+- **THEN** / shows default in the directory and a link to its dashboard
+
+#### Scenario: A fresh directory view
+- **WHEN** the directory first renders or reloads with one or more groups
+- **THEN** every group starts collapsed and remains collapsed while status results arrive
+- **AND** a viewer can expand a group and follow its native agent links even with scripting disabled
+- **AND** clearing a search or filter restores the unfiltered disclosure choices
+
+#### Scenario: Search a large deployment
+- **WHEN** a viewer searches for a database with a production environment and DOWN filter
+- **THEN** matching agents in previously closed groups become visible with updated counts
+- **AND** clearing the filters restores all configured entries
+
+#### Scenario: Independent disclosure and sorting
+- **WHEN** a viewer sorts by status, closes a group and refreshes
+- **THEN** the sort and closed group persist and the group header shows the new totals
+- **AND** the viewer can expand or collapse every matching group at once
+
+#### Scenario: A status change removes the focused row
+- **WHEN** a viewer has focused an agent under the UP filter and that agent becomes DOWN
+- **THEN** focus moves to a visible directory control
+- **AND** a refresh that leaves the focused link visible preserves focus on that link
+
+#### Scenario: Narrow display
+- **WHEN** a phone displays long addresses and descriptions
+- **THEN** values remain readable as text and the view requires no horizontal page scroll
+
+### Requirement: Directory agent availability
+
+While visible the directory SHALL initiate a bounded concurrent check of all configured agents on entry, on manual Refresh and at the independent configured interval. It SHALL display initial Checking, last check time and the next check, publish each result independently and avoid overlapping passes. It SHALL suspend periodic work when hidden. The directory SHALL have no cadence selector. Browsers SHALL contact only the frontend origin. Each check SHALL use only the agent's current source endpoint with that agent's timeout. No history or PostgreSQL queries SHALL be required.
+
+A valid successful descriptor SHALL mean UP and identify the configured PostgreSQL host, port and database. A timeout, transport error, invalid reply or unsuccessful response SHALL mean DOWN. The frontend SHALL retain the most recent verified directory source per agent in memory until restart. During failure it SHALL label this value Last known with the success time or show Unavailable if none exists. Retained metadata SHALL NOT authorize history reads.
+
+#### Scenario: Slow and fast agents
+- **WHEN** one agent stalls and another returns its valid configured database
+- **THEN** the fast result is visible before the slow request times out and no metric history is read
+
+#### Scenario: Loss, restart and recovery
+- **WHEN** an agent first succeeds and then fails
+- **THEN** its last successful source and time remain labeled Last known while its status shows DOWN
+- **AND** after a frontend restart it shows Unavailable until successful discovery
+- **AND** a later success replaces the stale value with the current source and UP
+
+#### Scenario: The browser loses a directory check response
+- **WHEN** a page has received a verified source and cannot obtain a valid response for the next check
+- **THEN** it retains the previous address and success time as Last known
+- **AND** a later valid DOWN result with no remembered source clears the page's old value
+
+#### Scenario: Agent without database connectivity
+- **WHEN** an agent cannot collect samples but serves a valid source
+- **THEN** the directory shows UP
+
+#### Scenario: Periodic and manual checks
+- **WHEN** a check is in progress or the directory is hidden
+- **THEN** no additional periodic pass starts
+- **AND** a visible page permits manual refresh after the active pass ends
+
+### Requirement: Agent-scoped investigation and compatibility
+
+The selected configured ID SHALL determine the client, graph file, links, panel, banner, focused chart, source checks and recovery for the entire view. Each agent dashboard and chart SHALL identify its agent and retain source verification, selection parameters, graph behavior and history navigation. The standalone URL SHALL be `/agents/{id}/chart` with the existing query. The frontend SHALL never take a destination host from browser input. Unknown IDs SHALL fail without contacting a configured agent. All previous source ownership rules SHALL apply within the selected agent even if different agents return the same source ID.
+
+#### Scenario: Identical PostgreSQL address on two machines
+- **WHEN** two tabs select agents reporting the same source ID but different readings or health
+- **THEN** neither tab can change the other's destination, connectivity indication, graph list or readings
+- **AND** opening, refreshing or sharing a focused chart retains the selected agent
+
+#### Scenario: Unrecognized agent
+- **WHEN** a request selects an unknown agent ID
+- **THEN** the frontend returns 404 without a fallback connection
+
+#### Scenario: Legacy bookmarks
+- **WHEN** the viewer opens an old dashboard URL with parameters or an old /chart URL
+- **THEN** the frontend targets the sole agent if unambiguous or offers agent selection when several exist
+- **AND** the selected dashboard or chart retains the original parameters, including repeated and escaped values and source pins

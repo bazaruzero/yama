@@ -64,25 +64,43 @@ func (c *connectivity) failed(sourceID string) bool {
 
 // Server renders the dashboard and proxies metric data from the agent.
 type Server struct {
-	cfg          config.SystemConfig
-	graphs       []config.Graph
-	client       *agent.Client
+	*frontend
+	id, prefix string
+	cfg        config.SystemConfig
+	graphs     []config.Graph
+	client     *agent.Client
+	now        func() time.Time
+	conn       connectivity
+	agentHost  string
+}
+
+// The dashboard instances share immutable templates and one frontend-wide
+// history budget. Their clients and connectivity state remain independent.
+type frontend struct {
 	log          *slog.Logger
-	now          func() time.Time
-	conn         connectivity
 	tmpl         *template.Template
 	webHost      string
-	agentHost    string
 	dynamicSlots chan struct{}
 }
 
 // NewServer creates the dashboard server. The agent client must be
 // preconfigured with the agent address and timeout.
 func NewServer(cfg config.SystemConfig, graphs []config.Graph, client *agent.Client, log *slog.Logger) (*Server, error) {
+	f, err := newFrontend(log)
+	if err != nil {
+		return nil, err
+	}
+	return f.dashboard(cfg, graphs, client), nil
+}
+
+func newFrontend(log *slog.Logger) (*frontend, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	tmpl, err := template.New("").Funcs(template.FuncMap{"trimSpace": strings.TrimSpace}).ParseFS(templatesFS, "templates/*.tmpl")
+	tmpl, err := template.New("").Funcs(template.FuncMap{
+		"trimSpace": strings.TrimSpace,
+		"localHref": localHref,
+	}).ParseFS(templatesFS, "templates/*.tmpl")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
@@ -90,28 +108,56 @@ func NewServer(cfg config.SystemConfig, graphs []config.Graph, client *agent.Cli
 	if err != nil || webHost == "" {
 		webHost = "Unknown"
 	}
-	return &Server{
-		cfg:          cfg,
-		graphs:       graphs,
-		client:       client,
+	return &frontend{
 		log:          log,
-		now:          func() time.Time { return time.Now().UTC() },
 		tmpl:         tmpl,
 		webHost:      webHost,
-		agentHost:    agent.FormatEndpoint(cfg.Agent.Host, cfg.Agent.Port),
 		dynamicSlots: make(chan struct{}, dynamic.MaxConcurrentHistories),
 	}, nil
+}
+
+// localHref is only for generated dashboard and recovery links. Escape the
+// complete attribute as HTML without normalizing any raw query bytes.
+func localHref(target string) template.HTMLAttr {
+	path, _, _ := strings.Cut(target, "?")
+	if path != "/" && path != "/chart" && !strings.HasPrefix(path, "/agents/") {
+		return ""
+	}
+	return template.HTMLAttr(`href="` + template.HTMLEscapeString(target) + `"`)
+}
+
+func (f *frontend) dashboard(cfg config.SystemConfig, graphs []config.Graph, client *agent.Client) *Server {
+	return &Server{
+		frontend:  f,
+		cfg:       cfg,
+		graphs:    graphs,
+		client:    client,
+		now:       func() time.Time { return time.Now().UTC() },
+		agentHost: agent.FormatEndpoint(cfg.Agent.Host, cfg.Agent.Port),
+	}
 }
 
 // Handler returns the routed HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.handleDashboard)
-	mux.HandleFunc("GET /chart", s.handleChart)
-	mux.HandleFunc("GET /panels/{name}", s.handlePanel)
-	mux.HandleFunc("GET /banner", s.handleBanner)
+	s.register(mux)
 	mux.Handle("GET /static/", staticHandler())
 	return mux
+}
+
+func (s *Server) register(mux *http.ServeMux) {
+	base := "GET " + s.prefix
+	mux.HandleFunc(base+"/{$}", s.handleDashboard)
+	mux.HandleFunc(base+"/chart", s.handleChart)
+	mux.HandleFunc(base+"/panels/{name}", s.handlePanel)
+	mux.HandleFunc(base+"/banner", s.handleBanner)
+}
+
+func (f *frontend) endpoint(r *http.Request) string {
+	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && addr != nil {
+		return agent.FormatEndpoint(f.webHost, addr.Port)
+	}
+	return f.webHost
 }
 
 type panelView struct {
@@ -172,6 +218,7 @@ type dashboardView struct {
 	RangeValue                            string
 	RangeFrom, RangeTo                    string
 	WebEndpoint, AgentHost                string
+	AgentID, Prefix                       string
 	Source                                sourceView
 	Categories                            []categoryView
 	SingleChart                           *panelView
@@ -213,13 +260,13 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 	for i := range views {
 		panel := &views[i]
 		panel.ChartAvailable = scope.ID != ""
-		panel.ChartURL = chartViewURL(panel.Graph.Name, q, panel.filter.value)
+		panel.ChartURL = s.prefix + chartViewURL(panel.Graph.Name, q, panel.filter.value)
 		switch panel.Graph.Name {
 		case ".", "..", "/":
 			// These names can be normalized away as path segments.
 			panel.PanelURL = panel.ChartURL
 		default:
-			panel.PanelURL = panel.selected.panelURL(panel.Graph.Name, scope.ID, panel.filter.value)
+			panel.PanelURL = s.prefix + panel.selected.panelURL(panel.Graph.Name, scope.ID, panel.filter.value)
 		}
 	}
 
@@ -229,7 +276,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		if scope.ID == "" {
 			// A discovery probe is unbound. Leave the browser URL pinned.
 			q.Del("source")
-			focused.PanelURL = chartViewURL(focused.Graph.Name, q, focused.filter.value)
+			focused.PanelURL = s.prefix + chartViewURL(focused.Graph.Name, q, focused.filter.value)
 		}
 		title = focused.Graph.Name + " — YAMA"
 	}
@@ -238,14 +285,12 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		from = global.from.Format(time.RFC3339Nano)
 		to = global.to.Format(time.RFC3339Nano)
 	}
-	webEndpoint := s.webHost
-	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && addr != nil {
-		webEndpoint = agent.FormatEndpoint(s.webHost, addr.Port)
-	}
 	s.render(w, http.StatusOK, "dashboard.tmpl", dashboardView{
 		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
 		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(),
-		WebEndpoint: webEndpoint,
+		WebEndpoint: s.endpoint(r),
+		AgentID:     s.id,
+		Prefix:      s.prefix,
 		AgentHost:   s.agentHost,
 		Source:      scope,
 		Presets:     presets,
@@ -419,7 +464,7 @@ func (s *Server) findGraph(name string) (config.Graph, bool) {
 	return config.Graph{}, false
 }
 
-func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
+func (s *frontend) render(w http.ResponseWriter, status int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {

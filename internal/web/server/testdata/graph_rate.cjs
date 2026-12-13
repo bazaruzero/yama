@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const {showGraphs} = require('./dashboard_fixture.cjs');
+const {showGraphs, isBrowserTabIcon} = require('./dashboard_fixture.cjs');
 const {family, from, launch, second, snapshot} = require('./dynamic_fixture.cjs');
 
 let browser;
@@ -42,7 +42,7 @@ async function open(t, {columns = false, multiple = columns, end = 40, dense = f
   });
   const query = new URLSearchParams({from, to: stamp(end), refresh: 'off'});
   if (columns) query.set('panel', 'Rate');
-  assert.ok((await page.goto(fixture.origin + (columns ? '/chart?' : '/?') + query)).ok());
+  assert.ok((await page.goto(fixture.origin + (columns ? '/agents/default/chart?' : '/agents/default/?') + query)).ok());
   if (!columns) await showGraphs(page);
   const panel = page.locator('[data-panel="Rate"]');
   return {fixture, page, panel, svg: panel.locator('svg.chart')};
@@ -76,7 +76,9 @@ async function zoomWithoutRequest(page, svg, fixture, start, end) {
   const requests = fixture.requests.length;
   const updated = await svg.getAttribute('data-from');
   const traffic = [];
-  const observe = request => traffic.push(request.url());
+  const observe = request => {
+    if (!isBrowserTabIcon(request, fixture.origin)) traffic.push(request.url());
+  };
   page.on('request', observe);
   try {
     await drag(page, svg, start, end);
@@ -175,7 +177,7 @@ test('fractional rates display two decimals on initial render, local zoom and re
   assert.equal(await panel.locator('.legend-mean').textContent(), '2.00/s');
   await assertLatest();
 
-  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/panels/Rate');
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/agents/default/panels/Rate');
   await page.getByRole('button', {name: 'Refresh', exact: true}).click();
   assert.ok((await refreshed).ok());
   await assertLatest();
@@ -192,7 +194,7 @@ test('a dense rate view fetches exact bounds on zoom and starts calculation at t
   assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), 'CPU · mean 1.00/s');
   assert.match(await interval.getAttribute('aria-label'), /^CPU mean 1, .* UTC\+03:00 – .* UTC\+03:00$/);
   const mark = fixture.requests.length;
-  const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/panels/Rate');
+  const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/agents/default/panels/Rate');
   await drag(page, svg, 0.1668, 0.2012);
   assert.ok((await response).ok());
   await panel.locator('svg.chart:not([data-resolution])').waitFor();

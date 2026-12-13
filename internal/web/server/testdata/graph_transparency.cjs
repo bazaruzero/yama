@@ -219,7 +219,7 @@ test('line gradients stay light through selection, local zoom and standalone bod
   await check(panel(page, 'Opaque line'), [1], [[0.18, 0]]);
   const beforeSelection = await plot.elementHandle();
   const selection = page.waitForResponse(response =>
-    new URL(response.url()).pathname === '/panels/Lines' && response.request().headers()['hx-request'] === 'true');
+    new URL(response.url()).pathname === '/agents/default/panels/Lines' && response.request().headers()['hx-request'] === 'true');
   await lines.locator('.legend-toggle').click();
   await lines.locator('button[data-series="total"]').press('Enter');
   assert.ok((await selection).ok());
@@ -239,12 +239,12 @@ test('line gradients stay light through selection, local zoom and standalone bod
   await lines.locator('.chart-open').click();
   const focused = await opened;
   await focused.waitForLoadState();
-  assert.equal(new URL(focused.url()).pathname, '/chart');
+  assert.equal(new URL(focused.url()).pathname, '/agents/default/chart');
   const graph = panel(focused, 'Lines');
   await check(graph, [0.5], [[0.09, 0]]);
   const originalBody = await chart(graph).elementHandle();
   const reply = focused.waitForResponse(response =>
-    new URL(response.url()).pathname === '/chart' && response.request().headers()['hx-request'] === 'true');
+    new URL(response.url()).pathname === '/agents/default/chart' && response.request().headers()['hx-request'] === 'true');
   await focused.getByRole('button', {name: 'Refresh', exact: true}).click();
   assert.ok((await reply).ok());
   await originalBody.waitForElementState('hidden');

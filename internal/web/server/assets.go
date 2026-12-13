@@ -9,6 +9,7 @@ import (
 )
 
 //go:embed assets/htmx.min.js assets/app.css assets/axis-labels.js assets/zoom.js assets/stacked.js assets/chart-layout.js assets/column-paint.js assets/panel-description.js assets/app.js
+//go:embed assets/agents.css assets/agents.js
 var assetsFS embed.FS
 
 // staticHandler serves the embedded page assets at fixed same-origin paths.
@@ -18,11 +19,25 @@ func staticHandler() http.Handler {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		_, _ = io.WriteString(w, logo.SVG)
 	})
+	mux.HandleFunc("GET /static/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		// Browsers revisit the tab icon on chart history changes.
+		if r.URL.Query().Get("v") == "1" {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		_, _ = io.WriteString(w, logo.Favicon)
+	})
 	mux.HandleFunc("GET /static/htmx.min.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "htmx.min.js", "text/javascript; charset=utf-8")
 	})
 	mux.HandleFunc("GET /static/app.css", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "app.css", "text/css; charset=utf-8")
+	})
+	mux.HandleFunc("GET /static/agents.css", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, "agents.css", "text/css; charset=utf-8")
+	})
+	mux.HandleFunc("GET /static/agents.js", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, "agents.js", "text/javascript; charset=utf-8")
 	})
 	mux.HandleFunc("GET /static/axis-labels.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "axis-labels.js", "text/javascript; charset=utf-8")

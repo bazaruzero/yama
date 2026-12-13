@@ -18,6 +18,7 @@
   const dynamicShareWarning = new WeakSet();
   const chartLayout = window.YamaChartLayout;
   const dashboard = document.getElementById("dashboard");
+  const chartPath = (dashboard?.dataset.prefix || "") + "/chart";
   const sourceId = dashboard?.dataset.sourceId || "";
   let suspended = dashboard?.dataset.sourceBlocked === "true";
   let stopRefresh = () => {};
@@ -647,7 +648,7 @@
       const filter = readDynamicFilter(panel, current);
       if (filter) fields.push(filter.field);
     }
-    return "/chart?" + fields.join("&");
+    return chartPath + "?" + fields.join("&");
   }
 
   function updateChartLinks() {
@@ -1548,7 +1549,7 @@
       }
       const endpoint = new URL(event.detail.path, location.href);
       let fields = sourceFields(viewQueryFields(), sourceId);
-      if (endpoint.pathname === "/chart" && event.detail.elt.closest(".category")) {
+      if (endpoint.pathname === chartPath && event.detail.elt.closest(".category")) {
         // Only the panel's own link selects a graph for this dashboard fragment.
         fields = fields.filter(field => queryFieldName(field) !== "panel");
         fields.push(new URLSearchParams({panel: endpoint.searchParams.get("panel")}).toString());

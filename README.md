@@ -22,7 +22,7 @@ A minimal PostgreSQL metrics collector with a companion web dashboard. Single st
 - REST API for querying collected data points
 - Independent metric history for each configured PostgreSQL source
 - Dynamic metric families with stacked activity charts
-- Web dashboard (`yama-web`): live auto-refreshing panels served by a standalone binary
+- A web dashboard (`yama-web`) with a grouped agent directory and live panels for each PostgreSQL source
 - Graceful shutdown on SIGTERM/SIGINT
 - Static binaries, pure Go: copy and run
 
@@ -211,10 +211,11 @@ ASCII characters.
 
 ## Web Dashboard (yama-web)
 
-`yama-web` serves a dashboard for a YAMA agent with the source-aware API.
-Use matching releases for both binaries. The dashboard queries the read-only
-agent API from the server. It can run on your laptop as long as it can reach
-the agent's HTTP port. The browser connects to the dashboard.
+One `yama-web` process serves a directory of YAMA agents and a dashboard for
+each one. Use agents with the source-aware API. The web server must be able
+to reach each agent's read-only HTTP API. Browsers contact only the web
+server. Anyone who can view this frontend can see its configured addresses
+and open each dashboard. Choose agents that share the same audience.
 
 ### 1. Configure
 
@@ -223,20 +224,64 @@ cp configs/webui.yaml.example ./webui.yaml
 cp configs/graphs.yaml.example ./graphs.yaml
 ```
 
-The following settings go in `webui.yaml`.
+For example, to monitor a primary and a replica with the same dashboard and
+a test system with its own graphs, put the following in `webui.yaml`.
+
+```yaml
+agents:
+  billing-primary:
+    host: db01.example.com
+    description: Invoice primary
+    environment: Production
+    group: Billing
+  billing-replica:
+    host: db02.example.com
+    port: 8080
+    timeout: 3s
+    description: Read replica
+    environment: Production
+    group: Billing
+  crm-test:
+    host: db03.example.com
+    environment: Test
+    group: CRM
+    graphs: graphs/crm.yaml
+ui:
+  listen: ":8081"
+refresh:
+  interval: 5s
+  agent_healthcheck_interval: 30s
+```
+
+Each key under `agents` is a unique, case-sensitive ID used in bookmarks.
+Use ASCII letters, digits, periods, underscores and hyphens. The names
+`.` and `..` are reserved. Keep the same ID when an endpoint moves and
+give an unrelated system its own ID. Configure at least one named entry.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `agent.host` | `localhost` | Host of the YAMA agent to visualize |
-| `agent.port` | `8080` | The agent's `api.listen` port |
-| `agent.timeout` | `5s` | Per-request timeout for calls to the agent |
+| `agents.<id>.host` | Required | YAMA agent hostname or IP as seen by yama-web |
+| `agents.<id>.port` | `8080` | Agent API port, from 1 to 65535 |
+| `agents.<id>.timeout` | `5s` | Deadline for each request to this agent |
+| `agents.<id>.description` | Empty | Plain text shown with the ID |
+| `agents.<id>.environment` | Empty | Free-form label for filtering |
+| `agents.<id>.group` | `Default` | Group heading in the directory |
+| `agents.<id>.graphs` | `--graphs` | Complete replacement graph file for this agent |
 | `ui.listen` | `:8081` | Dashboard listen address |
 | `refresh.interval` | `5s` | Automatic panel refresh interval |
+| `refresh.agent_healthcheck_interval` | `30s` | Automatic checks while the directory is visible |
 
-Set `agent.host` and `agent.port` to the agent endpoint. The monitored
-PostgreSQL address comes from source discovery. Both durations accept strings
-such as `5s` or integer seconds and must be positive. Use **Auto-refresh Off**
-on the dashboard to pause polling.
+Durations accept positive strings such as `5s` or positive integer seconds.
+**Auto-refresh Off** pauses a dashboard independently of directory checks.
+The agent reports the PostgreSQL address. For example, `localhost` in
+`webui.yaml` refers to the web server, while `localhost` in a reported
+database address refers to the agent's environment.
+
+Relative `graphs` overrides start in the directory containing `webui.yaml`.
+The common `--graphs` path still starts in the working directory. Multiple
+agents can share one file. Each file defines its own graph names. The
+frontend validates referenced files at startup even if an agent is down.
+Restart yama-web after changing settings or graph definitions.
 
 #### Graph settings
 
@@ -427,10 +472,48 @@ display rates with two decimal places.
 ./bin/yama-web --config ./webui.yaml --graphs ./graphs.yaml
 ```
 
-Then open `http://localhost:8081`.
+Then open `http://localhost:8081`. The directory starts with every group
+collapsed, even when only one agent is configured. Open a group and
+select an agent to view its dashboard. The YAMA logo highlights on
+hover and keyboard focus. Activate it on any page to return to the list.
 
-The dashboard and standalone charts use the same [YAMA logo](logo/README.md).
-The SVG is built into `yama-web`. The first row of controls pairs
+### Find an agent
+
+Each group shows the number of agents and their availability while
+collapsed. Select a group heading or focus it and press **Enter** or
+**Space** to open it. Use **Expand all** to compare groups.
+
+Search by name, description, address or database. Combine the environment
+and group filters with **DOWN** to find unavailable agents. Matching
+groups open automatically. **Clear filters** restores your previous
+group choices. Select a column heading to change the order. Status
+checks preserve the groups you opened or closed.
+
+The list appears before the checks finish. The frontend checks each
+configured agent's `GET /api/v1/source` endpoint on entry, when you select
+**Refresh** and periodically while the page is visible. It reads no metric
+history for this check. The interval is set in `webui.yaml`. Each tab
+requests up to six checks at a time. The frontend runs at most twelve
+directory checks across all viewers. An agent's `timeout` covers waiting
+for a server slot as well as connecting and reading the response. A check
+that exceeds the deadline reports **DOWN**. Slow agents can make a full
+pass take longer than the interval. Results appear as they arrive. The
+countdown to the next pass starts when the current one finishes.
+
+| Agent status | Meaning |
+|---|---|
+| Checking | The first check is pending. |
+| UP | The API returned a valid configured PostgreSQL source. This does not confirm database connectivity or fresh measurements. |
+| DOWN | The check timed out, failed or returned an invalid source. You can still open the dashboard. |
+
+For a failed check, **Last known** marks the address and time of the last
+successful directory check for this agent. The frontend keeps that value
+in memory. After a restart the address reads **Unavailable** until the
+first success. Dashboards verify the source again before showing metrics.
+
+The directory, dashboard and standalone charts share the [YAMA logo](logo/README.md)
+and a compact Y icon for browser tabs. Both SVGs are built into `yama-web`.
+On the dashboard, the first row of controls pairs
 **Dashboard range** with **Show All** or **Hide All** when categories are
 available. The second row pairs **Auto-refresh** with **Refresh**.
 
@@ -487,11 +570,17 @@ labeled series summaries.
 
 ### Source context and shared links
 
+Bookmark `/agents/billing-primary/` to go directly to that dashboard.
+Individual charts use `/agents/billing-primary/chart?panel=...`. The
+agent ID travels with every chart and refresh, so separate tabs can show
+different agents even when they both report `localhost:5432/postgres`
+and therefore have the same source ID.
+
 The dashboard and standalone chart headers give **Metrics source** the
 primary position. It shows the verified PostgreSQL host, port, and database
 as `host:port/database`. **Web UI** shows the frontend process hostname and
-the TCP port bound by `yama-web`. **Agent** shows the configured API host and
-port. When the source and services are side by side, their sections are
+the TCP port bound by `yama-web`. **Agent** shows the configured API host,
+port and agent ID. When the source and services are side by side, their sections are
 equally wide. On a two-column dashboard, the divider lines up with the
 center of the gap between chart columns. On narrow screens, the service
 addresses appear below the source.
@@ -516,6 +605,19 @@ If the agent has moved to a different source, choose **Use current
 source** to reopen the view for that target.
 
 ### Upgrade and rollback
+
+Legacy `agent.host`, `agent.port` and `agent.timeout` settings continue
+to work under the ID `default`. Omitting both sections preserves the
+original `localhost:8080` endpoint. Use one configuration format at a time.
+To add agents, replace `agent` with `agents` and give each entry an ID.
+Keep `default` for the original agent to preserve its scoped links.
+
+The bare `/` now opens the directory. Old dashboard links with parameters
+and old `/chart` links open the only configured agent or ask you to select
+one, keeping their original parameters. Reload open tabs after upgrading.
+To roll back the frontend, restore a legacy configuration and remove
+`refresh.agent_healthcheck_interval`. This change requires no storage
+migration or agent update for agents that already support source discovery.
 
 For graph categories alone, restart the upgraded `yama-web` and reload
 open tabs. Existing graphs appear under **Default**. You can add
@@ -932,6 +1034,7 @@ node --test internal/web/server/testdata/compact_axis_labels.cjs
 node --test internal/web/server/testdata/compact_axis_toggle.cjs
 node --test internal/web/server/testdata/source_history.cjs
 node --test internal/web/server/testdata/graph_categories.cjs
+node --test internal/web/server/testdata/agent_directory.cjs
 node --test internal/web/server/testdata/empty_chart_panels.cjs
 node --test internal/web/server/testdata/dynamic_history.cjs
 node --test internal/web/server/testdata/graph_rate.cjs
@@ -986,6 +1089,6 @@ internal/collect/      Metric collector and scheduler
 internal/store/        BadgerDB storage layer
 internal/api/          REST API handlers
 internal/web/          Dashboard frontend (config, agent client, chart, server)
-logo/                  YAMA logo in SVG and transparent PNG
+logo/                  YAMA logo, SVG tab icon and transparent logo PNGs
 configs/               Example configuration files
 ```

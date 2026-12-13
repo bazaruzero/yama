@@ -100,7 +100,7 @@ async function newDashboardPage(t, timezoneId, viewport) {
 }
 
 function dashboardURL(range = {range: '1h'}) {
-  return baseURL + '/?' + new URLSearchParams({...paused, ...range});
+  return baseURL + '/agents/default/?' + new URLSearchParams({...paused, ...range});
 }
 
 async function openDashboard(t, timezoneId, range, viewport) {
@@ -163,7 +163,7 @@ async function panelResponse(page, name, action) {
 
 async function panelResponses(page, names, action, timeout = 3000) {
   const responses = names.map(name => page.waitForResponse(response =>
-    new URL(response.url()).pathname === '/panels/' + name && response.ok(), {timeout}));
+    new URL(response.url()).pathname === '/agents/default/panels/' + name && response.ok(), {timeout}));
   await Promise.all([...responses, action()]);
 }
 
@@ -202,7 +202,7 @@ test('Moscow Apply changes one history entry and only the inheriting panel', asy
   assert.equal(page.url(), originalURL);
   assert.equal(await historyLength(page), originalHistory);
 
-  await expectDashboardRequests(page, ['/panels/Inherited'], () => panelResponse(page, 'Inherited', () => picker.apply.click()));
+  await expectDashboardRequests(page, ['/agents/default/panels/Inherited'], () => panelResponse(page, 'Inherited', () => picker.apply.click()));
   assertRequests(since, {reads: moscowBounds});
   assert.equal(await historyLength(page), originalHistory + 1);
   assert.equal(await page.getByLabel('Dashboard range').inputValue(), 'fixed');
@@ -309,7 +309,7 @@ test('Choosing Custom period stops the scheduled panel and banner polling', asyn
 
   since = requests.length;
   const refreshNow = page.getByRole('button', {name: 'Refresh', exact: true});
-  await expectDashboardRequests(page, ['/banner', '/panels/Inherited', '/panels/Override'], () =>
+  await expectDashboardRequests(page, ['/agents/default/banner', '/agents/default/panels/Inherited', '/agents/default/panels/Override'], () =>
     panelResponses(page, ['Override', 'Inherited'], () => refreshNow.click()));
   assertRequests(since, {reads: moscowBounds, commits: overrideBounds});
   assert.equal(params(page).get('refresh'), 'off');
@@ -331,7 +331,7 @@ test('Last 1m hides the calendar before and after Apply and reopening retains th
 
   async function chooseMinute() {
     const since = requests.length;
-    await expectDashboardRequests(page, ['/panels/Inherited'], () =>
+    await expectDashboardRequests(page, ['/agents/default/panels/Inherited'], () =>
       panelResponse(page, 'Inherited', () => picker.dashboardRange.selectOption('1m')));
     assertRequests(since, {reads: assertRolling(since, 'reads', 60_000)});
     assert.equal(params(page).get('range'), '1m');

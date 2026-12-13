@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -21,7 +22,11 @@ type AgentConfig struct {
 	Port int    `yaml:"port"`
 	// Timeout bounds each call to the agent. nil means unset (defaults to
 	// 5s); an explicit non-positive value is rejected.
-	Timeout *Duration `yaml:"timeout"`
+	Timeout     *Duration `yaml:"timeout"`
+	Description string    `yaml:"description"`
+	Environment string    `yaml:"environment"`
+	Group       string    `yaml:"group"`
+	Graphs      string    `yaml:"graphs"`
 }
 
 // EffectiveTimeout returns the resolved agent timeout, defaulting to 5s
@@ -42,7 +47,8 @@ type UIConfig struct {
 type RefreshConfig struct {
 	// Interval is the htmx panel polling interval. nil means unset
 	// (defaults to 5s); an explicit non-positive value is rejected.
-	Interval *Duration `yaml:"interval"`
+	Interval                 *Duration `yaml:"interval"`
+	AgentHealthcheckInterval *Duration `yaml:"agent_healthcheck_interval"`
 }
 
 // EffectiveInterval returns the resolved refresh interval, defaulting to
@@ -54,11 +60,20 @@ func (r RefreshConfig) EffectiveInterval() time.Duration {
 	return r.Interval.Duration
 }
 
+// EffectiveAgentHealthcheckInterval returns the directory's independent polling interval.
+func (r RefreshConfig) EffectiveAgentHealthcheckInterval() time.Duration {
+	if r.AgentHealthcheckInterval == nil {
+		return 30 * time.Second
+	}
+	return r.AgentHealthcheckInterval.Duration
+}
+
 // SystemConfig is the root of the frontend system configuration file.
 type SystemConfig struct {
-	Agent   AgentConfig   `yaml:"agent"`
-	UI      UIConfig      `yaml:"ui"`
-	Refresh RefreshConfig `yaml:"refresh"`
+	Agent   AgentConfig            `yaml:"agent"`
+	Agents  map[string]AgentConfig `yaml:"agents"`
+	UI      UIConfig               `yaml:"ui"`
+	Refresh RefreshConfig          `yaml:"refresh"`
 }
 
 const (
@@ -76,28 +91,23 @@ func LoadSystem(path string) (*SystemConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read system config %q: %w", path, err)
 	}
-	var cfg SystemConfig
 	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&cfg); err != nil {
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
 		return nil, fmt.Errorf("parse system config %q: %w", path, err)
 	}
-	if cfg.Agent.Host == "" {
-		cfg.Agent.Host = defaultAgentHost
+	var extra yaml.Node
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return nil, fmt.Errorf("parse system config %q: %w", path, err)
+		}
+		return nil, fmt.Errorf("system config %q: expected a single YAML document", path)
 	}
-	if cfg.Agent.Port == 0 {
-		cfg.Agent.Port = defaultAgentPort
+	cfg, err := parseSystem(doc.Content[0])
+	if err != nil {
+		return nil, fmt.Errorf("parse system config %q: %w", path, err)
 	}
-	if cfg.Agent.Timeout != nil && cfg.Agent.Timeout.Duration <= 0 {
-		return nil, fmt.Errorf("system config %q: agent.timeout must be a positive duration, got %s", path, cfg.Agent.Timeout.Duration)
-	}
-	if cfg.UI.Listen == "" {
-		cfg.UI.Listen = defaultUIListen
-	}
-	if cfg.Refresh.Interval != nil && cfg.Refresh.Interval.Duration <= 0 {
-		return nil, fmt.Errorf("system config %q: refresh.interval must be a positive duration, got %s", path, cfg.Refresh.Interval.Duration)
-	}
-	return &cfg, nil
+	return cfg, nil
 }
 
 // Graph is a single panel definition from the graphs configuration file.
@@ -426,12 +436,15 @@ type Duration struct {
 
 // UnmarshalYAML implements yaml.Unmarshaler.
 func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.ScalarNode {
-		if secs, err := strconv.ParseInt(value.Value, 10, 64); err == nil {
-			d.Duration = time.Duration(secs) * time.Second
-			return nil
+	if value.Kind == yaml.ScalarNode && (value.Tag == "!!str" || value.Tag == "!!int") {
+		text := value.Value
+		if _, err := strconv.ParseInt(text, 10, 64); err == nil {
+			// Use ParseDuration for integer seconds too, so overflow is rejected.
+			text += "s"
+		} else if value.Tag == "!!int" {
+			return fmt.Errorf("invalid duration %q", value.Value)
 		}
-		dur, err := time.ParseDuration(value.Value)
+		dur, err := time.ParseDuration(text)
 		if err != nil {
 			return fmt.Errorf("invalid duration %q (use e.g. \"30s\" or seconds as integer)", value.Value)
 		}

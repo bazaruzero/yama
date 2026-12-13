@@ -131,7 +131,7 @@ test('slow first fetch, transport failure and recovery keep exact overrides and 
   const total = page.locator('.panel').first(), quiet = panel(page, 'Quiet'), events = panel(page, 'Events');
   const gate = Promise.withResolvers();
   t.after(() => gate.resolve());
-  await page.route(url => ['/panels/Quiet', '/panels/Events'].includes(url.pathname), async route => {
+  await page.route(url => ['/agents/default/panels/Quiet', '/agents/default/panels/Events'].includes(url.pathname), async route => {
     await gate.promise;
     await route.fulfill({status: 503});
   }, {times: 2});
@@ -172,7 +172,7 @@ test('a failed range change replaces a successful empty period until recovery', 
   const body = quiet.locator('.panel-body');
   const previous = await body.getAttribute('data-last-success'), updated = await stamp(page);
   assert.ok(previous && updated);
-  const request = url => url.pathname === '/panels/Quiet';
+  const request = url => url.pathname === '/agents/default/panels/Quiet';
   await page.route(request, route => route.fulfill({status: 503}), {times: 1});
   const failed = page.waitForResponse(response => request(new URL(response.url())));
   await quiet.locator('.panel-range').selectOption('3h');
@@ -198,13 +198,13 @@ test('a failed range change replaces a successful empty period until recovery', 
 });
 
 test('an unapplied custom edit leaves the inherited request on the server-selected period', async t => {
-  const page = await open(t, '/?' + new URLSearchParams({
+  const page = await open(t, '/agents/default/?' + new URLSearchParams({
     from: '2026-01-01T05:30:00,1234567890+05:30', to: '2026-01-01T06:30:00+05:30', refresh: 'off',
     'p.Events.from': '2026-01-01T0:10:00.9876543219Z', 'p.Events.to': to,
   }));
   await page.selectOption('#dashboard-range', 'custom');
   await page.fill('#absolute-from', '2025-12-30T06:00');
-  await page.route(url => ['/panels/Quiet', '/panels/Events'].includes(url.pathname),
+  await page.route(url => ['/agents/default/panels/Quiet', '/agents/default/panels/Events'].includes(url.pathname),
     route => route.fulfill({status: 503}));
   await showGraphs(page);
   const quiet = panel(page, 'Quiet');
@@ -263,7 +263,7 @@ test('filtered-out series remain recoverable and fit above phone ticks without a
 
 test('a fetched filtered family with long dates leaves room for recovery on small screens', async t => {
   const token = value => Buffer.from(value).toString('base64url');
-  const page = await open(t, '/?' + new URLSearchParams({
+  const page = await open(t, '/agents/default/?' + new URLSearchParams({
     from: '2025-12-31T17:58:00.123456789Z', to: '2026-01-01T17:59:00.987654321Z', refresh: 'off',
     'p.Events.dynamic_series': 'include.' + token(family) + '.' + token('Missing'),
   }));
@@ -279,7 +279,7 @@ test('a fetched filtered family with long dates leaves room for recovery on smal
 });
 
 test('standalone empty frames reflow with local time and a visible named legend', async t => {
-  const page = await open(t, '/chart?panel=Quiet&range=1h&refresh=off');
+  const page = await open(t, '/agents/default/chart?panel=Quiet&range=1h&refresh=off');
   const quiet = panel(page, 'Quiet');
   assert.ok(await quiet.locator('.legend').isVisible());
   assert.equal(await quiet.locator('.legend-toggle').count(), 0);

@@ -9,7 +9,7 @@ const path = require('node:path');
 const {after, before, beforeEach, test: nodeTest} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const {showGraphs} = require('./dashboard_fixture.cjs');
+const {showGraphs, isBrowserTabIcon} = require('./dashboard_fixture.cjs');
 const {descriptor, pointHeaders, serveSource, sourceHeader} = require('./source_fixture.cjs');
 
 const test = (name, fn) => nodeTest(name, {timeout: 12000}, fn);
@@ -108,7 +108,7 @@ async function open(t, address, options = {}, setup) {
   });
   if (setup) await setup(page);
   await page.goto(origin + address);
-  if (address.startsWith('/?') && options.javaScriptEnabled !== false) await showGraphs(page);
+  if (address.startsWith('/agents/default/?') && options.javaScriptEnabled !== false) await showGraphs(page);
   return page;
 }
 
@@ -125,7 +125,8 @@ async function deploymentRows(page, sourceLabel) {
   assert.deepEqual(labels.map(label => label.trim()),
     ['Metrics source', 'Web UI', 'Agent'], 'the Metrics source is first in reading order');
   assert.deepEqual(await rows.locator('dd').allTextContents(),
-    [sourceLabel, hostname() + ':' + new URL(origin).port, host + ':' + agent.address().port]);
+    [sourceLabel, hostname() + ':' + new URL(origin).port, host + ':' + agent.address().port + ' default']);
+  assert.equal(await rows.locator('.agent-id').innerText(), 'default');
   return rows;
 }
 
@@ -199,7 +200,7 @@ function hold(t) {
   };
 }
 
-for (const [view, route] of [['dashboard', '/?'], ['standalone', '/chart?panel=Queries&']]) {
+for (const [view, route] of [['dashboard', '/agents/default/?'], ['standalone', '/agents/default/chart?panel=Queries&']]) {
   test('the wide ' + view + ' gives Metrics source priority beside aligned service rows', async t => {
     const page = await open(t, route + 'refresh=off&range=1h');
     await assertWideDeploymentContext(page, firstLabel);
@@ -209,7 +210,7 @@ for (const [view, route] of [['dashboard', '/?'], ['standalone', '/chart?panel=Q
 
 test('the dashboard centers the deployment divider as the chart columns reflow', async t => {
   const height = 960;
-  const page = await open(t, '/?refresh=off&range=1h', {viewport: {width: 1826, height}});
+  const page = await open(t, '/agents/default/?refresh=off&range=1h', {viewport: {width: 1826, height}});
   const cards = () => page.locator('.category > .grid > .panel').evaluateAll(panels =>
     panels.map(panel => panel.getBoundingClientRect().toJSON()));
   const divider = page.locator('.deployment-source');
@@ -233,7 +234,7 @@ test('the dashboard centers the deployment divider as the chart columns reflow',
 });
 
 test('dashboard defaults to Last 15m and polls after 5s with advanced rolling bounds', async t => {
-  const page = await open(t, '/', {}, async page => {
+  const page = await open(t, '/agents/default/', {}, async page => {
     const now = new Date();
     await page.clock.install({time: now});
     await page.clock.pauseAt(new Date(now.getTime() + 60000));
@@ -259,7 +260,7 @@ test('dashboard defaults to Last 15m and polls after 5s with advanced rolling bo
   });
   await page.clock.runFor(4999);
   assert.deepEqual(outgoing, [], 'no scheduled request before five seconds');
-  const replies = ['/panels/Queries', '/panels/Other', '/banner'].map(pathname => nextFragment(page, pathname));
+  const replies = ['/agents/default/panels/Queries', '/agents/default/panels/Other', '/agents/default/banner'].map(pathname => nextFragment(page, pathname));
   await page.clock.runFor(1);
   for (const reply of await Promise.all(replies)) assert.equal(reply.status(), 200);
 
@@ -273,7 +274,7 @@ test('dashboard defaults to Last 15m and polls after 5s with advanced rolling bo
 });
 
 test('live history and all fragment targets carry the verified source without rewriting raw fields', async t => {
-  const page = await open(t, '/?refresh=off&' + fixed + '&' + raw + '&source-changed=1');
+  const page = await open(t, '/agents/default/?refresh=off&' + fixed + '&' + raw + '&source-changed=1');
   assert.equal(await source(page).innerText(), firstLabel);
   assert.equal(await live(page), 'true');
   assert.equal(await page.locator('.banner-notice').innerText(), 'Metrics source changed');
@@ -282,7 +283,7 @@ test('live history and all fragment targets carry the verified source without re
   assert.ok(new URL(page.url()).search.includes(fixed + '&' + raw), 'source binding preserves raw view fields');
   assert.equal(new URL(page.url()).searchParams.has('source-changed'), false);
   assert.equal(new URL(await link(page).getAttribute('href'), origin).searchParams.get('source'), first.source_id);
-  const replies = ['/panels/Queries', '/panels/Other', '/banner'].map(pathname => nextFragment(page, pathname));
+  const replies = ['/agents/default/panels/Queries', '/agents/default/panels/Other', '/agents/default/banner'].map(pathname => nextFragment(page, pathname));
   await refresh(page);
   for (const reply of await Promise.all(replies)) {
     assert.equal(reply.status(), 200);
@@ -296,7 +297,7 @@ test('live history and all fragment targets carry the verified source without re
 });
 
 test('source conflict invalidates held refresh and zoom synchronously before live navigation', async t => {
-  const page = await open(t, '/?refresh=off&' + fixed + '&' + raw);
+  const page = await open(t, '/agents/default/?refresh=off&' + fixed + '&' + raw);
   assert.equal(await panel(page).locator('.hit').first().getAttribute('data-value'), '100.00');
   // Isolate the transition guard from the separate initial URL-binding case.
   await page.evaluate(id => {
@@ -307,28 +308,28 @@ test('source conflict invalidates held refresh and zoom synchronously before liv
     }
   }, first.source_id);
   const late = hold(t), destination = hold(t);
-  await page.route(url => url.pathname === '/panels/Other', async route => {
+  await page.route(url => url.pathname === '/agents/default/panels/Other', async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 200);
     await late.intercept(route, response);
   }, {times: 1});
-  const pending = nextFragment(page, '/panels/Queries');
+  const pending = nextFragment(page, '/agents/default/panels/Queries');
   await refresh(page);
   await late.seen;
   await (await pending).finished();
   await page.waitForFunction(() => !document.querySelector('[data-panel="Queries"] .htmx-request'));
   const interrupted = hold(t);
-  await page.route(url => url.pathname === '/panels/Queries', route => interrupted.intercept(route), {times: 1});
+  await page.route(url => url.pathname === '/agents/default/panels/Queries', route => interrupted.intercept(route), {times: 1});
   await panel(page).locator('.panel-range').selectOption('15m');
   await interrupted.seen;
   await startDrag(page);
   const old = new URL(page.url());
   const requestPaths = [];
   page.on('request', request => { if (fragment(request)) requestPaths.push(new URL(request.url()).pathname); });
-  await page.route(url => url.pathname === '/' && url.searchParams.has('source-changed'),
+  await page.route(url => url.pathname === '/agents/default/' && url.searchParams.has('source-changed'),
     route => destination.intercept(route), {times: 1});
   current = second;
-  const conflict = nextFragment(page, '/banner');
+  const conflict = nextFragment(page, '/agents/default/banner');
   await refresh(page);
   assert.equal((await conflict).status(), 409);
   const frozen = await page.evaluate(() => ({
@@ -349,7 +350,7 @@ test('source conflict invalidates held refresh and zoom synchronously before liv
   await Promise.all([interrupted.finished, late.finished]);
   await page.mouse.up();
   assert.equal(await page.locator('svg.chart, .legend, .zoom-selection').count(), 0, 'late fragments cannot revive A');
-  assert.deepEqual(requestPaths, ['/banner'], 'cancelling the drag did not resume its interrupted range request');
+  assert.deepEqual(requestPaths, ['/agents/default/banner'], 'cancelling the drag did not resume its interrupted range request');
   destination.release();
   await expectLabel(page, secondLabel);
   assert.equal(await live(page), 'true');
@@ -362,12 +363,12 @@ test('source conflict invalidates held refresh and zoom synchronously before liv
 });
 
 test('source-bound history remains pinned on conflict and waits for Use current source', async t => {
-  const page = await open(t, '/chart?panel=Queries&refresh=5s&' + fixed + '&' + raw + '&source=' + first.source_id,
+  const page = await open(t, '/agents/default/chart?panel=Queries&refresh=5s&' + fixed + '&' + raw + '&source=' + first.source_id,
     {}, page => page.clock.install());
   assert.equal(await live(page), 'false');
   const old = page.url();
   current = second;
-  const conflict = nextFragment(page, '/chart');
+  const conflict = nextFragment(page, '/agents/default/chart');
   const mismatch = page.waitForEvent('framenavigated', {predicate: frame => frame === page.mainFrame(), timeout: 5000});
   await refresh(page);
   const reply = await conflict;
@@ -390,7 +391,7 @@ test('source-bound history remains pinned on conflict and waits for Use current 
   await refresh(page);
   assert.deepEqual(requests, []);
   assert.deepEqual([discoveries.length, metricRequests.length], counts);
-  assert.equal(await useCurrent.getAttribute('href'), '/chart?panel=Queries&refresh=5s&' + fixed + '&' + raw);
+  assert.equal(await useCurrent.getAttribute('href'), '/agents/default/chart?panel=Queries&refresh=5s&' + fixed + '&' + raw);
   await useCurrent.click();
   await expectLabel(page, secondLabel);
   assert.equal(pinned(page), second.source_id);
@@ -400,7 +401,7 @@ test('source-bound history remains pinned on conflict and waits for Use current 
 test('Back freezes the outgoing live view before a held network conflict can change history', async t => {
   const gates = [];
   t.after(() => gates.forEach(gate => gate.release()));
-  const page = await open(t, '/?refresh=off&' + fixed + '&' + raw);
+  const page = await open(t, '/agents/default/?refresh=off&' + fixed + '&' + raw);
   const protocol = await page.context().newCDPSession(page);
   const destinationURL = page.url();
   await panel(page).locator('.compact-toggle').click();
@@ -408,14 +409,14 @@ test('Back freezes the outgoing live view before a held network conflict can cha
   gates.push(conflict, reload);
   const transport = [];
   page.on('requestfailed', request => {
-    if (new URL(request.url()).pathname === '/banner') transport.push(request.failure()?.errorText);
+    if (new URL(request.url()).pathname === '/agents/default/banner') transport.push(request.failure()?.errorText);
   });
   await page.evaluate(() => {
     document.addEventListener('htmx:beforeSwap', event => {
       if (event.detail.target.id === 'banner') window.historyConflictStatus = event.detail.xhr.status;
     }, true);
   });
-  await page.route(url => url.pathname === '/banner', async route => {
+  await page.route(url => url.pathname === '/agents/default/banner', async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 409);
     assert.equal(response.headers()[sourceHeader.toLowerCase()], second.source_id);
@@ -428,9 +429,9 @@ test('Back freezes the outgoing live view before a held network conflict can cha
   const navigationURLs = [];
   let destinationHTML;
   page.on('request', request => {
-    if (request.isNavigationRequest() && new URL(request.url()).pathname === '/') navigationURLs.push(request.url());
+    if (request.isNavigationRequest() && new URL(request.url()).pathname === '/agents/default/') navigationURLs.push(request.url());
   });
-  await page.route(url => url.pathname === '/', async route => {
+  await page.route(url => url.pathname === '/agents/default/', async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 200);
     destinationHTML = await response.text();
@@ -467,7 +468,7 @@ for (const explicit of [false, true]) {
   test('an initially unavailable ' + (explicit ? 'pinned' : 'live') + ' page probes without a wire selector', async t => {
     current = null;
     const selected = explicit ? '&%73ource=' + first.source_id : '';
-    const address = '/chart?panel=Queries&refresh=off&' + fixed + '&' + raw + selected;
+    const address = '/agents/default/chart?panel=Queries&refresh=off&' + fixed + '&' + raw + selected;
     const page = await open(t, address);
     assert.equal(await source(page).innerText(), 'Unavailable');
     assert.equal(await page.locator('svg.chart').count(), 0, 'no chart precedes verified discovery');
@@ -478,7 +479,7 @@ for (const explicit of [false, true]) {
     assert.equal(await live(page), String(!explicit));
     const hiddenAddress = new URL(await link(page).getAttribute('href'), origin);
     assert.equal(hiddenAddress.searchParams.get('source'), explicit ? first.source_id : null);
-    const unavailable = nextFragment(page, '/chart');
+    const unavailable = nextFragment(page, '/agents/default/chart');
     await refresh(page);
     const failed = await unavailable;
     assert.equal(failed.status(), 503);
@@ -492,8 +493,8 @@ for (const explicit of [false, true]) {
     // Either 409 cancels the other probe. Let the chart establish the source
     // first so we can inspect its wire selector and the actual conflict.
     const banner = hold(t);
-    await page.route(url => url.pathname === '/banner', route => banner.intercept(route), {times: 1});
-    const established = nextFragment(page, '/chart');
+    await page.route(url => url.pathname === '/agents/default/banner', route => banner.intercept(route), {times: 1});
+    const established = nextFragment(page, '/agents/default/chart');
     await refresh(page);
     const reply = await established;
     banner.release();
@@ -514,34 +515,36 @@ for (const explicit of [false, true]) {
 }
 
 test('a paused dashboard makes no periodic discovery and reuses the source snapshot locally', async t => {
-  const page = await open(t, '/?refresh=off&' + fixed + '&' + raw, {}, page => page.clock.install());
+  const page = await open(t, '/agents/default/?refresh=off&' + fixed + '&' + raw, {}, page => page.clock.install());
   const data = JSON.parse(await panel(page).locator('.zoom-data').textContent());
   assert.equal(data.version, 2);
   assert.equal(data.sourceId, first.source_id);
   const counts = [discoveries.length, metricRequests.length];
   const requests = [];
-  page.on('request', request => requests.push(request.url()));
+  page.on('request', request => {
+    if (!isBrowserTabIcon(request, origin)) requests.push(request.url());
+  });
   await page.clock.fastForward(30000);
   current = second;
   await startDrag(page);
   await page.mouse.up();
-  assert.deepEqual(requests, []);
-  assert.deepEqual([discoveries.length, metricRequests.length], counts);
   assert.equal(await source(page).innerText(), firstLabel);
   assert.equal(pinned(page), first.source_id);
   assert.ok(new URL(page.url()).searchParams.has('p.Queries.zoomBack'));
+  assert.deepEqual(requests, []);
+  assert.deepEqual([discoveries.length, metricRequests.length], counts);
 });
 
 for (const badSource of [undefined, second.source_id]) {
   test('a ' + (badSource ? 'different-source' : 'source-less') + ' snapshot requires a scoped zoom request', async t => {
-    const page = await open(t, '/?refresh=off&' + fixed + '&' + raw, {}, page =>
-      page.route(url => url.pathname === '/panels/Queries', async route => {
+    const page = await open(t, '/agents/default/?refresh=off&' + fixed + '&' + raw, {}, page =>
+      page.route(url => url.pathname === '/agents/default/panels/Queries', async route => {
         const response = await route.fetch();
         const body = (await response.text()).replace(/(<script class="zoom-data" type="application\/json">)(.*?)(<\/script>)/gs,
           (_, start, data, end) => start + JSON.stringify({...JSON.parse(data), sourceId: badSource}) + end);
         await route.fulfill({response, body});
       }, {times: 1}));
-    const fetched = nextFragment(page, '/panels/Queries');
+    const fetched = nextFragment(page, '/agents/default/panels/Queries');
     // Attach the rejection before the drag to keep a failing RED test contained.
     fetched.catch(() => {});
     await startDrag(page);
@@ -551,15 +554,15 @@ for (const badSource of [undefined, second.source_id]) {
 }
 
 test('neither panel nor banner swaps a success with missing, duplicate, or different provenance', async t => {
-  const page = await open(t, '/?refresh=off&' + fixed + '&' + raw);
+  const page = await open(t, '/agents/default/?refresh=off&' + fixed + '&' + raw);
   for (const header of [undefined, second.source_id, first.source_id + ', ' + first.source_id]) {
-    for (const pathname of ['/panels/Queries', '/banner']) {
+    for (const pathname of ['/agents/default/panels/Queries', '/agents/default/banner']) {
       await page.route(url => url.pathname === pathname, route => route.fulfill({
         status: 200, contentType: 'text/html',
         headers: header ? {[sourceHeader]: header} : {},
         body: '<p class="unverified-row">Unverified fragment</p>',
       }), {times: 1});
-      const replies = ['/panels/Queries', '/panels/Other', '/banner'].map(endpoint => nextFragment(page, endpoint));
+      const replies = ['/agents/default/panels/Queries', '/agents/default/panels/Other', '/agents/default/banner'].map(endpoint => nextFragment(page, endpoint));
       await refresh(page);
       await Promise.all((await Promise.all(replies)).map(reply => reply.finished()));
       await page.waitForFunction(() => !document.querySelector('.htmx-request'));
@@ -601,7 +604,7 @@ async function assertNarrowDeploymentContext(page, sourceLabel) {
 
 test('a native chart link opens pinned without JavaScript and the whole source label fits at 320 px', async t => {
   current = second;
-  const page = await open(t, '/?refresh=off&' + fixed + '&' + raw, {
+  const page = await open(t, '/agents/default/?refresh=off&' + fixed + '&' + raw, {
     javaScriptEnabled: false, viewport: {width: 320, height: 900},
   });
   await page.locator('details.category > summary').click();

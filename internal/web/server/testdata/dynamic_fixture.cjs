@@ -14,7 +14,7 @@ const first = descriptor('db-a.test', 5432, 'observations-a');
 const second = descriptor('db-b.test', 5432, 'observations-b');
 const from = '2026-01-01T00:00:00Z';
 const to = '2026-01-01T01:00:00Z';
-const view = '/?' + new URLSearchParams({from, to, refresh: 'off'});
+const view = '/agents/default/?' + new URLSearchParams({from, to, refresh: 'off'});
 const times = [10, 20, 30, 40, 50].map(minute => new Date(Date.parse(from) + minute * 60_000).toISOString());
 const sample = times.map((timestamp, i) => snapshot(timestamp, [
   [['CPU', 1], ['IO', 1], ['Lock', 8]],

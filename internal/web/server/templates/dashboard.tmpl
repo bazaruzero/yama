@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
-  <link rel="stylesheet" href="/static/app.css?v=yama-logo-3">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
+  <link rel="stylesheet" href="/static/app.css?v=agents-2">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
   <script src="/static/zoom.js?v=empty-chart-1" defer></script>
@@ -12,7 +13,7 @@
   {{if .SingleChart}}<script src="/static/chart-layout.js?v=empty-chart-1" defer></script>{{end}}
   <script src="/static/column-paint.js?v=1" defer></script>
   <script src="/static/panel-description.js?v=1" defer></script>
-  <script src="/static/app.js?v=empty-chart-2" defer></script>
+  <script src="/static/app.js?v=agents-1" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -23,9 +24,9 @@
       </filter>
     </defs>
   </svg>
-  <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}">
+  <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}" data-prefix="{{.Prefix}}">
   <header class="dashboard-header">
-    <h1><img class="dashboard-logo" src="/static/yama.svg?v=3" alt="YAMA — Yet Another Monitoring Agent" width="1252" height="514"></h1>
+    <h1><a href="/"><img class="dashboard-logo" src="/static/yama.svg?v=3" alt="YAMA — Yet Another Monitoring Agent" width="1252" height="514"></a></h1>
     <div class="dashboard-controls">
       <div class="range-control dashboard-actions">
         <label for="dashboard-range">Dashboard range</label>
@@ -67,7 +68,7 @@
         <dd id="metrics-source">{{.Source.Endpoint}}</dd>
       </div>
       <div><dt>Web UI</dt><dd>{{.WebEndpoint}}</dd></div>
-      <div><dt>Agent</dt><dd>{{.AgentHost}}</dd></div>
+      <div><dt>Agent</dt><dd>{{.AgentHost}}{{if .AgentID}} <span class="agent-id">{{.AgentID}}</span>{{end}}</dd></div>
     </dl>
     <form id="absolute-range" class="absolute-range" aria-label="Custom period"{{if .RangeFrom}} data-from="{{.RangeFrom}}" data-to="{{.RangeTo}}"{{end}} novalidate hidden>
       <span id="absolute-timezone"></span>
@@ -94,7 +95,7 @@
     </form>
   </header>
   <p id="last-updated">Last updated <time>{{if .Categories}}—{{else}}Awaiting data{{end}}</time></p>
-  <div id="banner" hx-get="/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
+  <div id="banner" hx-get="{{.Prefix}}/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
   {{with .SingleChart}}
   <main class="grid grid-single-chart">
     {{template "panel" .}}

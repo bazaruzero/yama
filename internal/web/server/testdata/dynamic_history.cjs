@@ -43,19 +43,19 @@ async function open(t, address = view, options = {}, engine = fixture) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await page.goto(engine.origin + address);
-  if (address.startsWith('/?') && options.javaScriptEnabled !== false) await showGraphs(page);
+  if (address.startsWith('/agents/default/?') && options.javaScriptEnabled !== false) await showGraphs(page);
   return page;
 }
 
 function nextPanel(page, focused = false) {
   return page.waitForResponse(response => {
     const url = new URL(response.url());
-    return response.request().headers()['hx-request'] === 'true' && url.pathname === (focused ? '/chart' : '/panels/Wait%20activity');
+    return response.request().headers()['hx-request'] === 'true' && url.pathname === (focused ? '/agents/default/chart' : '/agents/default/panels/Wait%20activity');
   }, {timeout: 5000});
 }
 
 async function fetchPanel(page, action) {
-  const reply = nextPanel(page, new URL(page.url()).pathname === '/chart');
+  const reply = nextPanel(page, new URL(page.url()).pathname === '/agents/default/chart');
   await action();
   assert.ok((await reply).ok());
   await page.waitForFunction(() => !document.querySelector('.panel[data-family] .htmx-request'));
@@ -242,7 +242,7 @@ test('dashboard dividers disclose each legend independently without changing the
 test('the standalone table stays open and preserves long names and precision at phone width', async t => {
   const name = '<span>' + 'long_name_'.repeat(10);
   fixture.useSnapshots([snapshot(times[0], [[name, 12345678.12345678]])]);
-  const page = await open(t, '/chart?panel=Wait+activity&' + view.slice(2), {viewport: {width: 320, height: 800}});
+  const page = await open(t, '/agents/default/chart?panel=Wait+activity&' + view.slice(view.indexOf('?') + 1), {viewport: {width: 320, height: 800}});
   const check = async () => {
     assert.equal(await page.locator('.legend-toggle').count(), 0);
     await checkTable(panel(page));
@@ -378,7 +378,7 @@ test('named multi columns keep one stack through zoom, refresh and focus', async
   assert.ok((await refreshed).ok());
   await check(focused);
 
-  await focused.route(url => url.pathname === '/chart', async route => {
+  await focused.route(url => url.pathname === '/agents/default/chart', async route => {
     const response = await route.fetch();
     const body = (await response.text()).replace('"stackColumns":true', '"stackColumns":false');
     await route.fulfill({response, body});
@@ -903,7 +903,7 @@ test('unproven coverage and stale refresh responses force exact source-bound zoo
   const page = await open(t, view + '&' + urlField(field, filter('exclude', ['IO'])));
   await divider(page).click();
   for (const status of [204, 503]) {
-    await page.route(url => url.pathname === '/panels/Wait%20activity', route => route.fulfill({status}), {times: 1});
+    await page.route(url => url.pathname === '/agents/default/panels/Wait%20activity', route => route.fulfill({status}), {times: 1});
     const stale = nextPanel(page);
     await refresh(page);
     assert.equal((await stale).status(), status);
@@ -923,7 +923,7 @@ test('unproven coverage and stale refresh responses force exact source-bound zoo
   }
   assert.equal(await page.getByLabel('Auto-refresh').inputValue(), 'off');
   assert.equal(params(page).get(field), filter('exclude', ['IO']));
-  await page.route(url => url.pathname === '/panels/Wait%20activity', async route => {
+  await page.route(url => url.pathname === '/agents/default/panels/Wait%20activity', async route => {
     const response = await route.fetch();
     const body = (await response.text()).replace(/("sourceId":")[0-9a-f]{64}/,
       (_, start) => start + second.source_id);
@@ -951,7 +951,7 @@ test('source transition freezes dynamic and ordinary panels before a late old-so
   const oldReady = Promise.withResolvers(), oldGate = Promise.withResolvers(), oldDone = Promise.withResolvers();
   const navigationReady = Promise.withResolvers(), navigationGate = Promise.withResolvers();
   t.after(() => { oldGate.resolve(); navigationGate.resolve(); });
-  await page.route(url => url.pathname === '/panels/Wait%20activity', async route => {
+  await page.route(url => url.pathname === '/agents/default/panels/Wait%20activity', async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 200);
     const reply = {status: response.status(), headers: response.headers(), body: await response.body()};
@@ -969,7 +969,7 @@ test('source transition freezes dynamic and ordinary panels before a late old-so
   assert.deepEqual(await observations(page), expectedObservations(sample.slice(1)).filter(row => row[1] !== 'IO'));
   const zoomed = page.url();
   assert.equal(await body(page).locator('.htmx-request').count(), 0);
-  await page.route(url => url.pathname === '/' && url.searchParams.has('source-changed'), async route => {
+  await page.route(url => url.pathname === '/agents/default/' && url.searchParams.has('source-changed'), async route => {
     navigationReady.resolve();
     await navigationGate.promise;
     await route.continue();
@@ -982,6 +982,8 @@ test('source transition freezes dynamic and ordinary panels before a late old-so
   await completed(oldDone.promise, 'delivery of the cancelled A fragment');
   navigationGate.resolve();
   await page.waitForFunction(id => document.querySelector('#dashboard')?.dataset.sourceId === id, second.source_id);
+  // The replacement dashboard can render before deferred app.js updates the URL.
+  await page.waitForLoadState('domcontentloaded');
   const frozen = await page.evaluate(() => JSON.parse(sessionStorage.getItem('source-transition-counts') ?? '[]'));
   assert.ok(frozen.length && frozen.every(count => count === 0), 'the old document clears both charts and stays empty');
   assert.equal(params(page).get('source'), second.source_id);
@@ -1156,7 +1158,7 @@ test('dense family lines fetch original readings on close zoom', async t => {
     const stamp = at(i * 5);
     return byStamp.get(stamp) ?? snapshot(stamp, []);
   }));
-  const page = await open(t, '/?' + new URLSearchParams({from, to: at(40000), refresh: 'off'}), {}, engine);
+  const page = await open(t, '/agents/default/?' + new URLSearchParams({from, to: at(40000), refresh: 'off'}), {}, engine);
   assert.equal(await chart(page).getAttribute('data-resolution'), 'interval');
   const interval = chart(page).locator(`.hit[data-interval-start="${format(at(1000))}"]`);
   const means = await interval.evaluateAll(nodes => Object.fromEntries(nodes.map(hit =>
@@ -1228,7 +1230,7 @@ test('family lines keep separate marks when wide-window timestamps project to th
     snapshot(firstStamp, [['application', 2], ['reporting', 4]]),
     snapshot(secondStamp, [['application', 8]]),
   ]);
-  const page = await open(t, '/?' + new URLSearchParams({from: wideFrom, to: wideTo, refresh: 'off'}), {}, engine);
+  const page = await open(t, '/agents/default/?' + new URLSearchParams({from: wideFrom, to: wideTo, refresh: 'off'}), {}, engine);
   const marks = () => chart(page).locator('path.line[data-series="application"]').evaluateAll(paths =>
     paths.map(path => {
       const length = path.getTotalLength();

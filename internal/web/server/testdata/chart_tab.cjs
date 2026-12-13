@@ -9,7 +9,7 @@ const path = require('node:path');
 const {after, before, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const {showGraphs} = require('./dashboard_fixture.cjs');
+const {showGraphs, isBrowserTabIcon} = require('./dashboard_fixture.cjs');
 
 const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
 
@@ -119,7 +119,7 @@ async function newContext(t, options = {}) {
 
 async function dashboard(t, query) {
   const page = await (await newContext(t)).newPage();
-  await page.goto(origin + '/?' + new URLSearchParams(query));
+  await page.goto(origin + '/agents/default/?' + new URLSearchParams(query));
   await showGraphs(page);
   return page;
 }
@@ -176,11 +176,11 @@ test('a native chart link reflects a new panel preset and series before activati
   const page = await dashboard(t, {range: '3h', refresh: 'off', 'p.Queries.range': '15m', 'p.Other.range': '5m'});
   assert.equal((await linkAddress(page)).searchParams.get('p.Queries.range'), '15m');
   const target = panel(page);
-  await chartRequest(page, '/panels/Queries', () => target.locator('.panel-range').selectOption('30m'));
+  await chartRequest(page, '/agents/default/panels/Queries', () => target.locator('.panel-range').selectOption('30m'));
   await target.locator('.legend-toggle').click();
-  await chartRequest(page, '/panels/Queries', () => target.locator('button[data-series="reads"]').click());
+  await chartRequest(page, '/agents/default/panels/Queries', () => target.locator('button[data-series="reads"]').click());
   const copied = await linkAddress(page);
-  assert.equal(copied.pathname, '/chart');
+  assert.equal(copied.pathname, '/agents/default/chart');
   assert.equal(copied.searchParams.get('p.Queries.range'), '30m', 'copied link must reflect the currently applied panel range');
   assert.deepEqual([...copied.searchParams].sort(), [
     ['p.Queries.range', '30m'], ['p.Queries.series', 'reads'], ['panel', 'Queries'], ['range', '3h'], ['refresh', 'off'],
@@ -237,7 +237,7 @@ async function focusedChart(t, query = {}, options) {
     panel: 'Queries', refresh: 'off', 'p.Queries.from': hour[0], 'p.Queries.to': hour[1],
     'p.Queries.series': 'reads', ...query,
   });
-  await page.goto(origin + '/chart?' + params);
+  await page.goto(origin + '/agents/default/chart?' + params);
   return page;
 }
 
@@ -339,7 +339,7 @@ test('graph description on a narrow chart supports first tap, long literal text 
     assert.equal(page.url(), url);
   });
   const oldPlot = await plot.elementHandle();
-  await chartRequest(page, '/chart', () => page.locator('.panel-body').evaluate(body => htmx.trigger(body, 'refreshTick')));
+  await chartRequest(page, '/agents/default/chart', () => page.locator('.panel-body').evaluate(body => htmx.trigger(body, 'refreshTick')));
   await page.waitForFunction(svg => !svg.isConnected, oldPlot);
   await settleLayout(page);
   await check(true);
@@ -437,7 +437,7 @@ const desktopViewports = [[1280, 720], [1366, 768], [1920, 900]];
 test('both views load the accessible logo, align the controls and fit a narrow screen', async t => {
   const name = 'YAMA — Yet Another Monitoring Agent';
   for (const [route, title, dashboard] of [
-    ['/?refresh=off', 'YAMA Dashboard', true], ['/chart?panel=Queries&refresh=off', 'Queries — YAMA', false],
+    ['/agents/default/?refresh=off', 'YAMA Dashboard', true], ['/agents/default/chart?panel=Queries&refresh=off', 'Queries — YAMA', false],
   ]) {
     await t.test(title, async t => {
       const page = await (await newContext(t)).newPage();
@@ -846,7 +846,7 @@ test('resized focused charts retain exact samples and zoom state through redraw 
       };
       const mark = observed.length;
       if (local) await withoutRequests(page, gesture);
-      else await chartRequest(page, '/chart', gesture);
+      else await chartRequest(page, '/agents/default/chart', gesture);
       const selected = await bounds(page);
       [x1, x2].forEach((x, index) => {
         const offset = BigInt(Math.round(3600000000000 * (x - left) / (right - left)));
@@ -867,18 +867,18 @@ test('resized focused charts retain exact samples and zoom state through redraw 
 
       const zoomedChart = await page.locator('svg.chart').elementHandle();
       const replaceMark = observed.length;
-      await chartRequest(page, '/chart', () => panel(page).locator('.panel-body')
+      await chartRequest(page, '/agents/default/chart', () => panel(page).locator('.panel-body')
         .evaluate(body => window.htmx.trigger(body, 'refreshTick')));
       await zoomedChart.waitForElementState('hidden');
       metricRequests(replaceMark, 'reads', selected);
       await assertHoverGuides(page, afterZoom);
 
       const resetMark = observed.length;
-      await chartRequest(page, '/chart', () => panel(page).getByRole('button', {name: 'Reset time range for Queries'}).click());
+      await chartRequest(page, '/agents/default/chart', () => panel(page).getByRole('button', {name: 'Reset time range for Queries'}).click());
       metricRequests(resetMark, 'reads', hour);
       assert.deepEqual(await bounds(page), hour);
       const refreshMark = observed.length;
-      await chartRequest(page, '/chart', () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
+      await chartRequest(page, '/agents/default/chart', () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
       metricRequests(refreshMark, 'reads', hour);
       const refreshed = await chartGeometry(page);
       assert.ok(Math.abs(refreshed.labelsY[0].pixels - 13) < 0.05);
@@ -915,7 +915,7 @@ test('native opening and copied fixed links preserve exact bounds and independen
   await focus.reload();
   metricRequests(mark, 'reads', fixed);
   mark = observed.length;
-  const refresh = await chartRequest(focus, '/chart', () => focus.getByRole('button', {name: 'Refresh', exact: true}).click());
+  const refresh = await chartRequest(focus, '/agents/default/chart', () => focus.getByRole('button', {name: 'Refresh', exact: true}).click());
   assert.equal(refresh.searchParams.get('panel'), 'Queries');
   metricRequests(mark, 'reads', fixed);
   assert.deepEqual(await bounds(focus), fixed);
@@ -928,10 +928,10 @@ test('native opening and copied fixed links preserve exact bounds and independen
   });
   const original = await originalState();
   mark = observed.length;
-  await chartRequest(focus, '/chart', () => panel(focus).locator('.panel-range').selectOption('30m'));
+  await chartRequest(focus, '/agents/default/chart', () => panel(focus).locator('.panel-range').selectOption('30m'));
   rollingRequest(mark, 'reads', 30);
   mark = observed.length;
-  await chartRequest(focus, '/chart', () => panel(focus).locator('button[data-series="writes"]').click());
+  await chartRequest(focus, '/agents/default/chart', () => panel(focus).locator('button[data-series="writes"]').click());
   rollingRequest(mark, 'writes', 30);
   await focus.locator('#refresh-cadence').selectOption('5m');
   assert.equal((await linkAddress(focus)).searchParams.get('refresh'), '5m');
@@ -975,7 +975,7 @@ test('an explicit one-hour URL survives refresh, reload and standalone navigatio
   assert.equal(new URL(target, origin).searchParams.get('range'), '1h');
 
   mark = observed.length;
-  const fragment = await chartRequest(page, '/panels/Queries', () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
+  const fragment = await chartRequest(page, '/agents/default/panels/Queries', () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
   assert.equal(fragment.searchParams.get('range'), '1h');
   assert.equal(fragment.searchParams.get('refresh'), '10s');
   assertHour(dashboardReads(mark));
@@ -997,7 +997,7 @@ test('an explicit one-hour URL survives refresh, reload and standalone navigatio
   rollingRequest(mark, 'reads', 60);
 
   mark = observed.length;
-  const refresh = await chartRequest(focus, '/chart', () => focus.getByRole('button', {name: 'Refresh', exact: true}).click());
+  const refresh = await chartRequest(focus, '/agents/default/chart', () => focus.getByRole('button', {name: 'Refresh', exact: true}).click());
   assert.equal(refresh.searchParams.get('range'), '1h');
   assert.equal(refresh.searchParams.get('refresh'), '10s');
   rollingRequest(mark, 'reads', 60);
@@ -1005,7 +1005,7 @@ test('an explicit one-hour URL survives refresh, reload and standalone navigatio
 
 test('native links work without scripts and focused refresh stays query-addressed', async t => {
   const noScript = await (await newContext(t, {javaScriptEnabled: false})).newPage();
-  await noScript.goto(origin + '/?range=3h&refresh=off');
+  await noScript.goto(origin + '/agents/default/?range=3h&refresh=off');
   await noScript.locator('details.category > summary').click();
   for (const [name, metric] of [[punctuation, 'rows'], ['..', 'checks'], ['查询', 'scans']]) {
     const mark = observed.length;
@@ -1016,11 +1016,11 @@ test('native links work without scripts and focused refresh stays query-addresse
 
   const page = await (await newContext(t)).newPage();
   for (const [name, metric] of [[punctuation, 'rows'], ['..', 'checks']]) {
-    const url = new URL('/chart', origin);
+    const url = new URL('/agents/default/chart', origin);
     url.search = new URLSearchParams({panel: name, range: '1h', refresh: 'off'});
     await page.goto(url.href);
     const mark = observed.length;
-    const refresh = await chartRequest(page, '/chart', () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
+    const refresh = await chartRequest(page, '/agents/default/chart', () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
     assert.equal(refresh.searchParams.get('panel'), name);
     rollingRequest(mark, metric, 60);
   }
@@ -1029,7 +1029,7 @@ test('native links work without scripts and focused refresh stays query-addresse
 test('direct views keep existing invalid-state fallback and error rendering', async t => {
   const page = await (await newContext(t)).newPage();
   let mark = observed.length;
-  await page.goto(origin + '/chart?panel=Queries&refresh=invalid&range=3h&range=24h&p.Queries.range=invalid&p.Queries.series=unknown');
+  await page.goto(origin + '/agents/default/chart?panel=Queries&refresh=invalid&range=3h&range=24h&p.Queries.range=invalid&p.Queries.series=unknown');
   assert.equal(await page.locator('#dashboard-range option:checked').innerText(), 'Last 15m');
   assert.equal(await page.getByLabel('Auto-refresh').inputValue(), '10s');
   const requests = observed.slice(mark);
@@ -1042,11 +1042,11 @@ test('direct views keep existing invalid-state fallback and error rendering', as
 
   mark = observed.length;
   for (const [query, status] of [['', 400], ['panel=', 400], ['panel=Queries&panel=Other', 400], ['panel=Unknown', 404]]) {
-    assert.equal((await page.goto(origin + '/chart?' + query)).status(), status);
+    assert.equal((await page.goto(origin + '/agents/default/chart?' + query)).status(), status);
     assert.equal(await page.locator('.panel').count(), 0);
   }
   assert.equal(observed.length, mark);
-  assert.equal((await page.goto(origin + '/chart?panel=Offline&refresh=off')).status(), 200);
+  assert.equal((await page.goto(origin + '/agents/default/chart?panel=Offline&refresh=off')).status(), 200);
   assert.deepEqual(await page.locator('.panel h2').allTextContents(), ['Offline']);
   assert.equal(await page.locator('.state.error').innerText(), 'Data unavailable');
   assert.equal(await panel(page, 'Offline').locator('.panel-range').inputValue(), 'inherit');
@@ -1066,13 +1066,13 @@ test('chart links and panel controls preserve carriage returns in configured nam
 
   const target = panel(page, 'First Second');
   mark = observed.length;
-  const override = await chartRequest(page, '/chart', () => target.locator('.panel-range').selectOption('15m'));
+  const override = await chartRequest(page, '/agents/default/chart', () => target.locator('.panel-range').selectOption('15m'));
   assert.equal(override.searchParams.get('panel'), carriageReturnName);
   assert.equal(override.searchParams.get(prefix + 'range'), '15m');
   rollingRequest(mark, 'first_reads', 15);
 
   mark = observed.length;
-  const selection = await chartRequest(page, '/chart', () => target.locator('button[data-series="first_writes"]').click());
+  const selection = await chartRequest(page, '/agents/default/chart', () => target.locator('button[data-series="first_writes"]').click());
   assert.equal(selection.searchParams.get(prefix + 'series'), 'first_writes');
   rollingRequest(mark, 'first_writes', 15);
   const updated = await linkAddress(page, 'First Second');
@@ -1092,7 +1092,7 @@ test('malformed query pairs stay discarded when copying a chart link and changin
     {pair: 'range=%FF', minutes: 15n, values: ['3h', '\uFFFD']},
   ]) {
     await t.test(pair, async () => {
-      const address = origin + '/?range=3h&' + pair + '&refresh=off&note=%FE';
+      const address = origin + '/agents/default/?range=3h&' + pair + '&refresh=off&note=%FE';
       await serverPage.goto(address);
       await serverPage.locator('details.category > summary').click();
       const serverLink = await linkAddress(serverPage, 'Other');
@@ -1132,7 +1132,9 @@ test('malformed query pairs stay discarded when copying a chart link and changin
 
 async function withoutRequests(page, action) {
   const requests = [];
-  const watch = request => requests.push(request.url());
+  const watch = request => {
+    if (!isBrowserTabIcon(request, origin)) requests.push(request.url());
+  };
   const mark = observed.length;
   page.on('request', watch);
   try {
@@ -1147,11 +1149,11 @@ async function withoutRequests(page, action) {
 
 test('dashboard preset, cadence, drafts and fixed Apply update links from applied state', async t => {
   const page = await (await newContext(t)).newPage();
-  await page.goto(origin + '/chart?panel=Queries&range=3h&refresh=off&p.Queries.series=reads');
+  await page.goto(origin + '/agents/default/chart?panel=Queries&range=3h&refresh=off&p.Queries.series=reads');
   const range = page.locator('#dashboard-range'), cadence = page.locator('#refresh-cadence');
   const linked = async key => (await linkAddress(page)).searchParams.get(key);
   let mark = observed.length;
-  await chartRequest(page, '/chart', () => range.selectOption('30m'));
+  await chartRequest(page, '/agents/default/chart', () => range.selectOption('30m'));
   rollingRequest(mark, 'reads', 30);
   assert.equal(await linked('range'), '30m');
 
@@ -1171,7 +1173,7 @@ test('dashboard preset, cadence, drafts and fixed Apply update links from applie
   assert.equal(await linked('range'), '30m');
 
   mark = observed.length;
-  await chartRequest(page, '/chart', () => page.locator('#absolute-range').getByRole('button', {name: 'Apply'}).click());
+  await chartRequest(page, '/agents/default/chart', () => page.locator('#absolute-range').getByRole('button', {name: 'Apply'}).click());
   const applied = ['2026-01-01T00:10:00Z', '2026-01-01T00:30:00Z'];
   metricRequests(mark, 'reads', applied);
   assert.equal(await linked('range'), null);
@@ -1207,7 +1209,7 @@ test('dashboard local and fetched zoom and Reset leave copyable exact bounds and
       if (local) {
         await withoutRequests(page, () => drag(page));
       } else {
-        await chartRequest(page, '/panels/Queries', () => drag(page));
+        await chartRequest(page, '/agents/default/panels/Queries', () => drag(page));
         metricRequests(mark, 'reads', zoomed);
       }
       const copied = (await linkAddress(page)).searchParams;
@@ -1216,7 +1218,7 @@ test('dashboard local and fetched zoom and Reset leave copyable exact bounds and
       assert.equal(copied.get('p.Queries.series'), 'reads');
       assert.equal(copied.get('refresh'), 'off');
       const resetMark = observed.length;
-      await chartRequest(page, '/panels/Queries', () => panel(page).getByRole('button', {name: 'Reset time range for Queries'}).click());
+      await chartRequest(page, '/agents/default/panels/Queries', () => panel(page).getByRole('button', {name: 'Reset time range for Queries'}).click());
       metricRequests(resetMark, 'reads', hour);
       const reset = (await linkAddress(page)).searchParams;
       assert.deepEqual([reset.get('p.Queries.from'), reset.get('p.Queries.to')], hour);

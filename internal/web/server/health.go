@@ -1,0 +1,78 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/bazaruzero/yama/internal/web/agent"
+)
+
+const maxConcurrentChecks = 12
+
+type agentStatus struct {
+	Status      string `json:"status"`
+	Source      string `json:"source,omitempty"`
+	LastSuccess string `json:"last_success,omitempty"`
+}
+
+// A health record belongs to one registered agent ID. Concurrent viewers
+// may finish out of order. Only a newer successful check can replace a
+// verified address, and dashboard requests never use this record.
+type healthRecord struct {
+	mu                  sync.Mutex
+	started, verified   uint64
+	source, lastSuccess string
+}
+
+func (d *Directory) registerStatus(s *Server) {
+	var record healthRecord
+	d.mux.HandleFunc("GET "+s.prefix+"/status", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Agent.EffectiveTimeout())
+		defer cancel()
+		record.mu.Lock()
+		record.started++
+		seq := record.started
+		record.mu.Unlock()
+
+		address := d.checkSource(ctx, s)
+		record.mu.Lock()
+		result := agentStatus{Status: "DOWN"}
+		if address != "" && ctx.Err() == nil {
+			result.Status = "UP"
+			if seq > record.verified {
+				record.verified = seq
+				record.source = address
+				record.lastSuccess = time.Now().UTC().Format(time.RFC3339Nano)
+			}
+		}
+		result.Source, result.LastSuccess = record.source, record.lastSuccess
+		record.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		if err := json.NewEncoder(w).Encode(result); err != nil {
+			d.log.Debug("write agent status", "agent", s.id, "error", err)
+		}
+	})
+}
+
+// Admission counts against the agent's timeout, including across tabs.
+func (d *Directory) checkSource(ctx context.Context, s *Server) string {
+	select {
+	case d.checkSlots <- struct{}{}:
+		defer func() { <-d.checkSlots }()
+	case <-ctx.Done():
+		return ""
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	desc, err := s.discoverSource(ctx)
+	if err != nil {
+		return ""
+	}
+	return agent.FormatEndpoint(desc.Host, desc.Port) + "/" + desc.Database
+}

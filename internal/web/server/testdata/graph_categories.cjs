@@ -53,7 +53,7 @@ async function ready(page, count) {
 }
 
 async function refresh(page) {
-  const banner = page.waitForResponse(r => new URL(r.url()).pathname === '/banner');
+  const banner = page.waitForResponse(r => new URL(r.url()).pathname === '/agents/default/banner');
   await page.click('#refresh-now');
   await banner;
   await page.waitForFunction(() => !document.querySelector('.htmx-request'));
@@ -78,6 +78,28 @@ async function hold(t, page, pathname) {
   return {pending: pending.promise, release() { release.resolve(); return done.promise; }};
 }
 
+test('old dashboard and chart bookmarks resolve to the only agent without changing investigation fields', async t => {
+  const page = await newPage(t, {javaScriptEnabled: false});
+  for (const route of ['/', '/chart']) {
+    const query = '?panel=Totals&range=3h&refresh=off&p.Totals.series=balance&note=%2f&note=two+words&source=' + first.source_id;
+    const result = await page.goto(fixture.origin + route + query);
+    assert.equal(result.status(), 200);
+    assert.equal(page.url(), fixture.origin + '/agents/default' + route + query);
+    assert.equal(await page.locator('#dashboard').getAttribute('data-source-id'), first.source_id);
+    assert.equal(await page.locator('h1 a').getAttribute('href'), '/');
+    const chart = page.locator('[data-panel=Totals] .chart-open');
+    assert.equal(new URL(await chart.getAttribute('href'), page.url()).pathname, '/agents/default/chart');
+  }
+  await page.locator('h1 a').click();
+  assert.equal(page.url(), fixture.origin + '/');
+  assert.equal(await page.locator('#dashboard').count(), 0);
+  const link = page.locator('a[href="/agents/default/"]');
+  assert.ok(await link.isHidden());
+  await page.locator('.groupbar').press('Space');
+  await link.click();
+  assert.equal(new URL(page.url()).pathname, '/agents/default/');
+});
+
 test('collapsed refresh only probes the source, then first expansion uses the complete paused view', async t => {
   const page = await open(t);
   assert.equal(await page.locator('details[open]').count(), 0);
@@ -87,7 +109,7 @@ test('collapsed refresh only probes the source, then first expansion uses the co
   await refresh(page);
   assert.deepEqual(fixture.requests.map(r => r.kind), ['discover', 'discover']);
   const url = page.url(), length = await page.evaluate(() => history.length);
-  const fragment = page.waitForRequest(r => new URL(r.url()).pathname === '/panels/Totals');
+  const fragment = page.waitForRequest(r => new URL(r.url()).pathname === '/agents/default/panels/Totals');
   await page.click(activity + ' summary');
   assert.equal(new URL((await fragment).url()).search, new URL(url).search);
   await ready(page, 2);
@@ -114,7 +136,7 @@ test('dot and slash graph names select the exact chart on expansion and refresh'
   const selectors = [];
   page.on('request', request => {
     const url = new URL(request.url());
-    if (url.pathname === '/chart') selectors.push(...url.searchParams.getAll('panel'));
+    if (url.pathname === '/agents/default/chart') selectors.push(...url.searchParams.getAll('panel'));
   });
   for (const button of ['#toggle-categories', '#refresh-now']) {
     await page.click(button);
@@ -168,9 +190,9 @@ test('Show All fills only missing histories and a cached investigation keeps its
 test('scheduled ticks always probe the banner and read only open panels', async t => {
   const page = await newPage(t);
   await page.clock.install();
-  await page.goto(fixture.origin + '/?refresh=5s');
+  await page.goto(fixture.origin + '/agents/default/?refresh=5s');
   async function tick() {
-    const banner = page.waitForResponse(r => new URL(r.url()).pathname === '/banner');
+    const banner = page.waitForResponse(r => new URL(r.url()).pathname === '/agents/default/banner');
     await page.clock.fastForward(5000);
     await banner;
     await page.waitForFunction(() => !document.querySelector('.htmx-request'));
@@ -189,7 +211,7 @@ test('scheduled ticks always probe the banner and read only open panels', async 
 });
 
 test('hidden range changes invalidate only inherited graphs, including cached no-data', async t => {
-  const page = await open(t, '/?refresh=off&p.Totals.series=balance&p.Totals.from=' + from + '&p.Totals.to=' + to);
+  const page = await open(t, '/agents/default/?refresh=off&p.Totals.series=balance&p.Totals.from=' + from + '&p.Totals.to=' + to);
   const summary = page.locator(activity + ' summary');
   await summary.click();
   await ready(page, 2);
@@ -227,7 +249,7 @@ test('applying identical fixed bounds while hidden preserves cached results', as
 
 test('a rapid reopen retries only the interrupted panel and ignores its late response', async t => {
   const page = await open(t);
-  const gate = await hold(t, page, '/panels/Events');
+  const gate = await hold(t, page, '/agents/default/panels/Events');
   const summary = page.locator(activity + ' summary');
   await summary.click();
   await page.locator('[data-panel=Totals] svg.chart').waitFor();
@@ -243,7 +265,7 @@ test('a rapid reopen retries only the interrupted panel and ignores its late res
 
 test('interrupted first fetch retries on reopen without stale results or duplicate bulk requests', async t => {
   const page = await open(t);
-  const gate = await hold(t, page, '/panels/Events');
+  const gate = await hold(t, page, '/agents/default/panels/Events');
   await page.click(activity + ' summary');
   await page.locator('[data-panel=Totals] svg.chart').waitFor();
   await gate.pending;
@@ -260,7 +282,7 @@ test('interrupted first fetch retries on reopen without stale results or duplica
 
 test('a failed first result never reports success and reopens for retry', async t => {
   const page = await open(t);
-  await page.route(url => url.pathname === '/panels/Events', route => route.fulfill({status: 503}), {times: 1});
+  await page.route(url => url.pathname === '/agents/default/panels/Events', route => route.fulfill({status: 503}), {times: 1});
   await page.click(activity + ' summary');
   await page.locator('[data-panel=Totals] svg.chart').waitFor();
   await page.locator('[data-panel=Events] .error').waitFor();
@@ -271,7 +293,7 @@ test('a failed first result never reports success and reopens for retry', async 
   assert.deepEqual(kinds(), ['dynamic', 'point']);
   const before = await stamp(page);
   assert.ok(before);
-  await page.route(url => url.pathname === '/panels/Events' || url.pathname === '/panels/Totals',
+  await page.route(url => url.pathname === '/agents/default/panels/Events' || url.pathname === '/agents/default/panels/Totals',
     route => route.fulfill({status: 503}));
   await refresh(page);
   assert.equal(await stamp(page), before);
@@ -282,8 +304,8 @@ test('a source conflict clears closed and visible panels before late results arr
   await page.click(other + ' summary');
   await ready(page, 1);
   await page.click(other + ' summary');
-  const events = await hold(t, page, '/panels/Events');
-  const destination = await hold(t, page, '/');
+  const events = await hold(t, page, '/agents/default/panels/Events');
+  const destination = await hold(t, page, '/agents/default/');
   await page.click(activity + ' summary');
   await page.locator('[data-panel=Totals] svg.chart').waitFor();
   await events.pending;
@@ -302,7 +324,7 @@ test('a source conflict clears closed and visible panels before late results arr
 });
 
 test('native keyboard and touch disclosure keeps focus visible, skips hidden charts and adapts to narrow screens', async t => {
-  const page = await open(t, '/?refresh=off', {hasTouch: true});
+  const page = await open(t, '/agents/default/?refresh=off', {hasTouch: true});
   const summary = page.locator(other + ' summary'), next = page.locator(activity + ' summary');
   assert.equal(await next.innerText(), 'Activity & <waits>');
   const row = await summary.boundingBox();

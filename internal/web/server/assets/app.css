@@ -41,7 +41,19 @@ body {
 }
 .dashboard-header { align-items: flex-start; margin-bottom: var(--space-6); }
 .dashboard-header h1 { margin: 0; font-size: var(--font-detail); }
+.dashboard-header h1 a { display: block; }
+.dashboard-header h1 a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.agent-id {
+  display: inline-block;
+  max-width: 100%;
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: #fbf0e6;
+  color: #8a4928;
+  overflow-wrap: anywhere;
+}
 .dashboard-logo { display: block; width: auto; height: 68px; }
+h1 a:is(:hover, :focus-visible) .dashboard-logo { filter: brightness(1.16) saturate(1.25); }
 @media (width > 520px) {
   /* Align compact artwork with the two primary rows even if interval feedback wraps. */
   .focused-chart .dashboard-header h1 { display: grid; align-items: end; min-height: 68px; }
