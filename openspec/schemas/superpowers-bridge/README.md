@@ -20,7 +20,7 @@ your assistant. The apply phase requires a platform that supports subagents.
 
 From the repository root, run `openspec schema validate superpowers-bridge`
 and check that `openspec schemas` lists the bridge. Follow the
-[YAMA contributor setup](../../../README.md#after-cloning-to-a-new-computer)
+[YAMA contributor setup](../../../docs/development.md#after-cloning-to-a-new-computer)
 to generate OpenSpec skills locally, including `openspec-verify-change`.
 
 ## Upgrading the bridge

@@ -1,0 +1,279 @@
+# Running the web dashboard
+
+[Documentation](README.md)
+
+[Multiple agents](#configure-multiple-agents) · [Health checks](#find-an-agent) ·
+[Bookmarks](#source-context-and-shared-links) · [Upgrades](#upgrade-and-rollback)
+
+One `yama-web` process serves a directory of YAMA agents and a dashboard for
+each one. Use agents with the source-aware API. The web server must be able
+to reach each agent's read-only HTTP API. Browsers contact only the web
+server. Anyone who can view this frontend can see its configured addresses
+and open each dashboard. Choose agents that share the same audience.
+
+## Configure the frontend
+
+```sh
+cp configs/webui.yaml.example ./webui.yaml
+cp configs/graphs.yaml.example ./graphs.yaml
+```
+
+Copy [webui.yaml.example](../configs/webui.yaml.example) and
+[graphs.yaml.example](../configs/graphs.yaml.example) only for a new setup.
+The example serves all interfaces on `:8081`. For local use set `ui.listen`
+to `"127.0.0.1:8081"` and `agents.local.host` to `"127.0.0.1"`
+for a [local agent](agent.md) listening there on port 8080.
+
+## Run with the local agent
+
+```sh
+./bin/yama-web --config ./webui.yaml --graphs ./graphs.yaml
+```
+
+Then open `http://127.0.0.1:8081`. The directory starts with every group
+collapsed, even when only one agent is configured. Open a group and
+select an agent to view its dashboard. The YAMA logo highlights on
+hover and keyboard focus. Activate it on any page to return to the list.
+
+With the shipped examples open **Default** in the directory, select
+**local**, then expand **Default** on the dashboard to see **Connectivity**.
+It plots `select_1`. See [chart controls](charts.md) for ranges and refresh.
+
+## Configure multiple agents
+
+For example, to monitor a primary and a replica with the same dashboard and
+a test system with its own graphs, adapt this `webui.yaml`. Create
+`graphs/crm.yaml` relative to the directory containing `webui.yaml` or remove the
+override to share [graphs.yaml](graphs.md) across all three agents.
+
+```yaml
+agents:
+  billing-primary:
+    host: db01.example.com
+    description: Invoice primary
+    environment: Production
+    group: Billing
+  billing-replica:
+    host: db02.example.com
+    port: 8080
+    timeout: 3s
+    description: Read replica
+    environment: Production
+    group: Billing
+  crm-test:
+    host: db03.example.com
+    environment: Test
+    group: CRM
+    graphs: graphs/crm.yaml
+ui:
+  listen: ":8081"
+refresh:
+  interval: 5s
+  agent_healthcheck_interval: 30s
+```
+
+Each key under `agents` is a unique, case-sensitive ID used in bookmarks.
+Use ASCII letters, digits, periods, underscores and hyphens. The names
+`.` and `..` are reserved. Keep the same ID when an endpoint moves and
+give an unrelated system its own ID. Configure at least one named entry.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `agents.<id>.host` | Required | YAMA agent hostname or IP as seen by yama-web, without scheme or port |
+| `agents.<id>.port` | `8080` | Agent API port, from 1 to 65535 |
+| `agents.<id>.timeout` | `5s` | Deadline for each request to this agent |
+| `agents.<id>.description` | Empty | Plain text shown with the ID |
+| `agents.<id>.environment` | Empty | Free-form label for filtering |
+| `agents.<id>.group` | `Default` | Group heading in the directory |
+| `agents.<id>.graphs` | `--graphs` | Complete replacement graph file for this agent |
+| `ui.listen` | `:8081` | Dashboard listen address |
+| `refresh.interval` | `5s` | Automatic panel refresh interval |
+| `refresh.agent_healthcheck_interval` | `30s` | Automatic checks while the directory is visible |
+
+Durations accept positive strings such as `5s` or positive integer seconds.
+**Auto-refresh Off** pauses a dashboard independently of directory checks.
+The agent reports the PostgreSQL address. For example, `localhost` in
+`webui.yaml` refers to the web server, while `localhost` in a reported
+database address refers to the agent's environment.
+
+Relative `graphs` overrides start in the directory containing `webui.yaml`.
+The common `--graphs` path still starts in the working directory. Multiple
+agents can share one file. Each file defines its own graph names. The
+frontend validates referenced files at startup even if an agent is down.
+Restart yama-web after changing settings or graph definitions.
+
+## Find an agent
+
+On wide screens, the directory header puts search, filters, **Expand all**
+and **Refresh** beside the YAMA logo and frontend address. The controls
+wrap on smaller screens. **All**, **UP** and **DOWN** show how many agents
+match the current search, environment and group.
+
+Each group shows its own agent count and availability even when collapsed.
+Select a group heading or focus it and press **Enter** or **Space** to
+open it. Use **Expand all** to compare groups.
+
+Search by name, description, address or database. Combine the environment
+and group filters with **DOWN** to find unavailable agents. Matching
+groups open automatically. **Clear filters** restores your previous
+group choices. Select a column heading to change the order. Status
+checks preserve the groups you opened or closed.
+
+The list appears before the checks finish. The frontend checks each
+configured agent's `GET /api/v1/source` endpoint on entry, when you select
+**Refresh** and periodically while the page is visible. It reads no metric
+history for this check. The interval is set in `webui.yaml`. Each tab
+requests up to six checks at a time. The frontend runs at most twelve
+directory checks across all viewers. An agent's `timeout` covers waiting
+for a server slot as well as connecting and reading the response. A check
+that exceeds the deadline reports **DOWN**. Slow agents can make a full
+pass take longer than the interval. Results appear as they arrive.
+
+**Last check** appears below **Web UI**. It shows a dash until the first
+pass finishes, then the local time of the last completed pass. It stays
+unchanged while a new check is in progress. The next interval starts
+when that pass finishes.
+
+| Agent status | Meaning |
+|---|---|
+| Checking | The first check is pending. |
+| UP | The API returned a valid configured PostgreSQL source. This does not confirm database connectivity or fresh measurements. |
+| DOWN | The check timed out, failed or returned an invalid source. You can still open the dashboard. |
+
+To confirm collection, [check a recent timestamp](api.md#read-a-series)
+even when the directory reports **UP**.
+
+For a failed check, **Last known** marks the address and time of the last
+successful directory check for this agent. The frontend keeps that value
+in memory. After a restart the address reads **Unavailable** until the
+first success. Dashboards verify the source again before showing metrics.
+
+The directory, dashboard and standalone charts share the [YAMA logo](../logo/README.md)
+and a compact Y icon for browser tabs. Both SVGs are built into `yama-web`.
+On the dashboard, the first row of controls pairs
+**Dashboard range** with **Show All** or **Hide All** when categories are
+available. The second row pairs **Auto-refresh** with **Refresh**.
+
+## Open categories and inspect readings
+
+Every new dashboard document checks the metrics source and starts with
+all categories closed. It reads no metric history until you open a row.
+Click or tap a category, or focus it and press **Enter** or **Space**.
+**Show All** opens the remaining groups. Once all are open, **Hide All**
+closes them. These actions leave the URL and browser history unchanged.
+Reload, Back and Forward restore the URL settings with categories closed.
+
+Opening a category fetches its graphs even with **Auto-refresh** set to
+**Off**. Closing it keeps completed results, legend choices, zoom and
+series settings in that document. Reopening with the same selection and
+source shows the cached readings and their original update time, even for
+a rolling range. Use **Refresh** for current readings or wait for the next
+scheduled update. A changed dashboard range takes effect on reopening
+for graphs that inherit it. Graphs with an unchanged override keep their
+results. An interrupted first load can retry on reopening.
+
+Without JavaScript, expand a category and use the new-tab icon beside
+the graph title. Each standalone chart loads immediately and shows
+labeled series summaries.
+
+- By default, each panel starts with the **last 15 minutes** of its metrics.
+  Hover over the plot to inspect the nearest sample's local date, time and
+  visible readings. The tooltip groups readings recorded at that timestamp
+  in legend order. Axis labels and hover times use your browser's timezone,
+  including daylight saving transitions. Each viewer sees their own local
+  times after every refresh.
+  With JavaScript disabled, the axis shows UTC. On the dashboard and standalone
+  charts, the vertical guide marks the sample time or interval midpoint, and
+  the matching horizontal guide follows the pointer across the plot. Both guides
+  clear when you leave the plot, enter an empty interval, or start drag zoom.
+  Inspection follows the current plot after resize and refresh.
+- Dashboard legends start collapsed, even for a single metric. Select the
+  divider below a plot to [inspect its series](charts.md#series-visibility).
+- In a two-column layout, neighboring panels with closed legends stay
+  aligned even while one is loading, empty or showing an error. Opening
+  a legend makes only its own panel taller. Both plots stay in place.
+- An empty plot shows a message over the grid and keeps the time axis
+  for the selected period. Open the legend to see configured metric names
+  and colors. A dash marks an unavailable reading or statistic. A recorded
+  zero counts as a measured value. A dynamic family with no known series
+  has no legend divider.
+- If the agent becomes unreachable, the next refresh shows a banner
+  and open panels can report unavailable data. Refresh after the agent
+  returns or wait for a scheduled update. The frontend can also start
+  while the agent is down.
+- The page uses a light warm theme. All assets (including the vendored
+  htmx) are embedded in the binary and served by the frontend itself.
+  No CDN or Node/npm runtime is required.
+
+## Source context and shared links
+
+Bookmark `/agents/billing-primary/` to go directly to that dashboard.
+Individual charts use `/agents/billing-primary/chart?panel=...`. The
+agent ID travels with every chart and refresh, so separate tabs can show
+different agents even when they both report `localhost:5432/postgres`
+and therefore have the same source ID.
+
+On wide screens, the dashboard and standalone chart show the deployment
+panel between the YAMA logo and the range and refresh controls. The panel
+moves below them when space is tight. On phones, the service addresses
+appear below the database address.
+
+**Metrics source** shows the verified PostgreSQL host, port and database
+as `host:port/database`. **Web UI** shows the frontend process hostname and
+the TCP port bound by `yama-web`. **Agent** shows the configured API host,
+port and agent ID. When shown side by side, the source and services each
+occupy half of the panel.
+
+For example, an HTTPS proxy on port `443` can forward to `yama-web` on port
+`8081`, and the header will show `web-01:8081` when the process runs on
+`web-01`. In a container the hostname can be the container name. Configure
+the web client with the agent endpoint that serves discovery and metric
+requests directly.
+
+The source ID depends on the effective values of `postgres.host`,
+`postgres.port`, and `postgres.database`. Returning to the same tuple
+resumes its attributed history. A different tuple has its own history.
+Changing the physical cluster behind the same configured address keeps
+the same ID.
+
+A live dashboard follows a detected change on refresh, clears cached
+graphs even in closed categories and displays a source-change notice.
+Use **Refresh** to check with polling off.
+Reloading or opening a source-bound link verifies the requested source.
+If the agent has moved to a different source, choose **Use current
+source** to reopen the view for that target.
+
+## Upgrade and rollback
+
+Legacy `agent.host`, `agent.port` and `agent.timeout` settings continue
+to work under the ID `default`. Omitting both sections preserves the
+original `localhost:8080` endpoint. Use one configuration format at a time.
+To add agents, replace `agent` with `agents` and give each entry an ID.
+Keep `default` for the original agent to preserve its scoped links.
+
+The bare `/` now opens the directory. Old dashboard links with parameters
+and old `/chart` links open the only configured agent or ask you to select
+one, keeping their original parameters. Reload open tabs after upgrading.
+To roll back the frontend, restore a legacy configuration and remove
+`refresh.agent_healthcheck_interval`. This change requires no storage
+migration or agent update for agents that already support source discovery.
+
+For graph categories alone, restart the upgraded `yama-web` and reload
+open tabs. Existing graphs appear under **Default**. You can add
+`category` fields gradually. Remove them before returning to a web
+version whose strict configuration parser predates categories.
+
+When upgrading from a version without source verification, stop the
+existing processes and back up the inactive Badger directory.
+Start the upgraded `yama` on the existing directory, then start the upgraded
+`yama-web` and reload open dashboard tabs. The existing config files still
+apply. The upgraded agent writes attributed samples alongside legacy
+records. Previously collected rows without source information remain
+preserved outside current-source charts, so the visible history can
+initially be shorter.
+
+The new dashboard requires the upgraded agent to verify readings. For
+rollback to the prior pair of binaries, use a separate copy of the
+pre-upgrade backup and keep the upgraded data directory for recovery.
+Use YAML files compatible with the prior binaries when rolling back.
+The prior agent reads the legacy layout with its original data semantics.

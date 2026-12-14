@@ -1,0 +1,42 @@
+# YAMA documentation
+
+Follow the [Quick Start](../README.md#quick-start) to collect your first
+PostgreSQL sample and check it with curl.
+
+## Collect and query metrics
+
+- [Run the agent](agent.md) — configure the [PostgreSQL connection](agent.md#agent-settings),
+  [schedule queries](agent.md#how-collection-is-scheduled) and
+  [preserve history](agent.md#keep-history-across-restarts).
+- [Define metrics](metrics.md) — [add an active sessions query and panel](metrics.md#show-active-sessions),
+  [load SQL files](metrics.md#queries-in-sql-files) or [choose a result shape](metrics.md#metric-types).
+- [Use the HTTP API](api.md) — [read a time range](api.md#read-a-series),
+  [verify the PostgreSQL source](api.md#verify-the-source) or
+  [fetch dynamic snapshots](api.md#read-a-dynamic-family).
+
+## Display and investigate readings
+
+- [Run the dashboard](dashboard.md) — [connect multiple agents](dashboard.md#configure-multiple-agents)
+  and [check their status](dashboard.md#find-an-agent).
+- [Configure graphs](graphs.md) — [map series to panels](graphs.md#graph-fields),
+  [set thresholds](graphs.md#thresholds) and [plot counter rates](graphs.md#counter-rates).
+- [Explore charts](charts.md) — [change the time range](charts.md#chart-time-ranges),
+  [show hidden series](charts.md#series-visibility) and [check refresh timing](charts.md#refresh-cadence).
+
+## Configuration examples
+
+Copy each template to the repository root without the `.example` suffix.
+Restart the listed process after editing its files.
+
+| Template | Purpose | Process |
+| --- | --- | --- |
+| [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, collection, storage and API | `yama` |
+| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries and metric types | `yama` |
+| [webui.yaml.example](../configs/webui.yaml.example) | Agent directory and web server | `yama-web` |
+| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` |
+
+## Contribute
+
+The [development guide](development.md) covers [checkout and OpenSpec setup](development.md#after-cloning-to-a-new-computer),
+[builds and tests](development.md#build-and-test), [browser checks](development.md#dashboard-browser-checks)
+and the [project structure](development.md#project-structure).
