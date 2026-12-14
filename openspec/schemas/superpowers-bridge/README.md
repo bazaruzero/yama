@@ -129,7 +129,7 @@ Differences from `spec-driven`:
 | Entry | proposal (manual) | **brainstorm** (invokes brainstorming skill) |
 | Plan layer | tasks (coarse) | tasks + **plan** (TDD micro-steps) |
 | apply requires | tasks | **plan** |
-| apply method | standard task-by-task | **worktree + subagent-driven-development** (with TDD + code-review transitive) |
+| apply method | standard task-by-task | **repository workspace policy + subagent-driven-development** (with TDD + code-review transitive) |
 | Post-apply | (none) | **verify** + **retrospective** artifacts |
 | New artifacts | — | brainstorm, plan, verify, retrospective |
 
@@ -162,7 +162,7 @@ flowchart TD
     subgraph Apply ["⚙️ APPLY — 7 ordered steps (requires: plan, tracks: tasks.md)"]
         direction TB
         A0["<b>0. Pre-flight skill check</b>"]
-        A1["<b>1. Workspace</b><br/><i>using-git-worktrees</i>"]
+        A1["<b>1. Workspace</b><br/>Follow repository workspace policy"]
         A2["<b>2. Executor</b><br/><i>subagent-driven-development</i><br/>↳ TDD + code-review (transitive)"]
         A3["<b>3. Verification</b><br/><i>openspec-verify-change</i> → verify.md"]
         A4["<b>4. Retrospective</b> → retrospective.md<br/>(BEFORE PR; hot context)"]
@@ -197,7 +197,7 @@ PLANNING ━━━━━━━━━━━━━━━━━━━━━━━�
                           apply.requires: [plan], apply.tracks: tasks  ▼
 APPLY ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   0. Pre-flight skill check
-  1. superpowers:using-git-worktrees
+  1. Follow repository workspace policy
   2. superpowers:subagent-driven-development (+ TDD + code-review transitive)
   3. openspec-verify-change → verify.md ◄┐
                               │           │ blocking → fix
@@ -291,7 +291,13 @@ Missing skill → STOP with explicit error. No silent fallback, no manual mode w
 
 #### 1. Workspace — `superpowers:using-git-worktrees`
 
-Creates an isolated Git worktree and branch, runs setup, and confirms a clean test baseline.
+Follow the [repository workspace policy](../../../AGENTS.md#find-and-resume-the-change).
+For a new change, use the existing `main` checkout unless the user's prompt
+explicitly names a different target branch. Use that branch throughout the
+change, including apply. When resuming an active change without a requested
+branch switch, reuse its workspace and preserve pending edits. The repository
+policy takes precedence over generic branch and worktree defaults in the skill.
+Run setup and check the test baseline in the selected workspace.
 
 #### 2. Executor — `superpowers:subagent-driven-development`
 

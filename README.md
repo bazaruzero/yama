@@ -66,3 +66,17 @@ Open [the dashboard](http://127.0.0.1:8081), expand **Default** and select
 **local**. Expand **Default** again to see **Connectivity** plot `select_1`.
 
 **Stop** each process with **Ctrl+C** in its terminal.
+
+## License
+
+Copyright © 2026 YAMA contributors.
+
+YAMA is licensed under the GNU Affero General Public License version 3 only
+(`AGPL-3.0-only`). See the [full license text](LICENSE) and
+[third-party notices](THIRD_PARTY_NOTICES.md).
+
+If you distribute a YAMA binary, make its Corresponding Source available to
+recipients as required by section 6. If you modify YAMA and your version
+supports remote network interaction, it must prominently offer all remote
+users access to its Corresponding Source through a network server at no
+charge under section 13.

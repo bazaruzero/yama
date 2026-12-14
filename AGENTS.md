@@ -61,10 +61,13 @@ OpenSpec cycle unless the maintainer directs otherwise. Work on one change
 at a time. Reuse the matching active change and its workspace. Read its design,
 plan and tasks to find the next incomplete step. Preserve unrelated staged
 and unstaged edits.
-Follow the maintainer's explicit branch choice, including `main`. For new
-bridge work without a chosen checkout, use an isolated worktree. If no active
-change matches, start it with `openspec new change my-change` and record the
-starting commit with `git rev-parse HEAD`.
+
+For all new changes, work directly in the existing `main` checkout unless
+the user's prompt explicitly names a different target branch. Use that branch
+throughout the change, including apply. This repository policy takes precedence
+over generic skill and worktree defaults. If no active change matches, start it
+with `openspec new change my-change` and record the starting commit with
+`git rev-parse HEAD`.
 
 OpenSpec CLI instructions work without generated editor commands or skills.
 Follow the checked-in [Superpowers bridge](openspec/schemas/superpowers-bridge/README.md)
@@ -74,6 +77,19 @@ Get independent spec and quality review on each task and the full diff.
 If required bridge support is missing, report the exact gap and pause the
 blocked step. Keep the selected schema until the maintainer authorizes a
 change. Keep any generated tooling local.
+
+## Maintain the license and notices
+
+YAMA uses the [GNU Affero General Public License version 3](LICENSE) only
+(`AGPL-3.0-only`). Change this grant only with explicit maintainer approval.
+
+Check license compatibility before adding a dependency and raise any unresolved
+concerns with the maintainer before proceeding. Review the applicable terms when
+adding, updating or removing dependencies, vendored assets or bundled tools.
+Preserve upstream notices and update the [third-party notices](THIRD_PARTY_NOTICES.md)
+as needed.
+When Go modules or the toolchain change, run `make build` and compare
+`go version -m bin/yama bin/yama-web` with the documented inventory.
 
 ## Check the work safely
 

@@ -15,7 +15,7 @@ description: >
   design is required (reorganizes raw brainstorm output into structured
   Context / Goals / Decisions / Risks / Migration; referenced by tasks
   and plan for implementation guidance).
-  Apply phase uses git worktrees + subagent-driven-development
+  Apply phase follows the project workspace policy and uses subagent-driven-development
   (brings TDD and code-review transitively).
 
 artifacts:
@@ -456,7 +456,7 @@ apply:
   requires: [plan]
   tracks: tasks.md
   instruction: |
-    Before implementing, set up an isolated workspace and executor:
+    Before implementing, select the workspace and set up the executor:
 
     0. **Pre-flight — verify required Superpowers skills**:
 
@@ -484,9 +484,14 @@ apply:
        may have a fallback. Print the missing list once at apply
        start so the user isn't surprised mid-cycle.
 
-    1. **Workspace**: Invoke
-       **superpowers:using-git-worktrees** to create an isolated
-       git worktree for this change.
+    1. **Workspace**: Follow the repository policy in AGENTS.md.
+       For a new change, use the existing `main` checkout unless
+       the user's prompt explicitly names a different target branch.
+       Use that branch throughout the change, including apply.
+       When resuming an active change without a requested branch
+       switch, reuse its workspace and preserve pending edits.
+       Invoke **superpowers:using-git-worktrees** with this policy,
+       which takes precedence over generic branch and worktree defaults.
 
     2. **Executor — subagent-driven-development**:
 
@@ -496,7 +501,7 @@ apply:
        Tell the executor:
        - Read plan.md in this change directory for micro-tasks
        - Update tasks.md checkboxes as coarse tasks complete
-       - Work within the created worktree
+       - Work within the selected workspace
 
        IMPORTANT — transitive skill activation:
        subagent-driven-development internally enforces the
