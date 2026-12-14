@@ -2,7 +2,7 @@
 
 **Change** `configure-postgres-application-name` (PG-06)
 
-**Verified** 2026-12-13 by Codex after DBA acceptance
+**Verified** 2026-12-13 by a development assistant after DBA acceptance
 
 ## 1. Structural validation
 

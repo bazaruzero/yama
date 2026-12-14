@@ -12,7 +12,7 @@
 
 ## Global constraints
 
-- Work in the `codex/add-metric-sql-files` checkout. Keep changes available for review in the worktree.
+- Use the dedicated worktree for `add-metric-sql-files`. Keep changes available for review in that worktree.
 - Preserve scalar and multiline SQL, all metric result types, effective timeouts, connection ceilings and stored history. Keep the same runtime query path and PostgreSQL role.
 - Keep strict YAML checks for disabled definitions. Their file references do not trigger I/O. Always check a configured `sql_dir`.
 - Build with `CGO_ENABLED=0` using the repository target. Use the standard library for new filesystem logic. Use Debian WSL for Go and Make.

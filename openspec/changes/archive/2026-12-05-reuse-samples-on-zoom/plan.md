@@ -88,6 +88,6 @@ Finalization authorized on 2026-12-05: the operator accepted the result and requ
 
 ## Workspace commands and adaptations
 
-Use Debian WSL Go 1.27.1 and Make from `/mnt/c/Users/admin/Documents/ChatGPT/YAMA-DEV/yama`. Native Node runs the browser scripts with `PLAYWRIGHT_MODULE` and `CHROME_PATH` set to the installed development tools. The Windows test binary is built using `CGO_ENABLED=0 GOOS=windows go build -o bin/yama-web.exe ./cmd/yama-web`. The local OpenSpec CLI is `../.tools/node_modules/.bin/openspec.cmd`.
+Use Debian WSL Go 1.27.1 and Make from the repository root. Native Node runs the browser scripts with `PLAYWRIGHT_MODULE` and `CHROME_PATH` set to the installed development tools. The Windows test binary is built using `CGO_ENABLED=0 GOOS=windows go build -o bin/yama-web.exe ./cmd/yama-web`. Use the installed OpenSpec CLI from the repository root.
 
 The user-selected named checkout replaces worktree creation. The explicit full pipeline through apply and the approved design authorize execution without another planning-only stop. Intermediate commit points and automatic finishing are replaced by the user's apply review and one-final-commit gate. Baseline Go lint/tests/builds passed before implementation. Plan self-review checked coverage, interfaces, task boundaries and all five Review Focus cases.

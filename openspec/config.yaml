@@ -128,6 +128,3 @@ operations:
     guidance:
       - "Before archiving, confirm every task is complete, `make lint` and `make test` pass, and the delta specs merged cleanly into the main specs."
       - "Keep the completion summary concise."
-
-githubCopilot:
-  cloudAgent: false

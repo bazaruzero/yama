@@ -1,6 +1,6 @@
 # Retrospective for the YAMA dashboard logo
 
-Written on 2026-12-13 after [verification](verify.md) on `codex/integrate-yama-logo`.
+Written on 2026-12-13 after [verification](verify.md) on the logo integration branch.
 
 ## 0. Evidence
 

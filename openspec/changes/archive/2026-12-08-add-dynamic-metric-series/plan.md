@@ -15,7 +15,7 @@
 - Use `feature/dynamic-metrics` at `a2eac415216f271cdb4b33dd6c188697061746ba` in the existing YAMA clone. The checkout includes DATA-01. Keep legacy records, point endpoint responses, static configs, existing line charts and controls compatible.
 - Preserve one PostgreSQL connection ceiling and the existing timeout, UTC cycle and shutdown behavior. Use the current Badger persistence model. Use the approved bounds of 256 key bytes and 256 rows, 100,000 snapshots, 500,000 observations, 512 categories, 32 MiB encoded, and two dynamic histories per process. Preserve atomic snapshot visibility and source verification.
 - Use the existing project dependencies and static Go binaries. Runtime browser assets remain embedded, self-hosted, and vanilla JavaScript.
-- Run Go in Debian WSL from `/mnt/c/Users/admin/Documents/ChatGPT/YAMA-DEV/yama`. Use Windows Node, the built Windows web binary, and the installed Chromium for browser tests. Baseline `make test` and `make lint` passed.
+- Run Go in Debian WSL from the repository root. Use Windows Node, the built Windows web binary, and the installed Chromium for browser tests. Baseline `make test` and `make lint` passed.
 - Write each behavior test and record meaningful RED before the corresponding production change. Implement the smallest satisfying behavior, run GREEN, then capture a scoped diff, hashes, and saved test output for review. The operator will review Apply before spec sync, archive, and one final feature commit.
 
 ## Review focus

@@ -2,7 +2,7 @@
 
 **Change** `compact-agent-directory-header`
 
-**Verified at** 2026-12-13 21:22 MSK by Codex
+**Verified at** 2026-12-13 21:22 MSK by a development assistant
 
 ## 1. Structural validation
 

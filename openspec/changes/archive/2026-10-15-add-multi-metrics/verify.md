@@ -2,7 +2,7 @@
 
 **Change**: `add-multi-metrics`
 **Verified at**: `2026-10-15 11:42`
-**Verifier**: opencode (z-ai/glm-5.3), apply + verify in one session
+**Verifier** A development assistant performed Apply and verification in the same session.
 
 ---
 
@@ -52,8 +52,8 @@ pre-date this change's deltas. No failures.
 | ui-config | ✗ Needs sync | main spec still requires scalar `metric` |
 | web-dashboard | ✗ Needs sync | main spec still describes single-series panels |
 
-All four deltas merge at archive time (`/opsx-archive`), which is the
-expected next step.
+The next step is to merge all four deltas during archive with
+`openspec archive add-multi-metrics -y`.
 
 ---
 
@@ -109,6 +109,6 @@ blank (PASS per the blank-allowed rule).
   `feature/add-multi-metric`; everything else is green and archive-ready.
 - [ ] FAIL
 
-**Next step**: write the retrospective, then archive via `/opsx-archive`
-(which merges the four delta specs into `openspec/specs/`). Push the
+Write the retrospective, then run `openspec archive add-multi-metrics -y`
+to merge the four delta specs into `openspec/specs/`. Push the
 branch when ready.

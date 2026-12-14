@@ -75,7 +75,7 @@ Commit chain (時序):
   - **How to prevent recurrence**: 下一個 cycle 在同類條件下怎麼不再跳?選一:
     - `schema graph fix` — 寫具體要改 schema.yaml 的哪一段
     - `skill description tightening` — 寫具體要改哪個 skill 的 frontmatter / instruction
-    - `CLAUDE.md trigger` — 寫具體要在 adopter CLAUDE.md.fragment 加哪段判讀規則
+    - `project guidance trigger` — specify the rule to add to the project's guidance
     - `scope-judgment rule` — 寫具體 cycle 的 scope 應該被怎麼判讀
     - `one-off — schema boundary case, no prevention possible` — 但需明寫為何 boundary(不接受含糊保留)
 
@@ -91,7 +91,7 @@ Commit chain (時序):
 每條 candidate 用 `- [ ]` checklist:
 
 - 標題:嚴重程度 emoji(🔴/🟡/📌)+ 一句話 learning
-- `→ **Promote to** <destination>`(memory / CLAUDE.md / schema / skill / one-off)
+- `→ **Promote to** <destination>`(memory / project guidance / schema / skill / one-off)
 - 兩行 body(對應 superpowers feedback memory body schema):
   - `> **Why**: <reason; often a past incident or strong preference>`
   - `> **How to apply**: <when/where this guidance kicks in>`
@@ -110,7 +110,7 @@ Commit chain (時序):
   > **Why**: <past incident or strong preference that motivated this rule>
   > **How to apply**: <which file / cycle phase / decision moment this kicks in>
 
-- [ ] 🟡 **<another candidate>** → **Promote to project CLAUDE.md** (`<path/to/CLAUDE.md>` 段)
+- [ ] 🟡 **<another candidate>** → **Promote to project guidance** (`<path/to/project-guidance>` section)
   > **Why**: ...
   > **How to apply**: ...
 

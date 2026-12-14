@@ -28,7 +28,7 @@ The implementation matches [the design](design.md). Review found no outstanding 
 
 ## 5. Implementation evidence
 
-One local commit on `codex/integrate-yama-logo` relative to `b702677` contained the implementation and synchronized specification. The working tree was clean before writing this report. The master SVG has Git blob ID `d17dd17b3055abc6bc00a884529fe7e4a743b423`. The archive joins that implementation in the same local commit.
+One local commit on the logo integration branch relative to `b702677` contained the implementation and synchronized specification. The working tree was clean before writing this report. The master SVG has Git blob ID `d17dd17b3055abc6bc00a884529fe7e4a743b423`. The archive joins that implementation in the same local commit.
 
 - `make lint test build` passed with caching disabled for Go tests. Twelve packages ran tests. The Windows web build also passed.
 - The browser suite passed 270 tests in the initial run. Chrome could not start in the sandbox for the three `stacked_vectors.cjs` cases. All three passed on a separate run outside the sandbox.

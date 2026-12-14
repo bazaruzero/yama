@@ -2,7 +2,7 @@
 
 **Change** `add-graph-categories`
 
-**Verified on** 2026-12-12 by Codex
+**Verified on** 2026-12-12 by a development assistant
 
 ## 1. Structural Validation
 

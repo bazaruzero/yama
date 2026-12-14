@@ -94,7 +94,7 @@ The two new browser cases failed against the previous executable and passed afte
 
 ## Workspace verification commands
 
-This Windows workspace has the existing Go 1.27.1 toolchain and `make` in Debian WSL. Run the Makefile checks from `/mnt/c/Users/admin/Documents/ChatGPT/YAMA-DEV/yama`. For Windows browser tests, cross-build with `CGO_ENABLED=0 GOOS=windows go build -o bin/yama-web.exe ./cmd/yama-web`, then run the Node test script on Windows using the bundled Playwright package or an explicitly installed development copy. The workspace-local OpenSpec 1.12.0 CLI is `../.tools/node_modules/.bin/openspec.cmd`.
+This Windows workspace has the existing Go 1.27.1 toolchain and `make` in Debian WSL. Run the Makefile checks from the repository root. For Windows browser tests, cross-build with `CGO_ENABLED=0 GOOS=windows go build -o bin/yama-web.exe ./cmd/yama-web`, then run the Node test script on Windows with a local Playwright installation. Use the installed OpenSpec 1.12.0 CLI from the repository root.
 
 Baseline on 2026-12-03: `make test` passed all 9 tested packages; `make build` passed both binaries; `make lint` passed after restoring LF in the otherwise unchanged Windows checkout. No baseline source changes were needed. Native Windows Go archive download returned HTTP 404, so the already-installed Debian toolchain is used instead.
 

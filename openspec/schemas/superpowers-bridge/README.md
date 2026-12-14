@@ -1,7 +1,5 @@
 # superpowers-bridge Schema
 
-[English](./README.md) · [繁體中文](./README.zh-TW.md)
-
 [![Schema Structure](https://github.com/JiangWay/openspec-schemas/actions/workflows/validate-schemas.yml/badge.svg?branch=main)](https://github.com/JiangWay/openspec-schemas/actions/workflows/validate-schemas.yml)
 [![Upstream Drift](https://img.shields.io/github/issues-search/JiangWay/openspec-schemas?query=is%3Aopen%20label%3Aupstream-version-check&label=Upstream%20Drift&color=yellow)](https://github.com/JiangWay/openspec-schemas/issues?q=is%3Aopen+label%3Aupstream-version-check)
 [![OpenSpec baseline](https://img.shields.io/badge/OpenSpec_baseline-1.4.1-0277bd)](#compatibility)
@@ -13,108 +11,29 @@
 
 ---
 
-## Install
+## Setup
 
-### Method 1: Claude Code one-shot prompt (recommended)
+YAMA ships the bridge in `openspec/schemas/superpowers-bridge/` and selects
+it in `openspec/config.yaml`. Install the [OpenSpec CLI](https://github.com/Fission-AI/OpenSpec)
+and make [Superpowers](https://github.com/obra/superpowers) available in
+your assistant. The apply phase requires a platform that supports subagents.
 
-Copy and paste this into Claude Code in your project root:
+From the repository root, run `openspec schema validate superpowers-bridge`
+and check that `openspec schemas` lists the bridge. Follow the
+[YAMA contributor setup](../../../README.md#after-cloning-to-a-new-computer)
+to generate OpenSpec skills locally, including `openspec-verify-change`.
 
-```
-Install the superpowers-bridge schema for OpenSpec into this project:
+## Upgrading the bridge
 
-1. Verify the project has an `openspec/` directory (run `openspec init` if missing).
-2. Clone https://github.com/JiangWay/openspec-schemas to a temp dir.
-3. Copy the `superpowers-bridge/` subdirectory to `openspec/schemas/superpowers-bridge/`.
-4. Run `openspec schema validate superpowers-bridge` to verify.
-5. Run `openspec schemas` and confirm `superpowers-bridge` is listed.
-6. If a CLAUDE.md exists at the project root, ask me whether to insert the workflow-routing fragment from `openspec/schemas/superpowers-bridge/templates/adopters/CLAUDE.md.fragment.<locale>.md` (auto-detect locale from existing CLAUDE.md content; default zh-TW for Traditional Chinese, no suffix for English). If I say yes, append the fragment as a new section. If no CLAUDE.md exists, skip.
-7. Clean up the temp directory.
-8. Verify Superpowers plugin is installed by running `claude plugin list`.
-   If not listed, run `claude plugin install superpowers@claude-plugins-official`.
-9. Show me the final state.
-```
+This bundle comes from [JiangWay/openspec-schemas](https://github.com/JiangWay/openspec-schemas).
+Compare its `superpowers-bridge/` directory with this directory before an
+upgrade. Review changes to the artifact graph, templates, skill names and
+prechecks, retain YAMA's local guidance, and run
+`openspec schema validate superpowers-bridge` after integrating an update.
 
-### Method 2: Manual bash (CI / non-Claude environments)
-
-```bash
-git clone https://github.com/JiangWay/openspec-schemas /tmp/oss
-cp -R /tmp/oss/superpowers-bridge ~/your-project/openspec/schemas/superpowers-bridge
-
-# Optional: insert workflow-routing fragment into CLAUDE.md
-# cat /tmp/oss/superpowers-bridge/templates/adopters/CLAUDE.md.fragment.md       # English
-# cat /tmp/oss/superpowers-bridge/templates/adopters/CLAUDE.md.fragment.zh-TW.md # zh-TW
-
-rm -rf /tmp/oss
-cd ~/your-project
-openspec schema validate superpowers-bridge
-claude plugin install superpowers@claude-plugins-official  # if not already
-```
-
----
-
-## Upgrading an existing install
-
-If your project already has `openspec/schemas/superpowers-bridge/` and you want to pull the latest version, use one of the upgrade methods below. The upgrade overwrites the entire `superpowers-bridge/` directory and offers a CLAUDE.md fragment update — see "What the upgrade overwrites" below.
-
-### Upgrade Method 1: Claude Code one-shot prompt (recommended)
-
-In your project root, paste this into Claude Code:
-
-```
-Upgrade the superpowers-bridge schema in this project:
-
-1. Verify `openspec/schemas/superpowers-bridge/` already exists (upgrade, not fresh install). If missing, abort and tell me to use the install instructions instead.
-2. Clone https://github.com/JiangWay/openspec-schemas to a temp dir.
-3. Show me the diff between the local `openspec/schemas/superpowers-bridge/` and the cloned `superpowers-bridge/` (use `diff -ruN`). Wait for my ack before overwriting.
-4. After my ack, overwrite the local schema dir with the cloned one.
-5. Run `openspec schema validate superpowers-bridge` to verify.
-6. Check whether this project has `CLAUDE.md` at the repo root.
-   - If yes: scan it for an existing workflow-routing section referencing superpowers-bridge.
-     - If found: show me the diff between that section and `superpowers-bridge/templates/adopters/CLAUDE.md.fragment.<locale>.md`. Wait for my ack before replacing.
-     - If not found: ask whether to insert the new fragment from `templates/adopters/CLAUDE.md.fragment.<locale>.md`.
-   - If no CLAUDE.md exists: skip.
-7. Clean up the temp directory.
-8. Show me the final state.
-```
-
-> `<locale>` defaults to `zh-TW` if your CLAUDE.md is in Traditional Chinese, or no suffix (English). Claude detects from existing CLAUDE.md content.
-
-### Upgrade Method 2: Manual bash
-
-```bash
-# 1. Get the latest bundle
-git clone https://github.com/JiangWay/openspec-schemas /tmp/oss-upgrade
-
-# 2. Review the diff first (don't overwrite blindly)
-diff -ruN ~/your-project/openspec/schemas/superpowers-bridge /tmp/oss-upgrade/superpowers-bridge
-
-# 3. After reviewing, overwrite
-rm -rf ~/your-project/openspec/schemas/superpowers-bridge
-cp -R /tmp/oss-upgrade/superpowers-bridge ~/your-project/openspec/schemas/superpowers-bridge
-
-# 4. Validate
-cd ~/your-project && openspec schema validate superpowers-bridge
-
-# 5. CLAUDE.md fragment (manual)
-# View /tmp/oss-upgrade/superpowers-bridge/templates/adopters/CLAUDE.md.fragment.md
-# Compare against your CLAUDE.md and insert/update the corresponding section as needed
-
-# 6. Clean up
-rm -rf /tmp/oss-upgrade
-```
-
-### What the upgrade overwrites
-
-| Path | Action | Manual step? |
-|---|---|---|
-| `openspec/schemas/superpowers-bridge/` | Auto-overwritten — entire directory replaced from upstream (`rm -rf` + `cp -R` in Method 2; equivalent in Method 1) | None |
-| `CLAUDE.md` (project root) | The schema dir ships `templates/adopters/CLAUDE.md.fragment.<locale>.md`; the upgrade procedure diffs your existing CLAUDE.md against this fragment and waits for your ack before inserting / replacing | Yes — review diff, choose insert / replace / keep |
-
-> The bridge directory is monolithic — you take the whole new version or stay on the old one. There is no per-file opt-in. CLAUDE.md is the only project-root file the upgrade ever touches, and never without your ack.
-
-> In-flight changes (any phase: brainstorm / design / specs / ...) remain valid because the schema graph (`requires:` edges, PRECHECKs, artifact dependencies) hasn't changed in v1.x. Existing `verify.md` / `retrospective.md` from before the upgrade are still readable; if you re-run `/opsx:verify` or `/opsx:continue → retrospective` on them, the new template structure applies on overwrite.
-
-> If a future upgrade modifies the schema graph structurally (artifact add/remove, `requires:` edge changes, PRECHECK changes), the README will gain a version field and a migration guide. v1 → v1.x prose-only changes are safe and do not need migration.
+Existing artifacts remain readable. Re-generating a verification or
+retrospective uses the current template. Review migration notes before
+adopting a release that changes the schema graph or prechecks.
 
 ---
 
@@ -139,21 +58,21 @@ A custom schema uses OpenSpec's **native project-level schema mechanism**: the C
 
 ## Entry & exit gates
 
-This schema's instructions only fire when invoked through `/opsx:*` commands. If you trigger Superpowers skills via narrative — for example, by saying "let's discuss the architecture" — the default behavior bypasses the schema. Brainstorming will still write to `docs/superpowers/specs/`, defeating the integration's redirection.
+Use `openspec instructions` to load the schema's instructions when working on a change. Invoking a Superpowers skill by itself uses that skill's default output paths, such as `docs/superpowers/specs/` for brainstorming.
 
 This section covers three things:
 
 1. When you don't need to enter the schema at all (just open a PR)
-2. When verbal brainstorming should be promoted to an opsx change
+2. When verbal brainstorming should be promoted to an OpenSpec change
 3. Front-door anti-patterns to avoid once the schema is installed
 
 ### When NOT to enter the schema (direct PR)
 
-Not every change needs a `change` directory. The following scenarios should skip opsx entirely:
+Not every change needs a `change` directory. The following scenarios can go directly to a PR:
 
 | Scenario | Need a change? | What to do |
 |---|---|---|
-| New feature / new capability | ✅ Yes | `/opsx:new <name> --schema superpowers-bridge` |
+| New feature / new capability | ✅ Yes | `openspec new change <name>` |
 | Breaking change | ✅ Yes | Same |
 | Architecture change | ✅ Yes | Same |
 | Bug fix (restoring intended behavior, no contract change) | ❌ No | Direct PR |
@@ -169,7 +88,7 @@ Not every change needs a `change` directory. The following scenarios should skip
 
 If `superpowers:brainstorming` was triggered via narrative ("let's brainstorm the architecture") in a project that uses this schema, the brainstorming output **MUST NOT** land in `docs/superpowers/specs/` — that bypasses the schema's output redirection and creates orphan artifacts.
 
-The correct flow: keep brainstorming verbally until all 5 conditions below hold, then promote to `/opsx:propose` or `/opsx:new` so the agreed design lands in `openspec/changes/<name>/brainstorm.md`.
+The correct flow: keep brainstorming verbally until all 5 conditions below hold, then create an OpenSpec change and follow the brainstorm instructions so the agreed design lands in `openspec/changes/<name>/brainstorm.md`.
 
 1. **Scope locked** — one sentence describes what's in / out, and the scope doesn't keep growing each turn
 2. **Major design forks resolved** — alternatives have been weighed and one chosen; remaining unknowns are **explicit TBDs** (with owner and impact-scope statement), not "haven't thought about it yet"
@@ -178,17 +97,17 @@ The correct flow: keep brainstorming verbally until all 5 conditions below hold,
 5. **Conversation converging** — the last 1-2 turns are confirmations, not new "what about..." forks
 
 If any condition is missing, keep brainstorming. When all five hold:
-- The model **should proactively suggest** "this looks ready for `/opsx:propose` — want to open a change?"
-- The user **may also explicitly say** "open this as an opsx change"
+- The model **should proactively suggest** "this looks ready to record as an OpenSpec change"
+- The user **may also explicitly say** "open this as an OpenSpec change"
 - Either way, **promotion requires a deliberate human ack** — never automatic
 
 ### Front-door anti-patterns
 
 | Anti-pattern | Why it's wrong |
 |---|---|
-| Letting brainstorming write to `docs/superpowers/specs/` after the schema is installed | Bypasses redirection at [schema.yaml](./schema.yaml) lines 35-39; produces orphan artifacts |
-| Letting writing-plans write to `docs/superpowers/plans/` | Same reason (schema.yaml lines 169-171) |
-| Promoting to opsx with unresolved blocking TBDs | Those TBDs will block apply phase too — promotion just defers the same problem |
+| Letting brainstorming write to `docs/superpowers/specs/` after the schema is installed | Bypasses the brainstorm instruction in [schema.yaml](./schema.yaml) and leaves artifacts outside the change directory |
+| Letting writing-plans write to `docs/superpowers/plans/` | Bypasses the plan instruction in [schema.yaml](./schema.yaml) |
+| Opening a change with unresolved blocking TBDs | Those TBDs will block apply phase too — promotion just defers the same problem |
 | Opening a change for bug fix / typo / config tweak | Process ceremony exceeds actual risk; slows delivery without value |
 
 ---
@@ -220,9 +139,9 @@ The Artifact DAG above shows **file-existence** dependencies. The runtime lifecy
 
 ```mermaid
 flowchart TD
-    Start([/opsx:propose · /opsx:new])
+    Start([openspec new change])
 
-    subgraph Plan ["📝 PLANNING — 7 artifacts"]
+    subgraph Plan ["📝 PLANNING — 6 artifacts"]
         direction TB
         BS["<b>brainstorm.md</b><br/><i>superpowers:brainstorming</i>"]
         PROP["<b>proposal.md</b>"]
@@ -303,11 +222,11 @@ APPLY ━━━━━━━━━━━━━━━━━━━━━━━━�
 | 4 | `superpowers:subagent-driven-development` | apply step 2 | Direct |
 | 5 | `superpowers:test-driven-development` | (activated inside #4) | **Transitive** |
 | 6 | `superpowers:requesting-code-review` | (activated inside #4) | **Transitive** |
-| 7 | `superpowers:finishing-a-development-branch` | apply step 4 | Direct |
+| 7 | `superpowers:finishing-a-development-branch` | apply step 6 | Direct |
 
-Plus one OpenSpec built-in: `openspec-verify-change` (apply step 3, produces `verify.md`).
+The local `openspec-verify-change` skill supports apply step 3, which produces `verify.md`.
 
-> **No `executing-plans` fallback.** This schema is opinionated: it requires a subagent-capable platform (Claude Code, Codex, etc.). The alternative executor `superpowers:executing-plans` does not transitively activate TDD or code-review (verified against its [SKILL.md](https://github.com/obra/superpowers/blob/main/skills/executing-plans/SKILL.md)) — falling back would silently degrade Superpowers' core value. If your platform lacks subagent support, use the built-in `spec-driven` schema instead.
+> **No `executing-plans` fallback.** This schema is opinionated: it requires a subagent-capable platform. The alternative executor `superpowers:executing-plans` does not transitively activate TDD or code-review (verified against its [SKILL.md](https://github.com/obra/superpowers/blob/main/skills/executing-plans/SKILL.md)) — falling back would silently degrade Superpowers' core value. If your platform lacks subagent support, use the built-in `spec-driven` schema instead.
 
 ### Output redirection
 
@@ -322,43 +241,41 @@ Implemented purely via context injection at invocation time, not by modifying sk
 
 ## Usage
 
-### Quick flow (recommended)
-```bash
-/opsx:ff my-feature    # one-shot: scaffold + brainstorm + proposal + design + specs + tasks + plan
-/opsx:apply            # worktree + subagent-driven-development (with TDD + code-review)
-/opsx:verify           # produces verify.md (7 checks)
-/opsx:continue         # → retrospective (produces retrospective.md, §0 + 6 sections)
-/opsx:archive          # archive
+Create a change and use the status output to identify which artifact is
+ready. Read its instructions and follow them before requesting the next
+artifact.
+
+```sh
+openspec new change my-feature
+openspec status --change my-feature
+openspec instructions brainstorm --change my-feature
 ```
 
-### Step-by-step flow
-```bash
-/opsx:new my-feature --schema superpowers-bridge
-/opsx:continue         # → brainstorm (interactive dialogue)
-/opsx:continue         # → proposal
-/opsx:continue         # → design (reorganize brainstorm into structured decisions)
-/opsx:continue         # → specs
-/opsx:continue         # → tasks
-/opsx:continue         # → plan
-/opsx:apply            # → implementation + worktree + subagent-driven-development
-/opsx:verify           # → verify.md (post-apply, runs the 7 checks)
-/opsx:continue         # → retrospective.md (post-verify, evidence-first §0 + 6 sections)
-/opsx:archive
-```
+For planning, request the instructions for `proposal`, `design`,
+`specs`, `tasks`, and `plan` as each becomes ready.
+`openspec instructions apply --change my-feature` gives the implementation
+and completion sequence. Follow that sequence even when the graph lists
+verification as ready during planning.
 
-### Switching back to spec-driven
-```bash
-# Use a different schema for one change
-/opsx:new my-simple-fix --schema spec-driven
+For a change held for maintainer review, complete implementation and local
+checks, including tests and lint, then pause with the worktree ready for
+review. Wait for maintainer approval before committing or archiving.
+Resume the workflow after approval and once the approved commit satisfies
+the evidence precheck for `verify.md`.
 
-# Or change project default in openspec/config.yaml: schema: spec-driven
-```
+After implementation, follow `openspec instructions verify --change my-feature`
+to produce `verify.md` once its evidence precheck passes. When verification
+has no blocking issues, follow
+`openspec instructions retrospective --change my-feature`.
+
+To use the built-in workflow for one change, run
+`openspec new change my-simple-fix --schema spec-driven`.
 
 ---
 
 ## Apply phase walkthrough
 
-`/opsx:apply` triggers the steps inside [schema.yaml](./schema.yaml)'s `apply.instruction`:
+`openspec instructions apply --change <name>` returns the steps from [schema.yaml](./schema.yaml)'s `apply.instruction`.
 
 #### 0. Pre-flight — verify required Superpowers skills
 
@@ -374,7 +291,7 @@ Missing skill → STOP with explicit error. No silent fallback, no manual mode w
 
 #### 1. Workspace — `superpowers:using-git-worktrees`
 
-Creates `.worktrees/<change-name>/`, switches to a new branch, runs setup, confirms a clean test baseline.
+Creates an isolated Git worktree and branch, runs setup, and confirms a clean test baseline.
 
 #### 2. Executor — `superpowers:subagent-driven-development`
 
@@ -391,17 +308,17 @@ This schema does NOT support `superpowers:executing-plans` as a fallback. See th
 
 Produces `verify.md` from 7 checks: structural validation (`openspec validate --all --json`), task completion, delta-spec sync state, design/specs coherence (non-blocking warning), implementation signal (committed code), front-door routing leak detector (non-blocking warning), and deferred-dogfood vs automated-test equivalence. The last check blocks only when `plan.md` has `[~]` deferrals but the equivalence section is empty (gap analysis skipped); otherwise it is informational.
 
-Failures route back to the corresponding artifact for fix; verify can be re-run.
+Resolve failures in the corresponding artifact and rerun verification. If the verification skill is unavailable, follow the precheck and seven checks in the verify artifact instruction and record the results in `verify.md`.
 
 > **Steps 4–6 are the canonical post-verify sequence: retro → archive → PR. Reordering produces incomplete PRs (retrospective + archive land as trailing post-merge commits, losing hot context).**
 
 #### 4. Retrospective — `retrospective` artifact (recommended; per Entry & exit gates skip rules, trivial fixes may skip)
 
-Evidence-first reflection: §0 Evidence (quantitative front-matter — commit count, diff size, tasks-done ratio, dependencies, validate state, etc.) plus 6 analysis sections (Wins / Misses / Plan deviations / Skill compliance / Surprises / Promote candidates). Each claim cites a commit / file / measurable fact, typically referencing §0 instead of inlining evidence per bullet. The procedure is embedded in the artifact's instruction — no external skill required (Decision 3 in the design spec defers Claude Code plugin packaging to v1.x).
+Evidence-first reflection: §0 Evidence (quantitative front-matter — commit count, diff size, tasks-done ratio, dependencies, validate state, etc.) plus 6 analysis sections (Wins / Misses / Plan deviations / Skill compliance / Surprises / Promote candidates). Each claim cites a commit / file / measurable fact, typically referencing §0 instead of inlining evidence per bullet. The artifact instruction contains the complete procedure.
 
 Written **before** opening the PR so retro lands in the same PR diff.
 
-#### 5. Archive — `openspec archive -y` (or `/opsx:archive`)
+#### 5. Archive — `openspec archive <name> -y`
 
 Syncs delta specs into `openspec/specs/<capability>/spec.md` and moves the change folder to `openspec/changes/archive/YYYY-MM-DD-<name>/`. Run **before** the PR opens so the diff reflects the complete archived cycle (all artifacts done, spec synced, folder under archive/).
 
@@ -415,18 +332,17 @@ Confirms tests are green, presents merge / PR / keep-branch / discard options, c
 
 | Scenario | Command |
 |---|---|
-| First clone of a project | `bash scripts/install-git-hooks.sh` |
-| New change (interactive) | `/opsx:new <name> --schema superpowers-bridge` then `/opsx:continue` |
-| New change (one-shot) | `/opsx:ff <name>` |
-| Resume an interrupted change | `/opsx:continue <name>` |
-| Enter implementation | `/opsx:apply <name>` |
-| Manual verify | `/opsx:verify <name>` |
-| Archive | `/opsx:archive <name>` |
-| Use built-in (skip brainstorm) | `/opsx:new <name> --schema spec-driven` |
+| Validate the bridge | `openspec schema validate superpowers-bridge` |
+| Create a change | `openspec new change <name>` |
+| Inspect progress or find the next artifact | `openspec status --change <name> --json` |
+| Read instructions for an artifact | `openspec instructions <artifact> --change <name>` |
+| Read the apply sequence | `openspec instructions apply --change <name>` |
+| Read verification instructions | `openspec instructions verify --change <name>` |
+| Archive a finished change | `openspec archive <name> -y` |
+| Use the built-in workflow for one change | `openspec new change <name> --schema spec-driven` |
 | List all schemas in the project | `openspec schemas` |
-| Inspect a change's progress | `openspec status --change <name> --json` |
 | List active changes | `openspec list` |
-| Validate the entire project | `openspec validate --all --json` |
+| Validate the entire project | `openspec validate --all --strict` |
 
 ---
 
@@ -446,7 +362,7 @@ TDD and code-review are normally hidden inside `subagent-driven-development`'s S
 
 ### 4. Opinionated: subagent platforms only, no manual fallback
 
-This schema requires a subagent-capable platform (Claude Code, Codex, etc.). The alternative executor `superpowers:executing-plans` does NOT transitively activate TDD or code-review (verified against its [SKILL.md](https://github.com/obra/superpowers/blob/main/skills/executing-plans/SKILL.md) — its body has no mention of either, and its Integration section omits both `test-driven-development` and `requesting-code-review`). Falling back to it would silently lose what Superpowers brings to this integration. We prefer to fail loud at Step 0 and direct users to the built-in `spec-driven` schema instead.
+This schema requires a subagent-capable platform. The alternative executor `superpowers:executing-plans` does NOT transitively activate TDD or code-review (verified against its [SKILL.md](https://github.com/obra/superpowers/blob/main/skills/executing-plans/SKILL.md) — its body has no mention of either, and its Integration section omits both `test-driven-development` and `requesting-code-review`). Falling back to it would silently lose what Superpowers brings to this integration. We prefer to fail loud at Step 0 and direct users to the built-in `spec-driven` schema instead.
 
 ### 5. Evidence-based PRECHECK for verify and retrospective (Layer 2 capability detection)
 
@@ -492,8 +408,8 @@ The contract is three layers — **baseline declaration + automated drift detect
 
 | Layer | Mechanism | Catches | When it fires |
 |---|---|---|---|
-| Structural | [`validate-schemas.yml`](../.github/workflows/validate-schemas.yml) on every push/PR; [`version-check.yml`](../.github/workflows/version-check.yml) weekly against latest OpenSpec | Schema-graph breaks (field renames, removed `requires:` edges, PRECHECK syntax changes) | CI run fails red |
-| Drift notification | [`version-check.yml`](../.github/workflows/version-check.yml) weekly, compares baseline above against latest npm / GitHub release | Pinned ≠ latest upstream | Opens / updates a [labelled drift issue](https://github.com/JiangWay/openspec-schemas/issues?q=is%3Aopen+label%3Aupstream-version-check) for human review (workflow stays green — drift is normal, not a failure) |
+| Structural | [`validate-schemas.yml`](https://github.com/JiangWay/openspec-schemas/actions/workflows/validate-schemas.yml) on every push/PR; [`version-check.yml`](https://github.com/JiangWay/openspec-schemas/actions/workflows/version-check.yml) weekly against latest OpenSpec | Schema-graph breaks (field renames, removed `requires:` edges, PRECHECK syntax changes) | CI run fails red |
+| Drift notification | [`version-check.yml`](https://github.com/JiangWay/openspec-schemas/actions/workflows/version-check.yml) weekly, compares baseline above against latest npm / GitHub release | Pinned ≠ latest upstream | Opens / updates a [labelled drift issue](https://github.com/JiangWay/openspec-schemas/issues?q=is%3Aopen+label%3Aupstream-version-check) for human review (workflow stays green — drift is normal, not a failure) |
 | End-to-end workflow | **Not automated** | Behavioral changes inside Superpowers skills (renames, prose rewrites altering PRECHECK semantics, transitive-dependency changes); subtle OpenSpec engine semantic shifts | A human reads upstream release notes when the drift issue fires |
 
 The "Baseline as of" date is bumped when a maintainer manually re-runs a full cycle against the listed versions and confirms nothing degraded. Until then, the date marks human attestation, not an automated test pass.
@@ -502,7 +418,7 @@ The "Baseline as of" date is bumped when a maintainer manually re-runs a full cy
 
 None to date. Future schema-graph structural changes (artifact add/remove, `requires:` edge changes, PRECHECK changes) will be listed here with a migration note.
 
-For adopters: pin to versions ≥ those listed above. To inspect your own project's runtime state, run `openspec list` + `openspec schemas` + `claude plugin list`.
+Use versions at or above the baseline. Use `openspec list` and `openspec schemas` to inspect your project, and check the available skills in your assistant.
 
 ---
 
@@ -537,7 +453,7 @@ If a Superpowers skill is unavailable:
 
 - [schema.yaml](./schema.yaml) — machine-readable schema definition
 - [templates/](./templates/) — markdown templates per artifact
-- [README.zh-TW.md](./README.zh-TW.md) — 繁體中文版
+- [Upstream schema bundle](https://github.com/JiangWay/openspec-schemas)
 - [obra/superpowers](https://github.com/obra/superpowers) — Superpowers skill source
 - [Fission-AI/OpenSpec](https://github.com/Fission-AI/OpenSpec) — OpenSpec
 - [OpenSpec PR #970](https://github.com/Fission-AI/OpenSpec/pull/970) — original review thread that drove this design

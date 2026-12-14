@@ -1,7 +1,7 @@
 # Verification report
 
 **Change** `support-multiple-web-agents`
-**Verified** 2026-12-13 by Codex after operator acceptance
+**Verified** 2026-12-13 by a development assistant after operator acceptance
 
 ## 1. Structural validation
 

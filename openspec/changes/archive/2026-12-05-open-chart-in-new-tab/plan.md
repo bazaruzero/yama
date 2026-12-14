@@ -94,7 +94,7 @@ Self-review: each of the three operator requests maps to Steps 1–3; pointer an
 
 After task and whole-change reviews pass, resolve material findings with regression tests and scoped re-review, write `verify.md`, complete task 2.2 and return the result for operator review. Preserve ignored evidence until the final authorized commit. Do not begin UI-05 before UI-04 is committed.
 
-Use Go 1.27.1 and make in Debian WSL from `/mnt/c/Users/admin/Documents/ChatGPT/YAMA-DEV/yama`; native Go/make are absent. Native Node uses `PLAYWRIGHT_MODULE=C:/Users/admin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright` and `CHROME_PATH=C:/Program Files/Google/Chrome/Application/chrome.exe`. Cross-build with `CGO_ENABLED=0 GOOS=windows go build -o bin/yama-web.exe ./cmd/yama-web`. WSL/Chromium require elevated tool execution. The local CLI is `../.tools/node_modules/.bin/openspec.cmd` with `DO_NOT_TRACK=1`.
+Use Go 1.27.1 and make in Debian WSL from the repository root. This workspace had no native Windows Go or Make. Set `PLAYWRIGHT_MODULE` and `CHROME_PATH` to the installed Playwright module and Chrome executable for Windows Node. Cross-build with `CGO_ENABLED=0 GOOS=windows go build -o bin/yama-web.exe ./cmd/yama-web`. In that workspace, WSL and Chromium required elevated execution. Use the installed OpenSpec CLI with `DO_NOT_TRACK=1`.
 
 The approved design and explicit full pipeline authorize apply without another planning-only pause. The named checkout replaces worktree creation; source snapshots replace intermediate commits. Baseline lint and the 9 tested Go packages passed before implementation. Self-review checked spec coverage, exact interfaces, single-task scope, and all five Review Focus cases.
 

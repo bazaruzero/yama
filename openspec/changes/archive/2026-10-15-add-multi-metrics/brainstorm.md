@@ -1,9 +1,8 @@
 # Brainstorm — add-multi-metrics
 
 <!--
-Raw capture of the brainstorming process (superpowers:brainstorming,
-vendored at .opencode/node_modules/superpowers/skills/brainstorming/),
-run as a seeded session: the exploration conversation that preceded this
+Raw capture of a seeded session using `superpowers:brainstorming`.
+The exploration conversation that preceded this
 change already covered most of the skill's ground; this file records the
 decision log as it emerged, plus the skill's playback/validation pass.
 -->

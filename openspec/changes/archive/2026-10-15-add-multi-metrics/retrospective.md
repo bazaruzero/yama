@@ -132,7 +132,7 @@ cb7ed09 implementation + plan.md + docs/examples
 ## 6. Promote candidates → long-term learning
 
 - [ ] 📌 **Chart signature changes ripple: prefer additive rendering
-  APIs** → **Promote to project CLAUDE.md** (development section)
+  APIs** → **Promote to the project's development guidance**
   > **Why**: changing `Render(points)` to `Render([]Series)` forced
   > rewriting all chart tests and the server call site in one task;
   > additive variants would have kept the diff smaller.

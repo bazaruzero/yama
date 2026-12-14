@@ -22,7 +22,7 @@ Read [design.md](design.md), [tasks.md](tasks.md), and the six capability deltas
 
 - Use the isolated fresh clone on `feature/source-aware-metric-history` at base `0f984a532e9174a8e84ad4c4773ed932cfcdddd1`. Make source snapshots including new files for review during apply.
 - Verify real RED for each new behavior before production changes, then GREEN and focused regressions. Keep runtime dependencies and configuration fields as defined in the proposal.
-- Go commands run in Debian WSL from `/mnt/c/Users/admin/Documents/ChatGPT/YAMA-DEV/yama`. Native Node drives Chromium and the Windows web binary. The baseline `make lint` and `make test` passed after restoring the recorded LF Go sources.
+- Go commands run in Debian WSL from the repository root. Native Node drives Chromium and the Windows web binary. The baseline `make lint` and `make test` passed after restoring the recorded LF Go sources.
 - Keep changes reviewable through apply. Review each implementation task and the integrated change. Record verification and pause for operator testing before closing and committing.
 
 ## Review focus

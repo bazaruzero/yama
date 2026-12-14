@@ -84,7 +84,7 @@
 
 Complete independent task reviews and final whole-change review, fix material findings with scoped re-review and record `verify.md` plus task 3.1. Stop for operator testing before main-spec sync, retrospective, archive or commit. Retain evidence while the single commit is pending.
 
-Use Debian WSL Go 1.27.1 and make under `/mnt/c/Users/admin/Documents/ChatGPT/YAMA-DEV/yama`; native Go/make are absent. Build Windows with `CGO_ENABLED=0 GOOS=windows go build -o bin/yama-web.exe ./cmd/yama-web`. Native Node uses `PLAYWRIGHT_MODULE=C:/Users/admin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright` and `CHROME_PATH=C:/Program Files/Google/Chrome/Application/chrome.exe`. WSL and Chromium calls require elevated execution. The local CLI is `../.tools/node_modules/.bin/openspec.cmd`, with `DO_NOT_TRACK=1`.
+Use Debian WSL Go 1.27.1 and make from the repository root. This workspace had no native Windows Go or Make. Build Windows with `CGO_ENABLED=0 GOOS=windows go build -o bin/yama-web.exe ./cmd/yama-web`. Set `PLAYWRIGHT_MODULE` and `CHROME_PATH` to the installed Playwright module and Chrome executable for Windows Node. In that workspace, WSL and Chromium required elevated execution. Use the installed OpenSpec CLI with `DO_NOT_TRACK=1`.
 
 Self-review maps every new requirement to a task and all five Review Focus cases to named checks. Shared interfaces agree; no unsupported config changes, snapshot version changes or extra renderer are included. The approved design and full workflow authorize execution without another plan-only approval. The existing branch and uncommitted snapshots replace worktree/intermediate-commit defaults by explicit user instruction.
 

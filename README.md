@@ -1066,30 +1066,50 @@ binary with embedded assets.
 
 ### After cloning to a new computer
 
-The repo tracks the tooling configuration (`.opencode/`, `openspec/`),
-but not the installed dependencies (`node_modules`, Go module cache).
+Install the Go version in `go.mod` and download the modules with
+`go mod download`.
 
-1. **Go toolchain** — install Go (see `go.mod` for the required version),
-   then download modules:
+For spec-driven development, install the [OpenSpec CLI][openspec] and use
+the checked-in [Superpowers bridge][bridge]. Validate them from the
+repository root.
 
-   ```
-   go mod download
-   ```
+```sh
+openspec schema validate superpowers-bridge
+openspec validate --all --strict
+```
 
-2. **OpenSpec / Superpowers tooling** (only needed for spec-driven
-   development with OpenCode) — the plugin is pinned in
-   `.opencode/package.json`; restore it with:
+When you are ready to start work, replace `my-change` with the name of
+your change. The project config selects `superpowers-bridge` by default.
 
-   ```
-   npm install --prefix .opencode
-   ```
+```sh
+openspec new change my-change
+openspec status --change my-change
+openspec instructions brainstorm --change my-change
+```
 
-   or run `opencode plugin add superpowers` once. The
-   `superpowers-bridge` OpenSpec schema lives in
-   `openspec/schemas/superpowers-bridge/` and needs no extra setup.
+Use `openspec status` to find the next artifact and `openspec instructions`
+to read its instructions. Once the plan is ready, use
+`openspec instructions apply --change my-change` for the ordered apply steps.
+When a change is held for maintainer review after apply, keep the worktree
+available for review and wait for approval before committing or archiving.
 
-3. **OpenSpec CLI** (optional) — install it for spec-driven work. Run
-   `openspec validate --all --strict` to check the active changes and specs.
+To run the bridge with an assistant, install [Superpowers][superpowers] using
+your assistant's setup instructions. The bridge's apply phase requires
+subagent support and the skills listed in the [bridge guide][bridge].
+
+Run `openspec config profile` to set your global OpenSpec workflow profile.
+Keep the default workflows and enable **Verify change**. Select a delivery
+mode that includes skills so the CLI generates `openspec-verify-change`. Run
+`openspec init` and select your assistant, or run `openspec update` if its
+integration is already set up. Keep generated files local with the repository's
+Git exclude file (see `git rev-parse --git-path info/exclude`) and check
+`git status --short` before committing. If the verification skill is
+unavailable, use `openspec instructions verify --change my-change` and
+record the prescribed checks in the change's `verify.md`.
+
+[openspec]: https://github.com/Fission-AI/OpenSpec
+[bridge]: openspec/schemas/superpowers-bridge/README.md
+[superpowers]: https://github.com/obra/superpowers
 
 ## Project Structure
 
