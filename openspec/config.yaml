@@ -4,8 +4,7 @@
 #              change metadata > this file > built-in default).
 # context:     project background injected into EVERY artifact prompt.
 # rules:       per-artifact content constraints, injected only into the
-#              matching artifact's prompt (keys = artifact ids of the
-#              schema: proposal, specs, design, tasks).
+#              matching artifact's prompt (keys are schema artifact IDs).
 # operations:  advisory guidance for the apply/archive workflows.
 
 schema: superpowers-bridge
@@ -74,6 +73,29 @@ context: |
     without restart.
   - Timestamps are UTC everywhere; the API serializes RFC3339Nano.
 
+  Product version:
+  - Both executables use root VERSION and report the HTTP API generation
+    separately. Review HTTP routes and JSON, YAML configuration, CLI flags,
+    on-disk storage and metric semantics for compatibility. Specify the
+    minimum agent version or capability when a feature needs a newer agent.
+  - Include one plain Version impact: <kind> line in the active proposal
+    and explain the choice. A breaking change needs an operator warning
+    and migration steps.
+  - Compute one target from git show HEAD:VERSION. Use initial for 0.1.0
+    only if VERSION is absent from a readable HEAD. Use none for docs,
+    tests and internal refactors that preserve behavior, patch for a fix
+    and minor for a feature. Use breaking for incompatible changes.
+    Increment minor at 0.x or major from 1.x onward for breaking. Reset lower
+    fields on every increment. Use stable only for an explicitly
+    authorized transition from 0.x to 1.0.0.
+  - During apply, update VERSION yourself exactly once when required,
+    before review. Keep the same target after feedback. Run
+    make check-version before review, after feedback and immediately before
+    archival while the proposal is still active. Wait for explicit
+    maintainer approval of the current work before finalization. Include
+    the version in the single approved commit. Get explicit authorization
+    before creating tags or publishing releases.
+
   Code conventions:
   - Every package has a doc comment; exported identifiers are documented.
   - Errors wrap with %w and carry context (config file, metric name).
@@ -82,8 +104,8 @@ context: |
     injectable now/clock funcs, and an in-memory Badger store for tests.
   - Table-driven tests live in the same package as the code; interface
     compliance is asserted via `var _ Store = (*BadgerStore)(nil)`.
-  - Build/test: `make build`, `make test` (go test ./...), `make lint`
-    (go vet + gofmt check).
+  - Build/test: `make build`, `make check-version`, `make test`
+    (fresh version check + go test ./...), `make lint` (go vet + gofmt check).
 
   Existing spec capabilities (openspec/specs/): agent-config,
   metric-collection, metric-storage, metric-api, web-dashboard,
@@ -94,6 +116,7 @@ rules:
   proposal:
     - "Open openspec/specs/ for the affected capabilities before writing; name each capability the change touches and whether it adds to or modifies existing requirements."
     - "Brownfield project: default to modifying existing behavior. Explicitly call out any breaking change to the agent API JSON shape, YAML config fields, CLI flags, or on-disk storage format."
+    - "Add exactly one plain Version impact: <kind> line. Explain the decision across HTTP routes and JSON, YAML configuration, CLI flags, storage and metric semantics. Warn operators and give migration steps for breaking changes."
     - "Keep scope minimal: one change = one coherent capability delta; include an explicit non-goals section."
     - "State the motivation (what problem, for whom) before the solution."
   specs:
@@ -113,13 +136,17 @@ rules:
     - "Numbered, atomic, verifiable steps grouped in '## N. Section' groups with N.M items, like existing tasks.md files."
     - "Reference concrete repo-root file paths (e.g. internal/collect/scheduler.go); state the verification for each step inline ('verify ...')."
     - "Every implementation task has a corresponding test task in the project's table-driven style, in the same package as the code."
+    - "Plan the single VERSION update from HEAD when required, before the first full-suite run. Include make check-version before review and before archival."
     - "Final section: run `make lint` and `make test`; update README.md and configs/*.example when user-facing behavior or config fields change."
     - "No tasks outside the change's scope; no drive-by refactors."
+  verify:
+    - "After explicit maintainer approval, record make check-version while the proposal is active. Keep the version target and the single approved commit."
 
 operations:
   apply:
     guidance:
       - "Read the change's tasks.md and design.md before coding; implement in listed order and keep the diff minimal."
+      - "Read the proposal's Version impact: <kind> and derive the target from git show HEAD:VERSION. If required, update VERSION yourself exactly once before review. Retain the target through feedback and run make check-version before review and after edits."
       - "Follow existing code conventions: package doc comments, %-wrapped errors with context, slog key-value logging, table-driven tests in the same package, small interfaces for testable seams."
       - "Verify after each task: build the affected package and run its tests; before declaring done run `make lint` and `make test`."
       - "Never expand scope or refactor untouched code; if a task reveals a needed decision or a spec conflict, stop and surface it instead of improvising."
@@ -127,4 +154,5 @@ operations:
   archive:
     guidance:
       - "Before archiving, confirm every task is complete, `make lint` and `make test` pass, and the delta specs merged cleanly into the main specs."
+      - "Require explicit approval of the current work and run make check-version while the proposal is still active. Include VERSION in the single approved commit."
       - "Keep the completion summary concise."

@@ -1,14 +1,17 @@
 BINARY := bin/yama
 WEB_BINARY := bin/yama-web
 
-.PHONY: build test lint css clean
+.PHONY: build test check-version lint css clean
 
 build:
 	CGO_ENABLED=0 go build -o $(BINARY) ./cmd/yama
 	CGO_ENABLED=0 go build -o $(WEB_BINARY) ./cmd/yama-web
 
-test:
+test: check-version
 	go test ./...
+
+check-version:
+	go test -count=1 -run '^TestVersionPolicy' .
 
 lint:
 	go vet ./...

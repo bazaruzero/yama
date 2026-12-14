@@ -78,6 +78,23 @@ If required bridge support is missing, report the exact gap and pause the
 blocked step. Keep the selected schema until the maintainer authorizes a
 change. Keep any generated tooling local.
 
+## Set the product version
+
+Write one plain `Version impact: <kind>` line in the active proposal, followed
+by the rationale. Review compatibility across HTTP routes and JSON, YAML
+configuration, CLI flags, on-disk storage and metric semantics. For a breaking
+change, warn operators and provide migration steps.
+
+Use the [version rules](docs/development.md#product-version-policy) to derive
+one shared target for both programs from `git show HEAD:VERSION`. If the file
+is absent from a readable HEAD, only `initial` applies. During apply, update
+the root `VERSION` yourself exactly once when the decision requires a change,
+before requesting review. Keep that target through review and rerun
+`make check-version` after feedback and before archival, while the proposal
+is active. Keep `VERSION` with the rest of the change in the single approved
+commit. Get explicit maintainer authorization before choosing `stable`,
+creating a tag or publishing a release.
+
 ## Maintain the license and notices
 
 YAMA uses the [GNU Affero General Public License version 3](LICENSE) only
@@ -94,9 +111,9 @@ When Go modules or the toolchain change, run `make build` and compare
 ## Check the work safely
 
 Follow the plan and update the task checkboxes as work is checked. Before
-handoff, run `make build`, `make lint` and `make test`. Check whitespace with
-`git diff --check` and `git diff --cached --check`, scoped to the relevant
-paths. For each intended untracked file, run
+handoff, run `make build`, `make check-version`, `make lint` and `make test`.
+Check whitespace with `git diff --check` and `git diff --cached --check`,
+scoped to the relevant paths. For each intended untracked file, run
 `git diff --no-index --check -- /dev/null path/to/new-file` and inspect any
 diagnostics. A new file can return status 1 with no diagnostics.
 

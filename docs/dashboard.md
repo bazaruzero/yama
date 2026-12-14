@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-[Multiple agents](#configure-multiple-agents) · [Health checks](#find-an-agent) ·
+[Version](#check-the-dashboard-version) · [Multiple agents](#configure-multiple-agents) · [Health checks](#find-an-agent) ·
 [Bookmarks](#source-context-and-shared-links) · [Upgrades](#upgrade-and-rollback)
 
 One `yama-web` process serves a directory of YAMA agents and a dashboard for
@@ -10,6 +10,17 @@ each one. Use agents with the source-aware API. The web server must be able
 to reach each agent's read-only HTTP API. Browsers contact only the web
 server. Anyone who can view this frontend can see its configured addresses
 and open each dashboard. Choose agents that share the same audience.
+
+## Check the dashboard version
+
+Run `./bin/yama-web --version` from any directory using the path to the
+installed binary. The command exits before loading settings or contacting
+agents. For example, a review build prints
+`yama-web 0.1.0-dev (commit: a076fec, dirty, api: v1)`.
+
+`-dev` and `dirty` indicate recorded local changes. The commit identifies
+the base revision and reads `unknown` if revision metadata is unavailable.
+Normal startup logs the same identity before loading configuration.
 
 ## Configure the frontend
 
@@ -244,6 +255,16 @@ If the agent has moved to a different source, choose **Use current
 source** to reopen the view for that target.
 
 ## Upgrade and rollback
+
+Starting with product version `0.1.0`, use `yama-web --version` for the
+dashboard and [`yama --version`](agent.md#check-the-agent-version) for agents.
+For older agents, use the HTTP API checks below. Builds from the same
+sources share a product version. The separately reported `api: v1` describes
+the HTTP generation. Mixed product versions can run together when each agent
+provides the routes and response fields the dashboard uses. For this dashboard,
+verify source discovery at `GET /api/v1/source` and the metric history routes
+on every configured agent. Upgrade an agent first if it lacks a required
+capability. See the [HTTP API guide](api.md).
 
 Legacy `agent.host`, `agent.port` and `agent.timeout` settings continue
 to work under the ID `default`. Omitting both sections preserves the

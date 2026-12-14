@@ -2,12 +2,30 @@
 
 [Documentation](README.md)
 
-[Settings](#agent-settings) · [Start and stop](#start-and-stop) ·
+[Version](#check-the-agent-version) · [Settings](#agent-settings) · [Start and stop](#start-and-stop) ·
 [Schedule](#how-collection-is-scheduled) · [Storage](#keep-history-across-restarts)
 
 Run one `yama` process per PostgreSQL target. It executes
 [metric queries](metrics.md), stores samples locally and serves the
 [HTTP API](api.md). The [dashboard](dashboard.md) is optional.
+
+## Check the agent version
+
+Run `./bin/yama --version` on the host with the binary. The flag prints
+one line and exits before loading settings, opening storage or using the
+network. For example, a clean build prints
+`yama 0.1.0 (commit: 4f8a2bc, api: v1)`.
+
+The product number identifies the executable. `api: v1` identifies the
+HTTP contract separately. The commit field shows the first seven characters
+of the Git revision, or `unknown` if revision metadata is unavailable.
+In a build with recorded local changes, `-dev` and `dirty` mark a review
+build and its commit identifies the base revision. Normal startup logs
+the same identity at INFO before reading configuration.
+
+Before upgrading an agent in a mixed deployment, check that the dashboard
+can use the capabilities it needs from that agent. See
+[dashboard upgrades and rollback](dashboard.md#upgrade-and-rollback).
 
 ## Configuration files
 

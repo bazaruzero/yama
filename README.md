@@ -19,9 +19,15 @@ checkout. The agent needs write access to `./data`.
 
 ```bash
 make build
+./bin/yama --version
+./bin/yama-web --version
 cp configs/config.yaml.example ./config.yaml
 cp configs/metrics.yaml.example ./metrics.yaml
 ```
+
+Both version commands run offline and print the product version, build
+revision and HTTP API generation. See the [agent version guide](docs/agent.md#check-the-agent-version)
+and [dashboard upgrade guide](docs/dashboard.md#upgrade-and-rollback).
 
 In `config.yaml`, set `postgres.host` and `postgres.user`. Check the port
 (`5432`), database (`postgres`) and SSL mode (`prefer`). Both example servers

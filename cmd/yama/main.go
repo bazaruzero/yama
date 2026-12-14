@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bazaruzero/yama"
 	"github.com/bazaruzero/yama/internal/api"
 	"github.com/bazaruzero/yama/internal/collect"
 	"github.com/bazaruzero/yama/internal/config"
@@ -32,13 +33,21 @@ func main() {
 func run() error {
 	configPath := flag.String("config", "config.yaml", "path to the agent config YAML")
 	metricsPath := flag.String("metrics", "metrics.yaml", "path to the metrics config YAML")
+	showVersion := flag.Bool("version", false, "print the build identity and exit")
 	flag.Parse()
+
+	build := yama.CurrentBuild("yama")
+	if *showVersion {
+		fmt.Println(build)
+		return nil
+	}
 
 	if os.Getenv("YAMA_LOG_LEVEL") == "debug" {
 		previous := slog.SetLogLoggerLevel(slog.LevelDebug)
 		defer slog.SetLogLoggerLevel(previous)
 	}
 	log := slog.Default()
+	build.Log(log)
 
 	cfg, mcfg, err := config.Load(*configPath, *metricsPath, log)
 	if err != nil {

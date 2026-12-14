@@ -11,11 +11,12 @@ to read [AGENTS.md](../AGENTS.md) before starting work.
 ## Build and test
 
 ```sh
-make build    # build both binaries (yama, yama-web)
-make test     # run tests
-make lint     # go vet + gofmt check
-make css      # optional: recompile the dashboard CSS (Tailwind standalone CLI)
-make clean    # remove build artifacts
+make build         # build both binaries (yama, yama-web)
+make check-version # check the product version against the active proposal
+make test          # run tests
+make lint          # go vet + gofmt check
+make css           # optional: recompile the dashboard CSS (Tailwind standalone CLI)
+make clean         # remove build artifacts
 ```
 
 The [Makefile](../Makefile) builds both programs with `CGO_ENABLED=0`.
@@ -28,6 +29,42 @@ The [sandbox launcher](../sandbox/run.sh) assumes a working directory of
 It starts two agents and one frontend, appends logs and leaves existing
 data in place. For an isolated run, start the [agent](agent.md) and
 [dashboard](dashboard.md) directly with your own paths and ports.
+
+## Product version policy
+
+Both executables take their product number from the root [VERSION](../VERSION).
+YAMA uses the numeric core of Semantic Versioning (SemVer), `MAJOR.MINOR.PATCH`,
+with the local 0.x policy below. Multi-digit fields have no leading zeroes.
+Use the committed `git show HEAD:VERSION` as the baseline for the active change.
+
+Add exactly one plain `Version impact: <kind>` line to the proposal and
+explain the choice alongside it. Consider HTTP routes and JSON responses,
+YAML configuration, CLI flags, on-disk storage and metric semantics. For
+an incompatible change, warn operators and include migration steps. When a
+feature needs a newer agent, state its minimum agent version or capability.
+
+| Impact | When to use it | Target |
+| --- | --- | --- |
+| `initial` | VERSION is absent from a readable HEAD | Start at `0.1.0` |
+| `none` | Documentation, tests or internal refactoring that preserves behavior | Keep the baseline |
+| `patch` | Compatible fix | Increment patch, such as `0.4.9` to `0.4.10` |
+| `minor` | Compatible feature | Increment minor and reset patch, such as `0.4.9` to `0.5.0` |
+| `breaking` | Incompatible change | In 0.x, increment minor and reset patch. From 1.x onward, increment major and reset minor and patch, such as `1.4.9` to `2.0.0` |
+| `stable` | Explicitly authorized first stable version | Move from 0.x to `1.0.0` |
+
+Run baseline tests before declaring the impact. When it requires a new
+version, update `VERSION` yourself exactly once early in apply, before the
+first full-suite run. Keep the calculated target through feedback and
+include it in the single approved commit. Run
+`make check-version` before review, after feedback and again before archival
+while the proposal is still active. The check runs uncached in `make test`
+as well. With no active proposal it checks the numeric file alone.
+
+Wait for explicit maintainer approval of the current work before finalizing.
+Get explicit authorization for the first stable version, tags and publication.
+For a separately authorized release, use a tag of the form
+`vMAJOR.MINOR.PATCH`, such as `v0.1.0`. After the approved single commit,
+build from a clean checkout for an unmarked product number.
 
 ## Dashboard browser checks
 
