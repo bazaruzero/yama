@@ -1,0 +1,120 @@
+# YAMA contributor handoff
+
+Use English for all repository content and commit messages. This includes
+code, comments, user-facing text, documentation and OpenSpec artifacts.
+
+Start with the [documentation index](docs/README.md) and
+the [development guide](docs/development.md) for setup and commands.
+
+## Follow a metric to a dashboard panel
+
+- [`yama`](cmd/yama) reads [agent settings](configs/config.yaml.example)
+  and [metric definitions](configs/metrics.yaml.example) through
+  [`internal/config`](internal/config). [`internal/postgres`](internal/postgres)
+  connects to PostgreSQL. [`internal/collect`](internal/collect) schedules
+  and runs queries, [`internal/store`](internal/store) saves history in
+  Badger, and [`internal/api`](internal/api) serves it over read-only HTTP.
+- [`yama-web`](cmd/yama-web) reads [dashboard settings](configs/webui.yaml.example)
+  and [graph definitions](configs/graphs.yaml.example) through
+  [`internal/web/config`](internal/web/config). Its server-side
+  [agent client](internal/web/agent) fetches history, the
+  [chart renderer](internal/web/chart) plots it, and the
+  [web server](internal/web/server) serves the panels and embedded assets.
+
+Check the [project context and rules](openspec/config.yaml) and the affected
+specs before editing. See [agent configuration](openspec/specs/agent-config/spec.md),
+[collection](openspec/specs/metric-collection/spec.md),
+[storage](openspec/specs/metric-storage/spec.md), [API](openspec/specs/metric-api/spec.md),
+[dashboard configuration](openspec/specs/ui-config/spec.md),
+[dashboard behavior](openspec/specs/web-dashboard/spec.md) and
+[project documentation](openspec/specs/project-documentation/spec.md).
+Go tests sit alongside their packages. Dashboard browser tests live in
+[`internal/web/server/testdata`](internal/web/server/testdata).
+
+## Find and resume the change
+
+Start from the repository root.
+
+```sh
+git status --short --branch
+git diff
+git diff --cached
+git worktree list
+openspec list
+```
+
+`openspec list` reports changes in the current worktree. Before creating a
+change, run it from the roots of relevant worktrees listed by Git. Leave
+unrelated worktrees untouched and inspect relevant untracked files.
+
+For a matching change, run these from its worktree. Replace `my-change` with
+its name and `plan` with the artifact that `status` shows you need.
+
+```sh
+openspec status --change my-change
+openspec instructions plan --change my-change
+openspec instructions apply --change my-change
+```
+
+Take each requested improvement, including documentation, through one full
+OpenSpec cycle unless the maintainer directs otherwise. Work on one change
+at a time. Reuse the matching active change and its workspace. Read its design,
+plan and tasks to find the next incomplete step. Preserve unrelated staged
+and unstaged edits.
+Follow the maintainer's explicit branch choice, including `main`. For new
+bridge work without a chosen checkout, use an isolated worktree. If no active
+change matches, start it with `openspec new change my-change` and record the
+starting commit with `git rev-parse HEAD`.
+
+OpenSpec CLI instructions work without generated editor commands or skills.
+Follow the checked-in [Superpowers bridge](openspec/schemas/superpowers-bridge/README.md)
+and check its required skills and subagent support before bridge apply. Use
+Superpowers for design and planning and test-driven development for code.
+Get independent spec and quality review on each task and the full diff.
+If required bridge support is missing, report the exact gap and pause the
+blocked step. Keep the selected schema until the maintainer authorizes a
+change. Keep any generated tooling local.
+
+## Check the work safely
+
+Follow the plan and update the task checkboxes as work is checked. Before
+handoff, run `make build`, `make lint` and `make test`. Check whitespace with
+`git diff --check` and `git diff --cached --check`, scoped to the relevant
+paths. For each intended untracked file, run
+`git diff --no-index --check -- /dev/null path/to/new-file` and inspect any
+diagnostics. A new file can return status 1 with no diagnostics.
+
+For OpenSpec work, run `openspec schema validate superpowers-bridge` and
+`openspec validate --all --strict`. Use the [browser checks](docs/development.md#dashboard-browser-checks)
+for dashboard changes. Keep the relevant configuration examples and user
+guides aligned when behavior changes.
+
+Use a fixture or a designated test PostgreSQL database with a least-privilege
+role for smoke tests. Keep credentials out of diffs and output. Use copies of
+the examples, an unused loopback port for each process, and a temporary Badger
+data directory. Pass those config paths with the flags in the
+[agent](docs/agent.md) and [dashboard](docs/dashboard.md) guides. Preserve
+existing configs and data, avoid the shared [sandbox launcher](sandbox/run.sh)
+which can stop unrelated YAMA processes, and stop only processes you started.
+
+## Hand off for review and finish after approval
+
+At the end of implementation, report the result, checks, gaps and review
+findings. Leave the work unstaged and uncommitted and keep the change
+active for maintainer review. Apply feedback within the same change,
+rerun the relevant checks and report the revised result. On resume, require
+explicit approval of the current work before finalization, even if OpenSpec
+shows all tasks done or a finalization artifact as ready.
+
+After approval, follow `openspec instructions verify --change my-change`.
+The [development guide](docs/development.md#isolated-commit-evidence) explains
+how to satisfy the commit evidence check without an early commit in the
+working repository. Resolve blocking findings and send any changes to the
+reviewed work back for approval. Follow
+`openspec instructions retrospective --change my-change`, then run
+`openspec archive my-change -y` to sync the capability specs and archive
+the change. Inspect the resulting diff and create one local commit containing
+the approved changes, verification, retrospective, synced specs and archive.
+Include only that scope in the commit and preserve any unrelated staged
+changes. Obtain separate permission before pushing, opening a pull request
+or publishing elsewhere.

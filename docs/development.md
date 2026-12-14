@@ -5,6 +5,8 @@
 Use Go 1.27.1 as specified in [go.mod](../go.mod) and Make.
 Run shell commands from the repository root. For a fresh checkout see
 [contributor setup](#after-cloning-to-a-new-computer).
+If your assistant does not load repository instructions automatically, ask it
+to read [AGENTS.md](../AGENTS.md) before starting work.
 
 ## Build and test
 
@@ -114,7 +116,8 @@ To run the bridge with an assistant, install [Superpowers][superpowers] using
 your assistant's setup instructions. The bridge's apply phase requires
 subagent support and the skills listed in the [bridge guide][bridge].
 
-Run `openspec config profile` to set your global OpenSpec workflow profile.
+For optional editor integration, run `openspec config profile` to set your
+global OpenSpec workflow profile.
 Keep the default workflows and enable **Verify change**. Select a delivery
 mode that includes skills so the CLI generates `openspec-verify-change`. Run
 `openspec init` and select your assistant, or run `openspec update` if its
@@ -123,6 +126,24 @@ Git exclude file (see `git rev-parse --git-path info/exclude`) and check
 `git status --short` before committing. If the verification skill is
 unavailable, use `openspec instructions verify --change my-change` and
 record the prescribed checks in the change's `verify.md`.
+
+### Isolated commit evidence
+
+After explicit maintainer approval, use a disposable local copy if the bridge
+requires commit evidence before the one final commit in the working repository.
+For example, clone the local repository while `main` still points to the
+recorded pre-change commit. The clone's `origin/main` then supplies the bridge's
+base. Make one temporary commit containing only the reviewed changes and their
+OpenSpec artifacts. Confirm the copy is clean and the bridge's comparison base
+matches the recorded starting commit. Compare the complete commit diff and file
+contents with the approved working copy, including additions and deletions.
+Run the bridge's commit evidence precheck against the copy and record the base
+and matching evidence in `verify.md`. Keep the copy local and remove it after
+the check.
+A positive commit count alone can include unrelated work. Keep verification,
+retrospective, synced specs and the archive in the single final local commit.
+See the [split documentation verification report](../openspec/changes/archive/2026-12-14-split-project-documentation/verify.md#5-implementation-evidence)
+for an example.
 
 [openspec]: https://github.com/Fission-AI/OpenSpec
 [bridge]: ../openspec/schemas/superpowers-bridge/README.md
