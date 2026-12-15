@@ -6,6 +6,8 @@ data/
 
 # Logs
 *.log
+/logs/
+/sandbox/logs/
 
 # Local runtime configs (examples live in configs/; anchored to repo root
 # so openspec/config.yaml stays tracked)

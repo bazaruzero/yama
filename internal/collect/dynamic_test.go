@@ -247,8 +247,8 @@ func TestDynamicCollectionSchedulerContinuesAfterStorageFailure(t *testing.T) {
 		points[0].Timestamp.Location() != time.UTC {
 		t.Errorf("scalar points = %v, error = %v, want a scalar point sharing the first dynamic UTC timestamp %v", points, err, snapshots[0].Timestamp)
 	}
-	if !strings.Contains(logs.String(), "collection failed") || !strings.Contains(logs.String(), dyn.Name) ||
-		!strings.Contains(logs.String(), failedWrite.Error()) {
+	if !strings.Contains(logs.String(), "collection_failed") || !strings.Contains(logs.String(), dyn.Name) ||
+		!strings.Contains(logs.String(), "storage write failed") || strings.Contains(logs.String(), failedWrite.Error()) {
 		t.Errorf("missing family and reason in collection failure: %s", logs.String())
 	}
 }

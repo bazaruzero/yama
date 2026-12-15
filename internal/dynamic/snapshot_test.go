@@ -69,3 +69,14 @@ func TestDynamicSnapshotJSON(t *testing.T) {
 		t.Errorf("snapshot JSON = %s, want %s", encoded, want)
 	}
 }
+
+func TestObservationErrorsExcludeKeys(t *testing.T) {
+	for _, values := range [][]Observation{
+		{{"secret", 1}, {"secret", 2}},
+		{{"secret", math.Inf(1)}},
+	} {
+		if err := ValidateObservations(values); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("invalid observation diagnostic: %v", err)
+		}
+	}
+}

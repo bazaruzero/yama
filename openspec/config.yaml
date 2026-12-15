@@ -14,13 +14,14 @@ context: |
   metrics collector (binary: yama) plus a companion web dashboard
   (binary: yama-web). Pure Go, single static binaries (CGO_ENABLED=0),
   zero runtime dependencies beyond a reachable PostgreSQL and a
-  writable data directory.
+  writable data directory. File logging also needs a writable log path.
 
   Tech stack:
   - Go 1.27, module github.com/bazaruzero/yama
-  - Only third-party deps: github.com/jackc/pgx/v5 (driver + pool),
+  - Direct dependencies: github.com/jackc/pgx/v5 (driver + pool),
     github.com/dgraph-io/badger/v4 (embedded storage), gopkg.in/yaml.v3
-    (configs). htmx is vendored for the dashboard. Do not introduce new
+    (configs) and golang.org/x/sys (file locking and marker publication).
+    htmx is vendored for the dashboard. Do not introduce new
     dependencies without explicit justification in the change.
   - No Node/npm toolchain at runtime; dashboard CSS is committed
     (optional `make css` rebuilds it with the Tailwind standalone CLI).
@@ -30,6 +31,7 @@ context: |
                         scheduler -> API -> graceful shutdown
   - cmd/yama-web        dashboard entrypoint
   - internal/config     agent + metrics YAML loading, strict validation
+  - internal/logging    scoped agent events, output and archive management
   - internal/postgres   pgx pool wrapper; QueryValue enforces the
                         1-row, 1-numeric-column query contract
   - internal/collect    Collector (query + store one point) and
@@ -66,12 +68,34 @@ context: |
     responses are JSON arrays of {timestamp, value} ascending by time;
     errors are JSON {"error": ...} with 400/405/500.
   - Graceful shutdown on SIGINT/SIGTERM: stop the API, cancel collection,
-    drain workers, close storage. All I/O is bounded by timeouts.
+    drain workers, close storage and logging. Keep existing I/O timeouts.
+    Synchronous log writes can block on the destination.
   - Dashboard talks to the agent server-side; the browser only contacts
     the frontend origin; all assets are embedded (no CDN). The frontend
     starts and degrades gracefully while the agent is down, and recovers
     without restart.
   - Timestamps are UTC everywhere; the API serializes RFC3339Nano.
+
+  Agent diagnostics for every change, including unrelated features
+  - Assess logging impact against docs/logging.md and the agent-logging
+    spec. State when unchanged. Specify stable snake_case events, component,
+    safe fields, units, levels, repeat grouping and recovery for new behavior.
+  - Use ERROR for failures, INFO for lifecycle and transitions, DEBUG for
+    routine detail. Preserve independent statistics and group repeated
+    collection failures by metric or confirmed source outage.
+  - Log safe causes and available SQLSTATE. Exclude credentials, DSNs, raw
+    driver errors, rows and SQL except opted-in inline SQL at DEBUG startup.
+  - Place .yama-<agent>.yama-lock and .yama-<agent>.yama-start beside the
+    active log on every platform. Derive both from the stable filename
+    identity, independent of mask, date and sequence. Keep the agent lock
+    across rotation and claim each active file by identity.
+  - Discover and maintain numbered files by exact agent and mask match,
+    with an optional .gz suffix for closed archives. Order by UTC date
+    and numeric sequence. Isolate generated paths from agent settings,
+    metric definitions and enabled SQL inputs.
+  - Test affected text and JSON events, level filtering, redaction with
+    sensitive fixtures, repeat counts, recovery and statistics. Keep the
+    operator guide current.
 
   Product version:
   - Both executables use root VERSION and report the HTTP API generation
@@ -107,7 +131,7 @@ context: |
   - Build/test: `make build`, `make check-version`, `make test`
     (fresh version check + go test ./...), `make lint` (go vet + gofmt check).
 
-  Existing spec capabilities (openspec/specs/): agent-config,
+  Existing spec capabilities (openspec/specs/): agent-config, agent-logging,
   metric-collection, metric-storage, metric-api, web-dashboard,
   ui-config. Check them before proposing a change; new work should fit
   these capabilities or explicitly justify adding new ones.
@@ -125,7 +149,7 @@ rules:
     - "Every requirement has at least one scenario; cover success, edge, and failure cases."
     - "MODIFIED requirements carry the full replacement requirement text, not a diff."
     - "Preserve the hard invariants: cycle-shared timestamps, max_db_connections ceiling, effective query_timeout <= effective interval, fail-fast strict config validation, the 1-row/1-column query contract, read-only API, embedded assets."
-    - "Reuse existing capability directories (agent-config, metric-collection, metric-storage, metric-api, web-dashboard, ui-config) when the change fits; create a new capability only when no existing one covers it."
+    - "Reuse existing capability directories including agent-logging when the change fits. Create a new capability only when no existing one covers it."
   design:
     - "Keep design proportional: a few lines for small changes; only elaborate where a decision is non-obvious."
     - "Respect hard constraints: pure Go, CGO_ENABLED=0 static binaries, no new third-party dependencies without explicit justification, no external services (no separate DB server, no CDN)."

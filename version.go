@@ -60,7 +60,12 @@ func (build BuildInfo) String() string {
 
 // Log writes the identity as an INFO record with structured fields.
 func (build BuildInfo) Log(log *slog.Logger) {
-	log.Info("build identity",
+	build.WithIdentity(log).Info("build identity")
+}
+
+// WithIdentity attaches the build fields to a startup or failure record.
+func (build BuildInfo) WithIdentity(log *slog.Logger) *slog.Logger {
+	return log.With(
 		"program", build.program, "version", build.version, "commit", build.commit,
 		"dirty", build.dirty, "api", apiVersion)
 }

@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -68,6 +69,8 @@ type Scheduler struct {
 	global    time.Duration
 	maxConns  int
 	log       *slog.Logger
+	logCfg    config.LogConfig
+	stats     *slog.Logger
 }
 
 // NewScheduler creates a Scheduler for metrics, using global as the default
@@ -83,6 +86,12 @@ func NewScheduler(c *Collector, metrics []config.Metric, global time.Duration, m
 	return &Scheduler{collector: c, metrics: metrics, global: global, maxConns: maxConns, log: log}
 }
 
+// ConfigureLogging sets the collection policy and independent statistics
+// logger. Call it before Run.
+func (s *Scheduler) ConfigureLogging(cfg config.LogConfig, stats *slog.Logger) {
+	s.logCfg, s.stats = cfg, stats
+}
+
 // Run starts the collection cycles and blocks until ctx is cancelled and all
 // workers have finished. The first cycle fires immediately at startup.
 // Pending-but-unstarted jobs at cancellation are discarded; those metrics
@@ -91,12 +100,23 @@ func (s *Scheduler) Run(ctx context.Context) {
 	enabled := make([]config.Metric, 0, len(s.metrics))
 	for _, m := range s.metrics {
 		if !m.IsEnabled() {
-			s.log.Info("metric disabled, skipping", "metric", m.Name)
 			continue
 		}
 		enabled = append(enabled, m)
 	}
+	r := newReporter(s.logCfg, s.log, s.stats, len(enabled))
+	defer r.alarm.Stop()
+	if len(enabled) == 0 && !s.logCfg.Stats.Enabled {
+		return
+	}
+	var workerWG sync.WaitGroup
+	workerWG.Go(func() { r.run(ctx) })
+	defer func() {
+		workerWG.Wait()
+		r.report(true)
+	}()
 	if len(enabled) == 0 {
+		<-ctx.Done()
 		return
 	}
 
@@ -107,7 +127,6 @@ func (s *Scheduler) Run(ctx context.Context) {
 		workers = len(enabled)
 	}
 
-	var workerWG sync.WaitGroup
 	for i := 0; i < workers; i++ {
 		workerWG.Add(1)
 		go func() {
@@ -117,10 +136,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				case job, ok := <-d.ch:
-					if !ok {
+					if !ok || ctx.Err() != nil {
 						return
 					}
-					s.collectAndLog(ctx, job)
+					s.collectAndLog(ctx, job, r)
 					d.finish(job.metric.Name)
 				}
 			}
@@ -143,13 +162,10 @@ func (s *Scheduler) Run(ctx context.Context) {
 				enqueued++
 			} else {
 				skipped++ // previous collection still in flight
+				r.skip(m)
 			}
 		}
-		if enqueued > 0 {
-			s.log.Info("collection cycle", "wake", x, "enqueued", enqueued, "skipped_in_flight", skipped)
-		} else {
-			s.log.Debug("collection cycle idle", "wake", x, "skipped_in_flight", skipped)
-		}
+		r.scheduler.Debug("cycle_started", "wake", x, "enqueued", enqueued, "skipped_in_flight", skipped)
 	}
 
 	// nextDue returns the earliest time any enabled metric is next due.
@@ -181,7 +197,6 @@ func (s *Scheduler) Run(ctx context.Context) {
 		case <-ctx.Done():
 			timer.Stop()
 			close(d.ch)
-			workerWG.Wait()
 			return
 		case <-timer.C:
 			runCycle()
@@ -189,11 +204,21 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
-func (s *Scheduler) collectAndLog(ctx context.Context, job collectJob) {
-	start := time.Now()
-	if err := s.collector.CollectOnce(ctx, job.metric, job.ts); err != nil {
-		s.log.Error("collection failed", "metric", job.metric.Name, "error", err)
+func (s *Scheduler) collectAndLog(ctx context.Context, job collectJob, r *reporter) {
+	result := s.collector.collect(ctx, job.metric, job.ts)
+	if ctx.Err() != nil && errors.Is(result.err, ctx.Err()) {
 		return
 	}
-	s.log.Info("collected metric", "metric", job.metric.Name, "duration_ms", time.Since(start).Milliseconds())
+	r.observe(job.metric, result)
+	if result.err == nil && r.events.Enabled(ctx, slog.LevelDebug) {
+		r.events.Debug("collection_completed", append([]any{"metric", job.metric.Name}, result.details(job.metric)...)...)
+	}
+}
+
+func (result jobResult) details(m config.Metric) []any {
+	attrs := []any{"query_ms", millis(result.query), "collection_ms", millis(result.total), "query_timeout_ms", millis(result.timeout)}
+	if filename := m.QueryFile(); filename != "" {
+		return append(attrs, "query_source", "file", "file", filename)
+	}
+	return append(attrs, "query_source", "inline")
 }

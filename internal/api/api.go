@@ -89,7 +89,7 @@ func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
 
 	points, err := s.store.Query(name, from, to)
 	if err != nil {
-		s.log.Error("store query failed", "metric", name, "error", err)
+		s.log.Error("metric_read_failed", "cause", "storage query failed")
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}

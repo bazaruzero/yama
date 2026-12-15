@@ -69,6 +69,8 @@ When a metric's collection from a previous cycle is still queued or executing at
 - **THEN** no duplicate collection is enqueued for that metric, and its following collection occurs on a subsequent due cycle
 
 ### Requirement: Data point production
+Diagnostics in these requirements SHALL follow the agent logging policy for repeated failures, source outages and normal shutdown cancellations.
+
 Each successful scalar or multi query execution SHALL produce data point(s) containing: the metric name, the metric type, the numeric value(s) returned by the query, and the collection timestamp in UTC.
 
 A metric of type `counter` or `gauge` MUST return exactly one row with one numeric column to produce a data point, producing a single data point carrying the metric's name and type.
@@ -81,7 +83,7 @@ A metric of type `multi` MUST return exactly one row with one or more numeric co
 
 #### Scenario: Query failure does not stop collection
 - **WHEN** a metric query fails (SQL error, timeout, or lost connection)
-- **THEN** the failure is logged with the metric name and reason, no data point is produced for that run, and future scheduled executions of that and other metrics continue
+- **THEN** the failure is reported with a reason and metric name or as part of a confirmed source outage, no data point is produced for that run, and future scheduled executions of that and other metrics continue
 
 #### Scenario: Unexpected result shape
 - **WHEN** a scalar metric query returns zero rows, multiple rows, or a non-numeric value
@@ -126,7 +128,7 @@ On receiving SIGINT or SIGTERM the system SHALL stop scheduling new collections,
 - **THEN** the in-flight query is allowed to complete or is cancelled after a bounded timeout, and the agent exits cleanly
 
 ### Requirement: Per-metric query execution timeout
-Each metric query execution SHALL be bounded by that metric's effective query timeout: the metric's own `query_timeout` when configured, otherwise the global `collector.query_timeout`. A query still running when its effective timeout elapses SHALL be cancelled and treated as a failed collection for that metric — logged with the metric name, no data point produced, future scheduled executions unaffected. Per-metric timeouts take effect in both directions: a metric MAY run longer or shorter than the global timeout. The startup connectivity check SHALL remain bounded by the global `collector.query_timeout`, independent of any per-metric value.
+Each metric query execution SHALL be bounded by that metric's effective query timeout: the metric's own `query_timeout` when configured, otherwise the global `collector.query_timeout`. A query still running when its effective timeout elapses SHALL be cancelled and treated as a failed collection for that metric — logged with the metric name under the agent incident policy, no data point produced, future scheduled executions unaffected. Per-metric timeouts take effect in both directions: a metric MAY run longer or shorter than the global timeout. The startup connectivity check SHALL remain bounded by the global `collector.query_timeout`, independent of any per-metric value.
 
 #### Scenario: Slow metric with raised per-metric timeout collects successfully
 - **WHEN** a metric's query takes 5 seconds, the global `collector.query_timeout` is 3 seconds, and the metric sets `query_timeout: 10s`
@@ -158,7 +160,7 @@ Every new observation SHALL be bound to the source of the collecting agent's Pos
 ### Requirement: Dynamic snapshot collection
 One scheduled execution of a dynamic family SHALL use one query, one existing connection slot, its effective interval and timeout, and the shared UTC cycle timestamp. Its result SHALL have exactly the two distinct configured aliases in either column order. Category types SHALL be `text`, `varchar`, `char(n)`, or `name`. Value types SHALL be `smallint`, `integer`, `bigint`, `real`, `double precision`, or `numeric`. Each accepted row SHALL carry one exact, nonblank, valid UTF-8 category key of at most 256 bytes and a finite numeric value. Keys SHALL be NUL-free and unique within a snapshot. The query MAY return up to 256 rows including a valid empty result.
 
-All rows SHALL validate before publication. The snapshot SHALL record the execution's base type and only returned observations. A query, validation, cancellation before publication, or storage failure SHALL be logged for the family and SHALL allow subsequent scheduled collections to continue.
+All rows SHALL validate before publication. The snapshot SHALL record the execution's base type and only returned observations. A query, validation, cancellation before publication, or storage failure SHALL follow the agent logging policy for the family or verified source outage, excluding normal shutdown cancellations, and SHALL allow subsequent scheduled collections to continue.
 
 #### Scenario: Variable membership and row order
 - **WHEN** consecutive successful queries change the set or order of returned categories

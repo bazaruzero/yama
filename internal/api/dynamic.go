@@ -65,7 +65,7 @@ func (s *Server) handleDynamicHistory(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	} else if !errors.Is(err, http.ErrNotSupported) {
-		s.log.Debug("dynamic history write deadline failed", "error", err)
+		s.log.Error("write_deadline_failed", "cause", "cannot set response write deadline")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -77,7 +77,7 @@ func (s *Server) handleDynamicHistory(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, dynamic.ErrRangeLimit):
 		writeHistoryError(w, currentID, http.StatusUnprocessableEntity, "dynamic_range_too_large", "Dynamic history exceeds the response limits. Choose a shorter time range.")
 	case err != nil:
-		s.log.Error("dynamic history query failed", "family", family, "error", err)
+		s.log.Error("dynamic_history_failed", "cause", "snapshot read failed")
 		writeError(w, http.StatusInternalServerError, "internal error")
 	default:
 		w.Header().Set(source.IDHeader, currentID)

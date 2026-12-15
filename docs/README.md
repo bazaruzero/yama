@@ -8,6 +8,8 @@ PostgreSQL sample and check it with curl.
 - [Run the agent](agent.md) — configure the [PostgreSQL connection](agent.md#agent-settings),
   [schedule queries](agent.md#how-collection-is-scheduled) and
   [preserve history](agent.md#keep-history-across-restarts).
+- [Read agent logs](logging.md) — [investigate missing samples](logging.md#investigate-a-missing-sample),
+  [interpret statistics](logging.md#read-a-report) and [manage archives](logging.md#manage-archives).
 - [Define metrics](metrics.md) — [add an active sessions query and panel](metrics.md#show-active-sessions),
   [load SQL files](metrics.md#queries-in-sql-files) or [choose a result shape](metrics.md#metric-types).
 - [Use the HTTP API](api.md) — [read a time range](api.md#read-a-series),
@@ -30,7 +32,7 @@ Restart the listed process after editing its files.
 
 | Template | Purpose | Process |
 | --- | --- | --- |
-| [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, collection, storage and API | `yama` |
+| [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, collection, logging, storage and API | `yama` |
 | [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries and metric types | `yama` |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory and web server | `yama-web` |
 | [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` |

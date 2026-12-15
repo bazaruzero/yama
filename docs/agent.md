@@ -20,8 +20,9 @@ The product number identifies the executable. `api: v1` identifies the
 HTTP contract separately. The commit field shows the first seven characters
 of the Git revision, or `unknown` if revision metadata is unavailable.
 In a build with recorded local changes, `-dev` and `dirty` mark a review
-build and its commit identifies the base revision. Normal startup logs
-the same identity at INFO before reading configuration.
+build and its commit identifies the base revision. After reading agent
+settings, `yama` logs its identity at INFO to the selected destination.
+Startup failures include the identity even at ERROR.
 
 Before upgrading an agent in a mixed deployment, check that the dashboard
 can use the capabilities it needs from that agent. See
@@ -57,6 +58,10 @@ the agent address and port in `webui.yaml` if using a dashboard.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
+| `agent.name` | Local hostname and PostgreSQL port | Log instance label and filename identity |
+| `log` | INFO text on stderr | [Agent logging](logging.md) including statistics and rotation. The example selects file output. |
+| `log.dir` | Required for `file` and `both` | Log directory relative to the working directory, or an absolute path. The example uses `./logs`. |
+| `log.file_mask` | `yama-{agent.name}-{date}-{seq}.log` | [Filename template](logging.md#choose-a-destination) with the agent identity, UTC date and numeric sequence. |
 | `postgres.host` | Required | Monitored PostgreSQL host |
 | `postgres.port` | `5432` | PostgreSQL port from 1 to 65535 |
 | `postgres.database` | `postgres` | Database used for collection |
@@ -94,9 +99,11 @@ their default paths.
 
 The agent validates both files and loads enabled SQL files before opening
 Badger and checking the PostgreSQL connection. A startup error exits the
-process. Check the terminal for YAML errors, directory permissions, database
-credentials or an occupied API port. After startup, look for
-`collected metric` or `collection failed` and [check the sample time](api.md#read-a-series).
+process. Check stderr for agent settings and log file errors. Once logging
+starts, [find the current log](logging.md#find-the-current-log) and check
+for `startup_failed` or `ready` at the default level. After startup,
+[check the sample time](api.md#read-a-series) and
+[investigate gaps](logging.md#investigate-a-missing-sample).
 A failed query leaves a gap and the scheduler tries again when due.
 
 Use Ctrl+C or send SIGTERM to stop. Wait for the process to exit before
@@ -130,7 +137,8 @@ unless it sets its own `interval`. Every sample in a cycle carries the
 same UTC wake time, even if some queries finish later.
 
 With `postgres.max_db_connections: 1`, queries run serially. Watch query
-durations and `skipped_in_flight` in the logs. If jobs regularly overlap
+durations and the `skipped` count in [statistics](logging.md#read-a-report).
+If jobs regularly overlap
 their next due time, tune the SQL, lengthen intervals or raise the connection
 limit if PostgreSQL has capacity.
 Budget for up to `postgres.max_db_connections` connections per agent

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,8 @@ type AgentConfig struct {
 	Collector CollectorConfig `yaml:"collector"`
 	Storage   StorageConfig   `yaml:"storage"`
 	API       APIConfig       `yaml:"api"`
+	Agent     AgentIdentity   `yaml:"-"`
+	Log       LogConfig       `yaml:"-"`
 	// SQLDir is the configured SQL directory path, empty when omitted.
 	SQLDir string `yaml:"-"`
 }
@@ -85,13 +88,21 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	var file struct {
 		AgentConfig `yaml:",inline"`
 		SQLDir      yaml.Node `yaml:"sql_dir"`
+		Identity    yaml.Node `yaml:"agent"`
+		Logging     yaml.Node `yaml:"log"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&file); err != nil {
-		return nil, fmt.Errorf("parse agent config %q: %w", path, err)
+		return nil, fmt.Errorf("parse agent config %q: %w", path, yamlDiagnostic(data, err))
 	}
 	cfg := file.AgentConfig
+	if cfg.Postgres.Port == 0 {
+		cfg.Postgres.Port = defaultPort
+	}
+	if err := cfg.loadLogging(&file.Identity, &file.Logging, os.Getenv("YAMA_LOG_LEVEL")); err != nil {
+		return nil, fmt.Errorf("agent config %q: %w", path, err)
+	}
 	if !file.SQLDir.IsZero() {
 		dir, ok := yamlString(&file.SQLDir)
 		if !ok || strings.TrimSpace(dir) == "" {
@@ -107,9 +118,6 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	}
 	if cfg.Postgres.MaxDBConnections != nil && *cfg.Postgres.MaxDBConnections < 1 {
 		return nil, fmt.Errorf("agent config %q: postgres.max_db_connections must be at least 1, got %d", path, *cfg.Postgres.MaxDBConnections)
-	}
-	if cfg.Postgres.Port == 0 {
-		cfg.Postgres.Port = defaultPort
 	}
 	if cfg.Postgres.Database == "" {
 		cfg.Postgres.Database = defaultDatabase
@@ -173,6 +181,9 @@ type Metric struct {
 	QueryTimeout Duration              `yaml:"query_timeout"`
 	queryFile    string
 }
+
+// QueryFile returns the configured SQL filename, or "" for an inline query.
+func (m Metric) QueryFile() string { return m.queryFile }
 
 // IsEnabled reports whether the metric should be collected (default true).
 func (m Metric) IsEnabled() bool {
@@ -255,7 +266,7 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&file); err != nil {
-		return nil, fmt.Errorf("parse metrics config %q: %w", path, err)
+		return nil, fmt.Errorf("parse metrics config %q: %w", path, yamlDiagnostic(data, err))
 	}
 	var cfg MetricsConfig
 	if file.Metrics != nil {
@@ -341,7 +352,7 @@ func (raw *metricDefinition) applyQuerySource(m *Metric) error {
 			return fmt.Errorf("query mapping key must be the string file")
 		}
 		if key != "file" {
-			return fmt.Errorf("query: unknown field %q (expected file)", key)
+			return fmt.Errorf("query: unknown field %q (expected file)", safeFieldName(query.Content[i]))
 		}
 		if file != nil {
 			return fmt.Errorf("query.file is specified more than once")
@@ -381,7 +392,7 @@ func (raw *metricDefinition) applyTypeFields(m *Metric) error {
 		}
 	}
 	if err := raw.Columns.Decode(&m.Columns); err != nil {
-		return fmt.Errorf("metric %q: columns: %w", m.Name, err)
+		return fmt.Errorf("metric %q: columns: invalid column mapping", m.Name)
 	}
 	switch m.Type {
 	case MetricTypeCounter, MetricTypeGauge:
@@ -394,11 +405,19 @@ func (raw *metricDefinition) applyTypeFields(m *Metric) error {
 		}
 		for col, colType := range m.Columns {
 			if colType != MetricTypeCounter && colType != MetricTypeGauge {
-				return fmt.Errorf("metric %q column %q has unknown type %q (must be counter or gauge)", m.Name, col, colType)
+				// Decode resolves aliases and merges. Only show identifiers
+				// that occur literally in this column's YAML entry.
+				for i := 0; i < len(raw.Columns.Content); i += 2 {
+					key, value := raw.Columns.Content[i], raw.Columns.Content[i+1]
+					if key.Kind == yaml.ScalarNode && key.Value == col {
+						return fmt.Errorf("metric %q column %q has unknown type %q (must be counter or gauge)", m.Name, safeFieldName(key), safeFieldName(value))
+					}
+				}
+				return fmt.Errorf("metric %q: columns: unknown type (must be counter or gauge)", m.Name)
 			}
 		}
 	default:
-		return fmt.Errorf("metric %q has unknown type %q (must be counter, gauge, multi, or dynamic)", m.Name, m.Type)
+		return fmt.Errorf("metric %q has unknown type (must be counter, gauge, multi, or dynamic)", m.Name)
 	}
 	return nil
 }
@@ -408,19 +427,19 @@ func (raw *metricDefinition) applyDynamicFields(m *Metric) error {
 		return fmt.Errorf("columns is only valid for type multi")
 	}
 	if err := raw.ValueType.Decode(&m.ValueType); err != nil {
-		return fmt.Errorf("value_type: %w", err)
+		return fmt.Errorf("value_type: invalid field type")
 	}
 	if m.ValueType != dynamic.Counter && m.ValueType != dynamic.Gauge {
-		return fmt.Errorf("value_type must be counter or gauge, got %q", m.ValueType)
+		return fmt.Errorf("value_type must be counter or gauge")
 	}
 	if err := raw.KeyColumn.Decode(&m.KeyColumn); err != nil {
-		return fmt.Errorf("key_column: %w", err)
+		return fmt.Errorf("key_column: invalid field type")
 	}
 	if strings.TrimSpace(m.KeyColumn) == "" {
 		return fmt.Errorf("key_column must be a nonblank alias")
 	}
 	if err := raw.ValueColumn.Decode(&m.ValueColumn); err != nil {
-		return fmt.Errorf("value_column: %w", err)
+		return fmt.Errorf("value_column: invalid field type")
 	}
 	if strings.TrimSpace(m.ValueColumn) == "" {
 		return fmt.Errorf("value_column must be a nonblank alias")
@@ -446,10 +465,64 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 		}
 		dur, err := time.ParseDuration(value.Value)
 		if err != nil {
-			return fmt.Errorf("invalid duration %q (use e.g. \"30s\" or seconds as integer)", value.Value)
+			return fmt.Errorf("line %d: invalid duration", value.Line)
 		}
 		d.Duration = dur
 		return nil
 	}
-	return fmt.Errorf("invalid duration value")
+	return fmt.Errorf("line %d: invalid duration", value.Line)
+}
+
+var yamlLine = regexp.MustCompile(`\bline ([0-9]+):`)
+var fieldName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9-]*$`)
+
+// Show ordinary misspellings from the original node. Resolving aliases here
+// could copy a password or inline query into a diagnostic.
+func safeFieldName(node *yaml.Node) string {
+	if node.Kind != yaml.ScalarNode || !fieldName.MatchString(node.Value) {
+		return "<invalid>"
+	}
+	return node.Value
+}
+
+// Decoder errors can include the scalar itself, including credentials and SQL.
+// Recover the location from the input tree without rendering any values.
+func yamlDiagnostic(data []byte, err error) error {
+	match := yamlLine.FindStringSubmatch(err.Error())
+	if match == nil {
+		return fmt.Errorf("invalid YAML")
+	}
+	line, _ := strconv.Atoi(match[1])
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) != nil {
+		return fmt.Errorf("line %d: invalid YAML", line)
+	}
+	var fields []string
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		for i, child := range n.Content {
+			if n.Kind != yaml.MappingNode {
+				walk(child)
+				continue
+			}
+			if i%2 != 0 {
+				continue
+			}
+			value := n.Content[i+1]
+			if child.Line == line || value.Line == line {
+				fields = append(fields, safeFieldName(child))
+			}
+			// Only descend into sections defined by the schema. Keys
+			// inside malformed scalar values are private data too.
+			switch child.Value {
+			case "postgres", "metrics", "collector", "api", "storage", "agent", "log", "stats", "rotation":
+				walk(value)
+			}
+		}
+	}
+	walk(&root)
+	if len(fields) == 0 {
+		return fmt.Errorf("line %d: invalid YAML value", line)
+	}
+	return fmt.Errorf("line %d: invalid YAML field or value (%s)", line, strings.Join(fields, ", "))
 }

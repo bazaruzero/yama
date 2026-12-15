@@ -13,7 +13,7 @@ one or more agents.
 
 You need Go 1.27.1, Make, Bash, curl and a PostgreSQL role that can connect
 to your database and run `SELECT 1`. Open two terminals at the root of a fresh
-checkout. The agent needs write access to `./data`.
+checkout. The example needs write access to `./data` and `./logs`.
 
 ### 1. Build and start the agent in terminal 1
 
@@ -52,7 +52,10 @@ curl -fsS http://127.0.0.1:8080/api/v1/metrics/select_1/data
 
 The example runs `SELECT 1` every 10 seconds. Look for a recent timestamp
 and `"value":1` in the JSON array. If you get `[]`, wait 10 seconds and retry.
-If it stays empty, check terminal 1 for [collection errors](docs/agent.md#start-and-stop).
+If it stays empty, [find the current log](docs/logging.md#find-the-current-log)
+and [check for failures and skips](docs/logging.md#investigate-a-missing-sample).
+The example writes numbered files in `./logs`. Omit `log.output` to use stderr.
+Check terminal 1 for early startup or log file errors.
 
 ### 3. Optional dashboard in terminal 2
 

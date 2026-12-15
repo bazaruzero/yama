@@ -64,6 +64,19 @@ func (p *Pool) Close() {
 	p.pool.Close()
 }
 
+// pgx can return rows without metadata when a query fails. Closing the
+// cursor exposes its final error before we diagnose the column count.
+func columnCountError(rows interface {
+	Close()
+	Err() error
+}, want string, got int) error {
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("query failed: %w", err)
+	}
+	return invalidResult("query must return %s, got %d", want, got)
+}
+
 // QueryValue executes a metric query and returns its single numeric value.
 // The query MUST return exactly one row with exactly one numeric column;
 // anything else is an error.
@@ -76,13 +89,13 @@ func (p *Pool) QueryValue(ctx context.Context, query string) (float64, error) {
 
 	fields := rows.FieldDescriptions()
 	if len(fields) != 1 {
-		return 0, fmt.Errorf("query must return exactly 1 column, got %d", len(fields))
+		return 0, columnCountError(rows, "exactly 1 column", len(fields))
 	}
 	var values []float64
 	for rows.Next() {
 		var raw any
 		if err := rows.Scan(&raw); err != nil {
-			return 0, fmt.Errorf("scan result: %w", err)
+			return 0, invalidResult("cannot scan query result")
 		}
 		v, err := toFloat64(raw)
 		if err != nil {
@@ -94,7 +107,7 @@ func (p *Pool) QueryValue(ctx context.Context, query string) (float64, error) {
 		return 0, fmt.Errorf("query failed: %w", err)
 	}
 	if len(values) != 1 {
-		return 0, fmt.Errorf("query must return exactly 1 row, got %d", len(values))
+		return 0, invalidResult("query must return exactly 1 row, got %d", len(values))
 	}
 	return values[0], nil
 }
@@ -111,7 +124,7 @@ func (p *Pool) QueryRow(ctx context.Context, query string) (map[string]float64, 
 
 	fields := rows.FieldDescriptions()
 	if len(fields) == 0 {
-		return nil, fmt.Errorf("query must return at least 1 column, got 0")
+		return nil, columnCountError(rows, "at least 1 column", len(fields))
 	}
 	names := make([]string, len(fields))
 	for i, f := range fields {
@@ -122,7 +135,7 @@ func (p *Pool) QueryRow(ctx context.Context, query string) (map[string]float64, 
 	for rows.Next() {
 		rowCount++
 		if rowCount > 1 {
-			return nil, fmt.Errorf("query must return exactly 1 row, got more")
+			return nil, invalidResult("query must return exactly 1 row, got more")
 		}
 		raws := make([]any, len(fields))
 		ptrs := make([]any, len(fields))
@@ -130,7 +143,7 @@ func (p *Pool) QueryRow(ctx context.Context, query string) (map[string]float64, 
 			ptrs[i] = &raws[i]
 		}
 		if err := rows.Scan(ptrs...); err != nil {
-			return nil, fmt.Errorf("scan result: %w", err)
+			return nil, invalidResult("cannot scan query result")
 		}
 		result, err = buildRowMap(names, raws)
 		if err != nil {
@@ -141,7 +154,7 @@ func (p *Pool) QueryRow(ctx context.Context, query string) (map[string]float64, 
 		return nil, fmt.Errorf("query failed: %w", err)
 	}
 	if rowCount != 1 {
-		return nil, fmt.Errorf("query must return exactly 1 row, got %d", rowCount)
+		return nil, invalidResult("query must return exactly 1 row, got %d", rowCount)
 	}
 	return result, nil
 }
@@ -151,13 +164,13 @@ func (p *Pool) QueryRow(ctx context.Context, query string) (map[string]float64, 
 // be numeric, with errors naming the offending column.
 func buildRowMap(names []string, raws []any) (map[string]float64, error) {
 	if len(names) != len(raws) {
-		return nil, fmt.Errorf("row has %d column names but %d values: mismatch", len(names), len(raws))
+		return nil, invalidResult("row has %d column names but %d values: mismatch", len(names), len(raws))
 	}
 	out := make(map[string]float64, len(names))
 	for i, raw := range raws {
 		v, err := toFloat64(raw)
 		if err != nil {
-			return nil, fmt.Errorf("column %q: %w", names[i], err)
+			return nil, invalidResult("column %q: %v", names[i], err)
 		}
 		out[names[i]] = v
 	}
@@ -178,17 +191,17 @@ func toFloat64(raw any) (float64, error) {
 	case pgtype.Numeric:
 		f, err := v.Float64Value()
 		if err != nil || !f.Valid {
-			return 0, fmt.Errorf("cannot convert numeric to float64")
+			return 0, invalidResult("cannot convert numeric to float64")
 		}
 		return f.Float64, nil
 	case []byte:
 		f, err := strconv.ParseFloat(string(v), 64)
 		if err != nil {
-			return 0, fmt.Errorf("result is not numeric: %q", string(v))
+			return 0, invalidResult("result is not numeric")
 		}
 		return f, nil
 	default:
-		return 0, fmt.Errorf("result type %T is not numeric", raw)
+		return 0, invalidResult("result type %T is not numeric", raw)
 	}
 }
 

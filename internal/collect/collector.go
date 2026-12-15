@@ -4,8 +4,8 @@ package collect
 import (
 	"context"
 	"fmt"
-	"sort"
-	"strings"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
@@ -47,15 +47,42 @@ func NewCollector(q Querier, st store.Store, globalTimeout time.Duration) *Colle
 // ts, the shared cycle start time. A multi metric stores one point per
 // declared column and a dynamic metric stores one complete snapshot.
 func (c *Collector) CollectOnce(ctx context.Context, m config.Metric, ts time.Time) error {
-	runCtx, cancel := context.WithTimeout(ctx, m.EffectiveQueryTimeout(c.globalTimeout))
+	return c.collect(ctx, m, ts).err
+}
+
+type jobResult struct {
+	query, total, timeout time.Duration
+	queryEnd              time.Time
+	storage               bool
+	err                   error
+}
+
+func (result *jobResult) finishQuery(start time.Time) {
+	result.queryEnd = time.Now()
+	result.query = result.queryEnd.Sub(start)
+}
+
+func (c *Collector) collect(ctx context.Context, m config.Metric, ts time.Time) jobResult {
+	start := time.Now()
+	result := jobResult{timeout: m.EffectiveQueryTimeout(c.globalTimeout)}
+	runCtx, cancel := context.WithTimeout(ctx, result.timeout)
 	defer cancel()
 	switch m.Type {
 	case config.MetricTypeMulti:
-		return c.collectMulti(runCtx, m, ts)
+		result.err = c.collectMulti(runCtx, m, ts, &result)
 	case config.MetricTypeDynamic:
-		return c.collectDynamic(runCtx, m, ts)
+		result.err = c.collectDynamic(runCtx, m, ts, &result)
+	default:
+		result.err = c.collectScalar(runCtx, m, ts, &result)
 	}
-	v, err := c.q.QueryValue(runCtx, m.Query)
+	result.total = time.Since(start)
+	return result
+}
+
+func (c *Collector) collectScalar(ctx context.Context, m config.Metric, ts time.Time, result *jobResult) error {
+	start := time.Now()
+	v, err := c.q.QueryValue(ctx, m.Query)
+	result.finishQuery(start)
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
@@ -66,18 +93,21 @@ func (c *Collector) CollectOnce(ctx context.Context, m config.Metric, ts time.Ti
 		Timestamp: ts.UTC(),
 	}
 	if err := c.st.Write(p); err != nil {
+		result.storage = true
 		return fmt.Errorf("metric %q: store: %w", m.Name, err)
 	}
 	return nil
 }
 
-func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time.Time) error {
+func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time.Time, result *jobResult) error {
 	querier, canQuery := c.q.(dynamicQuerier)
 	writer, canWrite := c.st.(snapshotWriter)
 	if !canQuery || !canWrite {
 		return fmt.Errorf("metric %q: dynamic collection requires a dynamic querier and a snapshot writer", m.Name)
 	}
+	start := time.Now()
 	observations, err := querier.QueryDynamic(ctx, m.Query, m.KeyColumn, m.ValueColumn)
+	result.finishQuery(start)
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
@@ -86,6 +116,7 @@ func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time
 	}
 	snapshot := dynamic.Snapshot{Timestamp: ts.UTC(), ValueType: m.ValueType, Observations: observations}
 	if err := writer.WriteSnapshot(ctx, m.Name, snapshot); err != nil {
+		result.storage = true
 		return fmt.Errorf("metric %q: store: %w", m.Name, err)
 	}
 	return nil
@@ -95,8 +126,10 @@ func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time
 // declared column, sharing ts across all of them. The returned column set
 // must exactly match the declared one; any mismatch fails the run without
 // writing any points.
-func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.Time) error {
+func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.Time, result *jobResult) error {
+	start := time.Now()
 	row, err := c.q.QueryRow(ctx, m.Query)
+	result.finishQuery(start)
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
@@ -104,12 +137,7 @@ func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.T
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
 	// Sorted order keeps writes deterministic.
-	cols := make([]string, 0, len(m.Columns))
-	for col := range m.Columns {
-		cols = append(cols, col)
-	}
-	sort.Strings(cols)
-	for _, col := range cols {
+	for _, col := range slices.Sorted(maps.Keys(m.Columns)) {
 		p := store.Point{
 			Name:      m.Name + "." + col,
 			Type:      string(m.Columns[col]),
@@ -117,42 +145,31 @@ func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.T
 			Timestamp: ts.UTC(),
 		}
 		if err := c.st.Write(p); err != nil {
+			result.storage = true
 			return fmt.Errorf("metric %q: store: %w", m.Name, err)
 		}
 	}
 	return nil
 }
 
+type columnMismatch string
+
+func (e columnMismatch) Error() string { return string(e) }
+
 // matchColumns verifies the query's returned column set exactly matches the
 // declared columns, in both directions, naming both sorted sets on mismatch.
 func matchColumns(declared map[string]config.MetricType, returned map[string]float64) error {
-	missing := make([]string, 0)
-	for col := range declared {
-		if _, ok := returned[col]; !ok {
-			missing = append(missing, col)
+	if len(declared) == len(returned) {
+		matched := true
+		for col := range declared {
+			if _, ok := returned[col]; !ok {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return nil
 		}
 	}
-	extra := make([]string, 0)
-	for col := range returned {
-		if _, ok := declared[col]; !ok {
-			extra = append(extra, col)
-		}
-	}
-	if len(missing) == 0 && len(extra) == 0 {
-		return nil
-	}
-	sort.Strings(missing)
-	sort.Strings(extra)
-	var b strings.Builder
-	b.WriteString("column mismatch: ")
-	if len(missing) > 0 {
-		fmt.Fprintf(&b, "declared but not returned %v", missing)
-	}
-	if len(missing) > 0 && len(extra) > 0 {
-		b.WriteString("; ")
-	}
-	if len(extra) > 0 {
-		fmt.Fprintf(&b, "returned but not declared %v", extra)
-	}
-	return fmt.Errorf("%s", b.String())
+	return columnMismatch(fmt.Sprintf("column mismatch: declared %v, returned %v", slices.Sorted(maps.Keys(declared)), slices.Sorted(maps.Keys(returned))))
 }

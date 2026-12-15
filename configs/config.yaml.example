@@ -1,5 +1,34 @@
 # Agent configuration. Copy to config.yaml and edit the PostgreSQL target.
 # Use spaces for YAML indentation. Restart yama after configuration changes.
+agent:
+  name: ""  # log instance, defaults to local hostname and PostgreSQL port
+
+# This example selects file output. Omitting output uses stderr.
+# Use distinct agent names in a shared log directory with OS locking.
+# A blank name uses hostname-port in filenames. The date is UTC.
+# Keep .yama-<agent>.yama-lock and .yama-<agent>.yama-start across restarts.
+# See docs/logging.md for rotation and retention.
+log:
+  level: info
+  output: file
+  dir: "./logs"
+  file_mask: "yama-{agent.name}-{date}-{seq}.log"
+  format: text
+  include_sql: false
+  slow_query_threshold_pct: 80
+
+  stats:
+    enabled: true
+    report_interval: 1m
+
+  rotation:
+    enabled: true
+    interval: 24h
+    max_size: 100MB
+    retention: 7d
+    max_total_size: 1GB
+    compress: true
+
 postgres:
   host: "localhost"    # required
   port: 5432           # default 5432

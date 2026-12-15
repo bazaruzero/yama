@@ -54,8 +54,9 @@ methods such as POST return `405 Method Not Allowed`.
 Check the last timestamp against the [collection interval](agent.md#how-collection-is-scheduled).
 An empty array can mean a wrong name, a different source or no successful
 collection yet. A point with `"value":0` is a measurement. Retry after one
-interval and check the agent logs for `collection failed` if samples stay
-empty or stale. For a [multi query](metrics.md#multi-metrics) request the
+interval. If samples stay empty or stale, check for `collection_failed`,
+`connection_lost` or [skipped jobs](logging.md#investigate-a-missing-sample).
+For a [multi query](metrics.md#multi-metrics) request the
 full child name, such as `db_stats.commits`. The API returns the recorded
 counter level even if the panel displays [rates](graphs.md#counter-rates).
 
@@ -127,4 +128,5 @@ described under [Display limits and averaging](charts.md#display-limits-and-aver
 An empty `snapshots` array means no snapshots in the window. Shorten the
 window for a 422 response, and retry a busy agent later. A family history
 request has a 30-second deadline and can return 408 on timeout or cancellation.
-Storage failures can return 500. Check the agent logs before retrying.
+Storage failures can return 500. Check the [agent logs](logging.md) for
+`metric_read_failed` or `dynamic_history_failed` before retrying.

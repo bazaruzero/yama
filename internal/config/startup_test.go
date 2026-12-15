@@ -315,3 +315,90 @@ func TestLoadSharedSQLFileLogsAndMetricSettings(t *testing.T) {
 		t.Errorf("want one summary and one DEBUG record per enabled metric, got %s", &logs)
 	}
 }
+
+func TestStartupSQLLogging(t *testing.T) {
+	for _, tc := range []struct {
+		level      slog.Level
+		include    bool
+		wantInline int
+	}{
+		{slog.LevelInfo, true, 0},
+		{slog.LevelDebug, false, 0},
+		{slog.LevelDebug, true, 1},
+	} {
+		dir := t.TempDir()
+		writeStartupFile(t, filepath.Join(dir, "sample.sql"), "SELECT file_secret")
+		agentPath, metricsPath := startupConfigPaths(t, "sql_dir: "+strconv.Quote(dir)+"\nlog: {include_sql: "+strconv.FormatBool(tc.include)+"}\n", requiredFileYAML+`  - name: inline
+    type: gauge
+    query: |
+      SELECT
+        inline_literal
+  - name: hidden
+    enabled: false
+    type: gauge
+    query: SELECT disabled_secret
+`)
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: tc.level}))
+		if _, _, err := Load(agentPath, metricsPath, logger); err != nil {
+			t.Fatal(err)
+		}
+		got := logs.String()
+		if strings.Contains(got, "file_secret") || strings.Contains(got, "disabled_secret") ||
+			strings.Count(got, "inline_literal") != tc.wantInline || strings.Count(got, `"msg":"inline_sql"`) != tc.wantInline ||
+			!strings.Contains(got, `"msg":"sql_files_loaded"`) ||
+			(strings.Contains(got, `"msg":"sql_file_loaded"`) != (tc.level == slog.LevelDebug)) {
+			t.Errorf("level=%v opt-in=%v: unexpected records %s", tc.level, tc.include, got)
+		}
+	}
+}
+
+func TestStartupYAMLErrorsOmitValues(t *testing.T) {
+	for _, tc := range []struct{ agent, metrics, field string }{
+		{"  port: secret\n", requiredFileYAML, "port"},
+		{"  password: {secret: true}\n", requiredFileYAML, "password"},
+		{"  password: &pwd secret_token\nlog: {*pwd : info}\n", requiredFileYAML, "log"},
+		{"", "metrics:\n  - {name: m, query: &sql secret_token, type: gauge}\n  - {name: n, query: {*sql : x}, type: gauge}\n", "query"},
+		{"", "metrics:\n  - {name: m, query: &sql SELECT secret, type: multi, columns: {*sql : typo}}\n", "column"},
+		{"", "metrics:\n  - {name: m, query: &sql secret_token, type: multi, columns: {*sql : typo}}\n", "column"},
+		{"", "metrics:\n  - {name: m, query: &sql secret_token, type: multi, columns: {c: *sql}}\n", "type"},
+		{"log: {SELECT secret: true}\n", requiredFileYAML, "log"},
+		{"", "metrics:\n  - {name: m, query: &sql SELECT secret, type: *sql}\n", "type"},
+		{"", "metrics:\n  - {name: m, query: {SELECT secret: 1}, type: gauge}\n", "query"},
+		{"", "metrics:\n  - {name: m, query: SELECT, type: multi, columns: {c: SELECT secret}}\n", "type"},
+		{"", "metrics:\n  - {name: m, query: SELECT, type: dynamic, value_type: SELECT secret}\n", "value_type"},
+		{"collector:\n  interval: secret\n", requiredFileYAML, "interval"},
+		{"", requiredFileYAML + "    enabled: secret\n", "enabled"},
+		{"", requiredFileYAML + "    columns: secret\n", "columns"},
+	} {
+		agentPath, metricsPath := startupConfigPaths(t, tc.agent, tc.metrics)
+		_, _, err := Load(agentPath, metricsPath, nil)
+		requireStartupError(t, err, tc.field)
+		if strings.Contains(err.Error(), "secret") {
+			t.Errorf("unsafe error: %v", err)
+		}
+	}
+}
+
+func TestStartupValidYAMLAliases(t *testing.T) {
+	agent, metrics := startupConfigPaths(t, "agent: {name: &key level}\nlog: {*key : info}\n", `metrics:
+  - name: &col example
+    type: &kind gauge
+    query: SELECT 1
+  - name: multi
+    type: multi
+    query: SELECT 1 AS example
+    columns: {*col : *kind}
+  - name: &file file
+    type: gauge
+    enabled: false
+    query: {*file : missing.sql}
+`)
+	cfg, defs, err := Load(agent, metrics, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Log.Level != "info" || defs.Metrics[1].Columns["example"] != MetricTypeGauge || defs.Metrics[2].QueryFile() != "missing.sql" {
+		t.Fatal("valid aliases did not resolve")
+	}
+}

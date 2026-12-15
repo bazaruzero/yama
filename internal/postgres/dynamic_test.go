@@ -30,7 +30,7 @@ func (r *dynamicResult) Next() bool {
 }
 
 func (r *dynamicResult) Err() error {
-	if r.cursor > len(r.data) {
+	if r.closed || r.cursor > len(r.data) {
 		return r.terminal
 	}
 	return nil

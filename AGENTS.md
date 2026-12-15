@@ -31,6 +31,35 @@ specs before editing. See [agent configuration](openspec/specs/agent-config/spec
 Go tests sit alongside their packages. Dashboard browser tests live in
 [`internal/web/server/testdata`](internal/web/server/testdata).
 
+## Review agent logging for every change
+
+Even for features outside logging, assess the impact on the
+[agent logging contract](docs/logging.md) and the `agent-logging` spec.
+State when no diagnostics change. For new behavior, choose a stable
+snake_case event and component, safe fields and a repeat and recovery
+policy. Use the scoped [logger](internal/logging) with UTC millisecond
+timestamps, milliseconds for operation times and bytes for sizes.
+
+Use ERROR for failures, INFO for lifecycle and state transitions and
+DEBUG for routine job details. Keep statistics independently enabled.
+Group repeated collection failures by metric or confirmed source outage.
+Report safe causes and available SQLSTATE. Exclude credentials, DSNs,
+raw driver errors, row values and SQL. Only the startup DEBUG opt-in
+may disclose inline SQL. Keep file SQL private.
+
+Keep file logging support files beside the active log. Derive
+`.yama-<agent>.yama-lock` and `.yama-<agent>.yama-start` from the stable
+filename identity, independent of mask, date and sequence, on every platform.
+Hold the identity lock across rotation and lock each active file by identity.
+Apply archive maintenance only to closed regular files that exactly match
+the agent and mask, including the optional `.gz` suffix. Keep generated
+paths isolated from configuration and enabled SQL inputs.
+
+Test new diagnostics with captured text and JSON at each level. Check
+fields and filtering, inject sensitive values to test redaction and
+exercise repeats, recovery and statistics when affected. Update the
+operator guide alongside observable changes.
+
 ## Find and resume the change
 
 Start from the repository root.

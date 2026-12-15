@@ -91,10 +91,11 @@ mapping to load a file.
 The agent loads each required file once at startup. Restart `yama` after
 editing the SQL. Moving a query into a file preserves history for the same
 metric name and PostgreSQL source. Errors reading files prevent startup,
-and PostgreSQL query errors are reported during collection. The startup
-log summarizes loaded files and metrics. Set `YAMA_LOG_LEVEL=debug` in
-the agent's environment to log the metric name, filename and byte count
-for each enabled file reference.
+and PostgreSQL query errors are reported during collection. At INFO or
+DEBUG, `sql_files_loaded` summarizes distinct files and enabled references
+when `sql_dir` is set. DEBUG adds `sql_file_loaded` with the metric name,
+filename and original byte count per enabled reference. File contents
+stay private. See [SQL diagnostics](logging.md#enable-detail-safely).
 
 ## Metric types
 

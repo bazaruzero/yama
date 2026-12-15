@@ -71,10 +71,10 @@ func ValidateObservations(observations []Observation) error {
 			return fmt.Errorf("observation %d: %w", i+1, err)
 		}
 		if _, exists := seen[observation.Key]; exists {
-			return fmt.Errorf("duplicate category key %q", observation.Key)
+			return fmt.Errorf("observation %d: duplicate category key", i+1)
 		}
 		if math.IsNaN(observation.Value) || math.IsInf(observation.Value, 0) {
-			return fmt.Errorf("category %q has a non-finite value", observation.Key)
+			return fmt.Errorf("observation %d: non-finite value", i+1)
 		}
 		seen[observation.Key] = struct{}{}
 	}

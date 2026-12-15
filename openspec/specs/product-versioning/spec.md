@@ -35,8 +35,7 @@ as `v1` for the existing contract.
 
 Each executable SHALL accept `--version`, write one line to standard
 output and exit successfully before logging, reading configuration,
-opening storage or using the network. Normal startup SHALL log the same
-identity once at INFO level before configuration is loaded.
+opening storage or using the network. The dashboard SHALL log its identity once at INFO before loading configuration. The agent SHALL honor the effective level and destination, include the same identity at startup when INFO is enabled and report identity on startup failure even at ERROR.
 
 #### Scenario: Inspect a copied binary
 
@@ -53,8 +52,13 @@ identity once at INFO level before configuration is loaded.
 #### Scenario: Normal startup fails
 
 - **WHEN** either program starts without the version flag and its configuration is missing
-- **THEN** the log identifies the program, version, commit, dirty status and API generation once
+- **THEN** the startup diagnostics identify the program, version, commit, dirty status and API generation
 - **AND** startup still fails with the configuration error
+
+#### Scenario: Quiet agent
+
+- **WHEN** yama starts successfully at error
+- **THEN** it emits no INFO startup identity and --version still works offline
 
 ### Requirement: One version decision per change
 

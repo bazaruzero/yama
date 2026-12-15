@@ -24,7 +24,7 @@ Every data point produced by collection SHALL be written to the store. A collect
 
 #### Scenario: Storage failure surfaced
 - **WHEN** a write to the store fails
-- **THEN** the failure is logged with the metric name and the agent continues collecting subsequent data points
+- **THEN** the failure is logged with the metric name under the agent repeat policy and the agent continues collecting subsequent data points
 
 ### Requirement: Time-range retrieval
 The system SHALL retrieve data points for one specified source and metric name whose timestamps fall within an inclusive start/end time range. Results SHALL be ordered by ascending timestamp. Reads scoped to a known source SHALL exclude points attributed to other sources and all source-less records.

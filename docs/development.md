@@ -24,10 +24,17 @@ The optional CSS target uses the committed stylesheet unless both
 `tailwindcss` and `internal/web/server/assets/tailwind.src.css` are available.
 Rebuild after editing embedded assets. `make clean` removes `bin/`.
 
-The [sandbox launcher](../sandbox/run.sh) assumes a working directory of
-`sandbox/` and calls `pkill yama`, which can stop unrelated YAMA processes.
-It starts two agents and one frontend, appends logs and leaves existing
-data in place. For an isolated run, start the [agent](agent.md) and
+The shared Linux [sandbox launcher](../sandbox/run.sh) changes into
+`sandbox/` and sends SIGTERM to matching processes whose working directory
+is `sandbox/`. It starts `sandbox` and `agent-uat`, which use numbered files
+in `sandbox/logs/` and report statistics every five minutes. See how to
+[find each agent's current log](logging.md#find-the-current-log). The launcher
+discards both agents' stdout and stderr, including early startup errors. It
+redirects dashboard output to its log and leaves existing data in place.
+To see errors that occur before the log opens, run
+the affected agent in the foreground from `sandbox/` with the same flags.
+See [startup and disk errors](logging.md#handle-startup-and-disk-errors).
+For an isolated run, start the [agent](agent.md) and
 [dashboard](dashboard.md) directly with your own paths and ports.
 
 ## Product version policy

@@ -2,119 +2,542 @@ package main
 
 import (
 	"bytes"
-	"errors"
-	"flag"
+	"context"
+	"encoding/json"
 	"fmt"
-	"log"
-	"log/slog"
+	"io"
 	"os"
 	"path/filepath"
-	"strconv"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/bazaruzero/yama/internal/config"
+	"github.com/bazaruzero/yama/internal/logging"
 )
 
-func TestRunRejectsMissingSQLFileBeforeStorage(t *testing.T) {
-	metricsPath, sqlPath := prepareSQLFileRun(t, "missing.sql")
-
-	err := run()
-	if !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("want missing SQL file error before Badger or PostgreSQL, got %v", err)
-	}
-	for _, part := range []string{strconv.Quote(metricsPath), "required", "query.file", strconv.Quote(sqlPath)} {
-		if !strings.Contains(err.Error(), part) {
-			t.Errorf("startup error %q does not contain %q", err, part)
-		}
-	}
+func runAgent(ctx context.Context, stderr io.Writer) int {
+	return run(ctx, "config.yaml", "metrics.yaml", stderr)
 }
 
-func TestRunSQLFileDebugLogging(t *testing.T) {
-	for _, tt := range []struct {
-		name  string
-		level string
-	}{
-		{name: "default"},
-		{name: "debug", level: "debug"},
+func agentLog() string {
+	return "yama-test-agent-" + time.Now().UTC().Format(time.DateOnly) + "-1.log"
+}
+
+func TestRunUsesGeneratedLogName(t *testing.T) {
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("YAMA_LOG_LEVEL", "error")
+	for _, tc := range []struct{ name, config, file, instance string }{
+		{"default", "postgres: {host: localhost, user: test}\nlog: {output: file, dir: logs}", "yama-" + host + "-5432-%s-1.log", host + ":5432"},
+		{"custom", testAgent + "log: {output: file, dir: logs, file_mask: '{date}_{agent.name}_{seq}.txt'}", "%s_test-agent_1.txt", "test-agent"},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			_, sqlPath := prepareSQLFileRun(t, "sample.sql")
-			const query = "SELECT 1 AS private_query_marker\n"
-			if err := os.WriteFile(sqlPath, []byte(query), 0600); err != nil {
-				t.Fatal(err)
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			writeFile(t, "config.yaml", tc.config)
+			writeFile(t, "metrics.yaml", testMetrics)
+			var stderr bytes.Buffer
+			if status := runAgent(t.Context(), &stderr); status != 1 || stderr.Len() != 0 {
+				t.Fatalf("status=%d stderr=%s", status, &stderr)
 			}
-			t.Setenv("YAMA_LOG_LEVEL", tt.level)
-
-			var logs bytes.Buffer
-			oldWriter := log.Writer()
-			log.SetOutput(&logs)
-			oldLevel := slog.SetLogLoggerLevel(slog.LevelInfo)
-			t.Cleanup(func() {
-				slog.SetLogLoggerLevel(oldLevel)
-				log.SetOutput(oldWriter)
-			})
-
-			if err := run(); err == nil || !strings.Contains(err.Error(), "open storage") {
-				t.Fatalf("want isolated storage error after loading SQL file, got %v", err)
-			}
-			got := logs.String()
-			if !strings.Contains(got, "INFO") || !strings.Contains(got, "files=1 metrics=1") {
-				t.Errorf("missing SQL file summary in %q", got)
-			}
-			if strings.Contains(got, "private_query_marker") {
-				t.Errorf("SQL payload appeared in logs: %q", got)
-			}
-			var debugEntries []string
-			for _, line := range strings.Split(got, "\n") {
-				if strings.Contains(line, "DEBUG") {
-					debugEntries = append(debugEntries, line)
-				}
-			}
-			wantDebug := tt.level == "debug"
-			if wantDebug {
-				if len(debugEntries) != 1 {
-					t.Fatalf("want one DEBUG record with YAMA_LOG_LEVEL=debug, got %q", got)
-				}
-				for _, field := range []string{"metric=required", "file=sample.sql", "size_bytes=" + strconv.Itoa(len(query))} {
-					if !strings.Contains(debugEntries[0], field) {
-						t.Errorf("DEBUG entry %q missing %q", debugEntries[0], field)
-					}
-				}
-			} else if len(debugEntries) != 0 {
-				t.Errorf("default startup emitted DEBUG records: %q", debugEntries)
-			}
-
-			slog.Debug("probe after startup returned")
-			if strings.Contains(logs.String(), "probe after startup returned") {
-				t.Error("run left the default log level at DEBUG")
+			file := fmt.Sprintf(tc.file, time.Now().UTC().Format(time.DateOnly))
+			data, err := os.ReadFile(filepath.Join("logs", file))
+			if err != nil || !bytes.Contains(data, []byte("instance="+tc.instance)) || !bytes.Contains(data, []byte("event=startup_failed")) {
+				t.Fatalf("missing startup failure in %q: %s %v", file, data, err)
 			}
 		})
 	}
 }
 
-func prepareSQLFileRun(t *testing.T, filename string) (metricsPath, sqlPath string) {
+func writeFile(t *testing.T, path, content string) {
 	t.Helper()
-	dir := t.TempDir()
-	agentPath := filepath.Join(dir, "config.yaml")
-	metricsPath = filepath.Join(dir, "metrics.yaml")
-	sqlPath = filepath.Join(dir, filename)
-	storagePath := filepath.Join(dir, "storage")
-	// A real Badger open would fail on this regular file before it could reach PostgreSQL.
-	for path, data := range map[string]string{
-		storagePath: "block storage initialization",
-		agentPath: fmt.Sprintf("postgres:\n  host: localhost\n  user: yama\n"+
-			"storage:\n  data_dir: %q\nsql_dir: %q\n", storagePath, dir),
-		metricsPath: fmt.Sprintf("metrics:\n  - name: required\n    type: gauge\n    query: {file: %s}\n", filename),
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const testAgent = "agent: {name: test-agent}\npostgres: {host: /nonexistent-test-socket, user: secret, password: secret}\nsql_dir: .\n"
+const testMetrics = `metrics:
+  - name: required
+    type: gauge
+    query: {file: sample.sql}
+  - name: inline
+    type: gauge
+    query: |
+      SELECT
+        inline_literal
+  - name: hidden
+    type: gauge
+    enabled: false
+    query: SELECT secret
+`
+
+func TestRunRequiresSQLDirectoryBeforeFileLogging(t *testing.T) {
+	t.Setenv("YAMA_LOG_LEVEL", "error")
+	for _, scenario := range []string{"missing", "regular file"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if scenario == "regular file" {
+				writeFile(t, "queries", "secret")
+			}
+			cfg := strings.Replace(testAgent, "sql_dir: .", "sql_dir: queries", 1)
+			writeFile(t, "config.yaml", cfg+"log: {output: file, dir: queries, format: json}\n")
+			writeFile(t, "metrics.yaml", "metrics: [{name: sample, type: gauge, query: SELECT 1}]\n")
+			var stderr bytes.Buffer
+			if status := runAgent(t.Context(), &stderr); status != 1 {
+				t.Fatalf("status=%d", status)
+			}
+			if _, err := os.Stat("queries"); scenario == "missing" && !os.IsNotExist(err) {
+				t.Errorf("SQL directory created: %v", err)
+			}
+			if _, err := os.Stat("data"); !os.IsNotExist(err) {
+				t.Errorf("storage opened: %v", err)
+			}
+			var rec map[string]any
+			if err := json.Unmarshal(stderr.Bytes(), &rec); err != nil || rec["event"] != "startup_failed" ||
+				rec["component"] != "config" || rec["instance"] != "test-agent" || rec["level"] != "ERROR" ||
+				rec["program"] != "yama" || rec["api"] != "v1" || rec["config_file"] != "config.yaml" ||
+				rec["sql_dir"] != "queries" || rec["cause"] == nil || strings.Contains(stderr.String(), "secret") {
+				t.Errorf("invalid startup diagnostic: %v %s", err, &stderr)
+			}
+		})
+	}
+}
+
+func TestRunProtectsConfigInputs(t *testing.T) {
+	t.Setenv("YAMA_LOG_LEVEL", "debug")
+	for _, tc := range []struct{ path, output string }{
+		{"config.yaml", "file"},
+		{"./metrics.yaml", "both"},
+		{"symlink", "both"},
+		{"hardlink", "file, rotation: {enabled: false}"},
+		{"new/../config.yaml", "both"},
 	} {
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
+		t.Run(tc.path, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			dir := "."
+			configPath, metricsPath := "config.yaml", "metrics.yaml"
+			switch tc.path {
+			case "config.yaml":
+				configPath = agentLog()
+			case "./metrics.yaml":
+				metricsPath = "./" + agentLog()
+			case "new/../config.yaml":
+				configPath, dir = agentLog(), "new/.."
+			}
+			cfg := testAgent + "log: {output: " + tc.output + ", dir: " + dir + "}\n"
+			writeFile(t, configPath, cfg)
+			writeFile(t, metricsPath, testMetrics)
+			switch tc.path {
+			case "symlink":
+				if err := os.Symlink(configPath, agentLog()); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			case "hardlink":
+				if err := os.Link(metricsPath, agentLog()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stderr bytes.Buffer
+			if status := run(t.Context(), configPath, metricsPath, &stderr); status != 1 {
+				t.Fatalf("status=%d", status)
+			}
+			for input, want := range map[string]string{configPath: cfg, metricsPath: testMetrics} {
+				if got, err := os.ReadFile(input); err != nil || string(got) != want {
+					t.Errorf("input %s changed: %v", input, err)
+				}
+			}
+			if _, err := os.Stat("data"); !os.IsNotExist(err) {
+				t.Errorf("storage opened: %v", err)
+			}
+			got := stderr.String()
+			if strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=ERROR") ||
+				!strings.Contains(got, "event=logging_failed") || !strings.Contains(got, "log.dir") ||
+				!strings.Contains(got, "program=yama") || !strings.Contains(got, "instance=test-agent") || strings.Contains(got, "secret") {
+				t.Errorf("unexpected diagnostic: %s", got)
+			}
+		})
+	}
+}
+
+func TestRunProtectsSQLInputs(t *testing.T) {
+	t.Setenv("YAMA_LOG_LEVEL", "debug")
+	const sql = "SELECT secret"
+	for _, kind := range []string{"missing", "missing different case", "existing", "hardlink", "log symlink", "query symlink", "dangling query symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			writeFile(t, "data", "block storage")
+			query, log := "sample.sql", strings.TrimSuffix(agentLog(), ".log")+".sql"
+			if kind == "missing" || kind == "existing" {
+				query = log
+			} else if kind == "missing different case" {
+				query = strings.Replace(log, "yama-", "YAMA-", 1)
+			}
+			writeFile(t, "metrics.yaml", strings.Replace(testMetrics, "sample.sql", query, 1))
+			switch kind {
+			case "query symlink", "dangling query symlink":
+				if kind == "query symlink" {
+					writeFile(t, log, sql)
+				}
+				if err := os.Symlink(log, query); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			case "existing", "hardlink", "log symlink":
+				writeFile(t, query, sql)
+				if kind == "hardlink" {
+					if err := os.Link(query, log); err != nil {
+						t.Fatal(err)
+					}
+				} else if kind == "log symlink" {
+					if err := os.Symlink(query, log); err != nil {
+						t.Skipf("symlinks unavailable: %v", err)
+					}
+				}
+			}
+			writeFile(t, "config.yaml", testAgent+"log: {output: file, format: json, dir: ., file_mask: 'yama-{agent.name}-{date}-{seq}.sql'}\n")
+			var stderr bytes.Buffer
+			if status := runAgent(t.Context(), &stderr); status != 1 {
+				t.Fatalf("status=%d", status)
+			}
+			if kind == "missing" || kind == "missing different case" || kind == "dangling query symlink" {
+				if _, err := os.Lstat(log); !os.IsNotExist(err) {
+					t.Errorf("created missing SQL input: %v", err)
+				}
+			} else if got, err := os.ReadFile(query); err != nil || string(got) != sql {
+				t.Errorf("changed SQL input: %v", err)
+			}
+			if _, err := os.Stat(".yama-test-agent.yama-start"); !os.IsNotExist(err) {
+				t.Errorf("created marker: %v", err)
+			}
+			var rec map[string]any
+			if err := json.Unmarshal(stderr.Bytes(), &rec); err != nil || rec["event"] != "logging_failed" ||
+				rec["level"] != "ERROR" || rec["component"] != "logger" || rec["program"] != "yama" ||
+				!strings.Contains(stderr.String(), "log.dir") || !strings.Contains(stderr.String(), query) || strings.Contains(stderr.String(), "secret") {
+				t.Errorf("unexpected diagnostic: %v %s", err, &stderr)
+			}
+		})
+	}
+}
+
+func TestRunDoesNotCreateMissingSQLAsDirectory(t *testing.T) {
+	t.Setenv("YAMA_LOG_LEVEL", "")
+	for _, dir := range []string{"sample.sql", "sample.sql/logs", "subdir/sample.sql/logs", "missing/query.sql/logs", "link/../sample.sql/logs", "missing/../queries/sample.sql/logs"} {
+		t.Run(dir, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			cfg := testAgent
+			query := "sample.sql"
+			switch dir {
+			case "missing/../queries/sample.sql/logs":
+				cfg = strings.Replace(cfg, "sql_dir: .", "sql_dir: queries", 1)
+				query = "queries/sample.sql"
+				if err := os.Mkdir("queries", 0700); err != nil {
+					t.Fatal(err)
+				}
+			case "missing/query.sql/logs":
+				query = "missing/query.sql"
+				if err := os.Symlink("alias/query.sql", "sample.sql"); err != nil {
+					t.Skip(err)
+				}
+				if err := os.Symlink("missing", "alias"); err != nil {
+					t.Skip(err)
+				}
+			case "subdir/sample.sql/logs":
+				query = "subdir/sample.sql"
+				if err := os.Symlink(query, "sample.sql"); err != nil {
+					t.Skip(err)
+				}
+			case "link/../sample.sql/logs":
+				if runtime.GOOS == "windows" {
+					t.Skip("requires Unix resolution of symlink/..")
+				}
+				cfg = strings.Replace(cfg, "sql_dir: .", "sql_dir: subdir", 1)
+				query = "subdir/sample.sql"
+				if err := os.MkdirAll("subdir/deeper", 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("subdir/deeper", "link"); err != nil {
+					t.Skip(err)
+				}
+			}
+			writeFile(t, "metrics.yaml", testMetrics)
+			writeFile(t, "config.yaml", cfg+"log: {output: file, dir: "+dir+"}\n")
+			var stderr bytes.Buffer
+			if status := runAgent(t.Context(), &stderr); status != 1 || !strings.Contains(stderr.String(), "event=logging_failed") {
+				t.Errorf("status=%d stderr=%s", status, &stderr)
+			}
+			if _, err := os.Lstat(query); !os.IsNotExist(err) {
+				t.Errorf("created missing query path: %v", err)
+			}
+		})
+	}
+}
+
+func TestRunInvalidMetricsBeforeFileLogging(t *testing.T) {
+	const duplicate = testMetrics + "  - {name: inline, type: gauge, query: SELECT secret}\n"
+	const malformed = testMetrics + "  - {name: broken, query: [secret\n"
+	const query = "SELECT secret"
+	for _, tc := range []struct{ name, metrics, output, format, level, cause string }{
+		{"existing", duplicate, "file", "json", "debug", "duplicate"},
+		{"missing", duplicate, "both", "text", "info", "duplicate"},
+		{"hardlink", duplicate, "both", "json", "error", "duplicate"},
+		{"syntax", malformed, "file", "text", "debug", "invalid YAML"},
+		{"unreadable", "", "file", "json", "info", "read metrics config"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("YAMA_LOG_LEVEL", tc.level)
+			path := strings.TrimSuffix(agentLog(), ".log") + ".sql"
+			if tc.name == "hardlink" {
+				path = "sample.sql"
+			}
+			if tc.metrics != "" {
+				writeFile(t, "metrics.yaml", strings.Replace(tc.metrics, "sample.sql", path, 1))
+			}
+			if tc.name != "missing" {
+				writeFile(t, path, query)
+			}
+			if tc.name == "hardlink" {
+				if err := os.Link(path, strings.TrimSuffix(agentLog(), ".log")+".sql"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFile(t, "config.yaml", testAgent+"log: {output: "+tc.output+", format: "+tc.format+", dir: ., file_mask: 'yama-{agent.name}-{date}-{seq}.sql'}\n")
+			var stderr bytes.Buffer
+			if status := runAgent(t.Context(), &stderr); status != 1 {
+				t.Fatalf("status=%d", status)
+			}
+			for _, p := range []string{".yama-test-agent.yama-lock", ".yama-test-agent.yama-start", "data"} {
+				if _, err := os.Stat(p); !os.IsNotExist(err) {
+					t.Errorf("unexpected %s: %v", p, err)
+				}
+			}
+			got, err := os.ReadFile(path)
+			if tc.name == "missing" {
+				if !os.IsNotExist(err) {
+					t.Errorf("created missing query: %v", err)
+				}
+			} else if err != nil || string(got) != query {
+				t.Errorf("changed query: %v", err)
+			}
+			line := stderr.String()
+			if strings.Count(line, "\n") != 1 || strings.Contains(line, "secret") || !strings.Contains(line, "metrics.yaml") || !strings.Contains(line, tc.cause) {
+				t.Fatalf("expected one safe metrics error: %s", line)
+			}
+			var rec map[string]any
+			if tc.format == "json" {
+				if err := json.Unmarshal(stderr.Bytes(), &rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for key, value := range map[string]string{"event": "startup_failed", "level": "ERROR", "component": "config", "instance": "test-agent", "program": "yama", "api": "v1"} {
+				if tc.format == "json" && rec[key] != value || tc.format == "text" && !strings.Contains(line, key+"="+value) {
+					t.Errorf("missing %s=%s in %s", key, value, line)
+				}
+			}
+		})
+	}
+}
+
+func TestRunInvalidMetricsWithoutSQLDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("YAMA_LOG_LEVEL", "error")
+	cfg := strings.TrimSuffix(testAgent, "sql_dir: .\n")
+	writeFile(t, "config.yaml", cfg+"log: {output: file, dir: .}\n")
+	writeFile(t, "metrics.yaml", "metrics: [\n")
+	var stderr bytes.Buffer
+	if status := runAgent(t.Context(), &stderr); status != 1 || stderr.Len() != 0 {
+		t.Fatalf("status=%d stderr=%s", status, &stderr)
+	}
+	if data, err := os.ReadFile(agentLog()); err != nil || !bytes.Contains(data, []byte("event=startup_failed")) || !bytes.Contains(data, []byte("metrics.yaml")) {
+		t.Fatalf("missing metrics diagnostic: %v %s", err, data)
+	}
+}
+
+func TestRunBusyLog(t *testing.T) {
+	for _, tc := range []struct{ output, format, level string }{
+		{"file", "text", "error"},
+		{"both", "json", "debug"},
+		{"both", "text", "info"},
+	} {
+		t.Run(tc.level, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("YAMA_LOG_LEVEL", tc.level)
+			writeFile(t, "config.yaml", testAgent+"log: {output: "+tc.output+", format: "+tc.format+", dir: .}\n")
+			writeFile(t, "metrics.yaml", testMetrics)
+			writeFile(t, "sample.sql", "SELECT secret")
+			writeFile(t, agentLog(), "existing\n")
+			cfg, err := config.LoadAgent("config.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Log.Rotation.Enabled = false
+			owner, err := logging.OpenOutput(cfg.Log, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Close()
+
+			var stderr bytes.Buffer
+			if status := runAgent(t.Context(), &stderr); status != 1 {
+				t.Fatalf("status=%d", status)
+			}
+			for _, path := range []string{"data", ".yama-test-agent.yama-start"} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("unexpected %s: %v", path, err)
+				}
+			}
+			if data, err := os.ReadFile(agentLog()); err != nil || string(data) != "existing\n" {
+				t.Errorf("shared log changed: %v", err)
+			}
+			got := stderr.String()
+			if strings.Count(got, "\n") != 1 || strings.Contains(got, "secret") ||
+				!strings.Contains(got, "busy") || !strings.Contains(got, "log.dir") || !strings.Contains(got, ".yama-test-agent.yama-lock") {
+				t.Fatalf("expected one safe busy diagnostic: %s", got)
+			}
+			var rec map[string]any
+			if tc.format == "json" {
+				if err := json.Unmarshal(stderr.Bytes(), &rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for k, v := range map[string]string{"event": "logging_failed", "component": "logger", "level": "ERROR", "instance": "test-agent", "program": "yama"} {
+				if tc.format == "json" && rec[k] != v || tc.format == "text" && !strings.Contains(got, k+"="+v) {
+					t.Errorf("missing %s=%s in %s", k, v, got)
+				}
+			}
+		})
+	}
+}
+
+func TestRunRejectsMissingSQLFileBeforeStorage(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("YAMA_LOG_LEVEL", "")
+	writeFile(t, "config.yaml", testAgent+"log: {format: json, output: file, dir: ., level: error}\n")
+	writeFile(t, "metrics.yaml", testMetrics)
+	var stderr bytes.Buffer
+	if status := runAgent(t.Context(), &stderr); status != 1 || stderr.Len() != 0 {
+		t.Fatalf("status=%d stderr=%s", status, &stderr)
+	}
+	if _, err := os.Stat("data"); !os.IsNotExist(err) {
+		t.Fatalf("storage opened: %v", err)
+	}
+	data, err := os.ReadFile(agentLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(data, &rec); err != nil {
+		t.Fatalf("want one error, got %s", data)
+	}
+	for k, v := range map[string]string{"level": "ERROR", "instance": "test-agent", "component": "config", "event": "startup_failed", "program": "yama", "api": "v1"} {
+		if rec[k] != v {
+			t.Errorf("expected %s=%s: %s", k, v, data)
 		}
 	}
+	for _, part := range []string{"metrics.yaml", "required", "query.file", fmt.Sprintf("%q", filepath.Join(mustWD(t), "sample.sql"))} {
+		if !strings.Contains(fmt.Sprint(rec["cause"]), part) {
+			t.Errorf("missing %q in %s", part, data)
+		}
+	}
+}
 
-	oldArgs, oldFlags := os.Args, flag.CommandLine
-	t.Cleanup(func() {
-		os.Args, flag.CommandLine = oldArgs, oldFlags
-	})
-	os.Args = []string{"yama", "--config", agentPath, "--metrics", metricsPath}
-	flag.CommandLine = flag.NewFlagSet("yama", flag.ContinueOnError)
-	return metricsPath, sqlPath
+func mustWD(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wd
+}
+
+func TestRunSQLLogging(t *testing.T) {
+	for _, override := range []string{"", "debug", "error"} {
+		t.Run("level_"+override, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			t.Setenv("YAMA_LOG_LEVEL", override)
+			writeFile(t, "config.yaml", testAgent+"log: {include_sql: true, format: json, output: both, dir: .}\n")
+			writeFile(t, "metrics.yaml", testMetrics)
+			writeFile(t, "sample.sql", "SELECT secret")
+			writeFile(t, "data", "block storage")
+			var stderr bytes.Buffer
+			if status := runAgent(t.Context(), &stderr); status != 1 {
+				t.Fatalf("status=%d", status)
+			}
+			file, err := os.ReadFile(agentLog())
+			if err != nil || !bytes.Equal(file, stderr.Bytes()) || strings.Contains(stderr.String(), "secret") {
+				t.Fatalf("both output: %v %s", err, &stderr)
+			}
+			events := map[string]int{}
+			for _, line := range bytes.Split(bytes.TrimSpace(file), []byte("\n")) {
+				var r map[string]any
+				if err := json.Unmarshal(line, &r); err != nil || r["instance"] != "test-agent" || r["component"] == nil {
+					t.Fatalf("invalid record: %s", line)
+				}
+				event := r["event"].(string)
+				events[event]++
+				switch event {
+				case "sql_files_loaded":
+					if r["files"] != float64(1) || r["metrics"] != float64(1) {
+						t.Errorf("summary %s", line)
+					}
+				case "sql_file_loaded":
+					if r["file"] != "sample.sql" || r["metric"] != "required" || r["size_bytes"] != float64(13) {
+						t.Errorf("reference %s", line)
+					}
+				case "inline_sql":
+					if r["metric"] != "inline" || r["sql"] != "SELECT\n  inline_literal\n" {
+						t.Errorf("inline %s", line)
+					}
+				case "config_loaded":
+					if r["metrics_enabled"] != float64(2) || r["metrics_disabled"] != float64(1) {
+						t.Errorf("config %s", line)
+					}
+				case "startup_failed":
+					if r["program"] != "yama" || r["component"] != "storage" || r["cause"] == nil {
+						t.Errorf("error %s", line)
+					}
+				}
+			}
+			if events["startup_failed"] != 1 || (override == "error" && len(events) != 1) {
+				t.Errorf("errors: %s", file)
+			}
+			for _, name := range []string{"startup", "config_loaded", "sql_files_loaded"} {
+				if (events[name] == 1) != (override != "error") {
+					t.Errorf("unexpected %s: %s", name, file)
+				}
+			}
+			for _, name := range []string{"sql_file_loaded", "inline_sql"} {
+				if (events[name] == 1) != (override == "debug") {
+					t.Errorf("unexpected %s: %s", name, file)
+				}
+			}
+		})
+	}
+}
+
+func TestStartupFailures(t *testing.T) {
+	t.Setenv("YAMA_LOG_LEVEL", "")
+	for _, tc := range []struct{ cfg, field string }{
+		{"postgres:\n  port: secret\n", "port"},
+		{testAgent + "log: {output: file, dir: config.yaml}\n", "log.dir"},
+		{testAgent + "log: {output: file, file: old.log}\n", "log.file"},
+		{testAgent + "log: {output: file, dir: ., file_mask: secret}\n", "log.file_mask"},
+		{"postgres: {host: localhost, user: secret, password: secret, sslmode: invalid_secret}\n", "PostgreSQL"},
+	} {
+		t.Chdir(t.TempDir())
+		writeFile(t, "config.yaml", tc.cfg)
+		writeFile(t, "metrics.yaml", "metrics: []\n")
+		var stderr bytes.Buffer
+		if runAgent(t.Context(), &stderr) != 1 {
+			t.Fatal("expected failure")
+		}
+		got := stderr.String()
+		if strings.Contains(got, "secret") || strings.Count(got, "level=ERROR") != 1 || !strings.Contains(got, tc.field) ||
+			!strings.Contains(got, "program=yama") || !strings.Contains(got, "cause=") {
+			t.Errorf("startup failure: %s", got)
+		}
+	}
 }
