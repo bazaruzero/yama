@@ -48,7 +48,7 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 	if err != nil {
 		log, _ := logging.New(config.LogConfig{}, "unknown", stderr)
 		build.WithIdentity(log).Error("startup_failed", "component", "config", "cause", err)
-		return 1
+		return 78
 	}
 
 	instance := cfg.InstanceName()
@@ -63,7 +63,7 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 			log, _ := logging.New(cfg.Log, instance, stderr)
 			build.WithIdentity(log).Error("startup_failed", "component", "config",
 				"config_file", configPath, "sql_dir", cfg.SQLDir, "cause", err)
-			return 1
+			return 78
 		}
 	}
 	reported := false
@@ -82,7 +82,7 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 		if metricsErr != nil {
 			log, _ := logging.New(cfg.Log, instance, stderr)
 			build.WithIdentity(log).Error("startup_failed", "component", "config", "cause", metricsErr)
-			return 1
+			return 78
 		}
 		for _, m := range mcfg.Metrics {
 			if m.IsEnabled() && m.QueryFile() != "" {
@@ -99,7 +99,9 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 	defer func() {
 		if err := out.Close(); err != nil {
 			emergency(err)
-			status = 1
+			if status == 0 {
+				status = 1
+			}
 		}
 	}()
 	out.StartMaintenance(instance)
@@ -111,8 +113,19 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 	}
 	if metricsErr != nil {
 		a.startup.Error("startup_failed", "component", "config", "cause", metricsErr)
-		return 1
+		return 78
 	}
+	// Output failure must also interrupt the first connection attempt,
+	// before the HTTP server and scheduler have started.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-out.Failed():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	return a.start(ctx, cfg, mcfg, configPath, metricsPath)
 }
 
@@ -127,12 +140,12 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 	cfgLog := events.With("component", "config")
 	if err := cfg.ResolveMetrics(configPath, metricsPath, mcfg, cfgLog); err != nil {
 		startup.Error("startup_failed", "component", "config", "cause", err)
-		return 1
+		return 78
 	}
 	desc, err := source.New(cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
 	if err != nil {
 		startup.Error("startup_failed", "component", "config", "config_file", configPath, "cause", err)
-		return 1
+		return 78
 	}
 	enabled := 0
 	for _, m := range mcfg.Metrics {
@@ -164,7 +177,9 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 	defer func() {
 		if err := db.Close(); err != nil {
 			events.Error("storage_close_failed", "component", "storage", "cause", "cannot close storage")
-			status = 1
+			if status == 0 {
+				status = 1
+			}
 		}
 	}()
 	st, err := db.ForSource(desc)
@@ -177,18 +192,23 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 		return 1
 	}
 
-	pool, err := postgres.Open(ctx, cfg.Postgres, cfg.Collector.QueryTimeout.Duration)
-	if err != nil {
-		d := postgres.Diagnose(err)
-		if d.SQLState != "" {
-			startup = startup.With("sqlstate", d.SQLState)
-		}
-		startup.Error("startup_failed", "component", "postgres", "cause", d.Cause, "query_timeout_ms", cfg.Collector.QueryTimeout.Milliseconds())
-		return 1
+	timeout := cfg.Postgres.ConnectTimeout.Duration
+	pool, openErr := postgres.Open(ctx, cfg.Postgres, timeout)
+	if status := collect.LogTerminalLogin(startup, "startup_failed", openErr, timeout); status != 0 {
+		return status
 	}
-	defer pool.Close()
 	maxConns := cfg.Postgres.EffectiveMaxDBConnections()
-	events.Info("connected", "component", "postgres", "source_id", desc.ID, "max_db_connections", maxConns)
+	if pool != nil {
+		defer func() {
+			if !ready {
+				pool.Close()
+			}
+		}()
+		events.Info("connected", "component", "postgres", "source_id", desc.ID, "max_db_connections", maxConns)
+	}
+	if ctx.Err() != nil {
+		return 0
+	}
 	if out.Err() != nil {
 		return 1
 	}
@@ -213,10 +233,12 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 	scheduler := collect.NewScheduler(collector, mcfg.Metrics, cfg.Collector.Interval.Duration, maxConns, events)
 	scheduler.ConfigureLogging(cfg.Log, a.stats)
 	ready = true
-	return a.serve(ctx, listener, server, scheduler)
+	return a.serve(ctx, listener, server, func(ctx context.Context) int {
+		return scheduler.RunManaged(ctx, cfg.Postgres, pool, openErr)
+	})
 }
 
-func (a agent) serve(ctx context.Context, listener net.Listener, server *http.Server, scheduler *collect.Scheduler) (status int) {
+func (a agent) serve(ctx context.Context, listener net.Listener, server *http.Server, runScheduler func(context.Context) int) (status int) {
 	apiLog := a.events.With("component", "api")
 	serveDone := make(chan struct{})
 	var serveErr error
@@ -224,25 +246,29 @@ func (a agent) serve(ctx context.Context, listener net.Listener, server *http.Se
 		defer close(serveDone)
 		serveErr = server.Serve(listener)
 	}()
-	collectCtx, stop := context.WithCancel(context.Background())
+	collectCtx, stop := context.WithCancel(ctx)
 	schedDone := make(chan struct{})
+	var schedStatus int
 	go func() {
 		defer close(schedDone)
-		scheduler.Run(collectCtx)
+		schedStatus = runScheduler(collectCtx)
 	}()
 
 	agentLog := a.events.With("component", "agent")
 	agentLog.Info("ready")
 	select {
 	case <-ctx.Done():
-		agentLog.Info("shutdown_requested", "reason", "signal")
-	case <-a.out.Failed():
-		a.emergency(a.out.Err())
-		status = 1
 	case <-serveDone:
+	case <-schedDone:
 	}
 
 	stop()
+	if err := a.out.Err(); err != nil {
+		a.emergency(err)
+		status = 1
+	} else if ctx.Err() != nil {
+		agentLog.Info("shutdown_requested", "reason", "signal")
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
@@ -256,6 +282,9 @@ func (a agent) serve(ctx context.Context, listener net.Listener, server *http.Se
 		status = 1
 	}
 	<-schedDone
+	if schedStatus != 0 {
+		return schedStatus
+	}
 	return status
 }
 

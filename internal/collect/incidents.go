@@ -16,11 +16,12 @@ type incidentKey struct {
 
 type incident struct {
 	first, next       time.Time
-	lastLoss          time.Time
+	lastLoss, retryAt time.Time
 	timeout           time.Duration
 	attempts, repeats int64
 	reason            postgres.Diagnostic
 	affected          map[string]bool
+	suspended         int
 	slowAttrs         []any
 }
 
@@ -40,30 +41,35 @@ func diagnose(result jobResult) postgres.Diagnostic {
 	return postgres.Diagnose(result.err)
 }
 
-func (r *reporter) failure(m config.Metric, result jobResult, d postgres.Diagnostic, now time.Time) []notice {
-	key := incidentKey{"collection_failed", m.Name}
-	if d.Connection {
-		key = incidentKey{event: "connection_lost"}
-	}
+func (r *reporter) recordFailure(key incidentKey, d postgres.Diagnostic, timeout time.Duration, now time.Time) (*incident, bool, []notice) {
 	var notices []notice
 	i := r.active[key]
 	if i == nil {
 		i = &incident{first: now}
 		r.active[key] = i
-		if d.Connection {
-			i.affected = make(map[string]bool)
-		}
 	}
 	changed := i.reason != d
 	if changed {
 		notices = i.remind(key, now, notices)
 		i.reason = d
-		i.timeout = result.timeout
+		i.timeout = timeout
 		i.repeats = 0
 		i.next = now.Add(time.Minute)
 	}
 	i.attempts++
+	return i, changed, notices
+}
+
+func (r *reporter) failure(m config.Metric, result jobResult, d postgres.Diagnostic, now time.Time) []notice {
+	key := incidentKey{"collection_failed", m.Name}
 	if d.Connection {
+		key = incidentKey{event: "connection_lost"}
+	}
+	i, changed, notices := r.recordFailure(key, d, result.timeout, now)
+	if d.Connection {
+		if i.affected == nil {
+			i.affected = make(map[string]bool)
+		}
 		i.affected[m.Name] = true
 		if result.queryEnd.After(i.lastLoss) {
 			i.lastLoss = result.queryEnd
@@ -128,10 +134,17 @@ func (i *incident) attrs(key incidentKey) []any {
 	if i.reason.SQLState != "" {
 		attrs = append(attrs, "sqlstate", i.reason.SQLState)
 	}
-	if i.affected != nil {
-		return append(attrs, "affected_metrics", len(i.affected))
+	if key.event == "connection_lost" {
+		if !i.retryAt.IsZero() {
+			attrs = append(attrs, "retryable", true, "connect_timeout_ms", millis(i.timeout))
+		}
+		return append(attrs, "affected_metrics", max(i.suspended, len(i.affected)))
 	}
 	return append(attrs, "metric", key.metric)
+}
+
+func (i *incident) outageTotals(now time.Time) []any {
+	return []any{"outage_ms", millis(now.Sub(i.first)), "failed_attempts", i.attempts}
 }
 
 func (i *incident) remind(key incidentKey, now time.Time, out []notice) []notice {
@@ -140,13 +153,17 @@ func (i *incident) remind(key incidentKey, now time.Time, out []notice) []notice
 	}
 	event := "collection_failure_repeated"
 	level := slog.LevelError
-	if i.affected != nil {
+	attrs := append(i.attrs(key), "repeats", i.repeats)
+	if key.event == "connection_lost" {
 		event = "connection_unavailable"
+		attrs = append(attrs, i.outageTotals(now)...)
+		if !i.retryAt.IsZero() {
+			attrs = append(attrs, "last_attempt_at", i.lastLoss, "next_attempt_at", i.retryAt)
+		}
 	} else if i.slowAttrs != nil {
 		event, level = "slow_query", slog.LevelInfo
 	}
-	attrs := append(i.attrs(key), "repeats", i.repeats)
-	if i.reason.Timeout {
+	if i.reason.Timeout && i.retryAt.IsZero() {
 		attrs = append(attrs, "query_timeout_ms", millis(i.timeout))
 	}
 	i.repeats = 0
@@ -165,10 +182,10 @@ func (r *reporter) recover(key incidentKey, now time.Time, out []notice) []notic
 		return append(out, notice{slog.LevelInfo, "query_performance_recovered", []any{"metric", key.metric, "slow_queries", i.attempts, "duration_ms", millis(now.Sub(i.first))}})
 	}
 	event := "collection_recovered"
-	attrs := []any{"outage_ms", millis(now.Sub(i.first)), "failed_attempts", i.attempts}
-	if i.affected != nil {
+	attrs := i.outageTotals(now)
+	if key.event == "connection_lost" {
 		event = "connection_restored"
-		attrs = append(attrs, "affected_metrics", len(i.affected))
+		attrs = append(attrs, "affected_metrics", max(i.suspended, len(i.affected)))
 	} else {
 		attrs = append(attrs, "metric", key.metric)
 	}

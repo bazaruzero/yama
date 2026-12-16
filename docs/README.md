@@ -6,8 +6,12 @@ PostgreSQL sample and check it with curl.
 ## Collect and query metrics
 
 - [Run the agent](agent.md) — configure the [PostgreSQL connection](agent.md#agent-settings),
+  [install a systemd service](agent.md#run-as-a-systemd-service),
   [schedule queries](agent.md#how-collection-is-scheduled) and
   [preserve history](agent.md#keep-history-across-restarts).
+- [Handle PostgreSQL outages](postgres-connections.md) — check [retry timing](postgres-connections.md#retry-timing),
+  [diagnose a rejected login](postgres-connections.md#when-the-agent-stops) and
+  [upgrade or roll back](agent.md#upgrade-and-rollback).
 - [Read agent logs](logging.md) — [investigate missing samples](logging.md#investigate-a-missing-sample),
   [interpret statistics](logging.md#read-a-report) and [manage archives](logging.md#manage-archives).
 - [Define metrics](metrics.md) — [add an active sessions query and panel](metrics.md#show-active-sessions),

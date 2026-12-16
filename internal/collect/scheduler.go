@@ -97,6 +97,15 @@ func (s *Scheduler) ConfigureLogging(cfg config.LogConfig, stats *slog.Logger) {
 // Pending-but-unstarted jobs at cancellation are discarded; those metrics
 // resume on their next due cycle.
 func (s *Scheduler) Run(ctx context.Context) {
+	enabled, r, finish := s.startReports(ctx)
+	defer finish()
+	if len(enabled) == 0 && !s.logCfg.Stats.Enabled {
+		return
+	}
+	s.runPeriod(ctx, enabled, r, nil)
+}
+
+func (s *Scheduler) startReports(ctx context.Context) ([]config.Metric, *reporter, func()) {
 	enabled := make([]config.Metric, 0, len(s.metrics))
 	for _, m := range s.metrics {
 		if !m.IsEnabled() {
@@ -105,21 +114,40 @@ func (s *Scheduler) Run(ctx context.Context) {
 		enabled = append(enabled, m)
 	}
 	r := newReporter(s.logCfg, s.log, s.stats, len(enabled))
-	defer r.alarm.Stop()
-	if len(enabled) == 0 && !s.logCfg.Stats.Enabled {
-		return
-	}
-	var workerWG sync.WaitGroup
-	workerWG.Go(func() { r.run(ctx) })
-	defer func() {
-		workerWG.Wait()
+	ctx, stop := context.WithCancel(ctx)
+	var reports sync.WaitGroup
+	reports.Go(func() { r.run(ctx) })
+	return enabled, r, func() {
+		stop()
+		reports.Wait()
+		r.alarm.Stop()
 		r.report(true)
-	}()
+	}
+}
+
+// Each verified pool gets its own queue and cadence. Discard pending jobs
+// and drain active workers before the caller closes the pool.
+func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *reporter, failed <-chan struct{}) {
 	if len(enabled) == 0 {
-		<-ctx.Done()
+		select {
+		case <-ctx.Done():
+		case <-failed:
+		}
 		return
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
+	var workerWG sync.WaitGroup
+	defer workerWG.Wait()
+	defer cancel()
+	stopped := func() bool {
+		select {
+		case <-failed:
+			return true
+		default:
+			return ctx.Err() != nil
+		}
+	}
 	d := newDispatch(len(enabled))
 
 	workers := s.maxConns
@@ -135,8 +163,8 @@ func (s *Scheduler) Run(ctx context.Context) {
 				select {
 				case <-ctx.Done():
 					return
-				case job, ok := <-d.ch:
-					if !ok || ctx.Err() != nil {
+				case job := <-d.ch:
+					if stopped() {
 						return
 					}
 					s.collectAndLog(ctx, job, r)
@@ -151,6 +179,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 		x := time.Now().UTC()
 		enqueued, skipped := 0, 0
 		for _, m := range enabled {
+			if stopped() {
+				return
+			}
 			lastT, seen := last[m.Name]
 			if seen && x.Sub(lastT) < m.EffectiveInterval(s.global) {
 				continue // not due this cycle
@@ -196,7 +227,9 @@ func (s *Scheduler) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			close(d.ch)
+			return
+		case <-failed:
+			timer.Stop()
 			return
 		case <-timer.C:
 			runCycle()

@@ -110,7 +110,7 @@ time=2026-12-15T09:10:00.123Z level=ERROR event=collection_failed instance=monit
 | Signal | What to check |
 | --- | --- |
 | `collection_failed` | Check `metric`, safe `cause` and PostgreSQL `sqlstate` when available. Check `query_timeout_ms` for a timeout. Query, validation and storage failures leave the job unsuccessful. Scheduling continues. |
-| `connection_lost` | Check the PostgreSQL source and network. Confirmed connection failures share one incident with an `affected_metrics` count. A timeout alone stays metric-specific. |
+| `connection_lost` | Collection is paused. [Follow the source outage](#follow-a-postgresql-outage) and check the planned retry. A metric timeout alone stays metric-specific. |
 | `skipped` above zero in `stats` | A previous job was still queued or running when due. Use DEBUG to find `collection_skipped` and its metric. Review [intervals and concurrency](agent.md#how-collection-is-scheduled). |
 | `slow_query` | The job succeeded. Client query time reached the configured percentage of its effective timeout, excluding storage. At 80%, 800 ms qualifies with a 1 s timeout. Set `slow_query_threshold_pct` to an integer from 0 to 100. Zero disables detection. |
 
@@ -120,10 +120,82 @@ ERROR, identical failures accumulate into one-minute notices with `repeats`
 reports the first slow success and groups further slow successes by minute.
 DEBUG shows each occurrence. These rules work independently of statistics.
 
-At INFO and DEBUG, `collection_recovered` and `connection_restored` give
-`failed_attempts` and `outage_ms`. A successful job with a query completed
-after the latest loss confirms connectivity. A faster success emits
-`query_performance_recovered` after a slow period.
+At INFO and DEBUG, a later successful job emits `collection_recovered`
+for that metric with `failed_attempts` and `outage_ms`. A faster success
+emits `query_performance_recovered` after a slow period.
+
+## Follow a PostgreSQL outage
+
+Look for `component=postgres` in the **agent** log. At INFO, `connected`
+means the initial connection check passed. The agent's `ready` event
+can also appear while PostgreSQL is unavailable. Check the
+[latest sample timestamp](api.md#read-a-series) to confirm collection.
+
+| Signal | Meaning |
+| --- | --- |
+| `connection_lost` (ERROR) | First temporary failure or changed cause. One incident covers the source. `affected_metrics` counts suspended metrics. `retryable=true`, `retry_in_ms` and `connect_timeout_ms` show the planned wait and attempt budget. |
+| `connection_unavailable` (ERROR) | At INFO or ERROR, a [minute reminder](#read-a-minute-reminder) groups repeated failures and shows the retry schedule. |
+| `reconnecting` (INFO) | A retry is starting. [Compare the planned and actual waits](#check-the-wait-before-a-retry) even when the agent groups repeated failures. |
+| `connection_restored` (INFO) | One verified recovery. `outage_ms` measures the incident and `failed_attempts` counts source failures, including failed reconnects. A late storage write cannot confirm recovery. |
+| `startup_failed` or `connection_failed` (ERROR) | A permanent PostgreSQL error on the initial attempt or a later login respectively. `retryable=false` and `exit_status` identify the decision immediately, even during repeat suppression. |
+
+At DEBUG, the collector adds `collection_interrupted` for each job that
+fails due to the outage. It includes `metric`, timings, timeout and query source.
+Use the PostgreSQL event's `cause` and available `sqlstate` to
+[diagnose the failure](postgres-connections.md#when-the-agent-stops).
+For example, `42501` on login stops the process with status 77. The same
+code in `collection_failed` above concerns one statement. Connection
+diagnostics exclude credentials, DSNs, raw driver and server messages,
+SQL and row contents. Keep [SQL disclosure disabled](#enable-detail-safely).
+
+### Check the wait before a retry
+
+At INFO and DEBUG, the agent logs one `reconnecting` event just before
+each retry. DEBUG also shows each temporary failure. ERROR hides retry
+starts. The initial connection and a wait canceled by shutdown produce
+no `reconnecting` event.
+
+| Field | Meaning |
+| --- | --- |
+| `retry_attempt` | Retry number within this outage. It starts at 1, continues across changes of cause and resets after verified recovery. |
+| `planned_delay_ms` | Wait selected after the previous failure, including any jitter. When that failure has a `connection_lost` record, this matches its `retry_in_ms`. |
+| `actual_delay_ms` | Elapsed milliseconds from that failure to this retry. A slow log write or a scheduling delay can extend the wait. Connection time is separate. |
+
+If the log rotates during an outage, check the previous files for the
+same `instance` as well as the [current file](#find-the-current-log).
+Rotation leaves the retry number and outage totals intact.
+
+### Read a minute reminder
+
+Only `connection_lost` gives the relative delay in `retry_in_ms`. A minute
+reminder can arrive partway through that wait. Use the following fields
+in `connection_unavailable` to see how far the outage has progressed.
+
+| Field | Meaning |
+| --- | --- |
+| `repeats` | Additional failures with the same cause in this window. A reminder or a change of cause starts a new window. A window with no repeats produces no reminder. |
+| `failed_attempts` | All failed attempts in this outage, including the initial loss and failures after a change of cause. |
+| `outage_ms` | Milliseconds from the initial loss to this reminder, including time spent waiting. |
+| `last_attempt_at` | UTC time when the most recent failed attempt finished, to the millisecond. |
+| `next_attempt_at` | Scheduled UTC start of the retry following that failure, to the millisecond. The [delay includes jitter](postgres-connections.md#retry-timing) when enabled. |
+
+For example, set both delays to `30s` and disable jitter. PostgreSQL is
+starting up and returns `57P03` twice. The first retry starts at
+`09:10:30.000Z` and takes 250 ms to fail. At INFO the PostgreSQL events
+through the first minute look like this.
+
+```text
+time=2026-12-15T09:10:00.000Z level=ERROR event=connection_lost instance=monitor:5432 component=postgres cause="PostgreSQL connection unavailable" sqlstate=57P03 retryable=true connect_timeout_ms=5000 affected_metrics=2 retry_in_ms=30000
+time=2026-12-15T09:10:30.000Z level=INFO event=reconnecting instance=monitor:5432 component=postgres retry_attempt=1 planned_delay_ms=30000 actual_delay_ms=30000
+time=2026-12-15T09:11:00.000Z level=ERROR event=connection_unavailable instance=monitor:5432 component=postgres cause="PostgreSQL connection unavailable" sqlstate=57P03 retryable=true connect_timeout_ms=5000 affected_metrics=2 repeats=1 outage_ms=60000 failed_attempts=2 last_attempt_at=2026-12-15T09:10:30.250Z next_attempt_at=2026-12-15T09:11:00.250Z
+```
+
+At ERROR only the first and last lines appear. At the reminder, only
+250 ms remain until the scheduled start of retry 2. If a retry
+is already running, `next_attempt_at` can be in the past. Both timestamps
+stay paired until the attempt finishes. A verified recovery closes the
+outage and resets the totals for the next one. If the next login returns
+`28P01`, expect `connection_failed` and exit 77.
 
 ## Read a report
 
@@ -135,12 +207,15 @@ Each window reports elapsed `interval` and enabled metric count, then
 resets the counters. Count each completed job once. A persisted multi
 query or empty dynamic snapshot counts as one success. Timeouts are part
 of `failed`, slow queries are part of `success`, and skips are separate.
-Grouped errors still count individually.
+Grouped job failures still count individually. Reporting continues during
+outages, including empty windows. Connection attempts, discarded work and
+unscheduled cycles add no jobs or skips. Recovery starts no new report
+window and produces no final report.
 
 Only successes contribute to client query average, maximum, slowest metric
 and average full collection time including storage. Without successes the
-timing fields disappear. Empty windows still produce reports. On SIGINT or
-SIGTERM the agent drains workers, excludes shutdown cancellations and
+timing fields disappear. On SIGINT or SIGTERM the agent drains workers,
+excludes shutdown cancellations and
 reports the partial window with `final=true`. Set `log.stats.enabled` to
 `false` to suppress periodic and final reports.
 
@@ -151,7 +226,7 @@ then `info`. Both configured levels must be valid.
 
 - `error` emits failures. Enabled INFO statistics still appear at every level.
 - `info` adds startup identity, configuration summaries, service state,
-  slow queries, recoveries and shutdown.
+  PostgreSQL retry starts, slow queries, recoveries and shutdown.
 - `debug` adds `cycle_started`, skips and per-job details. Compare
   `query_ms` with `collection_ms` in `collection_completed` and check
   `query_source` for inline or file SQL.
@@ -403,12 +478,13 @@ closed archive.
 
 For `yama-web`, see [dashboard startup and shutdown](#check-dashboard-startup-and-shutdown).
 
-Invalid agent settings produce `startup_failed` on stderr. A configured
+Missing or invalid agent settings produce `startup_failed` on stderr and
+exit 78. For missing settings `yama-web` still exits 1. A configured
 `sql_dir` must already exist before YAMA creates log directories.
 With `sql_dir` and file or both output, YAMA needs the complete list of
 SQL inputs before it can open the log safely. If it cannot load the metric
 definitions, it reports one `startup_failed` error on stderr and exits with
-status 1. Check the metrics path and correct the reported error.
+status 78. Check the metrics path and correct the reported error.
 
 Keep the log directory separate from configuration and SQL files. If a
 generated destination identifies either input YAML or an enabled metric's
@@ -420,16 +496,19 @@ Once the destination opens, check it for SQL file, storage, connection
 and API startup failures. Startup errors include build identity even at ERROR.
 Keep stderr available for `logging_failed`. Failure to create, open,
 write, rotate or close the active log causes a controlled exit with
-status 1 even in `both` mode. Check permissions and free space before
-restarting. Compression or cleanup errors emit `archive_maintenance_failed`
+status 1 even in `both` mode. A confirmed permanent login failure keeps
+its status 77 or 78 if logging also fails. Check permissions and free
+space before restarting. Compression or cleanup errors emit `archive_maintenance_failed`
 and service continues.
 
 ## Upgrade or downgrade
 
 For `yama-web`, follow the [dashboard migration steps](dashboard.md#dashboard-logging-in-030).
+For PostgreSQL retries and exit statuses, follow the
+[0.4.0 agent migration steps](agent.md#upgrade-and-rollback).
 
 Use [agent version](agent.md#check-the-agent-version) 0.2.0 or later for
-these settings. Configurations without `log.output` continue to use stderr.
+managed log files. Configurations without `log.output` continue to use stderr.
 Update filters to use `event` and use `stats` for routine successes.
 
 If an unreleased development build used `log.file`, stop it and remove that
@@ -438,5 +517,5 @@ names or set `log.file_mask`. Keep legacy files as historical logs outside
 the new filename namespace. Update any followers or shippers to use the
 numbered files and restart with the new settings.
 
-Before downgrading, remove the `agent` and `log` sections and restart with
-the older binary. History requires no migration.
+Before downgrading below 0.2.0, remove the `agent` and `log` sections and
+restart with the older binary. History requires no migration.

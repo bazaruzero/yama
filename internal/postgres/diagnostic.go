@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"regexp"
+	"strings"
 	"syscall"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,6 +22,14 @@ type Diagnostic struct {
 
 var sqlState = regexp.MustCompile("^[0-9A-Z]{5}$")
 
+func connectionLost(code string) bool {
+	switch code {
+	case "08000", "08001", "08003", "08004", "08006", "57P01", "57P02", "57P03":
+		return true
+	}
+	return false
+}
+
 // Diagnose classifies wrapped driver errors without exposing the driver's
 // free-form messages, connection parameters or query data.
 func Diagnose(err error) Diagnostic {
@@ -31,12 +41,19 @@ func Diagnose(err error) Diagnostic {
 	netErr, network := errors.AsType[net.Error](err)
 	_, connect := errors.AsType[*pgconn.ConnectError](err)
 	_, parse := errors.AsType[*pgconn.ParseConfigError](err)
+	failure, _ := errors.AsType[connectionError](err)
 	result, invalid := errors.AsType[resultError](err)
 	switch {
 	case errors.Is(err, context.Canceled):
 		d.Cause = "query canceled"
+		if connect || failure.probe {
+			d.Cause = "PostgreSQL connection canceled"
+		}
 	case errors.Is(err, context.DeadlineExceeded) || pgconn.Timeout(err) || network && netErr.Timeout():
 		d.Cause, d.Timeout = "query timeout", true
+		if connect || failure.probe {
+			d.Cause = "PostgreSQL connection timeout"
+		}
 	case parse:
 		d.Cause = "invalid PostgreSQL connection settings"
 	case server:
@@ -44,18 +61,25 @@ func Diagnose(err error) Diagnostic {
 		// The same server code may come from a metric query or from
 		// startup. A failed connection attempt independently confirms
 		// an outage even when the SQLSTATE is not connection-specific.
-		d.Connection = connect
-		switch d.SQLState {
-		case "08000", "08001", "08003", "08004", "08006", "57P01", "57P02", "57P03":
+		d.Connection = connect && !failure.partial
+		switch {
+		case connectionLost(d.SQLState):
 			d.Cause, d.Connection = "PostgreSQL connection unavailable", true
-		case "42501":
+		case d.SQLState == "42501":
 			d.Cause = "insufficient privilege"
-		case "28P01", "28000":
+		case strings.HasPrefix(d.SQLState, "28"):
 			d.Cause = "authentication failed"
-		case "57014":
+		case d.SQLState == "57014":
 			d.Cause = "query canceled"
+		case d.SQLState == "53300":
+			d.Cause = "PostgreSQL connection limit reached"
+		case d.SQLState == "3D000":
+			d.Cause = "PostgreSQL database does not exist"
 		}
+	case LoginStatus(err) == 78: // parse and server errors were handled above
+		d.Cause = "PostgreSQL TLS certificate verification failed"
 	case connect, errors.Is(err, pgconn.ErrConnClosed),
+		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),
 		errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET),
 		errors.Is(err, syscall.EPIPE), errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
 		d.Cause, d.Connection = "PostgreSQL connection unavailable", true

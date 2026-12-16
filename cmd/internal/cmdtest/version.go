@@ -56,7 +56,11 @@ func CheckVersionCommand(t *testing.T, program, secondaryFlag, configType string
 	t.Run("startup identity on config error", func(t *testing.T) {
 		stdout, stderr, err := run(t, "--config", "missing.yaml")
 		exit, failed := err.(*exec.ExitError)
-		if !failed || exit.ExitCode() != 1 || stdout != "" {
+		wantStatus := 1
+		if program == "yama" {
+			wantStatus = 78
+		}
+		if !failed || exit.ExitCode() != wantStatus || stdout != "" {
 			t.Fatalf("startup: exit=%v, stdout=%q, stderr=%q", err, stdout, stderr)
 		}
 		lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n")

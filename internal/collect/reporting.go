@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"sync"
@@ -22,6 +23,9 @@ type reporter struct {
 	events, stats       *slog.Logger
 	scheduler, postgres *slog.Logger
 	enabled             int
+	// Set between collection periods. Only a verified pool can resolve
+	// a supervised outage, and its supervisor reports the cause once.
+	sourceErr func() error
 
 	mu        sync.Mutex
 	window    window
@@ -88,6 +92,13 @@ func (r *reporter) observe(m config.Metric, result jobResult) {
 		if d.Timeout {
 			w.timeouts++
 		}
+		if r.sourceErr != nil && !result.storage && (d.Connection || errors.Is(result.err, r.sourceErr())) {
+			r.mu.Unlock()
+			if r.cfg.Level == "debug" {
+				r.events.Debug("collection_interrupted", append([]any{"metric", m.Name}, result.details(m)...)...)
+			}
+			return
+		}
 		r.unlockAndEmit(r.failure(m, result, d, now))
 		return
 	}
@@ -102,7 +113,7 @@ func (r *reporter) observe(m config.Metric, result jobResult) {
 	// worker loses connectivity. Only a newer query confirms recovery.
 	var out []notice
 	source := incidentKey{event: "connection_lost"}
-	if i := r.active[source]; i != nil && result.queryEnd.After(i.lastLoss) {
+	if i := r.active[source]; r.sourceErr == nil && i != nil && result.queryEnd.After(i.lastLoss) {
 		out = r.recover(source, now, out)
 	}
 	out = r.recover(incidentKey{"collection_failed", m.Name}, now, out)

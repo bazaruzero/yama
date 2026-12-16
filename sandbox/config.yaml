@@ -2,7 +2,7 @@ agent:
   name: "sandbox"
 
 postgres:
-  host: "localhost"
+  host: "172.19.90.210"
   port: 5415
   database: "mydb"
   user: "monitor"
@@ -10,6 +10,11 @@ postgres:
   sslmode: "prefer"
   application_name: "yama monitoring"
   max_db_connections: 2
+  connect_timeout: 5s
+  reconnect:
+    initial_delay: 2s
+    max_delay: 30s
+    jitter: true
 
 log:
   level: info

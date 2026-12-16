@@ -3,7 +3,8 @@
 [Documentation](README.md)
 
 [Version](#check-the-agent-version) · [Settings](#agent-settings) · [Start and stop](#start-and-stop) ·
-[Schedule](#how-collection-is-scheduled) · [Storage](#keep-history-across-restarts)
+[PostgreSQL outages](postgres-connections.md) · [systemd](#run-as-a-systemd-service) ·
+[Schedule](#how-collection-is-scheduled) · [Storage](#keep-history-across-restarts) · [Upgrades](#upgrade-and-rollback)
 
 Run one `yama` process per PostgreSQL target. It executes
 [metric queries](metrics.md), stores samples locally and serves the
@@ -70,17 +71,22 @@ the agent address and port in `webui.yaml` if using a dashboard.
 | `postgres.sslmode` | `prefer` | PostgreSQL connection SSL mode |
 | `postgres.application_name` | `PGAPPNAME`, then `yama monitoring` | Session name in `pg_stat_activity` |
 | `postgres.max_db_connections` | `1` | Maximum concurrent PostgreSQL connections, integer at least 1 |
+| `postgres.connect_timeout` | `5s` | Time limit for one connection attempt, including the initial ping |
+| `postgres.reconnect.initial_delay` | `2s` | First retry delay before jitter |
+| `postgres.reconnect.max_delay` | `30s` | Retry delay cap, at least `initial_delay` |
+| `postgres.reconnect.jitter` | `true` | Randomize each wait between half and all of the current delay |
 | `collector.interval` | `10s` | Default collection interval |
 | `collector.query_timeout` | `3s` | Default timeout per metric query |
 | `sql_dir` | Unset | Optional directory for query files, relative to the working directory if the path is relative |
 | `storage.data_dir` | `./data` | Writable Badger directory, relative to the working directory |
 | `api.listen` | `:8080` | HTTP listen address for the agent |
 
-Use positive durations such as `5s` or integer seconds. The global timeout
-must fit within the global interval. A metric's effective
+Use positive durations such as `5s` or integer seconds. The global query
+timeout must fit within the global interval. A metric's effective
 `query_timeout` must be at most its effective `interval`, after applying
 any overrides. For example, use `interval: 1s` and `query_timeout: 1s`
-together when the global timeout is `3s`.
+together when the global timeout is `3s`. The [connection and retry timers](postgres-connections.md#retry-timing)
+are independent and can exceed the collection interval.
 
 ## Start and stop
 
@@ -95,20 +101,105 @@ their default paths.
 
 ```sh
 ./bin/yama --config ./config.yaml --metrics ./metrics.yaml
+printf 'yama exit status %s\n' "$?"
 ```
 
-The agent validates both files and loads enabled SQL files before opening
-Badger and checking the PostgreSQL connection. A startup error exits the
-process. Check stderr for agent settings and log file errors. Once logging
-starts, [find the current log](logging.md#find-the-current-log) and check
-for `startup_failed` or `ready` at the default level. After startup,
-[check the sample time](api.md#read-a-series) and
-[investigate gaps](logging.md#investigate-a-missing-sample).
-A failed query leaves a gap and the scheduler tries again when due.
+The agent validates both files, loads enabled SQL files and opens Badger.
+It tries PostgreSQL once before opening the API. A temporary failure
+keeps the process running with readable history. During an outage at
+startup or later, collection waits for a verified connection, then starts
+a fresh cycle. Missed samples remain gaps. Even with `ready` in the log
+and **UP** on the dashboard, [check the latest sample time](api.md#read-a-series).
+
+| Exit | What to do |
+| --- | --- |
+| `0` | Normal stop. Start again when needed. |
+| `1` | Check operational failures such as an unwritable log, unavailable storage or a busy API port. |
+| `77` | PostgreSQL rejected access during login. Check the role, password, database access and applicable server rules before restarting. |
+| `78` | Check missing or invalid configuration, required SQL files, database name, certificate verification or another permanent login error. |
+
+Check stderr for early failures and [the current log](logging.md#find-the-current-log)
+for [connection events](logging.md#follow-a-postgresql-outage). Use the
+[PostgreSQL scenarios](postgres-connections.md) to identify the cause.
+After exit 77 or 78, fix it before running the command again. Each launch
+makes a fresh attempt. The agent reads credentials only at startup.
 
 Use Ctrl+C or send SIGTERM to stop. Wait for the process to exit before
-restarting it or copying the data directory. Shutdown cancels collection,
-waits for workers and closes storage.
+restarting it or copying the data directory. Shutdown interrupts retries,
+cancels collection, waits for workers and closes storage.
+
+## Run as a systemd service
+
+For a **new** Linux installation, create a dedicated system user and group
+named `yama` with no interactive login. From the built checkout, install
+the binary, protected inputs and writable data and log directories.
+Preserve existing files when [upgrading](#upgrade-and-rollback).
+
+```sh
+sudo install -o root -g root -m 0755 bin/yama /usr/local/bin/yama
+sudo install -d -o root -g yama -m 0750 /etc/yama /var/lib/yama
+sudo install -o root -g yama -m 0640 configs/config.yaml.example /etc/yama/config.yaml
+sudo install -o root -g yama -m 0640 configs/metrics.yaml.example /etc/yama/metrics.yaml
+sudo install -d -o yama -g yama -m 0700 /var/lib/yama/data /var/lib/yama/logs
+```
+
+Edit `/etc/yama/config.yaml` as root. Set the intended host, SSL mode,
+database and least-privilege PostgreSQL role. If needed, store
+`postgres.password` in this protected file. Keep secrets out of the
+unit, [service environment](https://man7.org/linux/man-pages/man5/systemd.exec.5.html),
+command line and shell history. Set `api.listen` to `"127.0.0.1:8080"` for
+local use and `log.output` to `stderr` for the journal. With file output,
+the example's `./logs` resolves under `/var/lib/yama`, as does `./data`.
+Give the service read access to any [SQL files](metrics.md#queries-in-sql-files)
+and their directory.
+
+Save the following as `/etc/systemd/system/yama.service` owned by root.
+
+```ini
+[Unit]
+Description=YAMA PostgreSQL monitoring agent
+After=network.target
+
+[Service]
+Type=simple
+User=yama
+Group=yama
+WorkingDirectory=/var/lib/yama
+ExecStart=/usr/local/bin/yama --config /etc/yama/config.yaml --metrics /etc/yama/metrics.yaml
+Restart=on-failure
+RestartSec=10s
+RestartPreventExitStatus=77 78
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Start the agent directly so systemd sees its exit status. Under these
+[restart rules](https://manpages.debian.org/trixie/systemd/systemd.service.5.en.html),
+an operational failure triggers a restart after ten seconds, subject to
+start limits. Exits 77 and 78 leave the unit **failed** without automatic
+restart. Keep them out of `SuccessExitStatus` so the failure remains visible.
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now yama.service
+sudo systemctl status yama.service
+sudo systemctl show yama.service -p Result -p ExecMainStatus -p NRestarts
+sudo journalctl -u yama.service -b -n 50 --no-pager
+```
+
+On failure, inspect `ExecMainStatus` and the journal or configured file.
+Correct the cause using the [exit table](#start-and-stop). Run
+`sudo systemctl daemon-reload` after unit edits, then
+`sudo systemctl restart yama.service`. Check status, logs and a fresh sample.
+Use `sudo systemctl stop yama.service` for a planned stop.
+
+**A manual start or a reboot with the unit enabled can try the same credentials
+again.** If repairs must wait across a reboot,
+[disable boot startup](https://man7.org/linux/man-pages/man1/systemctl.1.html) with
+`sudo systemctl disable --now yama.service`. After repair, enable and start
+it again. Check other supervisors and clients sharing the role separately.
 
 ## Finding agent sessions
 
@@ -131,9 +222,9 @@ ASCII characters.
 
 ## How collection is scheduled
 
-The first cycle starts immediately. On each wake the scheduler queues
-all enabled metrics that are due. Each inherits `collector.interval`
-unless it sets its own `interval`. Every sample in a cycle carries the
+The first cycle starts immediately after PostgreSQL verification. On each
+wake the scheduler queues all enabled metrics that are due. Each inherits
+`collector.interval` unless it sets its own `interval`. Every sample in a cycle carries the
 same UTC wake time, even if some queries finish later.
 
 With `postgres.max_db_connections: 1`, queries run serially. Watch query
@@ -167,5 +258,21 @@ retention setting. Monitor free space on the data volume. For example,
 one series collected every ten seconds adds 8,640 points per full day
 of uninterrupted collection. A shorter chart window leaves stored data intact.
 
-Before upgrading older installations, review
-[backup and rollback steps](dashboard.md#upgrade-and-rollback).
+## Upgrade and rollback
+
+**0.4.0 changes agent startup and exit statuses.** Before upgrading from
+0.3.0, stop the agent and save the binary, unit, protected configuration
+and a backup of the closed data directory. Apply the [restart exclusions](#run-as-a-systemd-service)
+to every supervisor and reload systemd before starting the new binary.
+Check the target and SSL mode because [an explicit login denial ends fallback](postgres-connections.md#when-the-agent-stops).
+Update alerts to check sample age during outages. Existing YAML works
+with the new defaults. Check `yama --version`, start the service, and
+verify the exit policy, logs and sample timestamps. HTTP v1, history,
+source identity and dashboard behavior are unchanged.
+
+To return to 0.3.0, stop the agent, restore the previous binary and unit,
+and remove `postgres.connect_timeout` and the entire `postgres.reconnect`
+block before starting the older binary. Reload systemd, check access
+before restarting and verify samples. The older agent exits on temporary
+startup failure and can retry rejected logins. No data conversion is
+needed. For earlier versions see [backup and rollback steps](dashboard.md#upgrade-and-rollback).

@@ -83,7 +83,7 @@ func TestServiceLifecycle(t *testing.T) {
 		{"runtime failure", "info", "20ms", "ready", true, 1},
 		{"last write failure", "info", "1h", "stats", true, 1},
 		{"listen failure", "info", "1h", "", false, 1},
-		{"connection failure", "info", "1h", "", false, 1},
+		{"connection failure", "info", "1h", "", false, 77},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -135,12 +135,16 @@ log:
 				if strings.Count(got, "event=logging_failed ") != 1 || !strings.Contains(got, "rotate log") {
 					t.Errorf("fatal log error: %s", got)
 				}
-			case tc.status == 1:
+			case tc.status != 0:
 				if !strings.Contains(got, "event=startup_failed ") || strings.Contains(got, "event=ready ") || strings.Contains(got, "event=stats ") {
 					t.Errorf("startup failure: %s", got)
 				}
-				if tc.name == "connection failure" && !strings.Contains(got, "sqlstate=28P01") {
-					t.Errorf("missing sqlstate: %s", got)
+				if tc.name == "connection failure" {
+					for _, field := range []string{"sqlstate=28P01", "retryable=false", "exit_status=77", "authentication", "password"} {
+						if !strings.Contains(got, field) {
+							t.Errorf("missing %s: %s", field, got)
+						}
+					}
 				}
 			case tc.level == "error":
 				if strings.Count(got, "final=true") != 1 || strings.Count(got, "event=stats ") != strings.Count(got, "\n") {

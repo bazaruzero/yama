@@ -12,8 +12,12 @@ The system SHALL connect to the monitored PostgreSQL instance using the connecti
 - **THEN** the agent establishes the connection and begins scheduled collection
 
 #### Scenario: Unreachable database
-- **WHEN** PostgreSQL is unreachable or credentials are invalid at startup
-- **THEN** the agent exits with a non-zero status and an error describing the connection failure
+- **WHEN** PostgreSQL is temporarily unreachable at startup
+- **THEN** the agent keeps its history API available while waiting for connectivity and starts collection automatically on success
+
+#### Scenario: Rejected login at startup
+- **WHEN** PostgreSQL rejects authentication during startup
+- **THEN** the agent exits with status 77 without any further login attempt
 
 #### Scenario: All agent connections are identifiable
 - **WHEN** two concurrent collections use separate sessions with the effective name `yama production`
@@ -28,7 +32,7 @@ The system SHALL connect to the monitored PostgreSQL instance using the connecti
 - **THEN** new sessions use the new name and the same source history remains available
 
 ### Requirement: Scheduled collection
-The system SHALL organize collection into cycles driven by the global collection interval: at each cycle wake at time X the agent SHALL determine every enabled metric that is due (time since the metric's last collection is at least its effective interval) and collect all of them within that cycle. Disabled metrics SHALL NOT be executed. Within a cycle, collections SHALL be executed over at most `max_db_connections` (default 1) concurrent connections; with the default of 1 the cycle executes metrics one by one in configuration order.
+While connected, the system SHALL organize collection into cycles driven by the global collection interval: at each cycle wake at time X the agent SHALL determine every enabled metric that is due (time since the metric's last collection is at least its effective interval) and collect all of them within that cycle. Disabled metrics SHALL NOT be executed. Within a cycle, collections SHALL be executed over at most `max_db_connections` (default 1) concurrent connections; with the default of 1 the cycle executes metrics one by one in configuration order.
 
 All data points produced in a single cycle SHALL carry the same timestamp: the cycle wake time X in UTC, not individual query completion times.
 
@@ -82,7 +86,7 @@ A metric of type `multi` MUST return exactly one row with one or more numeric co
 - **THEN** a data point with the metric name, type, value, and current UTC timestamp is passed to storage
 
 #### Scenario: Query failure does not stop collection
-- **WHEN** a metric query fails (SQL error, timeout, or lost connection)
+- **WHEN** a metric query fails with a statement error or query timeout
 - **THEN** the failure is reported with a reason and metric name or as part of a confirmed source outage, no data point is produced for that run, and future scheduled executions of that and other metrics continue
 
 #### Scenario: Unexpected result shape
@@ -128,7 +132,7 @@ On receiving SIGINT or SIGTERM the system SHALL stop scheduling new collections,
 - **THEN** the in-flight query is allowed to complete or is cancelled after a bounded timeout, and the agent exits cleanly
 
 ### Requirement: Per-metric query execution timeout
-Each metric query execution SHALL be bounded by that metric's effective query timeout: the metric's own `query_timeout` when configured, otherwise the global `collector.query_timeout`. A query still running when its effective timeout elapses SHALL be cancelled and treated as a failed collection for that metric — logged with the metric name under the agent incident policy, no data point produced, future scheduled executions unaffected. Per-metric timeouts take effect in both directions: a metric MAY run longer or shorter than the global timeout. The startup connectivity check SHALL remain bounded by the global `collector.query_timeout`, independent of any per-metric value.
+Each metric query execution SHALL be bounded by that metric's effective query timeout: the metric's own `query_timeout` when configured, otherwise the global `collector.query_timeout`. A query still running when its effective timeout elapses SHALL be cancelled and treated as a failed collection for that metric — logged with the metric name under the agent incident policy, no data point produced, future scheduled executions unaffected. Per-metric timeouts take effect in both directions: a metric MAY run longer or shorter than the global timeout. Connection attempts SHALL use the separate `postgres.connect_timeout` budget without extending a metric's deadline.
 
 #### Scenario: Slow metric with raised per-metric timeout collects successfully
 - **WHEN** a metric's query takes 5 seconds, the global `collector.query_timeout` is 3 seconds, and the metric sets `query_timeout: 10s`
@@ -143,8 +147,8 @@ Each metric query execution SHALL be bounded by that metric's effective query ti
 - **THEN** only the overriding metric is bounded by 30 seconds; the others remain bounded by 3 seconds
 
 #### Scenario: Startup connectivity check uses the global timeout
-- **WHEN** the agent starts with metrics that override `query_timeout` and verifies PostgreSQL connectivity
-- **THEN** the connectivity check is bounded by the global `collector.query_timeout`, not by any per-metric value
+- **WHEN** the agent uses a global postgres.connect_timeout of five seconds and query_timeout of one second
+- **THEN** each startup or recovery attempt has five seconds and each metric retains its one-second deadline
 
 ### Requirement: Source attribution at collection time
 Every new observation SHALL be bound to the source of the collecting agent's PostgreSQL connection. This applies to scalar gauges, counters, each multi-metric child, and complete dynamic snapshots including successful empty results. Collection SHALL preserve existing names, values, types, cycle timestamps, schedules, timeouts, and connection limits. A failed source-bound write SHALL count as a collection failure and SHALL follow existing failure reporting and subsequent scheduling behavior.
@@ -185,3 +189,72 @@ All rows SHALL validate before publication. The snapshot SHALL record the execut
 #### Scenario: Final cursor or storage failure
 - **WHEN** the cursor reports failure after yielding rows or the complete snapshot fails to store
 - **THEN** the run reports failure rather than a successful empty or partial result, and future runs continue
+
+### Requirement: First rejection stops further logins
+
+Across all metrics the agent SHALL allow only one physical login at a
+time while retaining concurrent work on established sessions. At any
+explicit class 28 or 42501 refusal during login it SHALL prevent further
+connections in this process, report the refusal once, shut down and exit
+77. Invalid settings, a missing database (3D000), certificate verification
+failure and unrecognized permanent server login errors SHALL exit 78
+without retries. A controlled signal stop SHALL exit 0 and ordinary
+operational failures SHALL exit 1.
+
+#### Scenario: Concurrent pool expansion after password rotation
+- **WHEN** several metrics require new connections and PostgreSQL returns 28P01 to one login
+- **THEN** the server sees one rejected login, including when the originating job already timed out
+- **AND** waiting workers and background pool activity cannot log in again
+
+#### Scenario: Transport or address fallback
+- **WHEN** a server returns 28000 with additional addresses or SSL modes available
+- **THEN** the agent stops after that response without trying another address or transport
+
+#### Scenario: Permission at different phases
+- **WHEN** a statement on an established connection raises 42501 or a class 28 error
+- **THEN** the failure remains local to that metric
+
+#### Scenario: Permanent settings
+- **WHEN** the configured database does not exist or the TLS certificate fails verification
+- **THEN** the agent reports a safe error and exits 78 without retry
+
+### Requirement: Shared recovery from a temporary outage
+
+The agent SHALL enforce one connection attempt budget including DNS,
+TCP, TLS, authentication, transport alternatives and initial ping.
+During network loss, connection timeout, PostgreSQL restart (57P01,
+57P02 or 57P03) or slot exhaustion at login (53300), one retry schedule
+SHALL govern the source indefinitely. Delay SHALL double after each
+failure up to max_delay, starting at initial_delay. With jitter enabled
+the actual wait SHALL lie between half the current delay and the full
+delay. Confirmed recovery SHALL reset the delay and start a fresh cycle.
+Collection SHALL suspend during the outage without backlog or backfill.
+History SHALL remain readable. Shutdown SHALL interrupt delays and
+connection attempts and release resources.
+
+#### Scenario: Partial capacity
+- **WHEN** another connection is refused with 53300 while established sessions remain usable
+- **THEN** existing sessions can continue collecting and further expansion attempts are throttled
+
+#### Scenario: Simultaneous disconnects
+- **WHEN** active workers lose the source during a server restart
+- **THEN** one recovery attempt runs at a time within the connection ceiling, regardless of the number of metrics
+- **AND** new samples resume at normal intervals with fresh timestamps after successful verification
+
+#### Scenario: Idle session lost between collections
+- **WHEN** PostgreSQL restarts between cycles and the next query detects that its idle session was lost
+- **THEN** the agent reports the outage and waits for the scheduled retry before opening a replacement connection
+- **AND** successful verification starts a fresh cycle
+
+#### Scenario: Slow successful login
+- **WHEN** a new pool takes over a second to connect within its timeout
+- **THEN** the agent verifies it with one initial ping before starting collection
+
+#### Scenario: Extended maintenance
+- **WHEN** attempts repeatedly time out with delays of 2s through 30s and jitter disabled
+- **THEN** delays are 2s, 4s, 8s, 16s, 30s and then 30s until success
+- **AND** the next outage begins again at 2s
+
+#### Scenario: Interrupted startup
+- **WHEN** the agent receives SIGTERM during an attempt or a retry delay
+- **THEN** it cancels the wait promptly and exits cleanly

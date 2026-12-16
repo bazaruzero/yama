@@ -1,0 +1,200 @@
+## MODIFIED Requirements
+
+### Requirement: PostgreSQL connectivity
+The system SHALL connect to the monitored PostgreSQL instance using the connection fields (host, port, database, user, password, sslmode) from the agent config at startup, and SHALL verify connectivity before starting collection. The agent SHALL send its effective `application_name` when establishing every PostgreSQL session, including additional and replacement connections. Changing the name alone SHALL preserve source identity, connection limits and collection behavior.
+
+#### Scenario: Successful connection
+- **WHEN** the agent starts with a reachable PostgreSQL and valid credentials
+- **THEN** the agent establishes the connection and begins scheduled collection
+
+#### Scenario: Unreachable database
+- **WHEN** PostgreSQL is temporarily unreachable at startup
+- **THEN** the agent keeps its history API available while waiting for connectivity and starts collection automatically on success
+
+#### Scenario: Rejected login at startup
+- **WHEN** PostgreSQL rejects authentication during startup
+- **THEN** the agent exits with status 77 without any further login attempt
+
+#### Scenario: All agent connections are identifiable
+- **WHEN** two concurrent collections use separate sessions with the effective name `yama production`
+- **THEN** both sessions show `yama production` in `pg_stat_activity.application_name` while collecting
+
+#### Scenario: New connection after a disconnect
+- **WHEN** the agent opens a replacement connection after losing a session
+- **THEN** the replacement uses the same application name from connection startup
+
+#### Scenario: Rename the agent on the same database
+- **WHEN** the agent restarts with only its application name changed
+- **THEN** new sessions use the new name and the same source history remains available
+
+### Requirement: Scheduled collection
+While connected, the system SHALL organize collection into cycles driven by the global collection interval: at each cycle wake at time X the agent SHALL determine every enabled metric that is due (time since the metric's last collection is at least its effective interval) and collect all of them within that cycle. Disabled metrics SHALL NOT be executed. Within a cycle, collections SHALL be executed over at most `max_db_connections` (default 1) concurrent connections; with the default of 1 the cycle executes metrics one by one in configuration order.
+
+All data points produced in a single cycle SHALL carry the same timestamp: the cycle wake time X in UTC, not individual query completion times.
+
+A metric whose effective interval is shorter than the global interval SHALL be collected more frequently than the global cadence: after each cycle the scheduler SHALL set its wake timer to the earliest next due time among all enabled metrics (its own last collection time plus its effective interval), so every metric is collected at approximately its own effective interval — never delayed by a grid step or another metric's cadence. A metric whose effective interval is longer than the global interval SHALL only be collected when due — intermediate cycles MUST NOT collect it redundantly.
+
+When a metric's collection from a previous cycle is still queued or executing at the next cycle in which it is due, the system SHALL NOT enqueue a duplicate collection; that metric resumes on its subsequent due cycles. The number of concurrent PostgreSQL connections SHALL NOT exceed `max_db_connections` at any point in time.
+
+#### Scenario: Enabled metric collected on schedule
+- **WHEN** a metric is enabled with an effective interval of 5 seconds
+- **THEN** its query is executed approximately every 5 seconds while the agent runs
+
+#### Scenario: Disabled metric never collected
+- **WHEN** a metric is defined with the enabled flag set to false
+- **THEN** its query is never executed
+
+#### Scenario: Cycle collects all due metrics with a shared timestamp
+- **WHEN** a cycle wakes at time X with 3 metrics due and `max_db_connections` is 1
+- **THEN** all 3 metrics are collected one by one within the cycle, and all 3 resulting data points carry the identical timestamp X
+
+#### Scenario: Concurrent connections bounded by configuration
+- **WHEN** 100 metrics become due in the same cycle and `max_db_connections` is 2
+- **THEN** all metrics are collected in that cycle using at most 2 concurrent PostgreSQL connections, and every metric produces a data point
+
+#### Scenario: Default single connection
+- **WHEN** `max_db_connections` is not set in the config and many metrics become due in the same cycle
+- **THEN** all collections in the cycle are executed serially over at most 1 concurrent PostgreSQL connection
+
+#### Scenario: Shorter per-metric interval collected more frequently
+- **WHEN** the global interval is 500ms and a metric overrides its interval to 100ms
+- **THEN** that metric is collected roughly every 100ms while metrics on the global interval are collected roughly every 500ms — the short-interval metric is neither skipped nor delayed to the global cadence
+
+#### Scenario: Longer per-metric interval not redundantly collected
+- **WHEN** the global interval is 50ms and a metric overrides its interval to 200ms
+- **THEN** that metric is collected only about once every 200ms, not on every 50ms cycle
+
+#### Scenario: No duplicate queueing under contention
+- **WHEN** a metric's collection job is still queued or running and a later cycle in which it is due fires
+- **THEN** no duplicate collection is enqueued for that metric, and its following collection occurs on a subsequent due cycle
+
+### Requirement: Data point production
+Diagnostics in these requirements SHALL follow the agent logging policy for repeated failures, source outages and normal shutdown cancellations.
+
+Each successful scalar or multi query execution SHALL produce data point(s) containing: the metric name, the metric type, the numeric value(s) returned by the query, and the collection timestamp in UTC.
+
+A metric of type `counter` or `gauge` MUST return exactly one row with one numeric column to produce a data point, producing a single data point carrying the metric's name and type.
+
+A metric of type `multi` MUST return exactly one row with one or more numeric columns. Each column SHALL produce one data point named `<metric-name>.<column-name>` carrying the column's declared type (from the metric's `columns` map), the column's value, and the collection timestamp in UTC. All data points produced by one multi-metric execution SHALL carry the same collection timestamp. The set of column names returned by the query MUST exactly match the set of column names declared in the metric's `columns` map: a query returning a column that is not declared, or omitting a declared column, SHALL be treated as a failed collection for that metric — logged with the metric name and the mismatch, no data points produced for that run, and future scheduled executions unaffected. A multi-metric execution is one scheduled collection job: one query per due cycle, bounded by the metric's effective query timeout, occupying one connection slot.
+
+#### Scenario: Successful collection
+- **WHEN** a metric query executes successfully and returns one numeric value
+- **THEN** a data point with the metric name, type, value, and current UTC timestamp is passed to storage
+
+#### Scenario: Query failure does not stop collection
+- **WHEN** a metric query fails with a statement error or query timeout
+- **THEN** the failure is reported with a reason and metric name or as part of a confirmed source outage, no data point is produced for that run, and future scheduled executions of that and other metrics continue
+
+#### Scenario: Unexpected result shape
+- **WHEN** a scalar metric query returns zero rows, multiple rows, or a non-numeric value
+- **THEN** the run is treated as a query failure for that metric
+
+#### Scenario: Successful multi-metric collection
+- **WHEN** a multi metric's query returns one row with columns exactly matching its declared `columns` map
+- **THEN** one data point per column is passed to storage, each named `<metric-name>.<column-name>`, typed per the column's declaration, and all carrying the identical collection timestamp
+
+#### Scenario: Multi-metric with extra returned column fails the run
+- **WHEN** a multi metric's query returns a column not present in the declared `columns` map
+- **THEN** the run is treated as a failed collection: the mismatch is logged with the metric name and both column sets, no data points are produced for that run, and later runs of that and other metrics continue
+
+#### Scenario: Multi-metric with missing declared column fails the run
+- **WHEN** a multi metric's query omits a column declared in its `columns` map
+- **THEN** the run is treated as a failed collection: the mismatch is logged with the metric name and both column sets, no data points are produced for that run, and later runs of that and other metrics continue
+
+#### Scenario: Multi-metric with multiple rows fails the run
+- **WHEN** a multi metric's query returns more than one row
+- **THEN** the run is treated as a failed collection for that metric
+
+#### Scenario: Multi-metric is one scheduled job
+- **WHEN** a multi metric declaring three columns is due in a cycle
+- **THEN** exactly one query is executed for it in that cycle, and the resulting three data points carry the cycle's shared UTC timestamp
+
+### Requirement: Per-metric query execution timeout
+Each metric query execution SHALL be bounded by that metric's effective query timeout: the metric's own `query_timeout` when configured, otherwise the global `collector.query_timeout`. A query still running when its effective timeout elapses SHALL be cancelled and treated as a failed collection for that metric — logged with the metric name under the agent incident policy, no data point produced, future scheduled executions unaffected. Per-metric timeouts take effect in both directions: a metric MAY run longer or shorter than the global timeout. Connection attempts SHALL use the separate `postgres.connect_timeout` budget without extending a metric's deadline.
+
+#### Scenario: Slow metric with raised per-metric timeout collects successfully
+- **WHEN** a metric's query takes 5 seconds, the global `collector.query_timeout` is 3 seconds, and the metric sets `query_timeout: 10s`
+- **THEN** its query completes and a data point is stored
+
+#### Scenario: Heavy metric with tightened per-metric timeout is cut off
+- **WHEN** a metric's query takes 5 seconds, the global `collector.query_timeout` is 3 seconds, and the metric sets `query_timeout: 1s`
+- **THEN** its query is cancelled after 1 second, the failure is logged with the metric name, no data point is produced, and later runs of that and other metrics continue
+
+#### Scenario: Per-metric timeout does not affect other metrics
+- **WHEN** one metric sets `query_timeout: 30s` and other metrics omit it with the global timeout at 3 seconds
+- **THEN** only the overriding metric is bounded by 30 seconds; the others remain bounded by 3 seconds
+
+#### Scenario: Startup connectivity check uses the global timeout
+- **WHEN** the agent uses a global postgres.connect_timeout of five seconds and query_timeout of one second
+- **THEN** each startup or recovery attempt has five seconds and each metric retains its one-second deadline
+
+## ADDED Requirements
+
+### Requirement: First rejection stops further logins
+
+Across all metrics the agent SHALL allow only one physical login at a
+time while retaining concurrent work on established sessions. At any
+explicit class 28 or 42501 refusal during login it SHALL prevent further
+connections in this process, report the refusal once, shut down and exit
+77. Invalid settings, a missing database (3D000), certificate verification
+failure and unrecognized permanent server login errors SHALL exit 78
+without retries. A controlled signal stop SHALL exit 0 and ordinary
+operational failures SHALL exit 1.
+
+#### Scenario: Concurrent pool expansion after password rotation
+- **WHEN** several metrics require new connections and PostgreSQL returns 28P01 to one login
+- **THEN** the server sees one rejected login, including when the originating job already timed out
+- **AND** waiting workers and background pool activity cannot log in again
+
+#### Scenario: Transport or address fallback
+- **WHEN** a server returns 28000 with additional addresses or SSL modes available
+- **THEN** the agent stops after that response without trying another address or transport
+
+#### Scenario: Permission at different phases
+- **WHEN** a statement on an established connection raises 42501 or a class 28 error
+- **THEN** the failure remains local to that metric
+
+#### Scenario: Permanent settings
+- **WHEN** the configured database does not exist or the TLS certificate fails verification
+- **THEN** the agent reports a safe error and exits 78 without retry
+
+### Requirement: Shared recovery from a temporary outage
+
+The agent SHALL enforce one connection attempt budget including DNS,
+TCP, TLS, authentication, transport alternatives and initial ping.
+During network loss, connection timeout, PostgreSQL restart (57P01,
+57P02 or 57P03) or slot exhaustion at login (53300), one retry schedule
+SHALL govern the source indefinitely. Delay SHALL double after each
+failure up to max_delay, starting at initial_delay. With jitter enabled
+the actual wait SHALL lie between half the current delay and the full
+delay. Confirmed recovery SHALL reset the delay and start a fresh cycle.
+Collection SHALL suspend during the outage without backlog or backfill.
+History SHALL remain readable. Shutdown SHALL interrupt delays and
+connection attempts and release resources.
+
+#### Scenario: Partial capacity
+- **WHEN** another connection is refused with 53300 while established sessions remain usable
+- **THEN** existing sessions can continue collecting and further expansion attempts are throttled
+
+#### Scenario: Simultaneous disconnects
+- **WHEN** active workers lose the source during a server restart
+- **THEN** one recovery attempt runs at a time within the connection ceiling, regardless of the number of metrics
+- **AND** new samples resume at normal intervals with fresh timestamps after successful verification
+
+#### Scenario: Idle session lost between collections
+- **WHEN** PostgreSQL restarts between cycles and the next query detects that its idle session was lost
+- **THEN** the agent reports the outage and waits for the scheduled retry before opening a replacement connection
+- **AND** successful verification starts a fresh cycle
+
+#### Scenario: Slow successful login
+- **WHEN** a new pool takes over a second to connect within its timeout
+- **THEN** the agent verifies it with one initial ping before starting collection
+
+#### Scenario: Extended maintenance
+- **WHEN** attempts repeatedly time out with delays of 2s through 30s and jitter disabled
+- **THEN** delays are 2s, 4s, 8s, 16s, 30s and then 30s until success
+- **AND** the next outage begins again at 2s
+
+#### Scenario: Interrupted startup
+- **WHEN** the agent receives SIGTERM during an attempt or a retry delay
+- **THEN** it cancels the wait promptly and exits cleanly

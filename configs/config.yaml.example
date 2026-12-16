@@ -39,6 +39,12 @@ postgres:
   # A blank or omitted name falls back to PGAPPNAME, then "yama monitoring".
   # application_name: "yama"
   # max_db_connections: 1  # connection ceiling, integer at least 1
+  # These optional settings show the defaults. Use positive durations or integer seconds.
+  connect_timeout: 5s  # limit for one connection attempt, independent of query_timeout
+  reconnect:
+    initial_delay: 2s
+    max_delay: 30s     # must be at least initial_delay
+    jitter: true       # randomize each wait between half and all of the current delay
 
 # Use duration strings or integer seconds. Omitted settings use these defaults.
 # A metric can override either value in metrics.yaml. Its effective timeout

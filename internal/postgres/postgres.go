@@ -5,12 +5,13 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -18,6 +19,17 @@ import (
 // Pool wraps a pgx connection pool for the monitored database.
 type Pool struct {
 	pool *pgxpool.Pool
+
+	// Only physical session creation takes login. Established sessions
+	// can execute queries and report a loss while a login is in flight.
+	login                   sync.Mutex
+	timeout, expansionDelay time.Duration
+	nextExpansion           time.Time
+	verified                bool
+
+	mu     sync.Mutex
+	failed chan struct{}
+	err    error
 }
 
 // buildPoolConfig parses the connection string into a pgxpool config with
@@ -36,6 +48,8 @@ func buildPoolConfig(connStr string, maxConns int) (*pgxpool.Config, error) {
 // concurrent connections at cfg.MaxDBConnections (default 1), and verifies
 // connectivity with a ping bounded by timeout.
 func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration) (*Pool, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	connStr := fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s",
 		quoteConnValue(cfg.Host), cfg.Port, quoteConnValue(cfg.User), quoteConnValue(cfg.Database), quoteConnValue(cfg.SSLMode))
 	if cfg.Password != "" {
@@ -43,20 +57,33 @@ func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration)
 	}
 	poolCfg, err := buildPoolConfig(connStr, cfg.EffectiveMaxDBConnections())
 	if err != nil {
-		return nil, err
+		return nil, connectionError{cause: err, probe: true}
 	}
 	poolCfg.ConnConfig.RuntimeParams["application_name"] = cfg.ApplicationName
-	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	p := &Pool{
+		failed: make(chan struct{}), timeout: timeout,
+		expansionDelay: cfg.Reconnect.InitialDelay.Duration,
+	}
+	poolCfg.BeforeConnect = p.beforeConnect
+	// AfterConnect verifies startup. An extra ping on Acquire can silently
+	// replace a stale session before a query reports the loss to the supervisor.
+	poolCfg.ShouldPing = func(context.Context, pgxpool.ShouldPingParams) bool { return false }
+	p.pool, err = pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
-		return nil, fmt.Errorf("postgres: invalid connection config: %w", err)
+		return nil, connectionError{cause: pgconn.NewParseConfigError("", "invalid pool settings", err)}
 	}
-	pingCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("postgres: cannot connect to %s/%s: %w", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), cfg.Database, err)
+	// The first constructor includes the ping. Close waits for its final
+	// result even if Acquire returned early due to cancellation.
+	conn, err := p.pool.Acquire(ctx)
+	if err != nil {
+		p.Close()
+		if failure := p.Err(); LoginStatus(failure) != 0 {
+			return nil, failure
+		}
+		return nil, connectionError{cause: err, probe: true}
 	}
-	return &Pool{pool: pool}, nil
+	conn.Release()
+	return p, nil
 }
 
 // Close releases the connection pool.
@@ -81,7 +108,7 @@ func columnCountError(rows interface {
 // The query MUST return exactly one row with exactly one numeric column;
 // anything else is an error.
 func (p *Pool) QueryValue(ctx context.Context, query string) (float64, error) {
-	rows, err := p.pool.Query(ctx, query)
+	rows, err := p.query(ctx, query)
 	if err != nil {
 		return 0, fmt.Errorf("query failed: %w", err)
 	}
@@ -116,7 +143,7 @@ func (p *Pool) QueryValue(ctx context.Context, query string) (float64, error) {
 // map of column name to numeric value. The query MUST return exactly one
 // row with one or more columns, all numeric; anything else is an error.
 func (p *Pool) QueryRow(ctx context.Context, query string) (map[string]float64, error) {
-	rows, err := p.pool.Query(ctx, query)
+	rows, err := p.query(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("query failed: %w", err)
 	}

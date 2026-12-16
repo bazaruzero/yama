@@ -25,7 +25,42 @@ type PostgresConfig struct {
 	ApplicationName string `yaml:"application_name"`
 	// MaxDBConnections caps the number of concurrent PostgreSQL connections.
 	// nil means unset (defaults to 1); an explicit value below 1 is rejected.
-	MaxDBConnections *int `yaml:"max_db_connections"`
+	MaxDBConnections *int            `yaml:"max_db_connections"`
+	ConnectTimeout   Duration        `yaml:"-"`
+	Reconnect        ReconnectConfig `yaml:"-"`
+}
+
+// ReconnectConfig controls the delay between PostgreSQL connection attempts.
+type ReconnectConfig struct {
+	InitialDelay Duration
+	MaxDelay     Duration
+	Jitter       bool
+}
+
+func (p *PostgresConfig) loadTiming(timeout, reconnect *yaml.Node) error {
+	p.ConnectTimeout = Duration{5 * time.Second}
+	p.Reconnect = ReconnectConfig{
+		InitialDelay: Duration{2 * time.Second},
+		MaxDelay:     Duration{30 * time.Second},
+		Jitter:       true,
+	}
+	if !timeout.IsZero() {
+		if err := logDuration(&p.ConnectTimeout.Duration, false)(timeout, "postgres.connect_timeout"); err != nil {
+			return err
+		}
+	}
+	fields := logFields{
+		"initial_delay": logDuration(&p.Reconnect.InitialDelay.Duration, false),
+		"max_delay":     logDuration(&p.Reconnect.MaxDelay.Duration, false),
+		"jitter":        logBool(&p.Reconnect.Jitter),
+	}
+	if err := fields.read(reconnect, "postgres.reconnect"); err != nil {
+		return err
+	}
+	if p.Reconnect.MaxDelay.Duration < p.Reconnect.InitialDelay.Duration {
+		return fmt.Errorf("postgres.reconnect.max_delay must be at least postgres.reconnect.initial_delay")
+	}
+	return nil
 }
 
 // EffectiveMaxDBConnections returns the resolved connection ceiling,
@@ -55,7 +90,7 @@ type APIConfig struct {
 
 // AgentConfig is the root of the agent configuration file.
 type AgentConfig struct {
-	Postgres  PostgresConfig  `yaml:"postgres"`
+	Postgres  PostgresConfig  `yaml:"-"`
 	Collector CollectorConfig `yaml:"collector"`
 	Storage   StorageConfig   `yaml:"storage"`
 	API       APIConfig       `yaml:"api"`
@@ -90,6 +125,12 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		SQLDir      yaml.Node `yaml:"sql_dir"`
 		Identity    yaml.Node `yaml:"agent"`
 		Logging     yaml.Node `yaml:"log"`
+		// Keep timing fields as nodes to distinguish null from omission.
+		Postgres struct {
+			PostgresConfig `yaml:",inline"`
+			ConnectTimeout yaml.Node `yaml:"connect_timeout"`
+			Reconnect      yaml.Node `yaml:"reconnect"`
+		} `yaml:"postgres"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -97,6 +138,7 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		return nil, fmt.Errorf("parse agent config %q: %w", path, yamlDiagnostic(data, err))
 	}
 	cfg := file.AgentConfig
+	cfg.Postgres = file.Postgres.PostgresConfig
 	if cfg.Postgres.Port == 0 {
 		cfg.Postgres.Port = defaultPort
 	}
@@ -118,6 +160,9 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	}
 	if cfg.Postgres.MaxDBConnections != nil && *cfg.Postgres.MaxDBConnections < 1 {
 		return nil, fmt.Errorf("agent config %q: postgres.max_db_connections must be at least 1, got %d", path, *cfg.Postgres.MaxDBConnections)
+	}
+	if err := cfg.Postgres.loadTiming(&file.Postgres.ConnectTimeout, &file.Postgres.Reconnect); err != nil {
+		return nil, fmt.Errorf("agent config %q: %w", path, err)
 	}
 	if cfg.Postgres.Database == "" {
 		cfg.Postgres.Database = defaultDatabase

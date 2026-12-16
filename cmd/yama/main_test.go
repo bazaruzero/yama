@@ -40,7 +40,7 @@ func TestRunUsesGeneratedLogName(t *testing.T) {
 			writeFile(t, "config.yaml", tc.config)
 			writeFile(t, "metrics.yaml", testMetrics)
 			var stderr bytes.Buffer
-			if status := runAgent(t.Context(), &stderr); status != 1 || stderr.Len() != 0 {
+			if status := runAgent(t.Context(), &stderr); status != 78 || stderr.Len() != 0 {
 				t.Fatalf("status=%d stderr=%s", status, &stderr)
 			}
 			file := fmt.Sprintf(tc.file, time.Now().UTC().Format(time.DateOnly))
@@ -87,7 +87,7 @@ func TestRunRequiresSQLDirectoryBeforeFileLogging(t *testing.T) {
 			writeFile(t, "config.yaml", cfg+"log: {output: file, dir: queries, format: json}\n")
 			writeFile(t, "metrics.yaml", "metrics: [{name: sample, type: gauge, query: SELECT 1}]\n")
 			var stderr bytes.Buffer
-			if status := runAgent(t.Context(), &stderr); status != 1 {
+			if status := runAgent(t.Context(), &stderr); status != 78 {
 				t.Fatalf("status=%d", status)
 			}
 			if _, err := os.Stat("queries"); scenario == "missing" && !os.IsNotExist(err) {
@@ -306,7 +306,7 @@ func TestRunInvalidMetricsBeforeFileLogging(t *testing.T) {
 			}
 			writeFile(t, "config.yaml", testAgent+"log: {output: "+tc.output+", format: "+tc.format+", dir: ., file_mask: 'yama-{agent.name}-{date}-{seq}.sql'}\n")
 			var stderr bytes.Buffer
-			if status := runAgent(t.Context(), &stderr); status != 1 {
+			if status := runAgent(t.Context(), &stderr); status != 78 {
 				t.Fatalf("status=%d", status)
 			}
 			for _, p := range []string{".yama-test-agent.yama-lock", ".yama-test-agent.yama-start", "data"} {
@@ -348,7 +348,7 @@ func TestRunInvalidMetricsWithoutSQLDirectory(t *testing.T) {
 	writeFile(t, "config.yaml", cfg+"log: {output: file, dir: .}\n")
 	writeFile(t, "metrics.yaml", "metrics: [\n")
 	var stderr bytes.Buffer
-	if status := runAgent(t.Context(), &stderr); status != 1 || stderr.Len() != 0 {
+	if status := runAgent(t.Context(), &stderr); status != 78 || stderr.Len() != 0 {
 		t.Fatalf("status=%d stderr=%s", status, &stderr)
 	}
 	if data, err := os.ReadFile(agentLog()); err != nil || !bytes.Contains(data, []byte("event=startup_failed")) || !bytes.Contains(data, []byte("metrics.yaml")) {
@@ -418,7 +418,7 @@ func TestRunRejectsMissingSQLFileBeforeStorage(t *testing.T) {
 	writeFile(t, "config.yaml", testAgent+"log: {format: json, output: file, dir: ., level: error}\n")
 	writeFile(t, "metrics.yaml", testMetrics)
 	var stderr bytes.Buffer
-	if status := runAgent(t.Context(), &stderr); status != 1 || stderr.Len() != 0 {
+	if status := runAgent(t.Context(), &stderr); status != 78 || stderr.Len() != 0 {
 		t.Fatalf("status=%d stderr=%s", status, &stderr)
 	}
 	if _, err := os.Stat("data"); !os.IsNotExist(err) {
@@ -520,19 +520,23 @@ func TestRunSQLLogging(t *testing.T) {
 
 func TestStartupFailures(t *testing.T) {
 	t.Setenv("YAMA_LOG_LEVEL", "")
-	for _, tc := range []struct{ cfg, field string }{
-		{"postgres:\n  port: secret\n", "port"},
-		{testAgent + "log: {output: file, dir: config.yaml}\n", "log.dir"},
-		{testAgent + "log: {output: file, file: old.log}\n", "log.file"},
-		{testAgent + "log: {output: file, dir: ., file_mask: secret}\n", "log.file_mask"},
-		{"postgres: {host: localhost, user: secret, password: secret, sslmode: invalid_secret}\n", "PostgreSQL"},
+	for _, tc := range []struct {
+		cfg, field string
+		status     int
+	}{
+		{"postgres:\n  port: secret\n", "port", 78},
+		{"postgres: {host: localhost, user: secret, connect_timeout: 0}\n", "postgres.connect_timeout", 78},
+		{testAgent + "log: {output: file, dir: config.yaml}\n", "log.dir", 1},
+		{testAgent + "log: {output: file, file: old.log}\n", "log.file", 78},
+		{testAgent + "log: {output: file, dir: ., file_mask: secret}\n", "log.file_mask", 78},
+		{"postgres: {host: localhost, user: secret, password: secret, sslmode: invalid_secret}\n", "PostgreSQL", 78},
 	} {
 		t.Chdir(t.TempDir())
 		writeFile(t, "config.yaml", tc.cfg)
 		writeFile(t, "metrics.yaml", "metrics: []\n")
 		var stderr bytes.Buffer
-		if runAgent(t.Context(), &stderr) != 1 {
-			t.Fatal("expected failure")
+		if status := runAgent(t.Context(), &stderr); status != tc.status {
+			t.Errorf("status = %d, want %d for %s", status, tc.status, tc.field)
 		}
 		got := stderr.String()
 		if strings.Contains(got, "secret") || strings.Count(got, "level=ERROR") != 1 || !strings.Contains(got, tc.field) ||

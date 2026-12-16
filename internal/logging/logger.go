@@ -37,7 +37,7 @@ func recordAttribute(groups []string, attr slog.Attr) slog.Attr {
 		switch attr.Key {
 		case slog.MessageKey:
 			attr.Key = "event"
-		case slog.TimeKey:
+		case slog.TimeKey, "last_attempt_at", "next_attempt_at":
 			if attr.Value.Kind() == slog.KindTime {
 				attr.Value = slog.StringValue(attr.Value.Time().UTC().Format("2006-01-02T15:04:05.000Z"))
 			}

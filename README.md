@@ -9,6 +9,10 @@ one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+**Upgrading to 0.4.0?** [Update your restart policy](docs/agent.md#upgrade-and-rollback)
+before deploying. The agent retries temporary PostgreSQL outages itself.
+Automatic restarts after exit 77 or 78 can repeat a rejected login.
+
 ## Quick Start
 
 You need Go 1.27.1, Make, Bash, curl and a PostgreSQL role that can connect
@@ -52,7 +56,9 @@ curl -fsS http://127.0.0.1:8080/api/v1/metrics/select_1/data
 
 The example runs `SELECT 1` every 10 seconds. Look for a recent timestamp
 and `"value":1` in the JSON array. If you get `[]`, wait 10 seconds and retry.
-If it stays empty, [find the current log](docs/logging.md#find-the-current-log)
+If the first connection fails temporarily, the API can serve old samples
+while the agent [waits for PostgreSQL](docs/postgres-connections.md).
+If samples stay empty or stale, [find the current log](docs/logging.md#find-the-current-log)
 and [check for failures and skips](docs/logging.md#investigate-a-missing-sample).
 The example writes numbered files in `./logs`. Omit `log.output` to use stderr.
 Check terminal 1 for early startup or log file errors.

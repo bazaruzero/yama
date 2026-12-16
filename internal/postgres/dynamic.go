@@ -12,7 +12,7 @@ import (
 // QueryDynamic returns the complete result of a category/value query after
 // verifying its column metadata and every row.
 func (p *Pool) QueryDynamic(ctx context.Context, query, keyColumn, valueColumn string) ([]dynamic.Observation, error) {
-	rows, err := p.pool.Query(ctx, query)
+	rows, err := p.query(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("query failed: %w", err)
 	}
