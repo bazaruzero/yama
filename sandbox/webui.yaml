@@ -23,7 +23,23 @@ agents:
 #  port: 8080          # the agent's api.listen port
 
 ui:
+  name: ""            # optional log identity, defaults to hostname and listen port
   listen: ":8089"     # dashboard listen address
+
+log:
+  level: info
+  output: file
+  dir: "./logs"
+  file_mask: "yama-web-{ui.name}-{date}-{seq}.log"
+  format: text
+
+  rotation:
+    enabled: true
+    interval: 24h
+    max_size: 100MB
+    retention: 7d
+    max_total_size: 1GB
+    compress: true
 
 refresh:
   interval: 5s        # automatic panel refresh interval

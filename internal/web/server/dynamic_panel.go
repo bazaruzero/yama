@@ -101,7 +101,9 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 
 	family := view.Graph.Family
 	plot := chart.NewDynamicPlot(family, filter.visible, window)
+	finish := s.observe(ctx, "family", view.Graph.Name, family)
 	err := s.foldDynamicHistory(ctx, plot, sourceID, family, window.From, window.To)
+	finish(err)
 	var rendered chart.View
 	var snapshot []byte
 	var zoomErr error
@@ -128,7 +130,6 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 		default:
 			view.Message = "Data unavailable"
 		}
-		s.log.Debug("dynamic panel fetch failed", "graph", view.Graph.Name, "family", family, "error", err)
 		return view
 	}
 
@@ -143,7 +144,7 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 		view.ShowAllDynamicSeries = !plot.HasSelectedReadings()
 	}
 	if zoomErr != nil {
-		s.log.Warn("dynamic panel zoom snapshot encoding failed", "graph", view.Graph.Name, "from", window.From, "to", window.To, "error", zoomErr)
+		s.zoomFailure(ctx, view.Graph)
 	} else {
 		// ZoomSnapshot escapes markup-sensitive bytes during JSON encoding.
 		view.DynamicZoomData = template.JS(snapshot)

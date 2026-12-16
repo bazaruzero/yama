@@ -17,4 +17,4 @@ nohup ../bin/yama -config config.yaml -metrics metrics.yaml </dev/null >/dev/nul
 nohup ../bin/yama -config config_uat.yaml -metrics metrics.yaml </dev/null >/dev/null 2>&1 &
 
 # Start dashboard
-nohup ../bin/yama-web -config webui.yaml -graphs graphs.yaml </dev/null >>./logs/yama-web.log 2>&1 &
+nohup ../bin/yama-web -config webui.yaml -graphs graphs.yaml </dev/null >/dev/null 2>&1 &

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
+	webconfig "github.com/bazaruzero/yama/internal/web/config"
 )
 
 func checkErr(t *testing.T, err error) {
@@ -191,5 +192,50 @@ func TestSupportFilesCannotBeInputs(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestDashboardGraphProtection(t *testing.T) {
+	t.Setenv("YAMA_WEB_LOG_LEVEL", "")
+	const graphData = "graphs: []\n"
+	for _, tc := range []struct {
+		input   string
+		archive bool
+	}{
+		{".yama-web-ops.yama-lock", false},
+		{".yama-web-ops.yama-start", false},
+		{"yama-web-ops-2025-01-02-1.log", false},
+		{"yama-web-ops-2025-01-01-1.log", true},
+		{"yama-web-ops-2025-01-01-1.log.gz", true},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "webui.yaml")
+			settings := fmt.Sprintf("ui: {name: ops}\nlog: {output: file, dir: %q}\nagents: {db: {host: pg, graphs: %q}}", dir, tc.input)
+			checkErr(t, os.WriteFile(path, []byte(settings), 0600))
+			graph := filepath.Join(dir, tc.input)
+			checkErr(t, os.WriteFile(graph, []byte(graphData), 0600))
+			cfg, err := webconfig.LoadSystem(path)
+			checkErr(t, err)
+			inputs, err := cfg.LogInputs(path, "graphs.yaml")
+			checkErr(t, err)
+			if tc.archive {
+				checkErr(t, os.Chtimes(graph, time.Unix(0, 0), time.Unix(0, 0)))
+			}
+			out, err := openFixture(cfg.Log, io.Discard, inputs...)
+			if out != nil {
+				defer out.Close()
+			}
+			if tc.archive {
+				checkErr(t, err)
+				writeLog(t, out, "record")
+				checkErr(t, out.maintain(t.Context()))
+			} else if !errors.Is(err, errInput) {
+				t.Fatalf("expected graph conflict, got %v", err)
+			}
+			if contents(t, graph) != graphData {
+				t.Fatal("modified per-agent graph file")
+			}
+		})
 	}
 }

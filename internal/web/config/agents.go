@@ -12,10 +12,65 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/bazaruzero/yama/internal/config"
 	"gopkg.in/yaml.v3"
 )
 
-var agentID = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+// Only echo ordinary identifiers in errors. A malformed key may contain a URL.
+var identifier = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
+
+// AgentGraphError identifies the configured agent whose graphs failed to load.
+type AgentGraphError struct {
+	AgentID string
+	Err     error
+}
+
+func (e *AgentGraphError) Error() string {
+	return fmt.Sprintf("agent %q: %v", e.AgentID, e.Err)
+}
+
+// Unwrap exposes the underlying configuration error.
+func (e *AgentGraphError) Unwrap() error { return e.Err }
+
+func graphPath(configPath, graphsPath, override string) (string, error) {
+	if override != "" {
+		graphsPath = override
+		if !filepath.IsAbs(graphsPath) {
+			graphsPath = filepath.Join(filepath.Dir(configPath), graphsPath)
+		}
+	}
+	path, err := filepath.Abs(graphsPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve graphs config %q: %w", DiagnosticPath(graphsPath), fileCause(err))
+	}
+	return path, nil
+}
+
+// LogInputs protects the system file, CLI graphs and each graph override
+// from log creation, rotation and archive maintenance.
+func (cfg *SystemConfig) LogInputs(configPath, graphsPath string) ([]string, error) {
+	common, err := graphPath(configPath, graphsPath, "")
+	if err != nil {
+		return nil, err
+	}
+	// Keep the exact system path passed to os.ReadFile, including symlink/.. steps.
+	inputs := []string{configPath, common}
+	seen := map[string]bool{common: true}
+	for id, agent := range cfg.Agents {
+		if agent.Graphs == "" {
+			continue
+		}
+		path, err := graphPath(configPath, graphsPath, agent.Graphs)
+		if err != nil {
+			return nil, &AgentGraphError{AgentID: id, Err: err}
+		}
+		if !seen[path] {
+			inputs = append(inputs, path)
+			seen[path] = true
+		}
+	}
+	return inputs, nil
+}
 
 // LoadAgentGraphs resolves the graphs for each configured dashboard.
 // Agents using the same file share its definitions. Treat them as immutable.
@@ -23,21 +78,14 @@ func LoadAgentGraphs(cfg *SystemConfig, configPath, graphsPath string) (map[stri
 	sets := make(map[string][]Graph, len(cfg.Agents))
 	loaded := make(map[string][]Graph)
 	for id, agent := range cfg.Agents {
-		path := graphsPath
-		if agent.Graphs != "" {
-			path = agent.Graphs
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(filepath.Dir(configPath), path)
-			}
-		}
-		abs, err := filepath.Abs(path)
+		abs, err := graphPath(configPath, graphsPath, agent.Graphs)
 		if err != nil {
-			return nil, fmt.Errorf("agent %q graphs %q: %w", id, path, err)
+			return nil, &AgentGraphError{AgentID: id, Err: err}
 		}
 		if _, ok := loaded[abs]; !ok {
 			graphs, err := LoadGraphs(abs)
 			if err != nil {
-				return nil, fmt.Errorf("agent %q: %w", id, err)
+				return nil, &AgentGraphError{AgentID: id, Err: err}
 			}
 			loaded[abs] = graphs.Graphs
 		}
@@ -59,7 +107,13 @@ func systemFields(node *yaml.Node, scope string, allowed ...string) (map[string]
 	for i := 0; i < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
 		name := key.Value
-		if key.Kind != yaml.ScalarNode || key.Tag == "!!null" || (len(allowed) > 0 && !slices.Contains(allowed, name)) {
+		if scope == "agents" && (!identifier.MatchString(name) || name == "." || name == "..") {
+			return nil, fmt.Errorf("invalid agent ID in agents at line %d", key.Line)
+		}
+		if key.Kind != yaml.ScalarNode || key.Tag == "!!null" || !identifier.MatchString(name) {
+			return nil, fmt.Errorf("invalid field name in %s at line %d", scope, key.Line)
+		}
+		if len(allowed) > 0 && !slices.Contains(allowed, name) {
 			return nil, fmt.Errorf("unknown field %s.%s", scope, name)
 		}
 		if fields[name] != nil {
@@ -74,7 +128,7 @@ func systemFields(node *yaml.Node, scope string, allowed ...string) (map[string]
 }
 
 func parseSystem(root *yaml.Node) (*SystemConfig, error) {
-	fields, err := systemFields(root, "config", "agent", "agents", "ui", "refresh")
+	fields, err := systemFields(root, "config", "agent", "agents", "ui", "refresh", "log")
 	if err != nil {
 		return nil, err
 	}
@@ -97,9 +151,6 @@ func parseSystem(root *yaml.Node) (*SystemConfig, error) {
 			return nil, fmt.Errorf("agents cannot be empty")
 		}
 		for id, entry := range entries {
-			if !agentID.MatchString(id) || id == "." || id == ".." {
-				return nil, fmt.Errorf("invalid agent ID %q in agents", id)
-			}
 			agent, err := parseAgent(entry, "agents."+id, false)
 			if err != nil {
 				return nil, err
@@ -107,18 +158,31 @@ func parseSystem(root *yaml.Node) (*SystemConfig, error) {
 			cfg.Agents[id] = agent
 		}
 	}
-	ui, err := systemFields(fields["ui"], "ui", "listen")
+	ui, err := systemFields(fields["ui"], "ui", "listen", "name")
 	if err != nil {
 		return nil, err
 	}
-	if listen := ui["listen"]; listen != nil {
-		if listen.Kind != yaml.ScalarNode || listen.Tag != "!!str" {
-			return nil, fmt.Errorf("ui.listen must be a string")
+	for key, dest := range map[string]*string{"listen": &cfg.UI.Listen, "name": &cfg.UI.Name} {
+		if v := ui[key]; v != nil {
+			if v.Kind != yaml.ScalarNode || v.Tag != "!!str" {
+				return nil, fmt.Errorf("ui.%s must be a string", key)
+			}
+			*dest = v.Value
 		}
-		cfg.UI.Listen = listen.Value
 	}
 	if cfg.UI.Listen == "" {
 		cfg.UI.Listen = defaultUIListen
+	}
+	if strings.TrimSpace(cfg.UI.Name) != "" && !SafeLogName(cfg.UI.Name) {
+		return nil, fmt.Errorf("ui.name must be a plain display name")
+	}
+	port, err := cfg.UI.listenPort()
+	if err != nil && strings.TrimSpace(cfg.UI.Name) == "" {
+		return nil, err
+	}
+	cfg.Log, err = config.DashboardLogging(fields["log"], cfg.UI.Name, port)
+	if err != nil {
+		return nil, err
 	}
 	refresh, err := systemFields(fields["refresh"], "refresh", "interval", "agent_healthcheck_interval")
 	if err != nil {

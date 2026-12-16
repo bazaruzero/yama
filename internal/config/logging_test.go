@@ -216,6 +216,7 @@ func TestAgentLoggingRejectsInvalidSettings(t *testing.T) {
 		{"null log", "log: null", "log"},
 		{"sequence log", "log: []", "log"},
 		{"unknown log key", "log: {console: true}", "log.console"},
+		{"dashboard graph fields", "graphs: [{secret: value}]", "graphs"},
 		{"duplicate log key", "log: {level: info, level: debug}", "log.level"},
 		{"invalid level", "log: {level: warn}", "log.level"},
 		{"invalid output", "log: {output: stdout}", "log.output"},

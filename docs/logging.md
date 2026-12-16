@@ -1,11 +1,12 @@
-# Agent logging
+# Agent and dashboard logging
 
-[Documentation](README.md) · [Run the agent](agent.md)
+[Documentation](README.md) · [Run the agent](agent.md) · [Dashboard logging](#dashboard-logging) · [File ownership](#use-one-writer-per-log)
 
-With the [example configuration](../configs/config.yaml.example), look for
+With the [agent example](../configs/config.yaml.example), look for
 `ready` after startup and `stats` every minute in the
 [current log](#find-the-current-log). Check stderr for early startup or
-log file errors. These settings apply to `yama` only.
+log file errors. The agent and dashboard use separate configurations.
+Both programs share the same [archive rules](#manage-archives).
 
 ## Choose a destination
 
@@ -163,24 +164,180 @@ metric at startup. Literals and comments can expose secrets in logs and
 archives. [File queries](metrics.md#queries-in-sql-files) expose metadata
 only, even with this option enabled.
 
+## Dashboard logging
+
+One `yama-web` process logs for all its [configured agents](dashboard.md#configure-multiple-agents).
+The [example](../configs/webui.yaml.example) enables managed files.
+Omitting `log` and leaving `YAMA_WEB_LOG_LEVEL` unset gives INFO text on
+stderr without creating files. For managed files the following settings
+in `webui.yaml` give the example's defaults. Restart after editing.
+
+```yaml
+ui:
+  name: ""
+  listen: ":8081"
+log:
+  output: file
+  dir: "./logs"
+```
+
+| Setting | Default | Choices |
+| --- | --- | --- |
+| `log.level` | `info` | `error`, `info`, `debug` |
+| `log.output` | `stderr` | `stderr`, `file`, `both` for identical records on disk and stderr |
+| `log.dir` | Unset | Nonblank path required for `file` or `both`, absolute or relative to the process working directory |
+| `log.format` | `text` | `text` for key-value lines or `json` for one object per line |
+| `log.file_mask` | `yama-web-{ui.name}-{date}-{seq}.log` | One portable filename |
+| `log.rotation.enabled`, `log.rotation.compress` | Both `true` | Booleans |
+| `log.rotation.interval`, `log.rotation.retention` | `24h`, `7d` | Positive durations or integer seconds. Retention also accepts whole days. |
+| `log.rotation.max_size`, `log.rotation.max_total_size` | `100MB`, `1GB` | Positive whole decimal `B`, `KB`, `MB` or `GB` |
+
+Use `YAMA_WEB_LOG_LEVEL=debug ./bin/yama-web` for a diagnostic run. A
+nonempty override takes priority. Both level settings must be valid.
+`YAMA_LOG_LEVEL` controls the collector separately. Unknown or duplicate
+keys, nulls, wrong types and out-of-range values fail startup. The dashboard
+rejects collector options `log.stats`, `log.include_sql` and
+`log.slow_query_threshold_pct`.
+
+### Find the dashboard log
+
+Set `ui.name` to a stable string such as `ops` to use it as `instance` and
+the filename identity. A blank or omitted name uses the local hostname
+and the configured `ui.listen` port. On host `lab` the example uses
+`instance=lab:8081` and `yama-web-lab-8081-2026-12-15-1.log` for the first
+file on 2026-12-15 UTC. The [sandbox](../sandbox/webui.yaml) uses
+`instance=lab:8089` and `yama-web-lab-8089-2026-12-15-1.log`.
+
+Even with stderr alone and no file mask, a nonblank `ui.name` may contain
+only Unicode letters, marks and numbers, ordinary spaces, periods,
+underscores, parentheses, commas, plus signs and hyphens. A single `%`
+may follow those characters at the end. For example, `ops (west)` works
+with stderr alone, while `ops:west` fails startup because it contains a colon.
+
+Use `{ui.name}`, `{date}` and `{seq}` exactly once each in any order.
+Separate neighboring `{ui.name}` and `{seq}` with at least one non-digit.
+For example, `{date}_{ui.name}_{seq}.log` gives `2026-12-15_ops_1.log`.
+`{agent.name}` is reserved for the collector. The same
+[portable name, length and suffix rules](#choose-a-destination) apply
+to dashboard files and whenever a mask is supplied, even for stderr. Set
+an explicit portable `ui.name` if the hostname is unsuitable for filenames.
+
+With rotation enabled, run this in Bash from the dashboard working directory
+after the first record. Set `ui=ops` for that explicit name, or use
+`ui="$(hostname)-8089"` from `sandbox/` for the sandbox. Adjust both paths
+if you changed `log.dir`.
+
+```bash
+ui="$(hostname)-8081"
+if active=$(tail -n 1 -- "./logs/.yama-web-$ui.yama-start") && [ -n "$active" ]; then
+  tail -n 30 -- "./logs/$active"
+fi
+```
+
+Repeat after a rotation to find the new file. With rotation disabled the
+dashboard skips this marker. Inspect its open files, for example with
+`lsof -p` and the dashboard PID on Linux.
+
+### Diagnose an agent request
+
+Look for `agent_id` matching the directory entry. Each record also has
+UTC millisecond `time`, uppercase `level`, `event`, `instance` and `component`.
+A healthy refresh writes nothing at INFO. For example, these two entries
+show the first failed read of one series and eventual success after four
+failed attempts.
+
+```text
+time=2026-12-15T09:10:00.123Z level=ERROR event=agent_request_failed instance=ops agent_id=east component=agent operation=series graph=Load metric=busy cause=http_status http_status=503 scope=operation
+time=2026-12-15T09:10:20.456Z level=INFO event=agent_recovered instance=ops agent_id=east component=agent operation=series graph=Load metric=busy scope=operation failed_attempts=4
+```
+
+| Event | Meaning |
+| --- | --- |
+| `agent_request_failed` (ERROR) | First failure or changed cause, including a changed HTTP status. |
+| `agent_failure_repeated` (ERROR) | The next identical failure after at least one minute reports `repeats` since the previous notice. No timer sends idle notices. |
+| `agent_recovered` (INFO) | A matching operation started after the last failure and succeeded. `failed_attempts` includes grouped failures. |
+| `agent_request` (DEBUG) | Each attempt with `duration_ms` and `result` of `success`, `failure`, `canceled`, `source_changed` or `range_limit`. |
+
+- For `scope=connection`, check the agent's listener and network.
+  `connection_refused` and `connection_failed` affect one agent across all
+  tabs and operations. Any successful operation on that agent can confirm
+  contact again.
+- For `scope=operation`, check the affected `operation`. `source` covers
+  discovery and directory checks, `series` reads one metric and `family`
+  reads one dynamic history. `timeout`, `invalid_response`, `http_status`,
+  `dynamic_busy` and `dynamic_unsupported` stay local to that operation and
+  configured metric or family. A numeric `http_status` helps diagnose HTTP
+  failures. Only a matching success clears the incident.
+- A split family read counts once. Every part must succeed. Expected range
+  splitting, verified source changes, canceled requests and time spent
+  waiting for a local slot do not open incidents. Late completions cannot
+  reverse newer transitions.
+
+These are observations of existing API calls. The dashboard adds no probes,
+access log or statistics. A recovery confirms neither PostgreSQL connectivity
+nor the duration of an outage. Check [sample freshness](api.md#read-a-series)
+and [collector errors](#investigate-a-missing-sample) separately. Restarting
+the dashboard clears incident counts.
+
+Diagnostics include plain configured `graph`, `metric` and `family` names
+when safe. Request URLs, browser arguments, credentials, raw errors, response
+bodies and sample values stay out of these records even at DEBUG. Use
+non-sensitive identifiers and configuration paths.
+
+### Check dashboard startup and shutdown
+
+INFO adds `startup` with `program`, `version`, `commit`, `dirty` and `api`,
+then `ready` with `address`, `agents` and `refresh_interval_ms`. At ERROR,
+successful startup is silent. Use `yama-web --version` offline at any level.
+Invalid system settings or unresolved input paths produce `startup_failed`
+on stderr. After logging opens, check the selected destination for graph and
+bind errors. Startup failures carry build identity. Use local paths for
+`--config`, `--graphs`, agent graph overrides and `log.dir`. Diagnostics hide
+paths that look like URLs or contain credentials or query strings.
+
+Keep stderr available. A busy file, conflicting input, or failure to open,
+write, rotate or close output reports `logging_failed` there and exits
+with status 1, including in `both` mode. Keep `webui.yaml`, `--graphs` and
+all per-agent graph files out of the log directory. The writer protects
+those inputs during creation and maintenance. An archive cleanup or
+compression failure emits `archive_maintenance_failed` and service continues.
+
+`render_failed`, `zoom_encoding_failed`, `response_failed` and `server_error`
+describe local rendering, response or HTTP server failures. On SIGINT or
+SIGTERM the dashboard logs `shutdown_requested` with `reason=signal` at
+INFO, stops accepting requests and allows ten seconds for HTTP shutdown.
+Look for `status` on `shutdown_completed` at INFO. `serve_failed` and
+`shutdown_failed` indicate an abnormal exit. Output closes after HTTP
+shutdown. See the
+[upgrade and rollback steps](dashboard.md#dashboard-logging-in-030).
+
 ## Use one writer per log
 
 Use a private, writable directory on a local filesystem with OS locking.
-In a shared directory, give each concurrent agent a distinct `agent.name`
-and reserve disjoint filename namespaces for their masks, gzip archives and
-support files. Check for overlaps on the target filesystem, including case
-folding. Keep other files out of these reserved names.
+In a shared directory, give each agent and dashboard a distinct identity.
+Reserve disjoint names for their masks, gzip archives and support files.
+Check for overlaps on the target filesystem, including case folding.
+An overlapping custom mask could bring another process's closed archives
+under the wrong retention policy.
 
-YAMA acquires a nonblocking lock on `.yama-<agent>.yama-lock` before choosing
-a file and holds it through rotation. The lock is per directory and filename
-identity, independent of the mask. YAMA also locks the active regular file
+| Process | Identity lock | First-write marker |
+| --- | --- | --- |
+| Agent | `.yama-<agent>.yama-lock` | `.yama-<agent>.yama-start` |
+| Dashboard | `.yama-web-<ui>.yama-lock` | `.yama-web-<ui>.yama-start` |
+
+Here `<agent>` and `<ui>` are the filename identities. Reserve `web-<ui>`
+for the dashboard. For example, `agent.name: web-ops` conflicts with
+`ui.name: ops` in the same directory even with different masks.
+YAMA takes a nonblocking identity lock before choosing a file and holds
+it through rotation. The lock is per directory and identity, independent of
+mask, date and sequence. YAMA also locks the active regular file
 by identity and claims its replacement before releasing it. Log files with
 symbolic links or multiple hard links are rejected. Read-only followers
 such as `tail` can still read the log.
 
 If the destination is busy or its locks are unavailable, YAMA emits
 `logging_failed` on stderr with `log.dir` and the conflicting path or cause.
-It exits with status 1 before opening storage or connecting to PostgreSQL.
+It exits with status 1 before the agent opens storage or the dashboard listens.
 Stop the other writer or choose a distinct destination. Leave the lock file
 in place across restarts. The OS releases locks on exit, including after a
 crash. Unix locks are advisory. Linux can detect an existing writer where
@@ -192,13 +349,14 @@ another service manages the destination.
 
 YAMA creates missing log directories and uses the resolved directory for
 the active log, support files and archives. Synchronous writes to a slow
-destination can delay collection. Keep custom paths out of version control.
+destination can delay collection, dashboard requests and shutdown. Keep
+custom paths out of version control.
 
 With rotation enabled, YAMA changes files on the first write on a new UTC
 day. It also changes files before writing to a nonempty log if its age
 since the first write has reached `interval` or the next record would
 exceed `max_size`. A single oversized record stays intact. The sequence
-starts at 1 for each agent and UTC day.
+starts at 1 for each filename identity and UTC day.
 New files use the next available number above the occupied sequence for that
 day, counting both plain and `.gz` names. Closed files keep their basenames.
 
@@ -213,17 +371,18 @@ allocates a new file on the current UTC day. Append-only mode still takes
 the locks and skips age markers, size and time rotation, compression and
 cleanup.
 
-Preserve `.yama-<agent>.yama-start` to carry the first-write time across
-restarts. When adopting a nonempty file without a matching marker, YAMA
-uses the file's modification time. The agent publishes a complete marker
+Preserve the [first-write marker](#use-one-writer-per-log) to carry the
+first-write time across restarts. When adopting a nonempty file without
+a matching marker, YAMA uses the file's modification time. The writer
+publishes a complete marker
 atomically. Leftover `.yama-start-*` files from a crash do not block
 restart. A malformed marker fails startup before a log is allocated and
-remains available for inspection. With the agent stopped, move the invalid
+remains available for inspection. With the writer stopped, move the invalid
 marker aside before restarting so YAMA can derive the age from the file.
 Marker publication needs a rename without replacement or hard links.
 
 At startup and after rotation, a background worker handles archives whose
-names match the current agent and mask exactly, with an optional lowercase
+names match the current identity and mask exactly, with an optional lowercase
 `.gz` suffix. It skips the active file, protected inputs, links, busy files
 and unrelated names. It first expires archives by last write time, then
 optionally compresses the remaining plain archives, adding `.gz` and
@@ -235,12 +394,14 @@ Gzip publication requires hard links in the log directory. Set
 `rotation.compress: false` if the filesystem lacks support. The original
 stays recoverable during compression until a complete gzip archive has been
 published. An original left by failed compression still counts toward age
-and byte limits. On shutdown, the worker has a bounded time to finish or
+and byte limits. On shutdown, the worker has up to two seconds to finish or
 cancel compression and clean up its temporary file.
 On Windows, an open reader without delete sharing can delay removal of a
 closed archive.
 
 ## Handle startup and disk errors
+
+For `yama-web`, see [dashboard startup and shutdown](#check-dashboard-startup-and-shutdown).
 
 Invalid agent settings produce `startup_failed` on stderr. A configured
 `sql_dir` must already exist before YAMA creates log directories.
@@ -264,6 +425,8 @@ restarting. Compression or cleanup errors emit `archive_maintenance_failed`
 and service continues.
 
 ## Upgrade or downgrade
+
+For `yama-web`, follow the [dashboard migration steps](dashboard.md#dashboard-logging-in-030).
 
 Use [agent version](agent.md#check-the-agent-version) 0.2.0 or later for
 these settings. Configurations without `log.output` continue to use stderr.

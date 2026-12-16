@@ -35,7 +35,7 @@ as `v1` for the existing contract.
 
 Each executable SHALL accept `--version`, write one line to standard
 output and exit successfully before logging, reading configuration,
-opening storage or using the network. The dashboard SHALL log its identity once at INFO before loading configuration. The agent SHALL honor the effective level and destination, include the same identity at startup when INFO is enabled and report identity on startup failure even at ERROR.
+opening storage or using the network. Each executable SHALL honor the effective level and destination, include the same identity at startup when INFO is enabled and report identity on startup failure even at ERROR.
 
 #### Scenario: Inspect a copied binary
 
@@ -57,8 +57,13 @@ opening storage or using the network. The dashboard SHALL log its identity once 
 
 #### Scenario: Quiet agent
 
-- **WHEN** yama starts successfully at error
+- **WHEN** either executable starts successfully at error
 - **THEN** it emits no INFO startup identity and --version still works offline
+
+#### Scenario: Managed dashboard startup
+
+- **WHEN** the dashboard starts successfully with file output at info
+- **THEN** its build identity appears once in the log without an earlier message on stderr
 
 ### Requirement: One version decision per change
 

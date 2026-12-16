@@ -31,7 +31,8 @@ context: |
                         scheduler -> API -> graceful shutdown
   - cmd/yama-web        dashboard entrypoint
   - internal/config     agent + metrics YAML loading, strict validation
-  - internal/logging    scoped agent events, output and archive management
+  - internal/logging    scoped events, output and archives for both programs
+  - internal/logname    agent and dashboard filename validation and discovery
   - internal/postgres   pgx pool wrapper; QueryValue enforces the
                         1-row, 1-numeric-column query contract
   - internal/collect    Collector (query + store one point) and
@@ -76,26 +77,36 @@ context: |
     without restart.
   - Timestamps are UTC everywhere; the API serializes RFC3339Nano.
 
-  Agent diagnostics for every change, including unrelated features
-  - Assess logging impact against docs/logging.md and the agent-logging
-    spec. State when unchanged. Specify stable snake_case events, component,
+  Diagnostics for both binaries on every change, including unrelated features
+  - Assess logging impact against docs/logging.md and the agent-logging,
+    ui-config and web-dashboard specs. State when unchanged.
+    Specify stable snake_case events, component,
     safe fields, units, levels, repeat grouping and recovery for new behavior.
   - Use ERROR for failures, INFO for lifecycle and transitions, DEBUG for
-    routine detail. Preserve independent statistics and group repeated
+    routine detail. Preserve independent collector statistics and group repeated
     collection failures by metric or confirmed source outage.
   - Log safe causes and available SQLSTATE. Exclude credentials, DSNs, raw
     driver errors, rows and SQL except opted-in inline SQL at DEBUG startup.
+  - Keep dashboard diagnostics scoped by instance and configured agent_id.
+    Include safe operation, graph, metric or family context. Exclude URLs,
+    request arguments, raw errors, response bodies and samples. Use existing
+    requests only. Group connection failures by agent and other failures by
+    operation and metric or family. Report changed causes, limit repeated
+    notices to once per minute and require a later complete success for recovery.
+    Ignore cancellations, local queues, source changes and range splitting.
   - Place .yama-<agent>.yama-lock and .yama-<agent>.yama-start beside the
     active log on every platform. Derive both from the stable filename
-    identity, independent of mask, date and sequence. Keep the agent lock
-    across rotation and claim each active file by identity.
-  - Discover and maintain numbered files by exact agent and mask match,
+    identity, independent of mask, date and sequence. Use the same rules for
+    .yama-web-<ui>.yama-lock and .yama-web-<ui>.yama-start on the dashboard.
+    Keep the identity lock across rotation and claim each active file by identity.
+  - Discover and maintain numbered files by exact identity and mask match,
     with an optional .gz suffix for closed archives. Order by UTC date
-    and numeric sequence. Isolate generated paths from agent settings,
-    metric definitions and enabled SQL inputs.
+    and numeric sequence. Isolate generated paths from system settings,
+    metric definitions, enabled SQL inputs and all graph files.
   - Test affected text and JSON events, level filtering, redaction with
-    sensitive fixtures, repeat counts, recovery and statistics. Keep the
-    operator guide current.
+    sensitive fixtures, repeat counts, recovery and statistics. Exercise
+    per-agent isolation, overlapping requests, queue cancellation and partial
+    history for dashboard incidents. Keep the operator guide current.
 
   Product version:
   - Both executables use root VERSION and report the HTTP API generation

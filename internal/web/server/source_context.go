@@ -84,10 +84,9 @@ func useCurrentSourceURL(requestURL *url.URL) string {
 }
 
 func (s *Server) discoverSource(ctx context.Context) (source.Descriptor, error) {
+	finish := s.observe(ctx, "source", "", "")
 	desc, err := s.client.CurrentSource(ctx)
-	if err != nil {
-		s.log.Debug("source discovery failed", "error", err)
-	}
+	finish(err)
 	return desc, err
 }
 
@@ -110,7 +109,7 @@ func (s *Server) fragmentSource(w http.ResponseWriter, r *http.Request, banner b
 			w.Header().Set(source.IDHeader, id)
 			status = http.StatusOK
 		}
-		s.render(w, status, "banner.tmpl", bannerView{SourceUnavailable: true})
+		s.render(w, r, status, "banner.tmpl", bannerView{SourceUnavailable: true})
 		return "", false
 	}
 	if desc.ID != id {

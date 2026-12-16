@@ -22,7 +22,26 @@ agents:
 #   port: 8080
 
 ui:
+  name: ""             # optional log identity, defaults to hostname and listen port
   listen: ":8081"      # yama-web bind address, use 127.0.0.1:8081 for loopback
+
+# This example selects managed files. Omit log for INFO text on stderr.
+# Give each dashboard a distinct name in a shared log directory.
+# See docs/logging.md for file ownership, rotation and retention.
+log:
+  level: info
+  output: file
+  dir: "./logs"
+  file_mask: "yama-web-{ui.name}-{date}-{seq}.log"
+  format: text
+
+  rotation:
+    enabled: true
+    interval: 24h
+    max_size: 100MB
+    retention: 7d
+    max_total_size: 1GB
+    compress: true
 
 refresh:
   # Use positive duration strings or integer seconds for intervals and timeouts.

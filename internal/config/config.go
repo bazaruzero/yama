@@ -485,9 +485,19 @@ func safeFieldName(node *yaml.Node) string {
 	return node.Value
 }
 
+func yamlDiagnostic(data []byte, err error) error {
+	return yamlDiagnosticFor(data, err, false)
+}
+
+// DashboardYAMLDiagnostic reports a system or graphs decoder error without
+// exposing scalar values or traversing agent-specific configuration sections.
+func DashboardYAMLDiagnostic(data []byte, err error) error {
+	return yamlDiagnosticFor(data, err, true)
+}
+
 // Decoder errors can include the scalar itself, including credentials and SQL.
 // Recover the location from the input tree without rendering any values.
-func yamlDiagnostic(data []byte, err error) error {
+func yamlDiagnosticFor(data []byte, err error, dashboard bool) error {
 	match := yamlLine.FindStringSubmatch(err.Error())
 	if match == nil {
 		return fmt.Errorf("invalid YAML")
@@ -514,6 +524,12 @@ func yamlDiagnostic(data []byte, err error) error {
 			}
 			// Only descend into sections defined by the schema. Keys
 			// inside malformed scalar values are private data too.
+			if dashboard {
+				if n == root.Content[0] && child.Value == "graphs" && value.Kind == yaml.SequenceNode {
+					walk(value)
+				}
+				continue
+			}
 			switch child.Value {
 			case "postgres", "metrics", "collector", "api", "storage", "agent", "log", "stats", "rotation":
 				walk(value)

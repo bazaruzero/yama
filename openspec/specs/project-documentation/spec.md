@@ -200,5 +200,19 @@ disabled rotation and replacing the development-only log.file key.
 #### Scenario: Run the shared sandbox
 
 - **WHEN** an operator uses the sandbox launcher
-- **THEN** each agent manages its own log and only the dashboard uses shell redirection to a log file
+- **THEN** both agents and the dashboard manage their own log files in the shared directory
 - **AND** the development guide explains the shared process scope and where to look for startup failures
+
+### Requirement: Dashboard logging guidance
+
+Documentation and examples SHALL explain the dashboard's defaults,
+opt-in files, identity, lock scope, rotation, safe migration, levels,
+repeated failures, observed recoveries, stderr fallback and limitations.
+The launcher SHALL leave managed dashboard files to the application.
+Contributor guidance SHALL require safe fields and tests for future events.
+
+#### Scenario: Switch an existing dashboard
+
+- **WHEN** an operator follows the guide and sandbox example
+- **THEN** they can locate the active file and diagnose a busy destination
+- **AND** they can distinguish API observations from PostgreSQL connectivity

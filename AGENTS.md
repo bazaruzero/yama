@@ -31,34 +31,48 @@ specs before editing. See [agent configuration](openspec/specs/agent-config/spec
 Go tests sit alongside their packages. Dashboard browser tests live in
 [`internal/web/server/testdata`](internal/web/server/testdata).
 
-## Review agent logging for every change
+## Review logging for both binaries
 
-Even for features outside logging, assess the impact on the
-[agent logging contract](docs/logging.md) and the `agent-logging` spec.
+For every change, assess both binaries against the
+[logging guide](docs/logging.md), `agent-logging`, `ui-config` and
+`web-dashboard` specs.
 State when no diagnostics change. For new behavior, choose a stable
 snake_case event and component, safe fields and a repeat and recovery
 policy. Use the scoped [logger](internal/logging) with UTC millisecond
 timestamps, milliseconds for operation times and bytes for sizes.
 
 Use ERROR for failures, INFO for lifecycle and state transitions and
-DEBUG for routine job details. Keep statistics independently enabled.
-Group repeated collection failures by metric or confirmed source outage.
+DEBUG for routine job and request details. Keep collector statistics
+independently enabled. Group repeated collection failures by metric or
+confirmed source outage.
 Report safe causes and available SQLSTATE. Exclude credentials, DSNs,
 raw driver errors, row values and SQL. Only the startup DEBUG opt-in
 may disclose inline SQL. Keep file SQL private.
 
+For [dashboard requests](docs/logging.md#diagnose-an-agent-request), log
+the configured `agent_id`, operation and safe cause. Use only safe configured
+names for graphs, metrics and families. Exclude URLs, request parameters,
+raw errors, responses and samples. Group connection failures by agent and
+other failures by operation and metric or family. Preserve the minute
+repeat limit and require a later, complete success for recovery. Keep
+cancellations, queued checks, source changes and expected range splitting
+out of incidents. Avoid new probes and access logs.
+
 Keep file logging support files beside the active log. Derive
 `.yama-<agent>.yama-lock` and `.yama-<agent>.yama-start` from the stable
 filename identity, independent of mask, date and sequence, on every platform.
+Use `.yama-web-<ui>.yama-lock` and `.yama-web-<ui>.yama-start` for the dashboard.
 Hold the identity lock across rotation and lock each active file by identity.
 Apply archive maintenance only to closed regular files that exactly match
-the agent and mask, including the optional `.gz` suffix. Keep generated
-paths isolated from configuration and enabled SQL inputs.
+the identity and mask, including the optional `.gz` suffix. Keep generated
+paths isolated from configuration, enabled SQL inputs and all graph files.
 
 Test new diagnostics with captured text and JSON at each level. Check
 fields and filtering, inject sensitive values to test redaction and
 exercise repeats, recovery and statistics when affected. Update the
-operator guide alongside observable changes.
+operator guide alongside observable changes. Test dashboard incidents for
+independent agents, overlapping requests, cancellation and partial history
+with `go test -race ./internal/web/...`.
 
 ## Find and resume the change
 

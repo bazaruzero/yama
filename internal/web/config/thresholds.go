@@ -51,8 +51,8 @@ func graphThresholdEntry(entry *yaml.Node) (Threshold, error) {
 	for i := 0; i < len(entry.Content); i += 2 {
 		key, value := entry.Content[i], entry.Content[i+1]
 		field, ok := graphString(key)
-		if !ok {
-			return Threshold{}, fmt.Errorf("field name %q must be a string", key.Value)
+		if !ok || !identifier.MatchString(field) {
+			return Threshold{}, fmt.Errorf("invalid field name at line %d", key.Line)
 		}
 		if seen[field] {
 			return Threshold{}, fmt.Errorf("duplicate field %q", field)
@@ -87,7 +87,7 @@ func graphThresholdEntry(entry *yaml.Node) (Threshold, error) {
 			}
 			threshold.LineStyle = style
 		default:
-			return Threshold{}, fmt.Errorf("unknown field %q", field)
+			return Threshold{}, unknownGraphField(key)
 		}
 	}
 	if !seen["value"] {

@@ -20,6 +20,8 @@ PostgreSQL sample and check it with curl.
 
 - [Run the dashboard](dashboard.md) — [connect multiple agents](dashboard.md#configure-multiple-agents)
   and [check their status](dashboard.md#find-an-agent).
+- [Read dashboard logs](logging.md#dashboard-logging) — [locate the current file](logging.md#find-the-dashboard-log)
+  and [diagnose a failed request](logging.md#diagnose-an-agent-request).
 - [Configure graphs](graphs.md) — [map series to panels](graphs.md#graph-fields),
   [set thresholds](graphs.md#thresholds) and [plot counter rates](graphs.md#counter-rates).
 - [Explore charts](charts.md) — [change the time range](charts.md#chart-time-ranges),
@@ -34,7 +36,7 @@ Restart the listed process after editing its files.
 | --- | --- | --- |
 | [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, collection, logging, storage and API | `yama` |
 | [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries and metric types | `yama` |
-| [webui.yaml.example](../configs/webui.yaml.example) | Agent directory and web server | `yama-web` |
+| [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
 | [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` |
 
 ## Contribute

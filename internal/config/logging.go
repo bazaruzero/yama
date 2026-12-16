@@ -29,7 +29,7 @@ func (cfg *AgentConfig) InstanceName() string {
 	return net.JoinHostPort(host, strconv.Itoa(cfg.Postgres.Port))
 }
 
-// LogConfig holds the agent's resolved logging settings.
+// LogConfig holds resolved output settings and any collector-specific diagnostics.
 type LogConfig struct {
 	Level                 string
 	Output                string
@@ -64,12 +64,31 @@ func (cfg *AgentConfig) loadLogging(agentNode, logNode *yaml.Node, levelOverride
 	if err := identity.read(agentNode, "agent"); err != nil {
 		return err
 	}
-	log := LogConfig{
-		Level:                 "info",
-		Output:                "stderr",
-		Format:                "text",
-		SlowQueryThresholdPct: 80,
-		Stats:                 LogStatsConfig{Enabled: true, ReportInterval: time.Minute},
+	return cfg.Log.load(logNode, logSource{
+		name: cfg.Agent.Name, port: strconv.Itoa(cfg.Postgres.Port), levelOverride: levelOverride,
+	})
+}
+
+// DashboardLogging reads only the output settings supported by yama-web.
+func DashboardLogging(node *yaml.Node, name, port string) (LogConfig, error) {
+	var log LogConfig
+	err := log.load(node, logSource{
+		dashboard: true, name: name, port: port, levelOverride: os.Getenv("YAMA_WEB_LOG_LEVEL"),
+	})
+	return log, err
+}
+
+type logSource struct {
+	dashboard     bool
+	name, port    string
+	levelOverride string
+}
+
+func (log *LogConfig) load(logNode *yaml.Node, source logSource) error {
+	*log = LogConfig{
+		Level:  "info",
+		Output: "stderr",
+		Format: "text",
 		Rotation: LogRotationConfig{
 			Enabled:      true,
 			Interval:     24 * time.Hour,
@@ -89,13 +108,7 @@ func (cfg *AgentConfig) loadLogging(agentNode, logNode *yaml.Node, levelOverride
 			maskSet = true
 			return logString(&mask)(node, field)
 		},
-		"format":                   logString(&log.Format),
-		"include_sql":              logBool(&log.IncludeSQL),
-		"slow_query_threshold_pct": logPercentage(&log.SlowQueryThresholdPct),
-		"stats": logFields{
-			"enabled":         logBool(&log.Stats.Enabled),
-			"report_interval": logDuration(&log.Stats.ReportInterval, false),
-		}.read,
+		"format": logString(&log.Format),
 		"rotation": logFields{
 			"enabled":        logBool(&log.Rotation.Enabled),
 			"interval":       logDuration(&log.Rotation.Interval, false),
@@ -104,6 +117,21 @@ func (cfg *AgentConfig) loadLogging(agentNode, logNode *yaml.Node, levelOverride
 			"max_total_size": logSize(&log.Rotation.MaxTotalSize),
 			"compress":       logBool(&log.Rotation.Compress),
 		}.read,
+	}
+	nameField, levelEnv := "agent.name", "YAMA_LOG_LEVEL"
+	compile := logname.Compile
+	if source.dashboard {
+		nameField, levelEnv = "ui.name", "YAMA_WEB_LOG_LEVEL"
+		mask, compile = logname.DashboardMask, logname.CompileDashboard
+	} else {
+		log.SlowQueryThresholdPct = 80
+		log.Stats = LogStatsConfig{Enabled: true, ReportInterval: time.Minute}
+		fields["include_sql"] = logBool(&log.IncludeSQL)
+		fields["slow_query_threshold_pct"] = logPercentage(&log.SlowQueryThresholdPct)
+		fields["stats"] = logFields{
+			"enabled":         logBool(&log.Stats.Enabled),
+			"report_interval": logDuration(&log.Stats.ReportInterval, false),
+		}.read
 	}
 	if err := fields.read(logNode, "log"); err != nil {
 		return err
@@ -122,27 +150,30 @@ func (cfg *AgentConfig) loadLogging(agentNode, logNode *yaml.Node, levelOverride
 		return errors.New("log.dir must be a nonblank directory without NUL bytes for file or both output")
 	}
 	if log.Output != "stderr" || maskSet {
-		log.FileAgent = cfg.Agent.Name
-		if strings.TrimSpace(log.FileAgent) == "" {
+		name := source.name
+		if strings.TrimSpace(name) == "" {
 			host, err := os.Hostname()
 			if err != nil {
-				return fmt.Errorf("agent.name: local hostname: %w", err)
+				return fmt.Errorf("%s: local hostname: %w", nameField, err)
 			}
-			log.FileAgent = host + "-" + strconv.Itoa(cfg.Postgres.Port)
+			name = host + "-" + source.port
 		}
-		pattern, err := logname.Compile(mask, log.FileAgent)
+		pattern, err := compile(mask, name)
 		if err != nil {
 			return err
 		}
 		log.FileMask = pattern
-	}
-	if levelOverride != "" {
-		if !slices.Contains(levels, levelOverride) {
-			return errors.New("YAMA_LOG_LEVEL must be error, info or debug")
+		log.FileAgent = name
+		if source.dashboard {
+			log.FileAgent = "web-" + name
 		}
-		log.Level = levelOverride
 	}
-	cfg.Log = log
+	if source.levelOverride != "" {
+		if !slices.Contains(levels, source.levelOverride) {
+			return fmt.Errorf("%s must be error, info or debug", levelEnv)
+		}
+		log.Level = source.levelOverride
+	}
 	return nil
 }
 
@@ -150,7 +181,7 @@ type logFields map[string]func(*yaml.Node, string) error
 
 // Parsing nodes keeps null distinguishable from omission and prevents YAML coercion.
 func (fields logFields) read(node *yaml.Node, path string) error {
-	if node.IsZero() {
+	if node == nil || node.IsZero() {
 		return nil
 	}
 	node = resolveYAMLAlias(node)

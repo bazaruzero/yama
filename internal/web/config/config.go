@@ -5,13 +5,17 @@ package config
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -38,9 +42,25 @@ func (a AgentConfig) EffectiveTimeout() time.Duration {
 	return a.Timeout.Duration
 }
 
-// UIConfig holds the dashboard HTTP settings.
+// UIConfig holds the dashboard HTTP settings and log identity.
 type UIConfig struct {
 	Listen string `yaml:"listen"`
+	Name   string `yaml:"name"`
+}
+
+func (ui UIConfig) listenPort() (string, error) {
+	_, port, err := net.SplitHostPort(ui.Listen)
+	if err != nil {
+		return "", fmt.Errorf("ui.listen must have the form host:port or :port")
+	}
+	if port == "" {
+		// TCP treats an explicitly empty port as a request for port zero.
+		port = "0"
+	}
+	if _, err := net.LookupPort("tcp", port); err != nil {
+		return "", fmt.Errorf("ui.listen requires a valid TCP port or service name")
+	}
+	return port, nil
 }
 
 // RefreshConfig holds the automatic refresh settings.
@@ -74,6 +94,17 @@ type SystemConfig struct {
 	Agents  map[string]AgentConfig `yaml:"agents"`
 	UI      UIConfig               `yaml:"ui"`
 	Refresh RefreshConfig          `yaml:"refresh"`
+	Log     config.LogConfig       `yaml:"-"`
+}
+
+// InstanceName returns the dashboard name or the local hostname and configured listen port.
+func (cfg *SystemConfig) InstanceName() string {
+	if strings.TrimSpace(cfg.UI.Name) != "" {
+		return cfg.UI.Name
+	}
+	host, _ := os.Hostname()
+	port, _ := cfg.UI.listenPort()
+	return net.JoinHostPort(host, port)
 }
 
 const (
@@ -84,22 +115,58 @@ const (
 	defaultRefreshInterval = 5 * time.Second
 )
 
+// filepath.Abs can turn a URL into /cwd/https:/host/... or its Windows
+// equivalent. Require a multi-letter scheme to preserve drive letters.
+var privatePath = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]+:[/\\]|:[^/\\]*@|\?`)
+
+// DiagnosticPath hides URLs, userinfo and queries in file diagnostics.
+// Always use the original path for file access and ownership checks.
+func DiagnosticPath(path string) string {
+	if privatePath.MatchString(path) {
+		return "[redacted]"
+	}
+	return path
+}
+
+// LogOutputCause keeps a safe cause when the writer's error includes
+// sensitive directory, generated file or protected input paths.
+func LogOutputCause(err error) error {
+	if !privatePath.MatchString(err.Error()) {
+		return err
+	}
+	for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(cause) {
+		if !privatePath.MatchString(cause.Error()) {
+			return fmt.Errorf("log.dir: %w", cause)
+		}
+	}
+	return errors.New("cannot access log.dir (path redacted)")
+}
+
+// The caller supplies the display path once. Keep the underlying OS cause.
+func fileCause(err error) error {
+	if e, ok := errors.AsType[*os.PathError](err); ok {
+		return e.Err
+	}
+	return err
+}
+
 // LoadSystem reads and validates the frontend system configuration file,
 // applying documented defaults for all optional fields.
 func LoadSystem(path string) (*SystemConfig, error) {
 	data, err := os.ReadFile(path)
+	path = DiagnosticPath(path)
 	if err != nil {
-		return nil, fmt.Errorf("read system config %q: %w", path, err)
+		return nil, fmt.Errorf("read system config %q: %w", path, fileCause(err))
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return nil, fmt.Errorf("parse system config %q: %w", path, err)
+		return nil, fmt.Errorf("parse system config %q: %w", path, config.DashboardYAMLDiagnostic(data, err))
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); err != io.EOF {
 		if err != nil {
-			return nil, fmt.Errorf("parse system config %q: %w", path, err)
+			return nil, fmt.Errorf("parse system config %q: %w", path, config.DashboardYAMLDiagnostic(data, err))
 		}
 		return nil, fmt.Errorf("system config %q: expected a single YAML document", path)
 	}
@@ -108,6 +175,14 @@ func LoadSystem(path string) (*SystemConfig, error) {
 		return nil, fmt.Errorf("parse system config %q: %w", path, err)
 	}
 	return cfg, nil
+}
+
+var logName = regexp.MustCompile(`^[\pL\pM\pN ._(),+-]+%?$`)
+
+// SafeLogName reports whether a configured name can be shown in diagnostics.
+// Graphs and queries keep their original names even when logging omits them.
+func SafeLogName(name string) bool {
+	return logName.MatchString(name)
 }
 
 // Graph is a single panel definition from the graphs configuration file.
@@ -203,8 +278,9 @@ type graphDefinition struct {
 // graphs list is accepted and renders an empty dashboard.
 func LoadGraphs(path string) (*GraphsConfig, error) {
 	data, err := os.ReadFile(path)
+	path = DiagnosticPath(path)
 	if err != nil {
-		return nil, fmt.Errorf("read graphs config %q: %w", path, err)
+		return nil, fmt.Errorf("read graphs config %q: %w", path, fileCause(err))
 	}
 	var definitions struct {
 		Graphs []graphDefinition `yaml:"graphs"`
@@ -212,7 +288,7 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&definitions); err != nil {
-		return nil, fmt.Errorf("parse graphs config %q: %w", path, err)
+		return nil, fmt.Errorf("parse graphs config %q: %w", path, config.DashboardYAMLDiagnostic(data, err))
 	}
 	var cfg GraphsConfig
 	if definitions.Graphs != nil {
@@ -224,11 +300,17 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 			return nil, fmt.Errorf("graphs config %q: graph #%d is missing a name", path, i+1)
 		}
 		if seen[definition.Name] {
+			if !SafeLogName(definition.Name) {
+				return nil, fmt.Errorf("graphs config %q: graph #%d has a duplicate name", path, i+1)
+			}
 			return nil, fmt.Errorf("graphs config %q: duplicate graph name %q", path, definition.Name)
 		}
 		seen[definition.Name] = true
 		graph, err := definition.graph()
 		if err != nil {
+			if !SafeLogName(definition.Name) {
+				return nil, fmt.Errorf("graphs config %q: graph #%d %w", path, i+1, err)
+			}
 			return nil, fmt.Errorf("graphs config %q: graph %q %w", path, definition.Name, err)
 		}
 		cfg.Graphs = append(cfg.Graphs, graph)
@@ -327,11 +409,14 @@ func (d graphDefinition) graph() (Graph, error) {
 		return Graph{}, fmt.Errorf("is missing a metric")
 	}
 	seriesSeen := make(map[string]bool, len(graph.Metric))
-	for _, series := range graph.Metric {
+	for i, series := range graph.Metric {
 		if series == "" {
 			return Graph{}, fmt.Errorf("has an empty metric name")
 		}
 		if seriesSeen[series] {
+			if !SafeLogName(series) {
+				return Graph{}, fmt.Errorf("has a duplicate name at metric entry %d", i+1)
+			}
 			return Graph{}, fmt.Errorf("has duplicate metric name %q", series)
 		}
 		seriesSeen[series] = true
@@ -382,8 +467,8 @@ func graphMetricObject(entry *yaml.Node) (name, color string, err error) {
 	for i := 0; i < len(entry.Content); i += 2 {
 		key := entry.Content[i]
 		field, ok := graphString(key)
-		if !ok {
-			return "", "", fmt.Errorf("field name %q must be a string", key.Value)
+		if !ok || !identifier.MatchString(field) {
+			return "", "", fmt.Errorf("invalid field name at line %d", key.Line)
 		}
 		if seen[field] {
 			return "", "", fmt.Errorf("duplicate field %q", field)
@@ -402,13 +487,21 @@ func graphMetricObject(entry *yaml.Node) (name, color string, err error) {
 				return "", "", err
 			}
 		default:
-			return "", "", fmt.Errorf("unknown field %q", field)
+			return "", "", unknownGraphField(key)
 		}
 	}
 	if !seen["name"] {
 		return "", "", fmt.Errorf("missing name")
 	}
 	return name, color, nil
+}
+
+func unknownGraphField(key *yaml.Node) error {
+	// An alias may reference a private scalar elsewhere in the file.
+	if key.Kind == yaml.AliasNode {
+		return fmt.Errorf("unknown field at line %d", key.Line)
+	}
+	return fmt.Errorf("unknown field %q", key.Value)
 }
 
 func graphColor(node *yaml.Node) (string, error) {
@@ -442,11 +535,11 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 			// Use ParseDuration for integer seconds too, so overflow is rejected.
 			text += "s"
 		} else if value.Tag == "!!int" {
-			return fmt.Errorf("invalid duration %q", value.Value)
+			return fmt.Errorf("invalid duration at line %d", value.Line)
 		}
 		dur, err := time.ParseDuration(text)
 		if err != nil {
-			return fmt.Errorf("invalid duration %q (use e.g. \"30s\" or seconds as integer)", value.Value)
+			return fmt.Errorf("invalid duration at line %d (use e.g. \"30s\" or seconds as integer)", value.Line)
 		}
 		d.Duration = dur
 		return nil

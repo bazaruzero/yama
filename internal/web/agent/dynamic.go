@@ -77,13 +77,13 @@ func (c *Client) DynamicHistory(ctx context.Context, sourceID, family string, fr
 		return fail(ErrDynamicUnsupported)
 	case http.StatusUnprocessableEntity, http.StatusServiceUnavailable:
 		if err := verifyMatchingSource(resp, sourceID); err != nil {
-			return fail(err)
+			return fail(fmt.Errorf("%w: %w", HTTPStatusError(resp.StatusCode), err))
 		}
 		err := decodeHistoryError(resp)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fail(ctxErr)
 		}
-		return fail(err)
+		return fail(fmt.Errorf("%w: %w", HTTPStatusError(resp.StatusCode), err))
 	case http.StatusOK:
 		snapshots, err := decodeHistory(ctx, resp.Body, family, from, to)
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -94,7 +94,7 @@ func (c *Client) DynamicHistory(ctx context.Context, sourceID, family string, fr
 		}
 		return snapshots, nil
 	default:
-		return fail(fmt.Errorf("agent returned status %s", resp.Status))
+		return fail(HTTPStatusError(resp.StatusCode))
 	}
 }
 

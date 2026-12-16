@@ -27,15 +27,23 @@ Rebuild after editing embedded assets. `make clean` removes `bin/`.
 The shared Linux [sandbox launcher](../sandbox/run.sh) changes into
 `sandbox/` and sends SIGTERM to matching processes whose working directory
 is `sandbox/`. It starts `sandbox` and `agent-uat`, which use numbered files
-in `sandbox/logs/` and report statistics every five minutes. See how to
-[find each agent's current log](logging.md#find-the-current-log). The launcher
-discards both agents' stdout and stderr, including early startup errors. It
-redirects dashboard output to its log and leaves existing data in place.
-To see errors that occur before the log opens, run
-the affected agent in the foreground from `sandbox/` with the same flags.
+in `sandbox/logs/` and report statistics every five minutes. The dashboard
+on `:8089` manages its own numbered files in the same directory. See how to
+[find each agent's current log](logging.md#find-the-current-log) and
+[locate the dashboard log](logging.md#find-the-dashboard-log). The launcher
+leaves existing data in place and discards all three processes' stdout
+and stderr, including early startup and fatal log errors. To diagnose a
+failed start, run the stopped program in the foreground from `sandbox/`
+with the same flags, for example `../bin/yama-web -config webui.yaml -graphs graphs.yaml`.
 See [startup and disk errors](logging.md#handle-startup-and-disk-errors).
 For an isolated run, start the [agent](agent.md) and
 [dashboard](dashboard.md) directly with your own paths and ports.
+
+When adding diagnostics to either binary, follow the
+[contributor checklist](../AGENTS.md#review-logging-for-both-binaries)
+and the [logging guide](logging.md). Test safe fields and level filtering
+in text and JSON. For dashboard request changes, include cancellation,
+overlapping tabs and partial history in `go test -race ./internal/web/...`.
 
 ## Product version policy
 
@@ -199,6 +207,8 @@ for an example.
 cmd/yama/              Agent entry point
 cmd/yama-web/          Dashboard frontend entry point
 internal/config/       Agent configuration loading and validation
+internal/logging/      Shared structured events, output and archives
+internal/logname/      Agent and dashboard log filename rules
 internal/postgres/     PostgreSQL connection management
 internal/collect/      Metric collector and scheduler
 internal/store/        BadgerDB storage layer

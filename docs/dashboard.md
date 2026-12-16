@@ -3,7 +3,7 @@
 [Documentation](README.md)
 
 [Version](#check-the-dashboard-version) · [Multiple agents](#configure-multiple-agents) · [Health checks](#find-an-agent) ·
-[Bookmarks](#source-context-and-shared-links) · [Upgrades](#upgrade-and-rollback)
+[Logs](logging.md#dashboard-logging) · [Bookmarks](#source-context-and-shared-links) · [Upgrades](#upgrade-and-rollback)
 
 One `yama-web` process serves a directory of YAMA agents and a dashboard for
 each one. Use agents with the source-aware API. The web server must be able
@@ -20,7 +20,9 @@ agents. For example, a review build prints
 
 `-dev` and `dirty` indicate recorded local changes. The commit identifies
 the base revision and reads `unknown` if revision metadata is unavailable.
-Normal startup logs the same identity before loading configuration.
+Normal startup logs this identity at INFO after loading `webui.yaml` and
+opening the selected destination. Startup failures include identity even
+at ERROR. Check stderr if configuration or logging could not start.
 
 ## Configure the frontend
 
@@ -49,6 +51,12 @@ hover and keyboard focus. Activate it on any page to return to the list.
 With the shipped examples open **Default** in the directory, select
 **local**, then expand **Default** on the dashboard to see **Connectivity**.
 It plots `select_1`. See [chart controls](charts.md) for ranges and refresh.
+
+The example uses managed files in `./logs`. Look for `ready` in the
+[dashboard log](logging.md#find-the-dashboard-log) to verify the listening
+address and configured agent count. Healthy refreshes stay quiet at INFO.
+To trace discovery, series and family reads, restart with
+`YAMA_WEB_LOG_LEVEL=debug`.
 
 ## Configure multiple agents
 
@@ -98,6 +106,8 @@ give an unrelated system its own ID. Configure at least one named entry.
 | `agents.<id>.group` | `Default` | Group heading in the directory |
 | `agents.<id>.graphs` | `--graphs` | Complete replacement graph file for this agent |
 | `ui.listen` | `:8081` | Dashboard listen address |
+| `ui.name` | Hostname and configured listen port | Optional log identity for the dashboard process |
+| `log` | INFO text on stderr | [Dashboard levels, files and rotation](logging.md#dashboard-logging) |
 | `refresh.interval` | `5s` | Automatic panel refresh interval |
 | `refresh.agent_healthcheck_interval` | `30s` | Automatic checks while the directory is visible |
 
@@ -152,7 +162,10 @@ when that pass finishes.
 | DOWN | The check timed out, failed or returned an invalid source. You can still open the dashboard. |
 
 To confirm collection, [check a recent timestamp](api.md#read-a-series)
-even when the directory reports **UP**.
+even when the directory reports **UP**. For **DOWN**, check
+[request diagnostics](logging.md#diagnose-an-agent-request) for this
+`agent_id`. A deadline reached in the local queue can show **DOWN**
+without contacting the agent or logging a connection failure.
 
 For a failed check, **Last known** marks the address and time of the last
 successful directory check for this agent. The frontend keeps that value
@@ -265,6 +278,19 @@ provides the routes and response fields the dashboard uses. For this dashboard,
 verify source discovery at `GET /api/v1/source` and the metric history routes
 on every configured agent. Upgrade an agent first if it lacks a required
 capability. See the [HTTP API guide](api.md).
+
+### Dashboard logging in 0.3.0
+
+Existing dashboard settings continue to work with INFO text on stderr.
+Update filters for the structured `event`, `instance` and `agent_id` fields.
+To switch to [managed logs](logging.md#dashboard-logging), stop the dashboard,
+remove shell redirection into its log files, set `log.output` to `file` or
+`both` and set `log.dir`. Keep historical files outside the new mask. Restart
+and check `ready` at INFO. For rollback, remove `ui.name` and `log`, then
+restore the previous binary and redirection. This feature requires no
+agent upgrade or data migration.
+
+### Earlier dashboard changes
 
 Legacy `agent.host`, `agent.port` and `agent.timeout` settings continue
 to work under the ID `default`. Omitting both sections preserves the

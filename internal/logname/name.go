@@ -1,9 +1,10 @@
-// Package logname validates agent log filenames and selects numbered logs.
+// Package logname validates log filenames and selects numbered logs.
 package logname
 
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -14,10 +15,13 @@ import (
 // DefaultMask names files by agent, UTC day and daily sequence.
 const DefaultMask = "yama-{agent.name}-{date}-{seq}.log"
 
+// DashboardMask names files by dashboard, UTC day and daily sequence.
+const DashboardMask = "yama-web-{ui.name}-{date}-{seq}.log"
+
 var (
 	portable  = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 	device    = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)`)
-	ambiguous = regexp.MustCompile(`\{agent\.name\}[0-9]*\{seq\}|\{seq\}[0-9]*\{agent\.name\}`)
+	ambiguous = regexp.MustCompile(`\{(agent|ui)\.name\}[0-9]*\{seq\}|\{seq\}[0-9]*\{(agent|ui)\.name\}`)
 )
 
 func safe(name string) bool {
@@ -45,7 +49,7 @@ func (k Key) Compare(other Key) int {
 	return cmp.Compare(k.Seq, other.Seq)
 }
 
-// Pattern describes one agent's log filenames.
+// Pattern describes one instance's log filenames.
 type Pattern struct {
 	mask    string
 	matcher *regexp.Regexp
@@ -53,29 +57,39 @@ type Pattern struct {
 
 // Compile validates the mask and filename-safe agent identity.
 func Compile(mask, agent string) (*Pattern, error) {
-	if len(agent) > 255 || !safe(agent) {
-		return nil, errors.New("agent.name must be a portable filename using letters, digits, dots, hyphens or underscores")
+	return compile(mask, agent, "agent.name")
+}
+
+// CompileDashboard validates the dashboard mask and filename-safe UI identity.
+func CompileDashboard(mask, name string) (*Pattern, error) {
+	return compile(mask, name, "ui.name")
+}
+
+func compile(mask, name, field string) (*Pattern, error) {
+	if len(name) > 255 || !safe(name) {
+		return nil, fmt.Errorf("%s must be a portable filename using letters, digits, dots, hyphens or underscores", field)
 	}
-	tokens := []string{"{agent.name}", "{date}", "{seq}"}
+	placeholder := "{" + field + "}"
+	tokens := []string{placeholder, "{date}", "{seq}"}
 	for _, token := range tokens {
 		if strings.Count(mask, token) != 1 {
-			return nil, errors.New("log.file_mask requires {agent.name}, {date} and {seq} exactly once each")
+			return nil, fmt.Errorf("log.file_mask requires %s, {date} and {seq} exactly once each", placeholder)
 		}
 	}
-	// Extra braces could turn the substituted agent into another placeholder.
+	// Extra braces could turn the substituted name into another placeholder.
 	if strings.Count(mask, "{") != len(tokens) || strings.Count(mask, "}") != len(tokens) {
 		return nil, errors.New("log.file_mask contains unexpected braces")
 	}
-	// Otherwise a longer agent name could absorb digits from the sequence.
+	// Otherwise a longer name could absorb digits from the sequence.
 	if ambiguous.MatchString(mask) {
-		return nil, errors.New("log.file_mask requires a non-digit separator between {agent.name} and {seq}")
+		return nil, fmt.Errorf("log.file_mask requires a non-digit separator between %s and {seq}", placeholder)
 	}
-	mask = strings.Replace(mask, "{agent.name}", agent, 1)
+	mask = strings.Replace(mask, placeholder, name, 1)
 	// Sequence 1 catches device names such as COM1. Reserve space for
 	// all 20 digits of a uint64 and the optional gzip suffix.
 	sample := strings.NewReplacer("{date}", "2006-01-02", "{seq}", "1").Replace(mask)
 	if len(sample)+19+len(".gz") > 255 {
-		return nil, errors.New("log.file_mask and agent.name produce a filename longer than 255 bytes")
+		return nil, fmt.Errorf("log.file_mask and %s produce a filename longer than 255 bytes", field)
 	}
 	if !ValidBasename(sample) {
 		return nil, errors.New("log.file_mask must produce a visible portable filename without a .gz suffix")
@@ -96,7 +110,7 @@ func (p *Pattern) Render(k Key) string {
 	return strings.Replace(name, "{seq}", strconv.FormatUint(k.Seq, 10), 1)
 }
 
-// Parse recognizes only canonical basenames for this agent and mask.
+// Parse recognizes only canonical basenames for this instance and mask.
 func (p *Pattern) Parse(name string) (key Key, compressed, ok bool) {
 	k, gz, err := p.parse(name)
 	if err != nil {

@@ -44,8 +44,8 @@ func NewDirectory(cfg config.SystemConfig, graphs map[string][]config.Graph, log
 	}
 	for id, a := range cfg.Agents {
 		client := agent.NewClient(a.Host, a.Port, a.EffectiveTimeout())
-		s := f.dashboard(config.SystemConfig{Agent: a, Refresh: cfg.Refresh}, graphs[id], client)
-		s.id, s.prefix = id, "/agents/"+id
+		s := f.dashboard(id, config.SystemConfig{Agent: a, Refresh: cfg.Refresh}, graphs[id], client)
+		s.prefix = "/agents/" + id
 		s.register(d.mux)
 		d.registerStatus(s)
 		d.agents = append(d.agents, agentView{
@@ -84,5 +84,5 @@ func (d *Directory) index(w http.ResponseWriter, r *http.Request) {
 			agents[i].URL += target
 		}
 	}
-	d.render(w, 200, "agents.tmpl", directoryView{WebEndpoint: d.endpoint(r), IntervalSeconds: d.intervalSeconds, Agents: agents})
+	d.render(w, r, 200, "agents.tmpl", directoryView{WebEndpoint: d.endpoint(r), IntervalSeconds: d.intervalSeconds, Agents: agents})
 }

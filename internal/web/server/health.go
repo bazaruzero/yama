@@ -53,8 +53,8 @@ func (d *Directory) registerStatus(s *Server) {
 
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		if err := json.NewEncoder(w).Encode(result); err != nil {
-			d.log.Debug("write agent status", "agent", s.id, "error", err)
+		if err := json.NewEncoder(w).Encode(result); err != nil && r.Context().Err() == nil {
+			s.log.Error("response_failed", "component", "http", "operation", "status")
 		}
 	})
 }

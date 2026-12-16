@@ -4,6 +4,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"errors"
@@ -71,6 +72,7 @@ type Server struct {
 	client     *agent.Client
 	now        func() time.Time
 	conn       connectivity
+	requests   agentRequests
 	agentHost  string
 }
 
@@ -90,7 +92,7 @@ func NewServer(cfg config.SystemConfig, graphs []config.Graph, client *agent.Cli
 	if err != nil {
 		return nil, err
 	}
-	return f.dashboard(cfg, graphs, client), nil
+	return f.dashboard("", cfg, graphs, client), nil
 }
 
 func newFrontend(log *slog.Logger) (*frontend, error) {
@@ -126,13 +128,16 @@ func localHref(target string) template.HTMLAttr {
 	return template.HTMLAttr(`href="` + template.HTMLEscapeString(target) + `"`)
 }
 
-func (f *frontend) dashboard(cfg config.SystemConfig, graphs []config.Graph, client *agent.Client) *Server {
+// Scope only the logger. Copies share the same templates and admission channel.
+func (f frontend) dashboard(id string, cfg config.SystemConfig, graphs []config.Graph, client *agent.Client) *Server {
+	f.log = f.log.With("agent_id", cmp.Or(id, "default"))
 	return &Server{
-		frontend:  f,
+		frontend:  &f,
+		id:        id,
 		cfg:       cfg,
 		graphs:    graphs,
 		client:    client,
-		now:       func() time.Time { return time.Now().UTC() },
+		now:       time.Now,
 		agentHost: agent.FormatEndpoint(cfg.Agent.Host, cfg.Agent.Port),
 	}
 }
@@ -285,7 +290,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		from = global.from.Format(time.RFC3339Nano)
 		to = global.to.Format(time.RFC3339Nano)
 	}
-	s.render(w, http.StatusOK, "dashboard.tmpl", dashboardView{
+	s.render(w, r, http.StatusOK, "dashboard.tmpl", dashboardView{
 		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
 		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(),
 		WebEndpoint: s.endpoint(r),
@@ -333,7 +338,7 @@ func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, g config.Gr
 		s.conn.set(r.Context(), id, view.State != stateError)
 	}
 	w.Header().Set(source.IDHeader, id)
-	s.render(w, http.StatusOK, "panelbody.tmpl", view)
+	s.render(w, r, http.StatusOK, "panelbody.tmpl", view)
 }
 
 // handleBanner returns the connectivity banner fragment: a visible
@@ -345,7 +350,7 @@ func (s *Server) handleBanner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set(source.IDHeader, id)
-	s.render(w, http.StatusOK, "banner.tmpl", bannerView{BackendDown: s.conn.failed(id)})
+	s.render(w, r, http.StatusOK, "banner.tmpl", bannerView{BackendDown: s.conn.failed(id)})
 }
 
 func panelMetadata(g config.Graph, q url.Values, rawQuery string, selected timeRange) panelView {
@@ -406,7 +411,9 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 			continue
 		}
 		wg.Go(func() {
+			finish := s.observe(ctx, "series", g.Name, name)
 			points, err := s.client.SourcePoints(ctx, sourceID, name, window.From, window.To)
+			finish(err)
 			series[i].Points = points
 			if err != nil {
 				failed[i] = true
@@ -414,7 +421,6 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 				if errors.As(err, &conflict) {
 					cancel(conflict)
 				}
-				s.log.Debug("panel fetch failed", "graph", g.Name, "metric", name, "error", err)
 			}
 		})
 	}
@@ -434,7 +440,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	if snapshot, err := chart.ZoomSnapshot(series, window, sourceID); err != nil {
-		s.log.Warn("panel zoom snapshot encoding failed", "graph", g.Name, "from", window.From, "to", window.To, "error", err)
+		s.zoomFailure(ctx, g)
 	} else {
 		// ZoomSnapshot marshals JSON with markup escapes for the script element.
 		view.ZoomData = template.JS(snapshot)
@@ -464,10 +470,10 @@ func (s *Server) findGraph(name string) (config.Graph, bool) {
 	return config.Graph{}, false
 }
 
-func (s *frontend) render(w http.ResponseWriter, status int, name string, data any) {
+func (s *frontend) render(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil {
-		s.log.Error("template render failed", "template", name, "error", err)
+	if err := s.tmpl.ExecuteTemplate(w, name, data); err != nil && r.Context().Err() == nil {
+		s.log.Error("render_failed", "component", "dashboard", "template", name)
 	}
 }

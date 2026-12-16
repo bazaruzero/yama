@@ -37,6 +37,11 @@ func (e *Error) Error() string {
 // Unwrap allows errors.Is/As to inspect the underlying cause.
 func (e *Error) Unwrap() error { return e.Err }
 
+// HTTPStatusError exposes the numeric status without the agent's reason phrase.
+type HTTPStatusError int
+
+func (e HTTPStatusError) Error() string { return fmt.Sprintf("agent returned status %d", e) }
+
 // SourceConflict reports the verified current ID when it differs from the
 // requested source. Use discovery to obtain the descriptor for that ID.
 type SourceConflict struct {
@@ -93,7 +98,7 @@ func (c *Client) CurrentSource(ctx context.Context) (source.Descriptor, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return source.Descriptor{}, fmt.Errorf("agent source discovery returned status %s", resp.Status)
+		return source.Descriptor{}, HTTPStatusError(resp.StatusCode)
 	}
 	var descriptor source.Descriptor
 	if err := decodeResponse(resp.Body, &descriptor); err != nil {
@@ -129,7 +134,7 @@ func (c *Client) SourcePoints(ctx context.Context, sourceID, name string, from, 
 		return nil, &Error{Metric: name, Err: err}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, &Error{Metric: name, Err: fmt.Errorf("agent returned status %s", resp.Status)}
+		return nil, &Error{Metric: name, Err: HTTPStatusError(resp.StatusCode)}
 	}
 	var raw []rawPoint
 	if err := decodeResponse(resp.Body, &raw); err != nil {
