@@ -7,6 +7,7 @@ mkdir -p ./logs ./data
 
 # Stop all yama agents
 pkill yama
+sleep 3
 
 # Start agents
 nohup ../bin/yama -config config.yaml -metrics metrics.yaml </dev/null >/dev/null 2>&1 &
