@@ -45,7 +45,7 @@ func TestDashboardAbsoluteRangeControls(t *testing.T) {
 			for _, markup := range []string{
 				`aria-label="Custom period"`, `id="absolute-timezone"`, `id="absolute-feedback" role="status"`,
 				`<label for="absolute-from">Start</label>`, `<label for="absolute-to">End</label>`,
-				`<button type="submit">Apply</button>`,
+				`<button type="submit" class="load-button"><span>Apply</span>`, `<svg aria-hidden="true"`,
 			} {
 				if !strings.Contains(form, markup) {
 					t.Errorf("absolute-period form missing %s", markup)

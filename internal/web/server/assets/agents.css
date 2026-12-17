@@ -37,12 +37,11 @@ code { font: 13.5px/1.4 var(--mono); overflow-wrap: anywhere; color: var(--text)
 .stamp time { font-weight: 600; color: var(--text); }
 .btn { min-height: 34px; justify-content: center; gap: 7px; border: 1px solid #deceba; padding: 6px 12px; border-radius: 8px; background: var(--panel); color: var(--copper); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .btn:hover { border-color: var(--accent); background: #fff9f2; }
-.actions .btn { min-height: var(--control-height); padding: 4px 10px; gap: 6px; }
+.actions .btn { --icon-gap: 6px; min-height: var(--control-height); padding: 4px 10px; gap: var(--icon-gap); }
 #refresh { border-color: #d7b79c; background: #fcf1e6; }
 #refresh:hover { background: #f9e8d7; border-color: var(--accent); }
-#refresh .ico { stroke-width: 2; }
-@keyframes spin{to { transform: rotate(360deg); }}
-[aria-busy=true] .ico { animation: spin 1.05s linear infinite; }
+/* Split the former icon and gap evenly around the centered label. */
+#refresh > span { margin-inline: calc((16px + var(--icon-gap)) / 2); }
 
 /* Directory controls */
 .toolbar,.filters,.actions { gap: var(--gap); }
@@ -124,7 +123,7 @@ code { font: 13.5px/1.4 var(--mono); overflow-wrap: anywhere; color: var(--text)
   .search { grid-column: 1/-1; }
   #env-picker,#group-picker { width: auto; }
   .status-switch,.order { flex-basis: 100%; }
-  .actions .btn { padding-inline: 7px; gap: 4px; font-size: 12.5px; }
+  .actions .btn { --icon-gap: 4px; padding-inline: 7px; font-size: 12.5px; }
   .status-switch button { padding-inline: 5px; }
 }
 @media (max-width: 390px) {

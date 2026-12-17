@@ -85,6 +85,8 @@ to `"127.0.0.1"`. Keep the agent port at `8080`.
 
 Open [the dashboard](http://127.0.0.1:8081), expand **Default** and select
 **local**. Expand **Default** again to see **Connectivity** plot `select_1`.
+Select **Refresh** to load the latest readings. Arrows replace the label
+until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
 
 The example dashboard writes its own numbered `yama-web-*.log` files in
 `./logs`. [Find the active file](docs/logging.md#find-the-dashboard-log)

@@ -408,12 +408,47 @@
     body.replaceChildren();
   }
 
-  function redrawPanel(panel) {
+  // htmx keeps only the last queued event per target. Track it by target
+  // until it starts, then by XHR so a later click can queue independently.
+  const manualLoads = new Map();
+  function finishLoad(request) {
+    for (const [button, pending] of manualLoads) {
+      if (!pending.delete(request) || pending.size) continue;
+      button.removeAttribute("aria-busy");
+      manualLoads.delete(button);
+    }
+  }
+
+  function triggerLoad(target, type, button) {
+    finishLoad(target);
+    if (button) {
+      if (!manualLoads.has(button)) manualLoads.set(button, new Set());
+      manualLoads.get(button).add(target);
+      button.setAttribute("aria-busy", "true");
+    }
+    htmx.trigger(target, type);
+    if (!target.classList.contains("htmx-request")) finishLoad(target);
+  }
+
+  document.addEventListener("htmx:beforeSend", event => {
+    const {target, xhr} = event.detail;
+    for (const pending of manualLoads.values()) {
+      if (pending.delete(target)) pending.add(xhr);
+    }
+    xhr.addEventListener("loadend", () => {
+      finishLoad(xhr);
+      // htmx has drained its queue. A closed panel can reject the queued
+      // event before it gets a beforeSend or an afterRequest of its own.
+      if (!target.classList.contains("htmx-request")) finishLoad(target);
+    });
+  });
+
+  function redrawPanel(panel, button) {
     if (suspended) return;
     const body = panel.querySelector(".panel-body");
     stalePanels.add(body);
     htmx.trigger(body, "htmx:abort");
-    if (displayed(body)) htmx.trigger(body, "rangeChanged");
+    if (displayed(body)) triggerLoad(body, "rangeChanged", button);
     else discardSelection(body);
   }
 
@@ -932,7 +967,7 @@
     restore();
     // A cancelled gesture must still finish any range change it interrupted,
     // including when the dashboard is paused and there will be no later poll.
-    if (resumeRequest && interruptedRequest) htmx.trigger(body, "rangeChanged");
+    if (resumeRequest && interruptedRequest) triggerLoad(body, "rangeChanged");
   }
 
   document.addEventListener("pointerdown", event => {
@@ -1141,7 +1176,7 @@
         if (!category.open) closePanel(body);
         else if (suspended) panelMessage(body, false);
         else if (!body.firstElementChild?.dataset.updatedAt && !body.classList.contains("htmx-request")) {
-          htmx.trigger(body, "refreshTick");
+          triggerLoad(body, "refreshTick");
         }
       }
       updateStatus();
@@ -1163,6 +1198,7 @@
     const dashboard = document.getElementById("dashboard");
     if (!dashboard) return;
     const select = document.getElementById("refresh-cadence");
+    const refreshNow = document.getElementById("refresh-now");
     const form = document.getElementById("custom-refresh");
     const input = document.getElementById("custom-cadence");
     const feedback = document.getElementById("refresh-feedback");
@@ -1188,7 +1224,7 @@
         if (!displayed(target) || target === drag?.body) continue;
         // A slow request covers this tick. Keep manual and range events available.
         if (automatic && target.classList.contains("htmx-request")) continue;
-        htmx.trigger(target, "refreshTick");
+        triggerLoad(target, "refreshTick", automatic ? undefined : refreshNow);
       }
     }
 
@@ -1286,7 +1322,7 @@
       }
       select.focus();
     });
-    document.getElementById("refresh-now").addEventListener("click", () => refresh(false));
+    refreshNow.addEventListener("click", () => refresh(false));
     resetTimer();
     return () => {
       feedback.textContent = "";
@@ -1294,7 +1330,7 @@
     };
   }
 
-  function applyRangeChange(url, editedKeys, {panel, unchanged} = {}) {
+  function applyRangeChange(url, editedKeys, {panel, unchanged, button} = {}) {
     if (suspended) return;
     writeViewHistory(url, editedKeys);
     const panels = panel ? [panel] : document.querySelectorAll(".panel");
@@ -1303,7 +1339,7 @@
       if (unchanged && !displayed(target)) continue;
       if (target === drag?.panel) cancelDrag(false);
       if (target.hasAttribute("data-family")) zoomSnapshots.delete(target.querySelector(".panel-body"));
-      redrawPanel(target);
+      redrawPanel(target, button);
     }
   }
 
@@ -1497,7 +1533,7 @@
       appliedSelection = "fixed";
       form.dataset.from = from.timestamp;
       form.dataset.to = to.timestamp;
-      applyRangeChange(url, rangeKeys, {unchanged});
+      applyRangeChange(url, rangeKeys, {unchanged, button: form.querySelector("button")});
       start.rememberApplied(from.timestamp);
       end.rememberApplied(to.timestamp);
     });

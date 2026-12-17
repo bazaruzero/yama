@@ -20,7 +20,9 @@ Choosing **Custom period** sets **Auto-refresh** to **Off** and stops polling.
 The menu shows **Custom period** while you edit. The current chart range
 stays applied until you select **Apply**. Applying a new period refreshes
 open panels that inherit the dashboard range and keeps all series settings
-and panel overrides. Automatic and manual refreshes reuse the fixed bounds.
+and panel overrides. Arrows replace **Apply** while those panels load.
+The label stays visible if the period is invalid or no panel needs data.
+Automatic and manual refreshes reuse the fixed bounds.
 Choose a dashboard preset to resume a rolling range and hide the calendar.
 Choose **Custom period** again to reopen the calendar with its draft intact.
 Choosing the already applied preset closes the calendar without refreshing
@@ -174,6 +176,12 @@ and chart polling. **Refresh** runs one update even while paused. Both
 manual and scheduled updates fetch only graphs in open categories or
 the single standalone chart. Relative ranges advance to the current
 time and fixed ranges retain their bounds.
+
+When you select **Refresh**, centered arrows replace the label until the
+connectivity check and all requested charts finish, even if a request
+fails. Scheduled updates leave the label visible. The arrows on **Refresh**
+and the calendar's **Apply** button rotate unless your device requests
+reduced motion.
 
 On the dashboard and standalone chart, **Last updated** appears below
 the database address in **Metrics source**. It shows the oldest successful

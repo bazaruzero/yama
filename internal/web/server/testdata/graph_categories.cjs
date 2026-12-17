@@ -60,7 +60,7 @@ async function refresh(page) {
 }
 
 // Hold one real response after the agent has served it, including across cancellation.
-async function hold(t, page, pathname) {
+async function hold(t, page, pathname, status) {
   const pending = Promise.withResolvers(), release = Promise.withResolvers(), done = Promise.withResolvers();
   t.after(() => release.resolve());
   await page.route(url => url.pathname === pathname, async route => {
@@ -68,7 +68,7 @@ async function hold(t, page, pathname) {
     pending.resolve();
     await release.promise;
     try {
-      await route.fulfill({response});
+      await route.fulfill({response, status});
     } catch (error) {
       if (!/Route is already handled|Target.*closed/.test(error.message)) throw error;
     } finally {
@@ -77,6 +77,114 @@ async function hold(t, page, pathname) {
   }, {times: 1});
   return {pending: pending.promise, release() { release.resolve(); return done.promise; }};
 }
+
+async function expectLoads(page, ...busy) {
+  for (const name of ['Refresh', 'Apply']) {
+    const button = page.getByRole('button', {name, exact: true});
+    const active = busy.includes(name);
+    assert.equal(await button.getAttribute('aria-busy'), active ? 'true' : null, name);
+    const visible = await button.evaluate(el => Array.from(el.children)
+      .filter(child => child.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}))
+      .map(child => child.localName));
+    assert.deepEqual(visible, [active ? 'svg' : 'span'], name);
+  }
+}
+
+for (const standalone of [false, true]) {
+  const title = standalone ? 'standalone chart' : 'dashboard';
+  const endpoint = standalone ? '/agents/default/chart' : '/agents/default/panels/Totals';
+  async function openCharts(t) {
+    const page = await open(t, standalone ? selected.replace('/?', '/chart?panel=Totals&') : selected);
+    if (!standalone) {
+      await page.click(activity + ' summary');
+      await ready(page, 2);
+    }
+    return page;
+  }
+
+  test(title + ' Refresh follows its panel and banner through the final response', async t => {
+    const page = await openCharts(t);
+    // Keep interception enabled when the first one-shot handler finishes,
+    // otherwise Chrome can release the second response at the same time.
+    await page.route('**/*', route => route.continue());
+    const panel = await hold(t, page, endpoint);
+    const banner = await hold(t, page, '/agents/default/banner');
+    const button = page.locator('#refresh-now');
+    const idle = await button.boundingBox();
+    await button.click();
+    await Promise.all([panel.pending, banner.pending]);
+    assert.equal(await button.getAttribute('aria-busy'), 'true');
+    await expectLoads(page, 'Refresh');
+    assert.deepEqual(await button.boundingBox(), idle);
+    await banner.release();
+    await page.waitForFunction(() => !document.querySelector('#banner.htmx-request, [data-panel=Events] .htmx-request'));
+    assert.equal(await page.locator('.panel-body.htmx-request').count(), 1);
+    await expectLoads(page, 'Refresh');
+    await panel.release();
+    await page.waitForFunction(() => !document.querySelector('.htmx-request'));
+    await expectLoads(page);
+  });
+
+  test(title + ' Apply ends independently of a queued Refresh that fails', async t => {
+    const page = await openCharts(t);
+    const period = await hold(t, page, endpoint);
+    const button = page.locator('#absolute-range button');
+    const idle = await button.boundingBox();
+    await button.click();
+    await period.pending;
+    assert.equal(await button.getAttribute('aria-busy'), 'true');
+    await expectLoads(page, 'Apply');
+    assert.deepEqual(await button.boundingBox(), idle);
+    const queued = await hold(t, page, endpoint, 503);
+    await page.click('#refresh-now');
+    await page.click('#refresh-now');
+    await page.waitForFunction(() => !document.querySelector('#banner.htmx-request, [data-panel=Events] .htmx-request'));
+    await expectLoads(page, 'Apply', 'Refresh');
+    await period.release();
+    await queued.pending;
+    await expectLoads(page, 'Refresh');
+    await queued.release();
+    await page.waitForFunction(() => !document.querySelector('.htmx-request'));
+    await expectLoads(page);
+  });
+}
+
+test('closing a category cancels Apply and its queued Refresh while another category loads', async t => {
+  const page = await open(t);
+  await page.click(other + ' summary');
+  await ready(page, 1);
+  const apply = await hold(t, page, '/agents/default/panels/Other');
+  await page.click('#absolute-range button');
+  await apply.pending;
+  await page.click('#refresh-now');
+  await page.waitForFunction(() => !document.querySelector('#banner.htmx-request'));
+  await expectLoads(page, 'Apply', 'Refresh');
+  const expansion = await hold(t, page, '/agents/default/panels/Events');
+  await page.click(activity + ' summary');
+  await expansion.pending;
+  await page.click(other + ' summary');
+  await page.waitForFunction(() => !document.querySelector('[data-panel=Other] .htmx-request'));
+  await expectLoads(page);
+  await apply.release();
+  await expansion.release();
+});
+
+test('rejected periods, closed or overridden panels and cadence edits leave both labels visible', async t => {
+  const page = await open(t, selected + '&p.Other.range=1h');
+  await page.click(other + ' summary');
+  await ready(page, 1);
+  await page.click('#absolute-range button');
+  await expectLoads(page);
+  await page.fill('#absolute-to', '');
+  await page.click('#absolute-range button');
+  await page.locator('#absolute-to[aria-invalid=true]').waitFor();
+  await expectLoads(page);
+  await page.selectOption('#refresh-cadence', 'custom');
+  await page.fill('#custom-cadence', '2m');
+  await page.click('#custom-refresh button');
+  await expectLoads(page);
+  assert.deepEqual(kinds(), ['point']);
+});
 
 test('old dashboard and chart bookmarks resolve to the only agent without changing investigation fields', async t => {
   const page = await newPage(t, {javaScriptEnabled: false});
@@ -106,7 +214,13 @@ test('collapsed refresh only probes the source, then first expansion uses the co
   assert.equal(await stamp(page), null);
   assert.equal(await page.locator('#last-updated').innerText(), 'Last updated —');
   assert.deepEqual(fixture.requests.map(r => r.kind), ['discover']);
-  await refresh(page);
+  const banner = await hold(t, page, '/agents/default/banner');
+  await page.click('#refresh-now');
+  await banner.pending;
+  await expectLoads(page, 'Refresh');
+  await banner.release();
+  await page.waitForFunction(() => !document.querySelector('.htmx-request'));
+  await expectLoads(page);
   assert.deepEqual(fixture.requests.map(r => r.kind), ['discover', 'discover']);
   const url = page.url(), length = await page.evaluate(() => history.length);
   const fragment = page.waitForRequest(r => new URL(r.url()).pathname === '/agents/default/panels/Totals');
@@ -190,7 +304,7 @@ test('Show All fills only missing histories and a cached investigation keeps its
 test('scheduled ticks always probe the banner and read only open panels', async t => {
   const page = await newPage(t);
   await page.clock.install();
-  await page.goto(fixture.origin + '/agents/default/?refresh=5s');
+  await page.goto(fixture.origin + view.replace('off', '5s'));
   async function tick() {
     const banner = page.waitForResponse(r => new URL(r.url()).pathname === '/agents/default/banner');
     await page.clock.fastForward(5000);
@@ -202,7 +316,12 @@ test('scheduled ticks always probe the banner and read only open panels', async 
   await page.click(other + ' summary');
   await ready(page, 1);
   assert.deepEqual(kinds(), ['point']);
-  await tick();
+  const panel = await hold(t, page, '/agents/default/panels/Other');
+  const pending = tick();
+  await panel.pending;
+  await expectLoads(page);
+  await panel.release();
+  await pending;
   assert.deepEqual(kinds(), ['point', 'point']);
   await page.selectOption('#refresh-cadence', 'off');
   const count = fixture.requests.length;

@@ -150,6 +150,10 @@ for a server slot as well as connecting and reading the response. A check
 that exceeds the deadline reports **DOWN**. Slow agents can make a full
 pass take longer than the interval. Results appear as they arrive.
 
+When you select **Refresh**, arrows replace the label until the last
+agent check finishes, even if some agents are **DOWN**. Initial and
+scheduled checks leave the label visible.
+
 **Last check** appears below **Web UI**. It shows a dash until the first
 pass finishes, then the local time of the last completed pass. It stays
 unchanged while a new check is in progress. The next interval starts

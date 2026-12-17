@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
-  <link rel="stylesheet" href="/static/app.css?v=agents-4">
+  <link rel="stylesheet" href="/static/app.css?v=load-button-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
   <script src="/static/zoom.js?v=empty-chart-1" defer></script>
@@ -13,7 +13,7 @@
   {{if .SingleChart}}<script src="/static/chart-layout.js?v=empty-chart-1" defer></script>{{end}}
   <script src="/static/column-paint.js?v=1" defer></script>
   <script src="/static/panel-description.js?v=1" defer></script>
-  <script src="/static/app.js?v=agents-1" defer></script>
+  <script src="/static/app.js?v=load-button-1" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -46,7 +46,7 @@
           {{if and (ne .RefreshValue "off") (ne .RefreshValue "5s") (ne .RefreshValue "10s") (ne .RefreshValue "30s") (ne .RefreshValue "1m") (ne .RefreshValue "5m")}}<option value="{{.RefreshValue}}" selected>{{.RefreshValue}}</option>{{end}}
           <option value="custom">Custom…</option>
         </select>
-        <button type="button" id="refresh-now">Refresh</button>
+        <button type="button" id="refresh-now" class="load-button">{{template "load-button" "Refresh"}}</button>
       </div>
       <form id="custom-refresh" hidden>
         <label class="range-control">Interval
@@ -90,7 +90,7 @@
             <select id="absolute-to-occurrence" aria-describedby="absolute-feedback"></select>
           </div>
         </div>
-        <button type="submit">Apply</button>
+        <button type="submit" class="load-button">{{template "load-button" "Apply"}}</button>
       </div>
       <div id="absolute-feedback" role="status"></div>
     </form>

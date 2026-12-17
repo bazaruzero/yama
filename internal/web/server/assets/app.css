@@ -200,6 +200,15 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { filter: brightness(1.16) satur
   min-height: 30px;
 }
 .dashboard-controls button, .absolute-range button, .zoom-reset, .compact-toggle, .dynamic-show-all { cursor: pointer; font-weight: 550; }
+/* Keep the label in the layout and accessibility tree during a manual load. */
+.load-button { position: relative; }
+.load-button > svg { display: none; position: absolute; inset: 0; margin: auto; }
+.load-button[aria-busy="true"] > span { opacity: 0; }
+.load-button[aria-busy="true"] > svg { display: block; }
+@keyframes load-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: no-preference) {
+  .load-button[aria-busy="true"] > svg { animation: load-spin 1.05s linear infinite; }
+}
 #refresh-now, #toggle-categories {
   appearance: none;
   min-height: 30px;

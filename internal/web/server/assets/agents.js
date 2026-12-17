@@ -217,13 +217,13 @@
     if (remaining <= 0) return checkAll();
     timer = setTimeout(schedule, Math.min(remaining, 2147483647));
   }
-  async function checkAll() {
+  async function checkAll(manual = false) {
     if (document.hidden || active) return;
     clearTimeout(timer);
     active = new AbortController();
     const {signal} = active;
     refresh.disabled = true;
-    refresh.setAttribute('aria-busy', 'true');
+    if (manual) refresh.setAttribute('aria-busy', 'true');
     // Workers share one cursor. A stalled agent occupies just one slot.
     let next = 0;
     async function worker() {
@@ -241,19 +241,22 @@
     }
     await Promise.all(Array.from({length: Math.min(6, agents.length)}, worker));
     if (signal.aborted) return;
-    active = null;
-    refresh.disabled = false;
-    refresh.removeAttribute('aria-busy');
+    clearActiveCheck();
     const finished = new Date();
     timestamp(byID('checked'), finished);
     due = finished.getTime() + interval;
     schedule();
   }
-  refresh.onclick = checkAll;
+  refresh.onclick = () => checkAll(true);
+  function clearActiveCheck() {
+    active = null;
+    refresh.disabled = false;
+    refresh.removeAttribute('aria-busy');
+  }
   function stop() {
     clearTimeout(timer);
     active?.abort();
-    active = null;
+    clearActiveCheck();
     due = 0;
   }
   function visibilityChanged() {

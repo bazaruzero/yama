@@ -92,6 +92,34 @@ const row = (page, id) => page.locator('tbody tr').filter({has: page.getByRole('
 const label = (scope, text) => scope.getByText(text, {exact: true}).waitFor();
 const ids = page => page.locator('tbody a:visible').allTextContents();
 
+async function expectRefresh(refresh, busy, reducedMotion = false) {
+  assert.ok(await refresh.isVisible(), 'Refresh keeps its accessible name');
+  const arrows = refresh.locator('svg'), text = refresh.locator('span');
+  const visible = part => part.evaluate(el => el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}));
+  assert.equal(await visible(arrows), busy, 'only manual checks show arrows');
+  assert.equal(await visible(text), !busy, 'the label and arrows never show together');
+  assert.equal(await refresh.getAttribute('aria-busy'), busy ? 'true' : null);
+  const box = await refresh.boundingBox(), content = await (busy ? arrows : text).boundingBox();
+  assert.ok(Math.abs(content.x + content.width / 2 - box.x - box.width / 2) < 1, 'centered horizontally');
+  assert.ok(Math.abs(content.y + content.height / 2 - box.y - box.height / 2) < 1, 'centered vertically');
+  if (busy) {
+    assert.deepEqual(await arrows.evaluate(el => [getComputedStyle(el).width, getComputedStyle(el).height]), ['16px', '16px']);
+    const cycles = await arrows.evaluate(el => el.getAnimations().map(a => a.effect.getTiming().duration));
+    assert.deepEqual(cycles, reducedMotion ? [] : [1050]);
+  }
+}
+
+// Headless Chromium keeps tabs visible even when a second tab is active.
+async function controlVisibility(page, initiallyHidden) {
+  await page.addInitScript(hidden => {
+    Object.defineProperty(document, 'hidden', {value: hidden, writable: true});
+  }, initiallyHidden);
+  return hidden => page.evaluate(value => {
+    document.hidden = value;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
 const views = [
   ['/', 'YAMA Agents'],
   ['/agents/primary/?refresh=off', 'YAMA Dashboard'],
@@ -221,18 +249,23 @@ test('the fast result arrives during a slow check, and loss distinguishes a reta
   slow.source = null;
   t.after(gate.resolve);
   const {page, origin} = await directory(t, {fast: {host, port: fast.port}, slow: {host, port: slow.port}});
+  await page.emulateMedia({reducedMotion: 'no-preference'});
   await page.goto(origin + '/chart?panel=Readings&x=%2f&x=a');
   await page.locator('.groupbar').click();
   assert.equal(await page.getByRole('table').count(), 1);
   await label(row(page, 'fast'), 'UP');
   await label(row(page, 'slow'), 'Checking');
-  assert.ok(await button(page, 'Refresh').isDisabled());
+  const refresh = button(page, 'Refresh');
+  assert.ok(await refresh.isDisabled());
+  await expectRefresh(refresh, false);
   const checked = page.locator('#checked');
   assert.equal(await checked.innerText(), '—');
   assert.equal(await row(page, 'slow').locator('a').getAttribute('href'), '/agents/slow/chart?panel=Readings&x=%2f&x=a');
   gate.resolve();
   await label(row(page, 'slow'), 'Unavailable');
   await page.waitForFunction(() => !document.querySelector('#refresh').disabled);
+  await expectRefresh(refresh, false);
+  const idleBox = await refresh.boundingBox();
   assert.match(await checked.innerText(), /^\d\d:\d\d:\d\d$/);
   assert.doesNotMatch(await page.locator('header').innerText(), /Next check/i);
   assert.equal(await page.locator('header .clock').count(), 0);
@@ -241,12 +274,15 @@ test('the fast result arrives during a slow check, and loss distinguishes a reta
   t.after(next.resolve);
   slow.hold = next.promise;
   fast.source = null;
-  await button(page, 'Refresh').click();
+  await refresh.click();
   await label(row(page, 'fast'), 'DOWN');
-  assert.equal(await button(page, 'Refresh').getAttribute('aria-busy'), 'true');
+  await expectRefresh(refresh, true);
+  assert.deepEqual(await refresh.boundingBox(), idleBox);
   assert.equal(await checked.getAttribute('datetime'), finished);
   next.resolve();
   await page.waitForFunction(() => !document.querySelector('#refresh').disabled);
+  await expectRefresh(refresh, false);
+  assert.deepEqual(await refresh.boundingBox(), idleBox);
   assert.notEqual(await checked.getAttribute('datetime'), finished);
   assert.match(await row(page, 'fast').innerText(), /fixture.postgres:5432\/observations[\s\S]*Last known · \d\d:\d\d:\d\d/);
   fast.source = descriptor('new.test', 5432, 'newDB');
@@ -261,6 +297,36 @@ test('the fast result arrives during a slow check, and loss distinguishes a reta
   assert.deepEqual(await ids(page), []);
   await page.locator('.groupbar').click();
   await label(row(page, 'fast'), 'UP');
+});
+
+test('a canceled manual check restores Refresh before the background check resumes', async t => {
+  const agent = await backend(t);
+  const {page, origin} = await directory(t, {primary: {host, port: agent.port}});
+  const hide = await controlVisibility(page, false);
+  await page.setViewportSize({width: 320, height: 780});
+  await page.emulateMedia({reducedMotion: 'reduce'});
+  await page.goto(origin);
+  await label(page.locator('.groupbar'), '1 UP');
+  const refresh = button(page, 'Refresh');
+  await expectRefresh(refresh, false);
+  const idleBox = await refresh.boundingBox();
+  const gate = Promise.withResolvers();
+  t.after(gate.resolve);
+  agent.hold = gate.promise;
+  const pending = page.waitForRequest('**/status');
+  await refresh.click();
+  await pending;
+  await expectRefresh(refresh, true, true);
+  assert.deepEqual(await refresh.boundingBox(), idleBox);
+  await hide(true);
+  await expectRefresh(refresh, false);
+  const resumed = page.waitForRequest('**/status');
+  await hide(false);
+  await resumed;
+  await expectRefresh(refresh, false);
+  gate.resolve();
+  await page.waitForFunction(() => !document.querySelector('#refresh').disabled);
+  assert.deepEqual(await refresh.boundingBox(), idleBox);
 });
 
 test('one agent starts collapsed on first visit and reload even after a successful check', async t => {
@@ -290,6 +356,7 @@ test('failed status requests retain the verified source until the frontend repor
     await page.route(status, reply, {times: 1});
     await button(page, 'Refresh').click();
     await page.waitForFunction(() => !document.querySelector('#refresh').disabled);
+    await expectRefresh(button(page, 'Refresh'), false);
   }
   for (const failure of [
     route => route.abort(),
@@ -513,14 +580,7 @@ test('one visible check pass uses six slots, pauses while hidden and cancels on 
   page.on('request', request => {
     if (request.url().endsWith('/status')) requests.push(request.url());
   });
-  // Headless Chromium keeps tabs visible even when a second tab is active.
-  await page.addInitScript(() => {
-    Object.defineProperty(document, 'hidden', {value: true, writable: true});
-  });
-  const hide = hidden => page.evaluate(value => {
-    document.hidden = value;
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, hidden);
+  const hide = await controlVisibility(page, true);
   await page.goto(origin);
   await delay(350);
   assert.equal(requests.length, 0);
@@ -548,6 +608,7 @@ test('one visible check pass uses six slots, pauses while hidden and cancels on 
   }
   // Two completed passes, then six stalled requests in the next pass.
   await expectCount('checks', 24);
+  await expectRefresh(button(page, 'Refresh'), false);
   await hide(true);
   await expectCount('cancelled', 6);
   assert.equal(requests.length, 24);

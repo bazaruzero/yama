@@ -253,8 +253,9 @@ func TestDashboardCategories(t *testing.T) {
 	if strings.Count(page, `id="toggle-categories"`) != 1 {
 		t.Error("expected one category button")
 	}
+	const refresh = `id="refresh-now" class="load-button"><span>Refresh</span>`
 	controls := page
-	for _, control := range []string{`id="dashboard-range"`, `id="toggle-categories">Show All</button>`, `id="refresh-cadence"`, `id="refresh-now">Refresh</button>`} {
+	for _, control := range []string{`id="dashboard-range"`, `id="toggle-categories">Show All</button>`, `id="refresh-cadence"`, refresh} {
 		var found bool
 		_, controls, found = strings.Cut(controls, control)
 		if !found {
@@ -291,7 +292,7 @@ func TestDashboardCategories(t *testing.T) {
 		t.Errorf("unfaithful chart link %s", link)
 	}
 	chart := get(t, ts.URL+link)
-	if histories.Load() != 1 || !strings.Contains(chart, `class="legend"`) || !strings.Contains(chart, `id="refresh-now">Refresh</button>`) ||
+	if histories.Load() != 1 || !strings.Contains(chart, `class="legend"`) || !strings.Contains(chart, refresh) ||
 		strings.Contains(chart, "<details") || strings.Contains(chart, "toggle-categories") {
 		t.Error("native chart link must open an eager standalone view with summaries and Refresh only")
 	}
@@ -419,7 +420,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=agents-1"`, `href="/static/app.css?v=agents-4"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=load-button-1"`, `href="/static/app.css?v=load-button-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -440,7 +441,7 @@ func TestChartScriptOrder(t *testing.T) {
 			case "axis-labels":
 				asset += "?v=graph-thresholds-1"
 			case "app":
-				asset += "?v=agents-1"
+				asset += "?v=load-button-1"
 			case "zoom", "stacked", "chart-layout":
 				asset += "?v=empty-chart-1"
 			case "panel-description", "column-paint":
