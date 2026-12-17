@@ -210,12 +210,13 @@ func LoadAgent(path string) (*AgentConfig, error) {
 }
 
 // MetricType is the kind of a metric: counter, gauge, multi (named columns),
-// or dynamic (a variable set of category/value rows).
+// text (a string), or dynamic (a variable set of category/value rows).
 type MetricType string
 
 const (
 	MetricTypeCounter MetricType = "counter"
 	MetricTypeGauge   MetricType = "gauge"
+	MetricTypeText    MetricType = "text"
 	MetricTypeMulti   MetricType = "multi"
 	MetricTypeDynamic MetricType = "dynamic"
 )
@@ -230,6 +231,7 @@ type Metric struct {
 	KeyColumn    string                `yaml:"key_column"`
 	ValueColumn  string                `yaml:"value_column"`
 	Enabled      *bool                 `yaml:"enabled"`
+	ChangesOnly  bool                  `yaml:"changes_only"`
 	Interval     Duration              `yaml:"interval"`
 	QueryTimeout Duration              `yaml:"query_timeout"`
 	queryFile    string
@@ -266,13 +268,14 @@ type MetricsConfig struct {
 	Metrics []Metric `yaml:"metrics"`
 }
 
-// Keep query and type-specific YAML fields as nodes so null is distinguishable from
-// omission and errors can identify the metric and field.
+// Keep query, change filtering and type-specific YAML fields as nodes so
+// null is distinguishable from omission and errors identify the metric and field.
 type metricDefinition struct {
 	Name         string     `yaml:"name"`
 	Query        yaml.Node  `yaml:"query"`
 	Type         MetricType `yaml:"type"`
 	Enabled      *bool      `yaml:"enabled"`
+	ChangesOnly  yaml.Node  `yaml:"changes_only"`
 	Interval     Duration   `yaml:"interval"`
 	QueryTimeout Duration   `yaml:"query_timeout"`
 	Columns      yaml.Node  `yaml:"columns"`
@@ -340,6 +343,12 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		seen[m.Name] = true
 		if err := raw.applyQuerySource(&m); err != nil {
 			return nil, fmt.Errorf("metrics config %q: metric %q: %w", path, m.Name, err)
+		}
+		if !raw.ChangesOnly.IsZero() {
+			node := resolveYAMLAlias(&raw.ChangesOnly)
+			if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!bool" || node.Decode(&m.ChangesOnly) != nil {
+				return nil, fmt.Errorf("metrics config %q: metric %q: changes_only must be a YAML boolean", path, m.Name)
+			}
 		}
 		if err := raw.applyTypeFields(&m); err != nil {
 			return nil, fmt.Errorf("metrics config %q: %w", path, err)
@@ -444,6 +453,12 @@ func (raw *metricDefinition) applyTypeFields(m *Metric) error {
 			return fmt.Errorf("metric %q: %s is only valid for type dynamic", m.Name, field.name)
 		}
 	}
+	if m.Type == MetricTypeText {
+		if !raw.Columns.IsZero() {
+			return fmt.Errorf("metric %q: columns is only valid for type multi", m.Name)
+		}
+		return nil
+	}
 	if err := raw.Columns.Decode(&m.Columns); err != nil {
 		return fmt.Errorf("metric %q: columns: invalid column mapping", m.Name)
 	}
@@ -470,7 +485,7 @@ func (raw *metricDefinition) applyTypeFields(m *Metric) error {
 			}
 		}
 	default:
-		return fmt.Errorf("metric %q has unknown type (must be counter, gauge, multi, or dynamic)", m.Name)
+		return fmt.Errorf("metric %q has unknown type (must be counter, gauge, text, multi, or dynamic)", m.Name)
 	}
 	return nil
 }

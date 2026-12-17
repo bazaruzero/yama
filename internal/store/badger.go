@@ -14,7 +14,7 @@ import (
 // BadgerStore owns the embedded BadgerDB database and exposes legacy point operations.
 //
 // Legacy keys are <metric-name> 0x00 <8-byte big-endian Unix-nano timestamp>.
-// Both legacy and scoped points store a type byte ('c' counter, 'g' gauge)
+// Both legacy and scoped numeric points store a type byte ('c' counter, 'g' gauge)
 // followed by an 8-byte big-endian float64.
 type BadgerStore struct {
 	db             *badger.DB
@@ -105,37 +105,20 @@ func queryPoints(txn *badger.Txn, name string, prefix []byte, from, to time.Time
 		if bytes.Compare(item.Key(), end) > 0 {
 			break // past the inclusive end of the window
 		}
-		var value float64
-		var typ string
+		p := Point{Name: name}
 		key := item.KeyCopy(nil)
 		if len(key) != len(prefix)+8 {
 			continue // defensive: skip malformed keys
 		}
 		tsNano := binary.BigEndian.Uint64(key[len(prefix):]) ^ signMask
 		err := item.Value(func(v []byte) error {
-			if len(v) != 9 {
-				return fmt.Errorf("corrupt value for key %q: %d bytes", key, len(v))
-			}
-			switch v[0] {
-			case 'c':
-				typ = "counter"
-			case 'g':
-				typ = "gauge"
-			default:
-				return fmt.Errorf("corrupt type tag for key %q: %q", key, v[0])
-			}
-			value = math.Float64frombits(binary.BigEndian.Uint64(v[1:]))
-			return nil
+			return decodePointValue(key, v, &p)
 		})
 		if err != nil {
 			return nil, err
 		}
-		points = append(points, Point{
-			Name:      name,
-			Type:      typ,
-			Value:     value,
-			Timestamp: time.Unix(0, int64(tsNano)).UTC(),
-		})
+		p.Timestamp = time.Unix(0, int64(tsNano)).UTC()
+		points = append(points, p)
 	}
 	return points, nil
 }
@@ -145,4 +128,20 @@ func (s *BadgerStore) Close() error {
 	s.registrationMu.Lock()
 	defer s.registrationMu.Unlock()
 	return s.db.Close()
+}
+
+func decodePointValue(key, v []byte, p *Point) error {
+	if len(v) != 9 {
+		return fmt.Errorf("corrupt value for key %q: %d bytes", key, len(v))
+	}
+	switch v[0] {
+	case 'c':
+		p.Type = "counter"
+	case 'g':
+		p.Type = "gauge"
+	default:
+		return fmt.Errorf("corrupt type tag for key %q: %q", key, v[0])
+	}
+	p.Value = math.Float64frombits(binary.BigEndian.Uint64(v[1:]))
+	return nil
 }

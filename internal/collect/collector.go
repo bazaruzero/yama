@@ -21,6 +21,18 @@ type Querier interface {
 	QueryRow(ctx context.Context, query string) (map[string]float64, error)
 }
 
+type textQuerier interface {
+	QueryText(ctx context.Context, query string) (string, error)
+}
+
+type changeWriter interface {
+	WriteIfChanged(store.Point) error
+}
+
+type snapshotChangeWriter interface {
+	WriteSnapshotIfChanged(context.Context, string, dynamic.Snapshot) error
+}
+
 type dynamicQuerier interface {
 	QueryDynamic(ctx context.Context, query, keyColumn, valueColumn string) ([]dynamic.Observation, error)
 }
@@ -30,7 +42,7 @@ type snapshotWriter interface {
 }
 
 // Collector executes one metric query per run and persists the result.
-// A run only counts as successful once its result is stored.
+// An unchanged result counts as a successful run.
 type Collector struct {
 	q             Querier
 	st            store.Store
@@ -44,8 +56,9 @@ func NewCollector(q Querier, st store.Store, globalTimeout time.Duration) *Colle
 }
 
 // CollectOnce executes the metric's query once and stamps the result with
-// ts, the shared cycle start time. A multi metric stores one point per
-// declared column and a dynamic metric stores one complete snapshot.
+// ts, the shared cycle start time. With changes_only enabled, unchanged
+// observations are skipped per scalar, per multi column or per complete
+// dynamic snapshot.
 func (c *Collector) CollectOnce(ctx context.Context, m config.Metric, ts time.Time) error {
 	return c.collect(ctx, m, ts).err
 }
@@ -81,18 +94,35 @@ func (c *Collector) collect(ctx context.Context, m config.Metric, ts time.Time) 
 
 func (c *Collector) collectScalar(ctx context.Context, m config.Metric, ts time.Time, result *jobResult) error {
 	start := time.Now()
-	v, err := c.q.QueryValue(ctx, m.Query)
+	p := store.Point{Name: m.Name, Type: string(m.Type), Timestamp: ts.UTC()}
+	var err error
+	if m.Type == config.MetricTypeText {
+		q, ok := c.q.(textQuerier)
+		if !ok {
+			return fmt.Errorf("metric %q: text collection requires a text querier", m.Name)
+		}
+		p.Text, err = q.QueryText(ctx, m.Query)
+	} else {
+		p.Value, err = c.q.QueryValue(ctx, m.Query)
+	}
 	result.finishQuery(start)
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
-	p := store.Point{
-		Name:      m.Name,
-		Type:      string(m.Type),
-		Value:     v,
-		Timestamp: ts.UTC(),
+	return c.writePoint(m, p, result)
+}
+
+func (c *Collector) writePoint(m config.Metric, p store.Point, result *jobResult) error {
+	write := c.st.Write
+	if m.ChangesOnly {
+		writer, ok := c.st.(changeWriter)
+		if !ok {
+			result.storage = true
+			return fmt.Errorf("metric %q: store does not support changes_only", m.Name)
+		}
+		write = writer.WriteIfChanged
 	}
-	if err := c.st.Write(p); err != nil {
+	if err := write(p); err != nil {
 		result.storage = true
 		return fmt.Errorf("metric %q: store: %w", m.Name, err)
 	}
@@ -115,7 +145,16 @@ func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
 	snapshot := dynamic.Snapshot{Timestamp: ts.UTC(), ValueType: m.ValueType, Observations: observations}
-	if err := writer.WriteSnapshot(ctx, m.Name, snapshot); err != nil {
+	write := writer.WriteSnapshot
+	if m.ChangesOnly {
+		changes, ok := c.st.(snapshotChangeWriter)
+		if !ok {
+			result.storage = true
+			return fmt.Errorf("metric %q: store does not support changes_only", m.Name)
+		}
+		write = changes.WriteSnapshotIfChanged
+	}
+	if err := write(ctx, m.Name, snapshot); err != nil {
 		result.storage = true
 		return fmt.Errorf("metric %q: store: %w", m.Name, err)
 	}
@@ -144,9 +183,8 @@ func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.T
 			Value:     row[col],
 			Timestamp: ts.UTC(),
 		}
-		if err := c.st.Write(p); err != nil {
-			result.storage = true
-			return fmt.Errorf("metric %q: store: %w", m.Name, err)
+		if err := c.writePoint(m, p, result); err != nil {
+			return err
 		}
 	}
 	return nil

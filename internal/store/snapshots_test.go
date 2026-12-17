@@ -402,3 +402,80 @@ func requireSnapshots(t *testing.T, scoped *ScopedStore, family string, from, to
 		t.Errorf("VisitSnapshots(%.120q, %s, %s) = %+v, %v, want %+v", family, from, to, got, err, want)
 	}
 }
+
+func TestSnapshotIfChangedKeepsWholeTransitionsAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	desc := newTestSource(t, "db-a")
+	db, err := OpenBadger(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := dynamic.Snapshot{Timestamp: time.Unix(0, -1).UTC(), ValueType: dynamic.Gauge, Observations: []dynamic.Observation{{Key: "a"}, {Key: "b", Value: 1}}}
+	writeSnapshot(t, requireSource(t, db, desc), "f", first)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = OpenBadger(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := requireSource(t, db, desc)
+	other := requireSource(t, db, newTestSource(t, "db-b"))
+	if err := other.WriteSnapshotIfChanged(t.Context(), "f", first); err != nil {
+		t.Fatal(err)
+	}
+	requireSnapshots(t, other, "f", minPointTime, maxPointTime, []dynamic.Snapshot{first})
+
+	write := func(n int64, typ dynamic.ValueType, rows ...dynamic.Observation) dynamic.Snapshot {
+		t.Helper()
+		snap := dynamic.Snapshot{Timestamp: time.Unix(0, n).UTC(), ValueType: typ, Observations: rows}
+		if err := s.WriteSnapshotIfChanged(t.Context(), "f", snap); err != nil {
+			t.Fatal(err)
+		}
+		return snap
+	}
+	a := dynamic.Observation{Key: "a"}
+	b := dynamic.Observation{Key: "b", Value: 2}
+	before := db.db.MaxVersion()
+	write(0, dynamic.Gauge, first.Observations[1], a)
+	if db.db.MaxVersion() != before {
+		t.Fatal("reordered snapshot committed a write")
+	}
+	write(1, dynamic.Gauge, dynamic.Observation{Key: "a", Value: math.Copysign(0, -1)}, first.Observations[1])
+	changed := write(2, dynamic.Gauge, a, b)
+	typed := write(3, dynamic.Counter, a, b)
+	removed := write(4, dynamic.Counter, a)
+	empty := write(5, dynamic.Counter, []dynamic.Observation{}...)
+	write(6, dynamic.Counter)
+	zero := write(7, dynamic.Counter, a)
+	if err := s.WriteSnapshotIfChanged(t.Context(), "f", first); err != nil {
+		t.Fatal(err)
+	}
+	conflict := zero
+	conflict.Timestamp = first.Timestamp
+	if err := s.WriteSnapshotIfChanged(t.Context(), "f", conflict); err == nil {
+		t.Fatal("accepted conflicting replay matching latest")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.WriteSnapshotIfChanged(ctx, "f", zero); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled replay: %v", err)
+	}
+	requireSnapshots(t, s, "f", minPointTime, maxPointTime, []dynamic.Snapshot{first, changed, typed, removed, empty, zero})
+}
+
+func TestSnapshotIfChangedFailsOnCorruptLatest(t *testing.T) {
+	db, s := newSnapshotStore(t)
+	snap := dynamic.Snapshot{Timestamp: time.Unix(0, 1).UTC(), ValueType: dynamic.Gauge}
+	writeSnapshot(t, s, "f", snap)
+	key := pointKey(append(s.metricPrefix("f"), dynamicSnapshotKind), snap.Timestamp, signedTimeMask)
+	if err := db.db.Update(func(txn *badger.Txn) error { return txn.Set(key, []byte("bad")) }); err != nil {
+		t.Fatal(err)
+	}
+	snap.Timestamp = snap.Timestamp.Add(time.Second)
+	if err := s.WriteSnapshotIfChanged(t.Context(), "f", snap); err == nil {
+		t.Fatal("ignored corrupt snapshot")
+	}
+	requireSnapshots(t, s, "f", snap.Timestamp, maxPointTime, nil)
+}

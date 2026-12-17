@@ -15,8 +15,11 @@ PostgreSQL sample and check it with curl.
 - [Read agent logs](logging.md) — [investigate missing samples](logging.md#investigate-a-missing-sample),
   [interpret statistics](logging.md#read-a-report) and [manage archives](logging.md#manage-archives).
 - [Define metrics](metrics.md) — [add an active sessions query and panel](metrics.md#show-active-sessions),
-  [load SQL files](metrics.md#queries-in-sql-files) or [choose a result shape](metrics.md#metric-types).
+  [load SQL files](metrics.md#queries-in-sql-files), [choose a result shape](metrics.md#metric-types)
+  or [record changes to server role and version](metrics.md#record-server-role-and-version).
 - [Use the HTTP API](api.md) — [read a time range](api.md#read-a-series),
+  [read a value as of a cutoff](api.md#read-the-latest-value),
+  [inspect text history](api.md#read-text-history),
   [verify the PostgreSQL source](api.md#verify-the-source) or
   [fetch dynamic snapshots](api.md#read-a-dynamic-family).
 

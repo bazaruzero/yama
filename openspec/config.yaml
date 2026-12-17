@@ -33,14 +33,13 @@ context: |
   - internal/config     agent + metrics YAML loading, strict validation
   - internal/logging    scoped events, output and archives for both programs
   - internal/logname    agent and dashboard filename validation and discovery
-  - internal/postgres   pgx pool wrapper; QueryValue enforces the
-                        1-row, 1-numeric-column query contract
-  - internal/collect    Collector (query + store one point) and
+  - internal/postgres   pgx pool and result validation for numeric and
+                        text scalars, multi rows and dynamic snapshots
+  - internal/collect    Collector (query and persist observations) and
                         Scheduler (cycle-based, per-metric intervals,
                         per-metric dedup dispatch, bounded worker pool)
-  - internal/store      Store interface + BadgerStore (key: metric
-                        name + 0x00 + big-endian unix-nano timestamp;
-                        value: type byte + float64)
+  - internal/store      Source-scoped Badger history, change detection
+                        and latest scalar reads
   - internal/api        read-only REST API (net/http ServeMux patterns)
   - internal/web/*      dashboard: config, agent HTTP client, chart
                         rendering, server (htmx panel fragments,
@@ -60,14 +59,27 @@ context: |
   - No metric's effective query_timeout may exceed its effective interval
     (per-metric overrides combined with collector.* globals); equality
     is allowed; violations abort startup naming both values and sources.
-  - Metric queries return exactly one row with one numeric column.
+  - Scalar queries return one row and one non-null column, numeric for
+    gauge/counter and textual for text. Multi returns one numeric row.
+    Dynamic returns one complete snapshot, which may be empty.
+  - changes_only defaults to false. When enabled, compare each scalar,
+    multi child or whole dynamic snapshot with its last stored reading
+    for the same source. An equal reading keeps its timestamp.
   - Collection is cycle-based: every point in a cycle carries the same
     UTC timestamp (the cycle wake time); a metric still in flight when
     due again is skipped that cycle — no queue pile-up.
   - Agent API is read-only: GET /api/v1/metrics/{name}/data with RFC3339
     from/to (inclusive; to defaults to now, from defaults to last 3h);
-    responses are JSON arrays of {timestamp, value} ascending by time;
-    errors are JSON {"error": ...} with 400/405/500.
+    responses are ascending arrays of stored {timestamp, value} points,
+    numeric by default or strings for type=text. Text responses over
+    32 MiB return 422. A text history preparation timeout returns 408.
+    Invalid requests, source conflicts and storage errors
+    return JSON {"error": ...} with 400, 409 and 500 respectively.
+    Unsupported methods return 405.
+    GET /api/v1/metrics/{name}/latest returns the latest stored
+    {timestamp, type, value} for a scalar or multi child at or before
+    an optional inclusive RFC3339 to. Ignore from for this lookup.
+    Missing values at the requested time return a JSON 404.
   - Graceful shutdown on SIGINT/SIGTERM: stop the API, cancel collection,
     drain workers, close storage and logging. Keep existing I/O timeouts.
     Synchronous log writes can block on the destination.
@@ -159,7 +171,7 @@ rules:
     - "Specify observable, testable behavior only — no implementation details (package names, Go APIs, or data structures) in requirements."
     - "Every requirement has at least one scenario; cover success, edge, and failure cases."
     - "MODIFIED requirements carry the full replacement requirement text, not a diff."
-    - "Preserve the hard invariants: cycle-shared timestamps, max_db_connections ceiling, effective query_timeout <= effective interval, fail-fast strict config validation, the 1-row/1-column query contract, read-only API, embedded assets."
+    - "Preserve the hard invariants: cycle-shared timestamps, max_db_connections ceiling, effective query_timeout <= effective interval, fail-fast strict config validation, the per-type query contracts, read-only API, embedded assets."
     - "Reuse existing capability directories including agent-logging when the change fits. Create a new capability only when no existing one covers it."
   design:
     - "Keep design proportional: a few lines for small changes; only elaborate where a decision is non-obvious."

@@ -64,11 +64,11 @@ The optional top-level `sql_dir` SHALL be a nonblank string when present. An omi
 - **THEN** the agent exits with a non-zero status and reports the configuration file, `postgres.session_params.application_name` and the cause before opening storage or connecting to PostgreSQL
 
 ### Requirement: Metrics configuration file
-The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, a `query`, and a type of `counter`, `gauge`, `multi`, or `dynamic`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Unknown fields SHALL be rejected.
+The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, a `query`, and a type of `counter`, `gauge`, `text`, `multi`, or `dynamic`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Every metric MAY set `changes_only` to a YAML boolean (default false). All definitions, even disabled ones, SHALL reject explicit null or non-boolean values with a startup error naming the file, metric and field. Unknown fields SHALL be rejected.
 
 A `query` SHALL be either an inline SQL string or a mapping with exactly one `file` key and a nonblank string value. A string SHALL always be treated as inline SQL, including block scalars and strings ending in `.sql`. A file reference SHALL name a single entry ending in `.sql` inside the configured directory. Absolute paths, volume-qualified names, path separators, colons and parent traversal SHALL be rejected on all platforms. The structure and filename SHALL be validated for all metrics, including those with `enabled: false`.
 
-A `multi` definition SHALL declare a non-empty `columns` map from column name to `counter` or `gauge`. Other types SHALL reject `columns`. A `dynamic` definition SHALL declare one `value_type` of `counter` or `gauge` and distinct nonblank `key_column` and `value_column` aliases. The aliases SHALL match returned names exactly and the base type SHALL apply to every category in that execution. The three dynamic fields SHALL be valid only for `dynamic`.
+A `multi` definition SHALL declare a non-empty `columns` map from column name to `counter` or `gauge`. Other types SHALL reject `columns` mappings. A `text` definition SHALL reject any `columns` field, including null. Existing `gauge` and `counter` definitions continue to treat null `columns` as omitted. A `dynamic` definition SHALL declare one `value_type` of `counter` or `gauge` and distinct nonblank `key_column` and `value_column` aliases. The aliases SHALL match returned names exactly and the base type SHALL apply to every category in that execution. The three dynamic fields SHALL be valid only for `dynamic`.
 
 The system SHALL reject duplicate definition names and collisions between a declared name and a multi child name of the form `<parent>.<column>`.
 
@@ -77,7 +77,7 @@ The system SHALL reject duplicate definition names and collisions between a decl
 - **THEN** that metric is registered for collection at its custom interval with its custom query timeout
 
 #### Scenario: Unknown metric type rejected
-- **WHEN** a metric definition uses a type other than `counter`, `gauge`, `multi`, or `dynamic`
+- **WHEN** a metric definition uses a type other than `counter`, `gauge`, `text`, `multi`, or `dynamic`
 - **THEN** the agent exits with a non-zero status and an error naming the offending metric
 
 #### Scenario: Duplicate metric names rejected
@@ -97,7 +97,7 @@ The system SHALL reject duplicate definition names and collisions between a decl
 - **THEN** the agent exits with a non-zero status and an error naming the metric and the missing `columns` field
 
 #### Scenario: Columns on non-multi metric rejected
-- **WHEN** a metric with type `counter` or `gauge` declares a `columns` field
+- **WHEN** a metric with type `counter` or `gauge` declares a `columns` mapping
 - **THEN** the agent exits with a non-zero status and an error naming the metric and stating that `columns` is only valid for type `multi`
 
 #### Scenario: Unknown column type rejected
@@ -127,6 +127,22 @@ The system SHALL reject duplicate definition names and collisions between a decl
 #### Scenario: Invalid file declaration in a disabled definition
 - **WHEN** a disabled metric declares a missing or null `query`, an empty mapping, a duplicate or unknown key, a non-string file value or an invalid filename
 - **THEN** the agent exits with non-zero status and an error identifying the metrics configuration and the offending query field
+
+#### Scenario: Text with optional change filtering
+- **WHEN** a text metric uses inline SQL or a SQL file and sets `changes_only: true`
+- **THEN** startup accepts the scalar definition and enables filtering
+
+#### Scenario: Invalid flag on a disabled definition
+- **WHEN** a disabled metric sets `changes_only` to null, a string, a number or a collection
+- **THEN** startup fails with the file, metric and field identified
+
+#### Scenario: Text cannot be a numeric subtype
+- **WHEN** a multi column or dynamic value type is declared as text
+- **THEN** the agent rejects the definition at startup
+
+#### Scenario: Default configuration
+- **WHEN** a definition omits the option or explicitly sets it to false
+- **THEN** the agent retains every successful sample
 
 ### Requirement: Per-metric interval override
 The effective collection interval of a metric SHALL be its own configured interval when present, and the global collection interval from the agent config otherwise.

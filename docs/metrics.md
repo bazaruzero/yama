@@ -3,7 +3,7 @@
 [Documentation](README.md)
 
 [SQL files](#queries-in-sql-files) · [Types](#metric-types) ·
-[Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
+[Changes only](#save-only-changes) · [Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
 
 Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
 [agent settings](agent.md#agent-settings). Only `select_1` runs in the
@@ -99,12 +99,13 @@ stay private. See [SQL diagnostics](logging.md#enable-detail-safely).
 
 ## Metric types
 
-Each metric declares one of four types via the `type` field.
+Each metric declares one of these types via the `type` field.
 
 | Type | Meaning | Typical use |
 |---|---|---|
 | `gauge` | A point-in-time value that can go up or down | session counts, table sizes, replication lag |
 | `counter` | A cumulative value that may reset | `pg_stat_*` totals such as transactions or tuples read |
+| `text` | One string returned exactly as read | server role or PostgreSQL version |
 | `multi` | One query producing several named series | several `pg_stat_*` values from a single scan |
 | `dynamic` | One query producing a snapshot of category and value rows | sampled session counts grouped by wait category |
 
@@ -113,9 +114,64 @@ Each metric declares one of four types via the `type` field.
   `real`, `double precision`, or `numeric`. Both types store the reported
   reading. For counters, the web dashboard can display
   [rates per second](graphs.md#counter-rates).
+- A `text` query must return exactly one row with one non-NULL UTF-8 value
+  of type `text`, `varchar`, `char(n)`, or `name`. The agent preserves empty
+  strings, case and whitespace. Omit `columns` from the definition. Multi
+  columns and dynamic values remain numeric.
 - Every point of one collection cycle shares the cycle timestamp (see
   [How collection is scheduled](agent.md#how-collection-is-scheduled)), regardless
   of metric type.
+
+## Save only changes
+
+Agent 0.6.0 or later accepts `changes_only` on any metric definition. Omit
+it or set it to `false` to store every successful result. Use YAML `true`
+or `false` without quotes. Null and other non-boolean values fail startup
+even on disabled metrics.
+
+With `changes_only: true`, the agent still runs and validates the query on
+its normal schedule. It compares the result with the newest stored reading
+for the same source and exact series or family name, including history
+from earlier runs and before filtering was enabled. The first reading and
+each change are saved with the current cycle's timestamp. Equal results
+leave the previous timestamp intact.
+
+- For scalars, the stored type must match. Strings use exact equality.
+  Numbers are compared after conversion to `float64`, so very large integers
+  can lose precision and compare equal. Both signs of zero compare equal.
+  A repeated scalar NaN counts as unchanged. For any non-finite numeric
+  value, the latest endpoint returns a generic HTTP 500 error.
+- For `multi`, the agent validates the whole row, then compares each child
+  separately. A change in one child saves only that child's reading.
+- For `dynamic`, the agent compares the base type and the complete mapping
+  of category names to values. Row order has no effect. Missing categories
+  differ from reported zeros, and an empty result is a distinct snapshot.
+
+### Record server role and version
+
+In your copy of [metrics.yaml.example](../configs/metrics.yaml.example),
+find `server_role` and `server_version` under `metrics:`. For each item
+you want to enable, remove `# ` from every line from `- name` through
+`query`. Keep the two spaces before `- name` and four before its fields.
+Restart `yama` and let it collect at least once. `server_role` reports
+`Replica` during recovery and `Master` otherwise. `server_version` reports
+the string from `version()`.
+
+```sh
+curl -fsS http://127.0.0.1:8080/api/v1/metrics/server_role/latest
+curl -fsS http://127.0.0.1:8080/api/v1/metrics/server_version/latest
+```
+
+To investigate an upgrade, pass the end time to
+[`/latest?to=...`](api.md#read-the-latest-value). The original sample may
+predate the window. Use [`/data?type=text`](api.md#read-text-history)
+to list saved version strings within the window. A period with no changes
+can return an empty array even when a version was already known.
+
+An unchanged timestamp is expected while the value stays the same. Check
+[collection logs and statistics](logging.md#investigate-a-missing-sample) for
+polling health. See [sparse graph behavior](graphs.md#plot-sparse-history)
+when enabling this setting on chart metrics.
 
 ## Multi metrics
 

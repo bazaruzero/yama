@@ -22,7 +22,8 @@ threshold.
 2. [Verify the target](api.md#verify-the-source) with `GET /api/v1/source`.
    The dashboard shows **UP** when it receives a valid source descriptor.
    The agent can answer from configuration while PostgreSQL is offline.
-3. [Read a series](api.md#read-a-series) and compare its latest UTC timestamp
+3. [Read a series](api.md#read-a-series) saved on every poll, such as the
+   default `select_1`, and compare its latest UTC timestamp
    with that metric's interval. Check for a new timestamp on the next cycle.
    During a gap, the API can return older readings or `[]` for a window
    with no samples. A recorded zero is a measurement.

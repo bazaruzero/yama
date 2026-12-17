@@ -165,7 +165,8 @@ It tries PostgreSQL once before opening the API. A temporary failure
 keeps the process running with readable history. During an outage at
 startup or later, collection waits for a verified connection, then starts
 a fresh cycle. Missed samples remain gaps. Even with `ready` in the log
-and **UP** on the dashboard, [check the latest sample time](api.md#read-a-series).
+and **UP** on the dashboard, [check the latest sample time](api.md#read-a-series)
+of a series saved on every poll, such as the default `select_1`.
 
 | Exit | What to do |
 | --- | --- |
@@ -308,6 +309,10 @@ alongside the application's normal load and other monitoring clients.
   again, the scheduler skips that metric (no queue pile-up) and it resumes on its
   next due cycle.
 
+[`changes_only`](metrics.md#save-only-changes) only affects storage. The
+query keeps its interval, timeout and connection budget. An unchanged value
+counts as a successful poll even though the stored timestamp stays the same.
+
 ## Keep history across restarts
 
 Reuse the same `storage.data_dir`. Badger separates history by the exact
@@ -319,10 +324,25 @@ for each concurrent agent and assign distinct API ports on the same host.
 
 YAMA writes samples without an expiration time and has no automatic
 retention setting. Monitor free space on the data volume. For example,
-one series collected every ten seconds adds 8,640 points per full day
+one series saved every ten seconds adds 8,640 points per full day
 of uninterrupted collection. A shorter chart window leaves stored data intact.
 
 ## Upgrade and rollback
+
+**0.6.0 adds text metrics, change-only storage and latest reads.** Install
+agent 0.6.0 or later before adding `type: text` or `changes_only` to
+`metrics.yaml` or using [latest reads with an optional cutoff](api.md#read-the-latest-value)
+and [text history](api.md#read-text-history).
+Reuse the existing data directory and check [collection](../README.md#2-check-collection-in-terminal-2)
+after restarting. See the [role and version examples](metrics.md#record-server-role-and-version)
+to opt in.
+
+Before starting an older agent, remove all `changes_only` fields and all
+`type: text` definitions, including disabled ones. Stop clients from calling
+`/latest` and requesting `/data?type=text`. The older agent can reuse the
+same data directory and leaves text records alone. Gaps from filtered
+collection remain in numeric and snapshot history. To resume saving every
+poll on 0.6.0, remove the flag or set it to `false` and restart.
 
 **0.5.0 removes `postgres.application_name`.** Stop the agent and save the
 current binary and protected configuration. Move the old value under

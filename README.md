@@ -69,6 +69,12 @@ and [check for failures and skips](docs/logging.md#investigate-a-missing-sample)
 The example writes numbered files in `./logs`. Omit `log.output` to use stderr.
 Check terminal 1 for early startup or log file errors.
 
+With agent 0.6.0 or later, try the optional
+[server role and version metrics](docs/metrics.md#record-server-role-and-version)
+to save only changes. Read the [latest value](docs/api.md#read-the-latest-value)
+with `/latest`, add `?to=<end>` for a historical cutoff, or list
+[stored text samples](docs/api.md#read-text-history) with `/data?type=text`.
+
 ### 3. Optional dashboard in terminal 2
 
 ```bash

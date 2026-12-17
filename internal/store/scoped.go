@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bazaruzero/yama/internal/source"
 	badger "github.com/dgraph-io/badger/v4"
@@ -17,6 +18,7 @@ const (
 	descriptorKind  = 1
 	pointKind       = 2
 	metricNameKind  = 3
+	textKind        = 6
 	signedTimeMask  = uint64(1) << 63 // flip the sign bit for chronological key order
 )
 
@@ -108,27 +110,59 @@ func (s *ScopedStore) Source() source.Descriptor {
 
 // Write persists the point in this source's history.
 func (s *ScopedStore) Write(p Point) error {
+	return s.writePoint(p, false)
+}
+
+// WriteIfChanged persists a first reading or a transition in type or value.
+func (s *ScopedStore) WriteIfChanged(p Point) error {
+	return s.writePoint(p, true)
+}
+
+func (s *ScopedStore) writePoint(p Point, changesOnly bool) error {
 	if p.Timestamp.Before(minPointTime) || p.Timestamp.After(maxPointTime) {
 		return fmt.Errorf("point timestamp %s is outside the Unix-nanosecond range", p.Timestamp)
 	}
-	value, err := encodePointValue(p)
-	if err != nil {
-		return err
-	}
-	prefix := s.metricPrefix(p.Name)
-	nameKey := scopedRecordKey(prefix, metricNameKind)
-	key := pointKey(append(prefix, pointKind), p.Timestamp, signedTimeMask)
-	write := func(txn *badger.Txn) error {
-		err := verifyMetricName(txn, nameKey, p.Name)
-		if errors.Is(err, badger.ErrKeyNotFound) {
-			err = txn.Set(nameKey, []byte(p.Name))
+	kind := byte(pointKind)
+	var value []byte
+	if p.Type == "text" {
+		if !utf8.ValidString(p.Text) {
+			return errors.New("invalid UTF-8 text point")
 		}
+		kind = textKind
+		value = []byte(p.Text)
+	} else {
+		var err error
+		value, err = encodePointValue(p)
 		if err != nil {
 			return err
 		}
+	}
+	prefix := s.metricPrefix(p.Name)
+	nameKey := scopedRecordKey(prefix, metricNameKind)
+	key := pointKey(append(prefix, kind), p.Timestamp, signedTimeMask)
+	write := func(txn *badger.Txn) error {
+		err := verifyMetricName(txn, nameKey, p.Name)
+		missing := errors.Is(err, badger.ErrKeyNotFound)
+		if err != nil && !missing {
+			return err
+		}
+		if changesOnly {
+			last, found, err := latestPoint(txn, prefix, p.Name, missing, maxPointTime)
+			if err != nil {
+				return err
+			}
+			if found && sameReading(last, p) {
+				return nil
+			}
+		}
+		if missing {
+			if err := txn.Set(nameKey, []byte(p.Name)); err != nil {
+				return err
+			}
+		}
 		return txn.Set(key, value)
 	}
-	err = s.store.db.Update(write)
+	err := s.store.db.Update(write)
 	if errors.Is(err, badger.ErrConflict) {
 		// A concurrent first write can register the mapping before this commit.
 		// Verify that mapping in a fresh transaction and write the point again.
@@ -137,16 +171,31 @@ func (s *ScopedStore) Write(p Point) error {
 	return err
 }
 
-// Query retrieves this source's points within the inclusive time range.
-func (s *ScopedStore) Query(name string, from, to time.Time) ([]Point, error) {
-	if from.After(to) || from.After(maxPointTime) || to.Before(minPointTime) {
-		return []Point{}, nil
+func sameReading(a, b Point) bool {
+	if a.Type != b.Type {
+		return false
 	}
+	if a.Type == "text" {
+		return a.Text == b.Text
+	}
+	return a.Value == b.Value || (math.IsNaN(a.Value) && math.IsNaN(b.Value))
+}
+
+func pointRange(from, to time.Time) (time.Time, time.Time, bool) {
 	if from.Before(minPointTime) {
 		from = minPointTime
 	}
 	if to.After(maxPointTime) {
 		to = maxPointTime
+	}
+	return from, to, !from.After(to)
+}
+
+// Query retrieves this source's numeric points within the inclusive time range.
+func (s *ScopedStore) Query(name string, from, to time.Time) ([]Point, error) {
+	from, to, ok := pointRange(from, to)
+	if !ok {
+		return []Point{}, nil
 	}
 	prefix := s.metricPrefix(name)
 	nameKey := scopedRecordKey(prefix, metricNameKind)

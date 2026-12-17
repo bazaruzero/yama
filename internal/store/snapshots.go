@@ -27,13 +27,22 @@ const (
 // WriteSnapshot publishes one complete snapshot and its exact family mapping.
 // The stored record is immutable. A byte-identical normalized replay succeeds.
 func (s *ScopedStore) WriteSnapshot(ctx context.Context, family string, snapshot dynamic.Snapshot) error {
+	return s.writeSnapshot(ctx, family, snapshot, false)
+}
+
+// WriteSnapshotIfChanged publishes only a first snapshot or a changed result.
+func (s *ScopedStore) WriteSnapshotIfChanged(ctx context.Context, family string, snapshot dynamic.Snapshot) error {
+	return s.writeSnapshot(ctx, family, snapshot, true)
+}
+
+func (s *ScopedStore) writeSnapshot(ctx context.Context, family string, snapshot dynamic.Snapshot, changesOnly bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if snapshot.Timestamp.Before(minPointTime) || snapshot.Timestamp.After(maxPointTime) {
 		return fmt.Errorf("snapshot timestamp %s is outside the Unix-nanosecond range", snapshot.Timestamp)
 	}
-	value, err := encodeSnapshot(snapshot)
+	value, err := normalizeAndEncodeSnapshot(&snapshot)
 	if err != nil {
 		return err
 	}
@@ -55,6 +64,15 @@ func (s *ScopedStore) WriteSnapshot(ctx context.Context, family string, snapshot
 		}
 		item, err := txn.Get(key)
 		if errors.Is(err, badger.ErrKeyNotFound) {
+			if changesOnly {
+				same, err := matchesLatestSnapshot(txn, recordPrefix, snapshot)
+				if err != nil {
+					return err
+				}
+				if same {
+					return ctx.Err()
+				}
+			}
 			err = txn.Set(key, value)
 		} else if err == nil {
 			err = item.Value(func(persisted []byte) error {
@@ -79,6 +97,22 @@ func (s *ScopedStore) WriteSnapshot(ctx context.Context, family string, snapshot
 		}
 		// Recheck keys in a fresh transaction after a racing first write.
 	}
+}
+
+func matchesLatestSnapshot(txn *badger.Txn, prefix []byte, snapshot dynamic.Snapshot) (bool, error) {
+	key, _, _, err := latestKey(txn, prefix, maxPointTime)
+	if err != nil || key == nil {
+		return false, err
+	}
+	item, err := txn.Get(key)
+	if err != nil {
+		return false, err
+	}
+	var last dynamic.Snapshot
+	if err := item.Value(func(value []byte) error { return decodeSnapshot(value, &last) }); err != nil {
+		return false, err
+	}
+	return last.ValueType == snapshot.ValueType && slices.Equal(last.Observations, snapshot.Observations), nil
 }
 
 func hasSnapshotRecords(txn *badger.Txn, prefix []byte) bool {
@@ -165,7 +199,7 @@ func (s *ScopedStore) VisitSnapshots(ctx context.Context, family string, from, t
 // The version byte and type tag precede a big-endian uint16 row count. Each
 // row has a big-endian uint16 key byte length, those exact key bytes and the
 // big-endian IEEE 754 bits of its value. The storage key contains the time.
-func encodeSnapshot(snapshot dynamic.Snapshot) ([]byte, error) {
+func normalizeAndEncodeSnapshot(snapshot *dynamic.Snapshot) ([]byte, error) {
 	var tag byte
 	switch snapshot.ValueType {
 	case dynamic.Gauge:
@@ -180,6 +214,7 @@ func encodeSnapshot(snapshot dynamic.Snapshot) ([]byte, error) {
 	}
 	observations := slices.Clone(snapshot.Observations)
 	slices.SortFunc(observations, func(a, b dynamic.Observation) int { return strings.Compare(a.Key, b.Key) })
+	snapshot.Observations = observations
 	size := snapshotHeaderBytes + len(observations)*snapshotRowOverhead
 	for _, observation := range observations {
 		size += len(observation.Key)

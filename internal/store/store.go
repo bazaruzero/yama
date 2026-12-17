@@ -6,8 +6,9 @@ import "time"
 // Point is a single collected metric data point.
 type Point struct {
 	Name      string    // metric name
-	Type      string    // metric type: counter or gauge
-	Value     float64   // collected value
+	Type      string    // metric type: counter, gauge or text
+	Value     float64   // numeric value
+	Text      string    // text value
 	Timestamp time.Time // collection time in UTC
 }
 

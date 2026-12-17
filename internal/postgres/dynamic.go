@@ -19,7 +19,7 @@ func (p *Pool) QueryDynamic(ctx context.Context, query, keyColumn, valueColumn s
 	return readDynamicRows(rows, keyColumn, valueColumn)
 }
 
-type dynamicRows interface {
+type valueRows interface {
 	FieldDescriptions() []pgconn.FieldDescription
 	Next() bool
 	Values() ([]any, error)
@@ -27,7 +27,7 @@ type dynamicRows interface {
 	Close()
 }
 
-func readDynamicRows(rows dynamicRows, keyColumn, valueColumn string) ([]dynamic.Observation, error) {
+func readDynamicRows(rows valueRows, keyColumn, valueColumn string) ([]dynamic.Observation, error) {
 	defer rows.Close()
 
 	fields := rows.FieldDescriptions()

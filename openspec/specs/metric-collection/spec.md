@@ -75,9 +75,11 @@ When a metric's collection from a previous cycle is still queued or executing at
 ### Requirement: Data point production
 Diagnostics in these requirements SHALL follow the agent logging policy for repeated failures, source outages and normal shutdown cancellations.
 
-Each successful scalar or multi query execution SHALL produce data point(s) containing: the metric name, the metric type, the numeric value(s) returned by the query, and the collection timestamp in UTC.
+Each successful scalar or multi query execution SHALL produce data point(s) containing: the metric name, the metric type, the value(s) returned by the query, and the collection timestamp in UTC.
 
 A metric of type `counter` or `gauge` MUST return exactly one row with one numeric column to produce a data point, producing a single data point carrying the metric's name and type.
+
+A metric of type `text` MUST return exactly one row with one non-null UTF-8 column of type `text`, `varchar`, `char(n)` or `name`. The agent SHALL preserve empty strings, case and whitespace. Query and final cursor failures SHALL publish no text and SHALL follow the existing failure and retry policy without logging results.
 
 A metric of type `multi` MUST return exactly one row with one or more numeric columns. Each column SHALL produce one data point named `<metric-name>.<column-name>` carrying the column's declared type (from the metric's `columns` map), the column's value, and the collection timestamp in UTC. All data points produced by one multi-metric execution SHALL carry the same collection timestamp. The set of column names returned by the query MUST exactly match the set of column names declared in the metric's `columns` map: a query returning a column that is not declared, or omitting a declared column, SHALL be treated as a failed collection for that metric — logged with the metric name and the mismatch, no data points produced for that run, and future scheduled executions unaffected. A multi-metric execution is one scheduled collection job: one query per due cycle, bounded by the metric's effective query timeout, occupying one connection slot.
 
@@ -90,7 +92,7 @@ A metric of type `multi` MUST return exactly one row with one or more numeric co
 - **THEN** the failure is reported with a reason and metric name or as part of a confirmed source outage, no data point is produced for that run, and future scheduled executions of that and other metrics continue
 
 #### Scenario: Unexpected result shape
-- **WHEN** a scalar metric query returns zero rows, multiple rows, or a non-numeric value
+- **WHEN** a gauge or counter query returns zero rows, multiple rows, or a non-numeric value
 - **THEN** the run is treated as a query failure for that metric
 
 #### Scenario: Successful multi-metric collection
@@ -112,6 +114,14 @@ A metric of type `multi` MUST return exactly one row with one or more numeric co
 #### Scenario: Multi-metric is one scheduled job
 - **WHEN** a multi metric declaring three columns is due in a cycle
 - **THEN** exactly one query is executed for it in that cycle, and the resulting three data points carry the cycle's shared UTC timestamp
+
+#### Scenario: Exact text
+- **WHEN** a text query returns an empty string or a string with surrounding spaces
+- **THEN** the exact value is passed to storage at the shared cycle time
+
+#### Scenario: Invalid text result
+- **WHEN** a text query returns NULL, a non-text column, an unexpected row or column count, invalid UTF-8 or a final cursor error
+- **THEN** the run fails, leaves stored history intact and future polls continue
 
 ### Requirement: Built-in connectivity test metric
 The system SHALL provide a built-in test metric whose query is `SELECT 1`, so a fresh deployment can verify the full collection pipeline against any reachable PostgreSQL without authoring custom SQL.
@@ -151,7 +161,7 @@ Each metric query execution SHALL be bounded by that metric's effective query ti
 - **THEN** each startup or recovery attempt has five seconds and each metric retains its one-second deadline
 
 ### Requirement: Source attribution at collection time
-Every new observation SHALL be bound to the source of the collecting agent's PostgreSQL connection. This applies to scalar gauges, counters, each multi-metric child, and complete dynamic snapshots including successful empty results. Collection SHALL preserve existing names, values, types, cycle timestamps, schedules, timeouts, and connection limits. A failed source-bound write SHALL count as a collection failure and SHALL follow existing failure reporting and subsequent scheduling behavior.
+Every new observation SHALL be bound to the source of the collecting agent's PostgreSQL connection. This applies to scalar gauges, counters, text readings, each multi-metric child, and complete dynamic snapshots including successful empty results. Collection SHALL preserve existing names, values, types, cycle timestamps, schedules, timeouts, and connection limits. A failed source-bound write SHALL count as a collection failure and SHALL follow existing failure reporting and subsequent scheduling behavior.
 
 #### Scenario: Multi and scalar measurements share a source
 - **WHEN** an agent collects a scalar metric and a multi metric in one cycle
@@ -167,7 +177,7 @@ One scheduled execution of a dynamic family SHALL use one query, one existing co
 All rows SHALL validate before publication. The snapshot SHALL record the execution's base type and only returned observations. A query, validation, cancellation before publication, or storage failure SHALL follow the agent logging policy for the family or verified source outage, excluding normal shutdown cancellations, and SHALL allow subsequent scheduled collections to continue.
 
 #### Scenario: Variable membership and row order
-- **WHEN** consecutive successful queries change the set or order of returned categories
+- **WHEN** unfiltered consecutive successful queries change the set or order of returned categories
 - **THEN** the snapshots preserve the exact membership and values of each execution with stable family/category identity
 
 #### Scenario: Empty result and explicit zero
@@ -183,7 +193,7 @@ All rows SHALL validate before publication. The snapshot SHALL record the execut
 - **THEN** none of that execution's rows are published and the reason is reported
 
 #### Scenario: Dynamic and scalar jobs share the cycle
-- **WHEN** the cycle runs a dynamic job and a scalar job
+- **WHEN** the cycle runs an unfiltered dynamic job and an unfiltered scalar job
 - **THEN** both use the existing connection budget and timeout rules and persist the same UTC cycle timestamp
 
 #### Scenario: Final cursor or storage failure
@@ -290,3 +300,18 @@ Login refusals remain distinct from session setup and metric failures.
 #### Scenario: Late rejection
 - **WHEN** setup is refused during recovery or pool expansion, even after a waiting job timed out
 - **THEN** the agent stops further logins and exits 78, closing the API if already running
+
+### Requirement: Successful unchanged polls
+With `changes_only` enabled, the agent SHALL continue querying and validating every scheduled result with the existing timeout and connection budget. It SHALL request change filtering for a scalar, each validated multi child independently, or a whole dynamic snapshot. A run with no required writes SHALL count as one successful job, including for recovery and statistics. A failed comparison or required write SHALL count as a storage failure and allow future retries.
+
+#### Scenario: Repeated value after an error
+- **WHEN** a query recovers by returning the same value as the last durable sample
+- **THEN** the job succeeds, follows normal recovery and leaves the sample timestamp unchanged
+
+#### Scenario: Independent multi columns
+- **WHEN** a three-column query has one change and filtering is enabled
+- **THEN** one query runs, only the changed child is saved with the cycle timestamp and the other two timestamps stay intact
+
+#### Scenario: Incomplete storage
+- **WHEN** a required write fails and the next scheduled result repeats the unsaved reading
+- **THEN** the failed job is reported and the agent attempts the required write again

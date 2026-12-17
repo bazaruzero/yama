@@ -8,15 +8,18 @@ Use the endpoint for the process that collected your data.
 | GET path | Result |
 | --- | --- |
 | `/api/v1/source` | Configured PostgreSQL target |
-| `/api/v1/metrics/{name}/data` | Gauge, counter or one named child of a multi query |
+| `/api/v1/metrics/{name}/data` | Numeric history for a gauge, counter or named multi child |
+| `/api/v1/metrics/{name}/data?type=text` | Stored strings within a time range (agent 0.6.0 or later) |
+| `/api/v1/metrics/{name}/latest` | Latest scalar or named multi child through an optional cutoff (agent 0.6.0 or later) |
 | `/api/v1/dynamic/snapshots?family={name}` | All categories of a dynamic query at each sample time |
 
 ## Read a series
 
-Metric requests return a JSON array of `{"timestamp":"...","value":...}`
-points from the current PostgreSQL source, ordered by timestamp. A metric
-with no points in the window returns `[]`. Successful responses identify
-the source in the `Yama-Source-ID` header.
+Range requests return a JSON array of `{"timestamp":"...","value":...}`
+points from the current PostgreSQL source, ordered by timestamp. By
+default the endpoint reads numeric history. A text-only series or a metric with
+no numeric points in the window returns `[]`. Successful responses
+identify the source in the `Yama-Source-ID` header.
 
 Omit both bounds for the last three hours.
 
@@ -51,14 +54,97 @@ Nonempty `from` or `to` values that cannot be parsed as RFC3339 return
 `400 Bad Request` with a JSON error naming the invalid parameter. Unsupported
 methods such as POST return `405 Method Not Allowed`.
 
-Check the last timestamp against the [collection interval](agent.md#how-collection-is-scheduled).
-An empty array can mean a wrong name, a different source or no successful
-collection yet. A point with `"value":0` is a measurement. Retry after one
-interval. If samples stay empty or stale, check for `collection_failed`,
-`connection_lost` or [skipped jobs](logging.md#investigate-a-missing-sample).
+For metrics stored at each poll, check the last timestamp against the
+[collection interval](agent.md#how-collection-is-scheduled). An empty array
+can also mean a wrong name, a different source or no successful collection
+yet. A point with `"value":0` is a measurement. Retry after one interval.
+If samples stay empty or stale, [check the collection logs](logging.md#investigate-a-missing-sample).
+For a [change-only metric](metrics.md#save-only-changes), the last change
+can predate the window. Use the latest endpoint to read stored scalar state.
 For a [multi query](metrics.md#multi-metrics) request the
 full child name, such as `db_stats.commits`. The API returns the recorded
 counter level even if the panel displays [rates](graphs.md#counter-rates).
+
+## Read the latest value
+
+With agent 0.6.0 or later, GET `/api/v1/metrics/{name}/latest` returns the
+newest stored scalar or named multi child for the current source. Omit
+`to` for the newest reading without a time limit. Supply one RFC3339
+`to` for the last reading at or before that instant. This endpoint ignores
+`from` so an older reading can explain a window with no samples. An empty,
+malformed or repeated `to` returns JSON `400 Bad Request`. Enable
+[server_role](metrics.md#record-server-role-and-version) for this example.
+
+```sh
+curl -i 'http://127.0.0.1:8080/api/v1/metrics/server_role/latest?from=2026-09-24T11:00:00Z'
+```
+
+```json
+{"timestamp":"2026-09-24T10:00:05.123456789Z","type":"text","value":"Master"}
+```
+
+The timestamp is the stored sample time in UTC RFC3339Nano. A response
+with stored type `gauge` or `counter` has a JSON number in `value`, and
+one with `text` has a JSON string, which may be empty. For a multi child,
+use the full name, such as `db_stats.commits`. For a dynamic family, use
+the [snapshot endpoint](#read-a-dynamic-family).
+
+Responses carry `Cache-Control: no-store`. The optional `source` follows
+the [selector rules below](#verify-the-source). A successful response and
+a `404 Not Found` both carry `Yama-Source-ID`. When no scalar reading
+exists through the cutoff, the API returns `404` with
+`{"error":"no stored value"}`. A later reading cannot fill this gap.
+A failed read or non-finite numeric value returns `500` with
+`{"error":"internal error"}`. Check the agent log for `metric_read_failed`.
+
+## Read text history
+
+Enable [server_version](metrics.md#record-server-role-and-version) on agent
+0.6.0 or later. To check which version was last recorded by the end of an
+investigation window, use the window's end as `to`.
+
+```sh
+curl -i 'http://127.0.0.1:8080/api/v1/metrics/server_version/latest?to=2026-09-24T11:00:00Z'
+```
+
+Suppose the agent recorded PostgreSQL 15 at 09:00 UTC and PostgreSQL 16
+at 12:00 UTC. With `changes_only: true` and identical readings between
+changes, 10:00–11:00 and 13:00–14:00 can both have empty histories. The
+11:00 cutoff returns the version 15 string with its original 09:00 timestamp.
+The 14:00 cutoff returns the version 16 string recorded at 12:00.
+
+To list every stored text sample, set both bounds to cover the full history.
+
+```sh
+curl -i 'http://127.0.0.1:8080/api/v1/metrics/server_version/data?type=text&from=0001-01-01T00:00:00Z&to=9999-12-31T23:59:59Z'
+```
+
+`type=text` uses the [same inclusive bounds and defaults](#read-a-series)
+as numeric history. Send it exactly once. Empty, repeated or unsupported
+`type` values return JSON `400`. The array contains only stored strings,
+including `""`, in ascending UTC RFC3339Nano timestamp order. The agent
+adds no points at either boundary. An empty array means the window
+contains no stored text samples for this name and source.
+
+To reconstruct a period, [pin the source](#verify-the-source) on each
+request. Read `/latest?to=<start>` for the opening state. A `404` leaves
+it unknown until the first sample. Fetch `/data?type=text&from=<start>&to=<end>`
+and apply subsequent readings in order, counting a sample at the start once.
+If the name switched between numeric and text values, fetch numeric history
+too and merge by timestamp. Use `/latest?to=<timestamp>` for the stored type
+or to resolve a tie by the last write. The closing state is available
+directly with `/latest?to=<end>`.
+
+Text responses use `Cache-Control: no-store`. If encoded JSON would exceed
+32 MiB, the agent returns JSON `422` with `Yama-Source-ID`. For multiple
+samples, try shorter intervals and count shared endpoints once. If a
+single encoded sample exceeds the limit, splitting the range cannot
+retrieve it. If you know its timestamp, use `/latest?to=<sample-time>`
+to read the last scalar written at that instant. A numeric write at the
+same timestamp can win the tie and hide the text value.
+
+Cancellation or a 30-second read timeout can produce `408`. Storage failures
+return a generic JSON `500`. These errors discard the partial array.
 
 ## Verify the source
 

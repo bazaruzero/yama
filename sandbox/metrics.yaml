@@ -1,4 +1,14 @@
 metrics:
+  - name: server_role
+    type: text
+    changes_only: true
+    query: "SELECT CASE WHEN pg_is_in_recovery() THEN 'Replica' ELSE 'Master' END"
+
+  - name: server_version
+    type: text
+    changes_only: true
+    query: "SELECT version()"
+
   ###### Connections Utilization
   - name: cu
     type: gauge

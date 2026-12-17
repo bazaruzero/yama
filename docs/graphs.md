@@ -3,7 +3,8 @@
 [Documentation](README.md)
 
 [Fields](#graph-fields) · [Colors](#colors-and-transparency) ·
-[Thresholds](#thresholds) · [Rates](#counter-rates) · [Families](#dynamic-families)
+[Thresholds](#thresholds) · [Rates](#counter-rates) ·
+[Sparse history](#plot-sparse-history) · [Families](#dynamic-families)
 
 Edit the file selected by [yama-web](dashboard.md#configure-multiple-agents)
 and restart `yama-web`. Invalid graph definitions stop startup. For a
@@ -200,6 +201,20 @@ chart. In dense ranges the panel averages the calculated rates in each display
 interval. Legend statistics use the rates before that averaging. Configure
 thresholds in the same units per second. The legend and hover readings
 display rates with two decimal places.
+
+## Plot sparse history
+
+Graphs use stored numeric readings and dynamic snapshots within the chosen
+window. With [`changes_only`](metrics.md#save-only-changes), a window can
+be empty even while polling succeeds. Widen it to include earlier changes.
+Use the [latest endpoint](api.md#read-the-latest-value) with `to` set to
+the window's end for stored scalar state, including text values.
+
+Counter rates divide increases by the elapsed time between stored readings.
+A filtered counter may have too few readings in the window to calculate a
+rate. Repeated readings omitted by the filter contribute no zero-rate
+points. Keep `changes_only: false` when the rate should reflect each
+successful poll.
 
 ## Dynamic families
 

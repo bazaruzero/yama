@@ -1,5 +1,5 @@
 # Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
-# Enable optional definitions together with their matching panels in graphs.yaml.
+# For optional chart metrics, also enable the matching panels in graphs.yaml.
 # Names and derived series names must be distinct. Names and SQL aliases match
 # exactly, including case. Restart yama to reload this file.
 metrics:
@@ -22,6 +22,19 @@ metrics:
   # Use duration strings or integer seconds for interval and query_timeout.
   # The effective timeout must be at most the effective interval, even for
   # disabled metrics. Shorten the timeout when reducing the interval below it.
+
+  # Optional text metrics for yama 0.6.0 or later. Uncomment every line of
+  # either item (from - name through query), preserving YAML indentation.
+  # changes_only saves the first value and later changes at the normal poll cadence.
+  # - name: server_role
+  #   type: text
+  #   changes_only: true
+  #   query: "SELECT CASE WHEN pg_is_in_recovery() THEN 'Replica' ELSE 'Master' END"
+
+  # - name: server_version
+  #   type: text
+  #   changes_only: true
+  #   query: "SELECT version()"
 
   # Optional scalar gauge for the Active Sessions and Activity Comparison panels.
   # - name: active_sessions

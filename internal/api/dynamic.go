@@ -29,12 +29,12 @@ func (s *Server) handleDynamicHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	family := families[0]
 	now := s.now()
-	from, err := parseTimeParam(r, "from", now.Add(-defaultWindow))
+	from, err := parseTimeParam(query, "from", now.Add(-defaultWindow), false)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	to, err := parseTimeParam(r, "to", now)
+	to, err := parseTimeParam(query, "to", now, false)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

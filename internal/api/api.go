@@ -4,9 +4,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/dynamic"
@@ -19,7 +24,10 @@ import (
 const defaultWindow = 3 * time.Hour
 
 type metricReader interface {
+	Latest(name string) (store.Point, bool, error)
+	LatestAt(name string, to time.Time) (store.Point, bool, error)
 	Query(name string, from, to time.Time) ([]store.Point, error)
+	VisitText(ctx context.Context, name string, from, to time.Time, visit func(store.Point) error) error
 	Source() source.Descriptor
 	VisitSnapshots(ctx context.Context, family string, from, to time.Time, visit func(dynamic.Snapshot) error) error
 }
@@ -51,6 +59,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/source", s.handleSource)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/data", s.handleMetricData)
+	mux.HandleFunc("GET /api/v1/metrics/{name}/latest", s.handleMetricLatest)
 	mux.HandleFunc("GET /api/v1/dynamic/snapshots", s.handleDynamicHistory)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -73,24 +82,38 @@ func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	kind, ok := optionalParam(r, "type")
+	if !ok || (kind != "" && kind != "text") {
+		writeError(w, http.StatusBadRequest, "expected one type=text parameter or no type")
+		return
+	}
 	name := r.PathValue("name")
 	now := s.now()
+	// Keep the original numeric route's URL.Query behavior for malformed fields.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil && kind == "text" {
+		writeError(w, http.StatusBadRequest, "invalid from or to parameter encoding")
+		return
+	}
 
-	from, err := parseTimeParam(r, "from", now.Add(-defaultWindow))
+	from, err := parseTimeParam(query, "from", now.Add(-defaultWindow), kind == "text")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	to, err := parseTimeParam(r, "to", now)
+	to, err := parseTimeParam(query, "to", now, kind == "text")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
+	if kind == "text" {
+		s.handleTextHistory(w, r, currentID, name, from, to)
+		return
+	}
 	points, err := s.store.Query(name, from, to)
 	if err != nil {
-		s.log.Error("metric_read_failed", "cause", "storage query failed")
-		writeError(w, http.StatusInternalServerError, "internal error")
+		s.metricReadFailed(w, "storage query failed")
 		return
 	}
 
@@ -103,6 +126,82 @@ func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set(source.IDHeader, currentID)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// time.Parse also accepts single-digit hours, decimal commas and overflowing zone offsets.
+var rfc3339Clock = regexp.MustCompile(`T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
+
+func (s *Server) handleMetricLatest(w http.ResponseWriter, r *http.Request) {
+	currentID, ok := s.selectSource(w, r)
+	if !ok {
+		return
+	}
+	raw, ok := optionalParam(r, "to")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid or repeated to parameter")
+		return
+	}
+	name := r.PathValue("name")
+	var p store.Point
+	var found bool
+	var err error
+	if raw != "" {
+		to, parseErr := time.Parse(time.RFC3339, raw)
+		if parseErr != nil || !rfc3339Clock.MatchString(raw) {
+			writeError(w, http.StatusBadRequest, "invalid to parameter: expected RFC3339 timestamp")
+			return
+		}
+		p, found, err = s.store.LatestAt(name, to)
+	} else {
+		p, found, err = s.store.Latest(name)
+	}
+	if err != nil {
+		s.metricReadFailed(w, "storage query failed")
+		return
+	}
+	w.Header().Set(source.IDHeader, currentID)
+	if !found {
+		writeError(w, http.StatusNotFound, "no stored value")
+		return
+	}
+	var value any = p.Value
+	if p.Type == "text" {
+		value = p.Text
+	} else if math.IsNaN(p.Value) || math.IsInf(p.Value, 0) {
+		s.metricReadFailed(w, "non-finite numeric value")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"timestamp": p.Timestamp.UTC().Format(time.RFC3339Nano),
+		"type":      p.Type,
+		"value":     value,
+	})
+}
+
+// optionalParam accepts omission or one nonempty value. URL.Query silently
+// drops malformed escapes, and unrelated parameters such as from may be ignored.
+func optionalParam(r *http.Request, name string) (string, bool) {
+	var value string
+	for field := range strings.SplitSeq(r.URL.RawQuery, "&") {
+		key, raw, _ := strings.Cut(field, "=")
+		key, err := url.QueryUnescape(key)
+		if err != nil || key != name {
+			continue
+		}
+		if value != "" || raw == "" {
+			return "", false
+		}
+		value, err = url.QueryUnescape(raw)
+		if err != nil {
+			return "", false
+		}
+	}
+	return value, true
+}
+
+func (s *Server) metricReadFailed(w http.ResponseWriter, cause string) {
+	s.log.Error("metric_read_failed", "cause", cause)
+	writeError(w, http.StatusInternalServerError, "internal error")
 }
 
 func (s *Server) selectSource(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -122,12 +221,15 @@ func (s *Server) selectSource(w http.ResponseWriter, r *http.Request) (string, b
 
 // parseTimeParam parses an RFC3339 query parameter, returning def when the
 // parameter is absent.
-func parseTimeParam(r *http.Request, param string, def time.Time) (time.Time, error) {
-	raw := r.URL.Query().Get(param)
+func parseTimeParam(query url.Values, param string, def time.Time, strict bool) (time.Time, error) {
+	raw := query.Get(param)
 	if raw == "" {
 		return def, nil
 	}
 	t, err := time.Parse(time.RFC3339, raw)
+	if strict && (err != nil || !rfc3339Clock.MatchString(raw)) {
+		return time.Time{}, errors.New("invalid " + param + " parameter: expected RFC3339 timestamp")
+	}
 	if err != nil {
 		return time.Time{}, &paramError{param: param, value: raw}
 	}

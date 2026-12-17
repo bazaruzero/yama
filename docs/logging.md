@@ -98,6 +98,22 @@ the agent's PID on Linux.
 ## Investigate a missing sample
 
 Match the [sample time](api.md#read-a-series) to the collection schedule.
+For [`changes_only`](metrics.md#save-only-changes), an old timestamp can
+reflect an unchanged result. A successful unchanged poll counts once in
+`stats` and can clear a collection failure. Check job statistics and
+failure, skip and recovery events for polling health. A failed comparison
+or write follows the usual `collection_failed` reporting and retry rules.
+
+For a sparse series, use [a cutoff](api.md#read-the-latest-value) to find
+the last stored state before or at the end of a window. An empty
+[text range](api.md#read-text-history) can be normal. Each failed storage
+read on `/latest` or `/data` logs `metric_read_failed` at ERROR with a safe
+cause. A text range that exceeds the response limit returns HTTP 422
+without a storage failure event. Try shorter periods. Splitting cannot
+retrieve a single sample whose encoded response exceeds 32 MiB. If you
+know its timestamp, `/latest?to=<sample-time>` returns the last scalar
+written at that instant, which may be numeric if timestamps tie.
+
 Each record has a UTC time with millisecond precision, uppercase level,
 event name, instance and component. Choose `format: text` for key-value
 lines or `format: json` for one object per line. In this example, check
@@ -129,7 +145,8 @@ emits `query_performance_recovered` after a slow period.
 Look for `component=postgres` in the **agent** log. At INFO, `connected`
 means the initial connection check passed. The agent's `ready` event
 can also appear while PostgreSQL is unavailable. Check the
-[latest sample timestamp](api.md#read-a-series) to confirm collection.
+[latest sample timestamp](api.md#read-a-series) of a metric saved every
+poll to confirm collection.
 
 | Signal | Meaning |
 | --- | --- |
