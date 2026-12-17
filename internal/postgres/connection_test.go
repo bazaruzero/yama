@@ -24,6 +24,7 @@ import (
 // CancelRequests. A callback can hold a login past the acquiring job's deadline.
 type loginPeer struct {
 	startup func(int) string
+	setup   func(int, string, []string) string
 	query   func() string
 	ping    func(net.Conn)
 	cancel  func(uint32)
@@ -108,18 +109,47 @@ func (s *loginPeer) handle(c net.Conn) {
 	if b.Flush() != nil {
 		return
 	}
+	var sql string
+	var params []string
 	for {
 		msg, err := b.Receive()
 		if err != nil {
 			return
 		}
-		switch msg.(type) {
+		switch m := msg.(type) {
 		case *pgproto3.Query: // Ping
 			if s.ping != nil {
 				s.ping(c)
 			}
 			b.Send(&pgproto3.EmptyQueryResponse{})
+		case *pgproto3.Parse:
+			sql = m.Query
+			continue
+		case *pgproto3.Bind:
+			for _, value := range m.Parameters {
+				params = append(params, string(value))
+			}
+			continue
 		case *pgproto3.Sync: // End of extended query or prepare
+			if len(params) > 0 && s.setup != nil {
+				code := s.setup(n, sql, params)
+				params = nil
+				b.Send(&pgproto3.ParseComplete{})
+				b.Send(&pgproto3.BindComplete{})
+				b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("result"), DataTypeOID: 25, DataTypeSize: -1}}})
+				switch code {
+				case "":
+					b.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("1")}})
+					b.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+				case "missing":
+					b.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 0")})
+				case "drop":
+					return
+				default:
+					b.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: code, Message: "secret setup response"})
+				}
+				break
+			}
 			if s.query == nil {
 				return
 			}

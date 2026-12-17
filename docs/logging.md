@@ -137,16 +137,37 @@ can also appear while PostgreSQL is unavailable. Check the
 | `connection_unavailable` (ERROR) | At INFO or ERROR, a [minute reminder](#read-a-minute-reminder) groups repeated failures and shows the retry schedule. |
 | `reconnecting` (INFO) | A retry is starting. [Compare the planned and actual waits](#check-the-wait-before-a-retry) even when the agent groups repeated failures. |
 | `connection_restored` (INFO) | One verified recovery. `outage_ms` measures the incident and `failed_attempts` counts source failures, including failed reconnects. A late storage write cannot confirm recovery. |
-| `startup_failed` or `connection_failed` (ERROR) | A permanent PostgreSQL error on the initial attempt or a later login respectively. `retryable=false` and `exit_status` identify the decision immediately, even during repeat suppression. |
+| `startup_failed` or `connection_failed` (ERROR) | A permanent PostgreSQL error on the initial attempt or a later attempt respectively. `retryable=false` and `exit_status` identify the decision immediately, even during repeat suppression. |
 
 At DEBUG, the collector adds `collection_interrupted` for each job that
 fails due to the outage. It includes `metric`, timings, timeout and query source.
 Use the PostgreSQL event's `cause` and available `sqlstate` to
 [diagnose the failure](postgres-connections.md#when-the-agent-stops).
-For example, `42501` on login stops the process with status 77. The same
-code in `collection_failed` above concerns one statement. Connection
-diagnostics exclude credentials, DSNs, raw driver and server messages,
-SQL and row contents. Keep [SQL disclosure disabled](#enable-detail-safely).
+Connection diagnostics exclude credentials, DSNs, parameter values, raw
+driver and server messages, SQL and row contents. Keep
+[SQL disclosure disabled](#enable-detail-safely).
+
+### Diagnose a rejected session parameter
+
+From **0.5.0**, look for `config_file` and `field` on the PostgreSQL error.
+For example, this typo stops the agent before the API opens.
+
+```text
+time=2026-12-17T09:10:00.123Z level=ERROR event=startup_failed instance=monitor:5432 program=yama version=0.5.0 commit=unknown dirty=false api=v1 sqlstate=42704 config_file=config.yaml field=postgres.session_params.maxx_parallel_workers_per_gather component=postgres cause="unknown PostgreSQL session parameter" retryable=false exit_status=78 connect_timeout_ms=5000
+```
+
+Correct the key to `max_parallel_workers_per_gather` in the named file,
+restart and check a new sample. An unregistered dotted setting can fail
+without a `sqlstate` because the lookup succeeded but found no entry.
+
+The agent logs one ERROR in text or JSON at any level. A rejection during
+recovery, expansion or replacement produces `connection_failed` and closes
+the API. Session setup adds no metric jobs to [statistics](#read-a-report).
+
+For `42501`, check the phase. A login denial exits 77. A denied
+[session setting](agent.md#postgresql-session-parameters) exits 78 and
+identifies the field. In `collection_failed` the code concerns one metric
+and the agent keeps running.
 
 ### Check the wait before a retry
 
@@ -496,7 +517,7 @@ Once the destination opens, check it for SQL file, storage, connection
 and API startup failures. Startup errors include build identity even at ERROR.
 Keep stderr available for `logging_failed`. Failure to create, open,
 write, rotate or close the active log causes a controlled exit with
-status 1 even in `both` mode. A confirmed permanent login failure keeps
+status 1 even in `both` mode. A permanent login or session setup failure keeps
 its status 77 or 78 if logging also fails. Check permissions and free
 space before restarting. Compression or cleanup errors emit `archive_maintenance_failed`
 and service continues.
@@ -504,8 +525,9 @@ and service continues.
 ## Upgrade or downgrade
 
 For `yama-web`, follow the [dashboard migration steps](dashboard.md#dashboard-logging-in-030).
-For PostgreSQL retries and exit statuses, follow the
-[0.4.0 agent migration steps](agent.md#upgrade-and-rollback).
+For the removed `postgres.application_name` key in 0.5.0, PostgreSQL
+retries and exit statuses, follow the
+[agent migration steps](agent.md#upgrade-and-rollback).
 
 Use [agent version](agent.md#check-the-agent-version) 0.2.0 or later for
 managed log files. Configurations without `log.output` continue to use stderr.

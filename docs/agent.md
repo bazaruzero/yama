@@ -69,9 +69,10 @@ the agent address and port in `webui.yaml` if using a dashboard.
 | `postgres.user` | Required | Role with permission to execute the configured queries |
 | `postgres.password` | `PG_PASSWORD` if empty or omitted | Connection password |
 | `postgres.sslmode` | `prefer` | PostgreSQL connection SSL mode |
-| `postgres.application_name` | `PGAPPNAME`, then `yama monitoring` | Session name in `pg_stat_activity` |
+| `postgres.session_params` | Inherit settings except for the application name | [Overrides for each new PostgreSQL session](#postgresql-session-parameters) |
+| `postgres.session_params.application_name` | `PGAPPNAME`, then `yama monitoring` | [Session name in `pg_stat_activity`](#finding-agent-sessions) |
 | `postgres.max_db_connections` | `1` | Maximum concurrent PostgreSQL connections, integer at least 1 |
-| `postgres.connect_timeout` | `5s` | Time limit for one connection attempt, including the initial ping |
+| `postgres.connect_timeout` | `5s` | Time limit for one connection attempt, including session setup and the initial ping |
 | `postgres.reconnect.initial_delay` | `2s` | First retry delay before jitter |
 | `postgres.reconnect.max_delay` | `30s` | Retry delay cap, at least `initial_delay` |
 | `postgres.reconnect.jitter` | `true` | Randomize each wait between half and all of the current delay |
@@ -87,6 +88,61 @@ timeout must fit within the global interval. A metric's effective
 any overrides. For example, use `interval: 1s` and `query_timeout: 1s`
 together when the global timeout is `3s`. The [connection and retry timers](postgres-connections.md#retry-timing)
 are independent and can exceed the collection interval.
+
+## PostgreSQL session parameters
+
+From **0.5.0**, edit `session_params` inside the existing `postgres` section
+and restart `yama`. The [template](../configs/config.yaml.example),
+[sandbox](../sandbox/config.yaml) and [UAT sandbox](../sandbox/config_uat.yaml)
+enable the same three settings. The template leaves five more commented out.
+
+```yaml
+postgres:
+  host: localhost
+  user: yama
+  session_params:
+    application_name: "yama monitoring"
+    max_parallel_workers_per_gather: 0
+    default_transaction_read_only: on
+    # work_mem: "16MB"
+    # statement_timeout: "30s"
+    # lock_timeout: "2s"
+    # jit: off
+    # search_path: "pg_catalog,public"
+```
+
+The explicit name takes precedence over `PGAPPNAME`. The other two settings
+disable parallel query and make new transactions read-only by default.
+Queries that write may now fail. Keep the monitoring role's grants limited
+to what it needs. A transaction default alone cannot enforce those limits.
+
+**Omitted settings inherit the session's normal values.** Omitting the map,
+using `session_params: {}` or setting only the name leaves parallelism and
+transaction mode under PostgreSQL control. The [application name](#finding-agent-sessions)
+always has a fallback.
+
+Use any session parameter the server and monitoring role allow. Each name
+must start with an ASCII letter or underscore and continue with letters,
+digits or underscores. The same rule applies to each part of a dotted name.
+Names must be unique regardless of case. Use strings, booleans or numbers.
+The agent passes their text to PostgreSQL, including units and quoted
+whitespace. The application name requires a string. Nulls, nested values
+and NUL bytes fail local validation before storage or login.
+
+The agent sends the name at login, then applies the other settings in file
+order before the first metric on each connection. Extra, replacement and
+recovered connections follow the same sequence. Reusing a session skips
+setup, so avoid changing its settings in metric SQL. Only the agent's
+sessions change. The source ID and stored history stay the same.
+
+For a dotted extension setting, the name must already be visible in
+`pg_catalog.pg_settings` in that session. YAMA does not load extensions.
+If the server is offline, validation against PostgreSQL waits for a
+successful login. A confirmed rejection [stops the agent with exit 78](postgres-connections.md#when-the-agent-stops).
+
+PostgreSQL's `statement_timeout` can cancel a statement before the agent's
+deadline. A longer value cannot extend a metric's `query_timeout` or
+the [connection budget](postgres-connections.md#retry-timing).
 
 ## Start and stop
 
@@ -116,7 +172,7 @@ and **UP** on the dashboard, [check the latest sample time](api.md#read-a-series
 | `0` | Normal stop. Start again when needed. |
 | `1` | Check operational failures such as an unwritable log, unavailable storage or a busy API port. |
 | `77` | PostgreSQL rejected access during login. Check the role, password, database access and applicable server rules before restarting. |
-| `78` | Check missing or invalid configuration, required SQL files, database name, certificate verification or another permanent login error. |
+| `78` | Check the reported configuration or session parameter, required SQL files, database name, certificate verification or another permanent connection error. |
 
 Check stderr for early failures and [the current log](logging.md#find-the-current-log)
 for [connection events](logging.md#follow-a-postgresql-outage). Use the
@@ -203,8 +259,10 @@ it again. Check other supervisors and clients sharing the role separately.
 
 ## Finding agent sessions
 
-At startup, `yama` uses the first nonblank value from `postgres.application_name`,
-`PGAPPNAME`, and `yama monitoring`, in that order. It sends the name on every
+At startup, `yama` uses the first nonblank value from
+`postgres.session_params.application_name`, `PGAPPNAME` and
+`yama monitoring`, in that order. Omit the nested name or leave it blank
+to let the environment supply it. The agent sends the name on every
 PostgreSQL connection, including replacements. Restart `yama` to apply a new
 name. Changing the name alone preserves the source ID and metric history.
 
@@ -219,6 +277,12 @@ WHERE application_name = 'yama monitoring';
 For a custom name, filter on the value shown in `pg_stat_activity`. To avoid
 truncation or escaping on standard PostgreSQL builds, use at most 63 printable
 ASCII characters.
+
+`SHOW` in a separate `psql` connection reports that client's settings.
+To check an agent session, add a temporary [gauge](metrics.md#metric-types)
+with the query `SELECT current_setting('max_parallel_workers_per_gather')::int`.
+Restart the agent and check for a fresh sample of `0` with the template
+settings. Remove the test metric and restart when finished.
 
 ## How collection is scheduled
 
@@ -260,15 +324,31 @@ of uninterrupted collection. A shorter chart window leaves stored data intact.
 
 ## Upgrade and rollback
 
+**0.5.0 removes `postgres.application_name`.** Stop the agent and save the
+current binary and protected configuration. Move the old value under
+`postgres.session_params.application_name` and delete the former key.
+Leaving the old key directly under `postgres` causes exit 78 even if
+the new key is present. If you relied on `PGAPPNAME` or
+the fallback name, you can leave the mapping out. Add the
+[example overrides](#postgresql-session-parameters) only if wanted.
+
+Check `yama --version`, restart and verify the [session name](#finding-agent-sessions)
+and fresh samples. If setup fails, use the
+[reported file and field](logging.md#diagnose-a-rejected-session-parameter)
+to correct the setting before restarting. To return to 0.4.0, stop the
+agent, restore the previous binary and remove the entire `session_params`
+mapping. Restore `postgres.application_name` if previously configured.
+Restart and check collection. No history conversion or dashboard changes
+are needed.
+
 **0.4.0 changes agent startup and exit statuses.** Before upgrading from
 0.3.0, stop the agent and save the binary, unit, protected configuration
 and a backup of the closed data directory. Apply the [restart exclusions](#run-as-a-systemd-service)
 to every supervisor and reload systemd before starting the new binary.
 Check the target and SSL mode because [an explicit login denial ends fallback](postgres-connections.md#when-the-agent-stops).
-Update alerts to check sample age during outages. Existing YAML works
-with the new defaults. Check `yama --version`, start the service, and
-verify the exit policy, logs and sample timestamps. HTTP v1, history,
-source identity and dashboard behavior are unchanged.
+Update alerts to check sample age during outages. Check `yama --version`,
+start the service and verify the exit policy, logs and sample timestamps.
+HTTP v1, history, source identity and dashboard behavior are unchanged.
 
 To return to 0.3.0, stop the agent, restore the previous binary and unit,
 and remove `postgres.connect_timeout` and the entire `postgres.reconnect`

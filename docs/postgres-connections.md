@@ -4,9 +4,11 @@
 [Exit decisions](#when-the-agent-stops) · [Logs](logging.md#follow-a-postgresql-outage) ·
 [systemd](agent.md#run-as-a-systemd-service)
 
-From **0.4.0**, `yama` waits through temporary outages and stops on the
-first confirmed access denial at login. For an existing installation, review the
-[restart policy before upgrading](agent.md#upgrade-and-rollback).
+From **0.5.0**, every new connection must complete
+[session setup](agent.md#postgresql-session-parameters) before collecting.
+The agent still waits through temporary outages and stops on the first
+confirmed access denial at login. Review the
+[configuration migration and restart policy](agent.md#upgrade-and-rollback).
 
 For both PostgreSQL Community and Postgres Pro, the agent classifies
 server errors by the SQLSTATE it receives and the phase of the operation.
@@ -29,10 +31,10 @@ threshold.
 | --- | --- | --- |
 | Startup | After validating inputs and opening storage, the agent makes one connection attempt before binding the API. Collection waits. | Allow for the connection timeout. A permanent failure here prevents `ready`. |
 | First attempt succeeds | The agent opens the API and starts the first cycle immediately. | Look for `connected` and `ready` at INFO, then check a sample. |
-| First attempt fails temporarily | The agent opens the API and serves stored history while retrying. | `ready` and `connection_lost` can both appear. No queries run until verification succeeds. |
+| First attempt fails temporarily | The agent opens the API and serves stored history while retrying. | `ready` and `connection_lost` can both appear. No metric queries run until setup and verification succeed. |
 | Source lost during collection | The API stays up. The agent stops scheduling, drops queued work, cancels active work and closes the failed pool. | Completed samples remain. One retry schedule covers all metrics. |
 | Verification succeeds after an outage | The API stays up. All enabled metrics start a fresh cycle with a new shared UTC timestamp. | Look for `connection_restored` at INFO. Delays reset and ordinary intervals resume without backfill. |
-| A later login fails permanently | Collection stops and the API shuts down. | Look for `connection_failed` and [correct the cause](#when-the-agent-stops) before restarting. |
+| A later login or session setup fails permanently | Collection stops and the API shuts down. | Look for `connection_failed` and [correct the cause](#when-the-agent-stops) before restarting. |
 
 ## Retry timing
 
@@ -62,8 +64,12 @@ Check the file and field in `startup_failed`.
 
 The first attempt starts without a delay. **Each attempt** has one
 `postgres.connect_timeout` budget (default `5s`) for DNS, TCP, TLS,
-permitted fallback, authentication and the initial ping. Each temporary
-failure adds a wait. The delay doubles from `initial_delay` up to
+permitted fallback, authentication, session setup and the initial ping.
+Each override after login adds a round trip. Dotted names also require a
+lookup in `pg_catalog.pg_settings`. Only the first connection in a pool
+gets the verification ping.
+
+Each temporary failure adds a wait. The delay doubles from `initial_delay` up to
 `max_delay`. Equal jitter picks a new wait uniformly between half and
 all of that delay. The next doubling uses the full delay. Jitter spreads
 out logins when many agents recover after a shared outage.
@@ -108,7 +114,8 @@ stay unchanged while the retry runs.
 The connection budget can exceed a metric's interval. Each metric keeps
 its own [query timeout](agent.md#agent-settings), including time spent
 waiting for a session. A one-second job can time out while a five-second
-login continues. A later explicit access denial still stops the agent.
+connection attempt continues. A later explicit login or session parameter
+rejection still stops the agent.
 
 ## When the agent keeps running
 
@@ -127,21 +134,23 @@ even if PostgreSQL is already accepting connections again.
 | DNS or network failure, refused TCP connection, lost connection or unanswered attempt | Retry. A timeout alone gives no proof of rejected access. | Check the configured host, port, name resolution and network path. A lost rejection reply can result in another attempt. |
 | Server reports a connection error (`08000`, `08001`, `08003`, `08004`, `08006`) | Retry. | Check the target, server logs and network path at the reported time. |
 | PostgreSQL stopping, recovering or starting (`57P01`, `57P02`, `57P03`) | Retry. | Check service availability. Watch for recovery after maintenance. |
+| Server cancels a setup statement (`57014`) | Retry. The agent discards the incomplete session. | Check server cancellations. A very short `statement_timeout` can repeatedly interrupt setup of later settings. Raise it or put it last, then restart. |
 | No usable session and no free connection slots (`53300`) | Retry. | Check server capacity and connection use by other clients. |
 | An extra login hits `53300` while sessions remain usable | Existing sessions continue. Further expansion waits at least `initial_delay` after a refusal, without exponential backoff or jitter. | Individual jobs can fail or time out. Check `collection_failed` and the connection budget before raising concurrency. |
 | Password rotates while sessions are open | Existing sessions can keep working. The next new login uses the credentials read at startup. | Update the protected credential and restart in coordination with the change. An access denial on a replacement or additional login stops the whole agent. |
 | A statement on an established session returns class `28` (including `28P01` or `28000`) or `42501` | Only that job fails. `collection_failed` names the metric. Scheduling continues. | Check the SQL and the role's privileges for the referenced objects. |
 | Query timeout, other ordinary SQL error, invalid result or sample write failure | The failed job leaves a gap. The metric runs again when due. | Check `query_timeout_ms`, result shape and storage health. A metric timeout alone does not trigger reconnect. |
 
-Only one login can be in progress, including background and replacement
-logins. Even if several workers need a session, the first confirmed access
-denial blocks all waiting logins. Queries on established sessions can run in
+Only one login and its session setup can be in progress, including for
+background and replacement connections. Even if several workers need a
+session, the first confirmed access denial or rejected parameter blocks
+all waiting logins. Queries on established sessions can run in
 parallel up to [`postgres.max_db_connections`](agent.md#how-collection-is-scheduled).
 
 ## When the agent stops
 
 For a permanent PostgreSQL error the agent logs `startup_failed` on the
-first attempt or `connection_failed` on a later login. Check
+first attempt or `connection_failed` on a later attempt. Check
 `component=postgres`, `retryable=false`, `exit_status`, the safe cause and
 any `sqlstate`. These errors stop further attempts even during recovery.
 The API remains closed at startup or shuts down if already running.
@@ -159,6 +168,9 @@ manually and verify a fresh sample.
 | Login rejected with `28P01` | 77 | Verify the selected role and password. Update the credential used by the actual service or foreground process. |
 | Login rejected with `28000` or another class `28` code | 77 | Check the role's login rights and applicable `pg_hba.conf` rules for the client, database and SSL mode. A missing rule is one possible cause. |
 | Login rejected with `42501` | 77 | Check the role's permission to connect to the database. |
+| Unknown parameter (`42704`) or unregistered dotted name | 78 | Check the spelling in the [reported field](logging.md#diagnose-a-rejected-session-parameter). An extension setting must be visible to this session before setup. |
+| Invalid value (`22023`) or parameter that cannot change in this session (`55P02`) | 78 | Check the units, allowed values and whether the setting can change after login. Remove startup-only settings. |
+| Session setup denied with `42501` | 78 | Check the monitoring role's permission to set the named parameter. For a dotted name, also check `SELECT` on `pg_catalog.pg_settings`. The agent reads this view to verify registration before applying the setting. Remove the override if unnecessary. |
 | Invalid connection settings or missing database (`3D000`) | 78 | Check the host, database name and SSL configuration. |
 | TLS certificate verification fails | 78 | Check trust roots, certificate validity and the server name. Keep verification enabled. |
 | Unrecognized server error at login | 78 | Use the SQLSTATE and timestamp to investigate on the server before retrying. |

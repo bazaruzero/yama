@@ -26,6 +26,8 @@ type Pool struct {
 	timeout, expansionDelay time.Duration
 	nextExpansion           time.Time
 	verified                bool
+	sessionParams           []config.SessionParam
+	configFile              string
 
 	mu     sync.Mutex
 	failed chan struct{}
@@ -63,6 +65,7 @@ func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration)
 	p := &Pool{
 		failed: make(chan struct{}), timeout: timeout,
 		expansionDelay: cfg.Reconnect.InitialDelay.Duration,
+		sessionParams:  cfg.SessionParams, configFile: cfg.ConfigFile,
 	}
 	poolCfg.BeforeConnect = p.beforeConnect
 	// AfterConnect verifies startup. An extra ping on Acquire can silently

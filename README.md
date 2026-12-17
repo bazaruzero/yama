@@ -9,9 +9,10 @@ one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
-**Upgrading to 0.4.0?** [Update your restart policy](docs/agent.md#upgrade-and-rollback)
-before deploying. The agent retries temporary PostgreSQL outages itself.
-Automatic restarts after exit 77 or 78 can repeat a rejected login.
+**Upgrading to 0.5.0?** Move `postgres.application_name` to
+`postgres.session_params.application_name` before restarting. The old key
+stops startup with exit 78. [Check migration and restart rules](docs/agent.md#upgrade-and-rollback)
+to avoid repeating a rejected login or setting.
 
 ## Quick Start
 
@@ -37,6 +38,11 @@ In `config.yaml`, set `postgres.host` and `postgres.user`. Check the port
 (`5432`), database (`postgres`) and SSL mode (`prefer`). Both example servers
 listen on all interfaces. For local access only, change `api.listen` from
 `:8080` to `"127.0.0.1:8080"`.
+
+The example names connections `yama monitoring`, disables parallel query
+and starts transactions read-only. Review [PostgreSQL session parameters](docs/agent.md#postgresql-session-parameters)
+before using your own queries. Omit `session_params` to inherit session
+defaults except for the application name.
 
 Leave `postgres.password` commented out. Press Enter for an empty password.
 

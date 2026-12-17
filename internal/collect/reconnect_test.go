@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,71 @@ import (
 
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/logging"
+	"github.com/bazaruzero/yama/internal/postgres"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 )
+
+func TestSessionUnregisteredParameterLog(t *testing.T) {
+	// A successful lookup with no rows has no PostgreSQL error or SQLSTATE.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(2 * time.Second))
+		b := pgproto3.NewBackend(conn, conn)
+		if _, err := b.ReceiveStartupMessage(); err != nil {
+			return
+		}
+		b.Send(&pgproto3.AuthenticationOk{})
+		b.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		if b.Flush() != nil {
+			return
+		}
+		for {
+			msg, err := b.Receive()
+			if err != nil {
+				return
+			}
+			if _, ok := msg.(*pgproto3.Sync); ok {
+				break
+			}
+		}
+		b.Send(&pgproto3.ParseComplete{})
+		b.Send(&pgproto3.BindComplete{})
+		b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("?column?"), DataTypeOID: 23, DataTypeSize: 4}}})
+		b.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 0")})
+		b.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		b.Flush()
+	}()
+	cfg := config.PostgresConfig{
+		Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, SSLMode: "disable",
+		User: "secret_role", Database: "metrics", ConfigFile: "test source.yaml",
+		SessionParams: []config.SessionParam{{Name: "My_Ext.Typo", Value: "secret_value"}},
+	}
+	p, err := postgres.Open(t.Context(), cfg, time.Second)
+	if p != nil {
+		p.Close()
+		t.Fatal("unexpected success")
+	}
+	var buf bytes.Buffer
+	events, _ := logging.New(config.LogConfig{Level: "error", Format: "json"}, "test", &buf)
+	if status := LogTerminalLogin(events, "startup_failed", err, time.Second); status != 78 || strings.Contains(buf.String(), "secret") {
+		t.Fatalf("status=%d events=%s", status, &buf)
+	}
+	checkRecords(t, records(t, &buf), record{
+		"level": "ERROR", "component": "postgres", "event": "startup_failed", "sqlstate": nil,
+		"config_file": "test source.yaml", "field": "postgres.session_params.My_Ext.Typo", "retryable": false,
+		"exit_status": 78.0, "cause": "PostgreSQL session parameter is not registered",
+	})
+}
 
 func TestConcurrentJobsShareSourceErrorAtDebug(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.yaml")

@@ -76,6 +76,9 @@ func LogTerminalLogin(log *slog.Logger, event string, err error, timeout time.Du
 	if d.SQLState != "" {
 		log = log.With("sqlstate", d.SQLState)
 	}
+	if d.Field != "" {
+		log = log.With("config_file", d.ConfigFile, "field", d.Field)
+	}
 	log.Error(event, "component", "postgres", "cause", d.Cause, "retryable", false,
 		"exit_status", status, "connect_timeout_ms", millis(timeout))
 	return status

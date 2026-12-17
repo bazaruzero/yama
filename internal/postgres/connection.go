@@ -53,6 +53,11 @@ func (p *Pool) fail(err error) {
 // or zero if the source can be retried. Do not use it for statement errors.
 func LoginStatus(err error) int {
 	switch e := err.(type) {
+	case sessionError:
+		if e.rejected() {
+			return 78
+		}
+		return 0
 	case *pgconn.PgError:
 		if e.Code == "42501" || (strings.HasPrefix(e.Code, "28") && sqlState.MatchString(e.Code)) {
 			return 77
@@ -108,13 +113,7 @@ func (p *Pool) beforeConnect(ctx context.Context, cfg *pgx.ConnConfig) error {
 	a := &attempt{pool: p}
 	cfg.Tracer = a
 	cfg.ConnectTimeout = 0 // the tracer supplies one deadline across all addresses
-	if !p.verified {
-		// Ping before the connection enters pgxpool. A failed probe then
-		// closes its socket immediately, without a pool cleanup timeout.
-		cfg.AfterConnect = func(ctx context.Context, conn *pgconn.PgConn) error {
-			return conn.Ping(ctx)
-		}
-	}
+	cfg.AfterConnect = p.afterConnect
 	// pgx may try another address or SSL mode even after SQLSTATE 28000.
 	// Preserve its default handling of fatal errors on every connection.
 	onError := cfg.OnPgError

@@ -7,7 +7,7 @@ Defines how the agent loads and validates its two YAML configuration files (agen
 ### Requirement: Agent configuration file
 The system SHALL load an agent configuration file in YAML format containing at minimum: the PostgreSQL connection fields for the monitored database (`host` and `user` are required; `port` defaults to 5432, `database` defaults to `postgres`, `password` is optional and MAY be supplied via the `PG_PASSWORD` environment variable, `sslmode` defaults to `prefer`, `max_db_connections` is optional and defaults to 1 and SHALL be an integer of at least 1), the global metric collection interval, the data directory for local storage, and the HTTP listen address for the API. The system SHALL apply documented defaults for every optional field. If `max_db_connections` is explicitly set to a value less than 1 (including 0), the system SHALL exit with a non-zero status and an error naming the field.
 
-The agent SHALL accept an optional `postgres.application_name` string. At startup it SHALL choose the first nonblank name from this field, the `PGAPPNAME` environment variable and the default `yama monitoring`, in that order. Empty and whitespace-only values SHALL count as absent. The agent SHALL preserve the selected value exactly and SHALL reject a name containing a NUL byte before opening storage or connecting to PostgreSQL.
+The agent SHALL accept an optional `postgres.session_params.application_name` string. At startup it SHALL choose the first nonblank name from this field, the `PGAPPNAME` environment variable and the default `yama monitoring`, in that order. Empty and whitespace-only values SHALL count as absent. The agent SHALL preserve the selected value exactly and SHALL reject a name containing a NUL byte before opening storage or connecting to PostgreSQL.
 
 The optional top-level `sql_dir` SHALL be a nonblank string when present. An omitted `sql_dir` provides no default directory. Resolve a relative path from the agent's working directory. Whenever configured, the path SHALL identify an existing directory that the running agent can open and search. The agent SHALL report an invalid or inaccessible directory before initializing storage, PostgreSQL or collection, including when no enabled metric needs a file. The agent MUST NOT create the directory or require write access.
 
@@ -48,7 +48,7 @@ The optional top-level `sql_dir` SHALL be a nonblank string when present. An omi
 - **THEN** the agent exits with non-zero status and an error naming the agent configuration, `sql_dir` and the cause
 
 #### Scenario: File overrides the environment
-- **WHEN** `postgres.application_name` is `yama production` and `PGAPPNAME` is `service`
+- **WHEN** `postgres.session_params.application_name` is `yama production` and `PGAPPNAME` is `service`
 - **THEN** the agent selects `yama production`
 
 #### Scenario: Environment supplies the name
@@ -60,8 +60,8 @@ The optional top-level `sql_dir` SHALL be a nonblank string when present. An omi
 - **THEN** the agent selects `yama monitoring`
 
 #### Scenario: Invalid startup parameter
-- **WHEN** `postgres.application_name` contains a NUL byte
-- **THEN** the agent exits with a non-zero status and reports the configuration file, `postgres.application_name` and the cause before opening storage or connecting to PostgreSQL
+- **WHEN** `postgres.session_params.application_name` contains a NUL byte
+- **THEN** the agent exits with a non-zero status and reports the configuration file, `postgres.session_params.application_name` and the cause before opening storage or connecting to PostgreSQL
 
 ### Requirement: Metrics configuration file
 The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, a `query`, and a type of `counter`, `gauge`, `multi`, or `dynamic`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Unknown fields SHALL be rejected.
@@ -375,3 +375,33 @@ offending field and no credential disclosure.
 
 - **WHEN** a duration is non-positive, malformed or overflowing, the maximum is below the initial delay or jitter is not a boolean
 - **THEN** configuration fails with the file and field before any connection
+
+### Requirement: PostgreSQL session parameter mapping
+
+The agent SHALL accept an optional `postgres.session_params` mapping of
+case-insensitively unique PostgreSQL parameter names to string, boolean
+or numeric scalars, preserving their text. Names SHALL consist of nonempty
+identifier parts separated by dots. Each part SHALL start with an ASCII
+letter or underscore and continue with ASCII letters, digits or underscores.
+The application name SHALL use the
+existing string and blank fallback rules. All other absent settings
+SHALL inherit their normal session values. A malformed mapping, NUL,
+duplicate name, invalid name, null, collection value or legacy
+`postgres.application_name` SHALL fail before storage or login with
+exit 78, the file and safe field, excluding values.
+
+#### Scenario: Migrate a legacy file
+- **WHEN** the old application_name appears directly under postgres, even alongside session_params
+- **THEN** startup fails identifying the removed setting
+
+#### Scenario: Session overrides
+- **WHEN** the mapping contains `max_parallel_workers_per_gather: 0`, `default_transaction_read_only: on`, `work_mem: 16MB` and `random_page_cost: 1.2`
+- **THEN** all four values reach session initialization intact
+
+#### Scenario: Inherited settings
+- **WHEN** the mapping is empty, absent or sets only application_name
+- **THEN** neither parallelism nor transaction access mode is overridden
+
+#### Scenario: Malformed session settings
+- **WHEN** the mapping is null, contains a sequence value or repeats a key with different case
+- **THEN** the agent rejects the file before contacting PostgreSQL without exposing the value

@@ -17,6 +17,7 @@ import (
 // confirmed source outage. A timeout on its own never establishes one.
 type Diagnostic struct {
 	Cause, SQLState     string
+	ConfigFile, Field   string
 	Connection, Timeout bool
 }
 
@@ -37,6 +38,25 @@ func Diagnose(err error) Diagnostic {
 	pg, server := errors.AsType[*pgconn.PgError](err)
 	if server && sqlState.MatchString(pg.Code) {
 		d.SQLState = pg.Code
+	}
+	if setup, ok := errors.AsType[sessionError](err); ok && setup.rejected() {
+		d.ConfigFile, d.Field, d.Connection = setup.file, setup.field, true
+		switch d.SQLState {
+		case "42704":
+			d.Cause = "unknown PostgreSQL session parameter"
+		case "22023":
+			d.Cause = "invalid PostgreSQL session parameter value"
+		case "55P02":
+			d.Cause = "PostgreSQL parameter cannot be changed in this session"
+		case "42501":
+			d.Cause = "insufficient privilege to set PostgreSQL session parameter"
+		default:
+			d.Cause = "PostgreSQL rejected the session parameter"
+			if errors.Is(setup, errUnregistered) {
+				d.Cause = errUnregistered.Error()
+			}
+		}
+		return d
 	}
 	netErr, network := errors.AsType[net.Error](err)
 	_, connect := errors.AsType[*pgconn.ConnectError](err)

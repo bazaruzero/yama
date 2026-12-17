@@ -16,13 +16,15 @@ import (
 
 // PostgresConfig holds the connection fields for the monitored database.
 type PostgresConfig struct {
-	Host            string `yaml:"host"`
-	Port            int    `yaml:"port"`
-	Database        string `yaml:"database"`
-	User            string `yaml:"user"`
-	Password        string `yaml:"password"`
-	SSLMode         string `yaml:"sslmode"`
-	ApplicationName string `yaml:"application_name"`
+	Host            string         `yaml:"host"`
+	Port            int            `yaml:"port"`
+	Database        string         `yaml:"database"`
+	User            string         `yaml:"user"`
+	Password        string         `yaml:"password"`
+	SSLMode         string         `yaml:"sslmode"`
+	ApplicationName string         `yaml:"-"` // Resolved PostgreSQL startup name.
+	SessionParams   []SessionParam `yaml:"-"` // Remaining settings in file order.
+	ConfigFile      string         `yaml:"-"` // Path for connection diagnostics.
 	// MaxDBConnections caps the number of concurrent PostgreSQL connections.
 	// nil means unset (defaults to 1); an explicit value below 1 is rejected.
 	MaxDBConnections *int            `yaml:"max_db_connections"`
@@ -125,11 +127,13 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		SQLDir      yaml.Node `yaml:"sql_dir"`
 		Identity    yaml.Node `yaml:"agent"`
 		Logging     yaml.Node `yaml:"log"`
-		// Keep timing fields as nodes to distinguish null from omission.
+		// Keep nodes to distinguish null from omission and retain session parameter order.
 		Postgres struct {
 			PostgresConfig `yaml:",inline"`
 			ConnectTimeout yaml.Node `yaml:"connect_timeout"`
 			Reconnect      yaml.Node `yaml:"reconnect"`
+			SessionParams  yaml.Node `yaml:"session_params"`
+			LegacyName     yaml.Node `yaml:"application_name"`
 		} `yaml:"postgres"`
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -139,6 +143,7 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	}
 	cfg := file.AgentConfig
 	cfg.Postgres = file.Postgres.PostgresConfig
+	cfg.Postgres.ConfigFile = path
 	if cfg.Postgres.Port == 0 {
 		cfg.Postgres.Port = defaultPort
 	}
@@ -164,6 +169,12 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	if err := cfg.Postgres.loadTiming(&file.Postgres.ConnectTimeout, &file.Postgres.Reconnect); err != nil {
 		return nil, fmt.Errorf("agent config %q: %w", path, err)
 	}
+	if !file.Postgres.LegacyName.IsZero() {
+		return nil, fmt.Errorf("agent config %q: move postgres.application_name to postgres.session_params.application_name", path)
+	}
+	if err := cfg.Postgres.loadSessionParams(&file.Postgres.SessionParams); err != nil {
+		return nil, fmt.Errorf("agent config %q: %w", path, err)
+	}
 	if cfg.Postgres.Database == "" {
 		cfg.Postgres.Database = defaultDatabase
 	}
@@ -179,9 +190,6 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		} else {
 			cfg.Postgres.ApplicationName = defaultApplicationName
 		}
-	}
-	if strings.ContainsRune(cfg.Postgres.ApplicationName, 0) {
-		return nil, fmt.Errorf("agent config %q: postgres.application_name must not contain a NUL byte", path)
 	}
 	if cfg.Collector.Interval.Duration == 0 {
 		cfg.Collector.Interval = Duration{defaultInterval}

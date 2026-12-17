@@ -36,8 +36,17 @@ postgres:
   user: "yama"         # required, with access to run the configured queries
   # password: ""       # empty or omitted reads PG_PASSWORD
   sslmode: "prefer"    # default prefer
-  # A blank or omitted name falls back to PGAPPNAME, then "yama monitoring".
-  # application_name: "yama"
+  # A blank or omitted application_name falls back to PGAPPNAME, then "yama monitoring".
+  # Omit other settings to inherit the session defaults.
+  session_params:
+    application_name: "yama monitoring"
+    max_parallel_workers_per_gather: 0
+    default_transaction_read_only: on
+    # work_mem: "16MB"
+    # statement_timeout: "30s"
+    # lock_timeout: "2s"
+    # jit: off
+    # search_path: "pg_catalog,public"
   # max_db_connections: 1  # connection ceiling, integer at least 1
   # These optional settings show the defaults. Use positive durations or integer seconds.
   connect_timeout: 5s  # limit for one connection attempt, independent of query_timeout

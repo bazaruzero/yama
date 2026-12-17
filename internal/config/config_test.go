@@ -91,13 +91,14 @@ func TestLoadAgentApplicationNameRejectsZeroByte(t *testing.T) {
 postgres:
   host: h
   user: u
-  application_name: "yama\0production"
+  session_params:
+    application_name: "yama\0production"
 `)
 	_, err := LoadAgent(path)
 	if err == nil {
-		t.Fatal("expected error for a NUL byte in postgres.application_name")
+		t.Fatal("expected error for a NUL byte in postgres.session_params.application_name")
 	}
-	for _, want := range []string{fmt.Sprintf("%q", path), "postgres.application_name", "NUL"} {
+	for _, want := range []string{fmt.Sprintf("%q", path), "postgres.session_params.application_name", "NUL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error = %q, want it to contain %q", err, want)
 		}
@@ -113,9 +114,21 @@ func TestLoadAgentApplicationName(t *testing.T) {
 	}{
 		{
 			name:  "file overrides environment",
-			field: `application_name: '  yama "sales"\db  '`,
+			field: `session_params: {application_name: '  yama "sales"\db  '}`,
 			env:   "service",
 			want:  `  yama "sales"\db  `,
+		},
+		{
+			name:  "mixed case name",
+			field: `session_params: {APPLICATION_Name: dashboard}`,
+			env:   "service",
+			want:  "dashboard",
+		},
+		{
+			name:  "empty mapping uses environment",
+			field: "session_params: {}",
+			env:   "service",
+			want:  "service",
 		},
 		{
 			name: "omitted field uses environment",
@@ -124,13 +137,13 @@ func TestLoadAgentApplicationName(t *testing.T) {
 		},
 		{
 			name:  "empty field uses environment",
-			field: `application_name: ""`,
+			field: `session_params: {application_name: ""}`,
 			env:   "service",
 			want:  "service",
 		},
 		{
 			name:  "whitespace field uses environment",
-			field: `application_name: " \t "`,
+			field: `session_params: {application_name: " \t "}`,
 			env:   "service",
 			want:  "service",
 		},
@@ -140,7 +153,7 @@ func TestLoadAgentApplicationName(t *testing.T) {
 		},
 		{
 			name:  "blank field and environment use default",
-			field: `application_name: "   "`,
+			field: `session_params: {application_name: "   "}`,
 			env:   "\t ",
 			want:  "yama monitoring",
 		},
@@ -154,7 +167,13 @@ func TestLoadAgentApplicationName(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got := cfg.Postgres.ApplicationName; got != tt.want {
-				t.Errorf("postgres.application_name = %q, want %q", got, tt.want)
+				t.Errorf("postgres.session_params.application_name = %q, want %q", got, tt.want)
+			}
+			if len(cfg.Postgres.SessionParams) != 0 {
+				t.Error("expected to inherit all settings except the application name")
+			}
+			if cfg.Postgres.ConfigFile != path {
+				t.Errorf("config file = %q, want %q", cfg.Postgres.ConfigFile, path)
 			}
 		})
 	}

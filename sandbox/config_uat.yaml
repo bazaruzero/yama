@@ -8,7 +8,10 @@ postgres:
   user: "monitor"
   password: "pass123"
   sslmode: "prefer"
-  application_name: "yama monitoring"
+  session_params:
+    application_name: "yama monitoring"
+    max_parallel_workers_per_gather: 0
+    default_transaction_read_only: on
   max_db_connections: 2
 
 log:

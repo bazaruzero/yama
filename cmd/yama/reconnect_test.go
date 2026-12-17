@@ -22,6 +22,8 @@ import (
 // Count physical startup messages separately from cancellation requests.
 type servicePeer struct {
 	login           func(int) string
+	param           string
+	setup           func(int) string
 	query           func(int) string
 	cancel          func()
 	logins, queries atomic.Int32
@@ -51,6 +53,10 @@ func (p *servicePeer) configure(t *testing.T, level, format, delay, interval str
 	})
 	t.Cleanup(func() { listener.Close(); wg.Wait() })
 	port := listener.Addr().(*net.TCPAddr).Port
+	var settings string
+	if p.param != "" {
+		settings = "  session_params: {" + p.param + ": secret_setting}\n"
+	}
 	writeFile(t, "config.yaml", fmt.Sprintf(`agent: {name: monitor}
 postgres:
   host: 127.0.0.1
@@ -59,12 +65,12 @@ postgres:
   password: secret_password
   sslmode: disable
   max_db_connections: 2
-  connect_timeout: 3s
+%s  connect_timeout: 3s
   reconnect: {initial_delay: %s, max_delay: 1h, jitter: false}
 collector: {interval: %s, query_timeout: 150ms}
 api: {listen: "127.0.0.1:0"}
 log: {level: %s, format: %s, stats: {report_interval: 20ms}}
-`, port, delay, interval, level, format))
+`, port, settings, delay, interval, level, format))
 	writeFile(t, "metrics.yaml", "metrics: [{name: active, type: gauge, query: SELECT secret_value}]\n")
 	return port
 }
@@ -93,6 +99,7 @@ func (p *servicePeer) serve(conn net.Conn) {
 	if b.Flush() != nil {
 		return
 	}
+	var setup bool
 	for {
 		msg, err := b.Receive()
 		if err != nil {
@@ -105,15 +112,29 @@ func (p *servicePeer) serve(conn net.Conn) {
 			b.Send(&pgproto3.ParseComplete{})
 			continue
 		case *pgproto3.Describe:
+			if setup {
+				b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("set_config"), DataTypeOID: 25, DataTypeSize: -1}}})
+				continue
+			}
 			if m.ObjectType == 'S' {
 				b.Send(&pgproto3.ParameterDescription{})
 			}
 			b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("value"), DataTypeOID: 23, DataTypeSize: 4}}})
 			continue
 		case *pgproto3.Bind:
+			setup = p.setup != nil && len(m.Parameters) > 0
 			b.Send(&pgproto3.BindComplete{})
 			continue
 		case *pgproto3.Execute:
+			if setup {
+				if code := p.setup(n); code != "" {
+					b.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: code, Message: "secret setup error", Detail: "SELECT secret"})
+				} else {
+					b.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("secret_setting")}})
+					b.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+				}
+				continue
+			}
 			n := int(p.queries.Add(1))
 			if p.query != nil {
 				if code := p.query(n); code != "" {
@@ -130,6 +151,7 @@ func (p *servicePeer) serve(conn net.Conn) {
 		case *pgproto3.Terminate:
 			return
 		case *pgproto3.Sync:
+			setup = false
 		default:
 			continue
 		}
@@ -137,6 +159,89 @@ func (p *servicePeer) serve(conn net.Conn) {
 		if b.Flush() != nil {
 			return
 		}
+	}
+}
+
+func logField(format string) func(string, any) string {
+	return func(key string, value any) string {
+		if format == "json" {
+			b, _ := json.Marshal(value)
+			return fmt.Sprintf("%q:%s", key, b)
+		}
+		return fmt.Sprintf("%s=%v", key, value)
+	}
+}
+
+func TestSessionSetupRejectionLog(t *testing.T) {
+	for _, tc := range []struct {
+		event, name, code, cause string
+		attempt                  int32
+	}{
+		{"startup_failed", "maxx_parallel_workers_per_gather", "42704", "unknown PostgreSQL session parameter", 1},
+		{"connection_failed", "Log_Statement", "42501", "insufficient privilege to set PostgreSQL session parameter", 2},
+	} {
+		for _, level := range []string{"error", "info", "debug"} {
+			for _, format := range []string{"text", "json"} {
+				t.Run(tc.event+"/"+level+"/"+format, func(t *testing.T) {
+					peer := servicePeer{param: tc.name, setup: func(n int) string {
+						if n < int(tc.attempt) {
+							return "57P03"
+						}
+						return tc.code
+					}}
+					peer.configure(t, level, format, "5ms", "1h")
+					var buf bytes.Buffer
+					ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+					defer cancel()
+					status := runAgent(ctx, &buf)
+					got := buf.String()
+					field := logField(format)
+					if status != 78 || peer.logins.Load() != tc.attempt || peer.queries.Load() != 0 ||
+						strings.Contains(got, "secret") || strings.Contains(got, "SELECT") || strings.Contains(got, "password") ||
+						strings.Count(got, field("event", tc.event)) != 1 || strings.Count(got, field("level", "ERROR")) != int(tc.attempt) ||
+						strings.Contains(got, field("event", "connection_restored")) || strings.Contains(got, field("failed", 1)) ||
+						(tc.attempt == 1 && strings.Contains(got, field("event", "listening"))) {
+						t.Fatalf("status=%d logins=%d metrics=%d events=%s", status, peer.logins.Load(), peer.queries.Load(), got)
+					}
+					for line := range strings.SplitSeq(got, "\n") {
+						if !strings.Contains(line, field("event", tc.event)) {
+							continue
+						}
+						for _, want := range []string{
+							field("level", "ERROR"), field("component", "postgres"), field("config_file", "config.yaml"),
+							field("field", "postgres.session_params."+tc.name), field("sqlstate", tc.code),
+							field("retryable", false), field("exit_status", 78), tc.cause,
+						} {
+							if !strings.Contains(line, want) {
+								t.Errorf("missing %q in %s", want, line)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestSessionSetupRecovery(t *testing.T) {
+	peer := servicePeer{param: "work_mem", setup: func(n int) string {
+		if n <= 2 {
+			return "57014"
+		}
+		return ""
+	}}
+	peer.configure(t, "debug", "text", "5ms", "1h")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	sink := &eventSink{trigger: "collection_completed", onEvent: cancel}
+	status := runAgent(ctx, sink)
+	got := sink.String()
+	if status != 0 || peer.logins.Load() != 3 || peer.queries.Load() != 1 || strings.Contains(got, "secret") ||
+		strings.Count(got, "event=connection_lost ") != 2 || strings.Count(got, "sqlstate=57014") != 2 ||
+		strings.Count(got, "event=connection_restored ") != 1 || !strings.Contains(got, "failed_attempts=2") ||
+		strings.Count(got, "event=collection_completed ") != 1 || strings.Count(got, "success=1 ") != 1 ||
+		strings.Contains(got, "failed=1") || strings.Contains(got, "timeouts=1") {
+		t.Fatalf("status=%d logins=%d metrics=%d events=%s", status, peer.logins.Load(), peer.queries.Load(), got)
 	}
 }
 
@@ -201,13 +306,7 @@ func TestReconnectDecisions(t *testing.T) {
 				if status != 77 || peer.logins.Load() != 5 || peer.queries.Load() != 1 || strings.Contains(got, "secret") || strings.Contains(got, "SELECT") {
 					t.Fatalf("status=%d logins=%d queries=%d events=%s", status, peer.logins.Load(), peer.queries.Load(), got)
 				}
-				field := func(key string, value any) string {
-					if format == "json" {
-						b, _ := json.Marshal(value)
-						return fmt.Sprintf("%q:%s", key, b)
-					}
-					return fmt.Sprintf("%s=%v", key, value)
-				}
+				field := logField(format)
 				count := func(key string, value any, want int) {
 					t.Helper()
 					match := field(key, value)
