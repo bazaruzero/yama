@@ -1,0 +1,135 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"html/template"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/bazaruzero/yama/internal/source"
+	"github.com/bazaruzero/yama/internal/web/agent"
+)
+
+type tableWindow struct {
+	From, To string
+	Rows     []tableRow
+}
+
+type tableRow struct {
+	Name, Label, Timestamp string
+	Reading                *agent.Scalar
+	Unavailable            bool
+}
+
+// ValueHTML escapes the entire value as cell text before inserting the
+// fixed character reference. HTML parsers normalize raw CR and CRLF to LF.
+func (r tableRow) ValueHTML() template.HTML {
+	escaped := template.HTMLEscaper(r.Reading.Value)
+	return template.HTML(strings.ReplaceAll(escaped, "\r", "&#13;"))
+}
+
+// Each row keeps its configured position and shares the panel cutoff. Only
+// a verified conflict invalidates successful reads from other rows.
+func (s *Server) fetchTable(ctx context.Context, cancel context.CancelCauseFunc, view panelView, sourceID string) panelView {
+	g := view.Graph
+	rows := make([]tableRow, len(g.Metric))
+	var wg sync.WaitGroup
+	for i, name := range g.Metric {
+		wg.Go(func() {
+			row := &rows[i]
+			row.Name, row.Label = name, cmp.Or(g.MetricLabels[name], name)
+			finish := s.observe(ctx, "latest", g.Name, name)
+			reading, err := s.client.SourceLatest(ctx, sourceID, name, view.to)
+			finish(err)
+			if conflict, ok := errors.AsType[*agent.SourceConflict](err); ok {
+				cancel(conflict)
+			}
+			row.Reading, row.Unavailable = reading, err != nil
+			if reading != nil {
+				row.Timestamp = reading.Timestamp.UTC().Format(time.RFC3339Nano)
+			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return view
+	}
+	view.Table = &tableWindow{
+		From: view.from.UTC().Format(time.RFC3339Nano),
+		To:   view.to.UTC().Format(time.RFC3339Nano),
+		Rows: rows,
+	}
+	for _, row := range rows {
+		if row.Unavailable {
+			return view
+		}
+	}
+	view.State = stateTable
+	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
+	return view
+}
+
+// The drawer sends the exact UTC bounds emitted in its table fragment.
+// Reject duplicate, extra and malformed selectors before any agent call.
+func tableQuery(q url.Values) (timeRange, bool) {
+	for field, values := range q {
+		if len(values) != 1 || values[0] == "" || !utf8.ValidString(values[0]) {
+			return timeRange{}, false
+		}
+		switch field {
+		case "panel", "metric", "source", "from", "to", "cursor":
+		default:
+			return timeRange{}, false
+		}
+	}
+	window, ok := readRange(q, "")
+	return window, ok && q.Has("panel") && q.Has("metric") && source.ValidID(q.Get("source")) &&
+		window.from.Format(time.RFC3339Nano) == q.Get("from") && window.to.Format(time.RFC3339Nano) == q.Get("to")
+}
+
+func (s *Server) handleTableHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	window, valid := tableQuery(q)
+	if err != nil || !valid {
+		http.Error(w, "invalid history request", http.StatusBadRequest)
+		return
+	}
+	g, ok := s.findGraph(q.Get("panel"))
+	name, id := q.Get("metric"), q.Get("source")
+	if !ok || !g.Table || !slices.Contains(g.Metric, name) {
+		http.Error(w, "unknown table or metric", http.StatusNotFound)
+		return
+	}
+	finish := s.observe(r.Context(), "history", g.Name, name)
+	page, err := s.client.SourceHistory(r.Context(), id, name, window.from, window.to, q.Get("cursor"))
+	finish(err)
+	if conflict, ok := errors.AsType[*agent.SourceConflict](err); ok {
+		writeSourceConflict(w, conflict.CurrentID)
+		return
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, agent.HTTPStatusError(http.StatusNotFound)):
+			http.Error(w, "metric history is not supported by this agent", http.StatusNotImplemented)
+		case errors.Is(err, agent.HTTPStatusError(http.StatusUnprocessableEntity)):
+			w.Header().Set(source.IDHeader, id)
+			http.Error(w, "metric history exceeds the response limit", http.StatusUnprocessableEntity)
+		default:
+			http.Error(w, "metric history unavailable", http.StatusBadGateway)
+		}
+		return
+	}
+	w.Header().Set(source.IDHeader, id)
+	w.Header().Set("Content-Type", "application/json")
+	if _, err := w.Write(page); err != nil && r.Context().Err() == nil {
+		s.log.Error("response_failed", "component", "http", "operation", "history")
+	}
+}

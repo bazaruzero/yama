@@ -32,6 +32,7 @@ var templatesFS embed.FS
 // Panel body states.
 const (
 	stateChart              = "chart"
+	stateTable              = "table"
 	stateNoData             = "nodata"
 	stateError              = "error"
 	stateDynamicNotice      = "dynamic-notice"
@@ -155,6 +156,7 @@ func (s *Server) register(mux *http.ServeMux) {
 	mux.HandleFunc(base+"/{$}", s.handleDashboard)
 	mux.HandleFunc(base+"/chart", s.handleChart)
 	mux.HandleFunc(base+"/panels/{name}", s.handlePanel)
+	mux.HandleFunc(base+"/table-history", s.handleTableHistory)
 	mux.HandleFunc(base+"/banner", s.handleBanner)
 }
 
@@ -172,6 +174,7 @@ type panelView struct {
 	Presets                 []string
 	RangeValue, WindowLabel string
 	Graph                   config.Graph
+	Table                   *tableWindow
 	PanelURL                string
 	ChartURL                string
 	ChartAvailable          bool
@@ -197,10 +200,15 @@ type categoryView struct {
 	Panels []*panelView
 }
 
-func groupPanels(views []panelView) []categoryView {
+func groupPanels(views []panelView) ([]*panelView, []categoryView) {
+	var ungrouped []*panelView
 	groups := []categoryView{{Name: "Default"}}
 	index := map[string]int{"": 0, "Default": 0}
 	for i := range views {
+		if views[i].Graph.Ungrouped {
+			ungrouped = append(ungrouped, &views[i])
+			continue
+		}
 		name := views[i].Graph.Category
 		n, found := index[name]
 		if !found {
@@ -213,7 +221,7 @@ func groupPanels(views []panelView) []categoryView {
 	if len(groups[0].Panels) == 0 {
 		groups = groups[1:]
 	}
-	return groups
+	return ungrouped, groups
 }
 
 type dashboardView struct {
@@ -225,6 +233,7 @@ type dashboardView struct {
 	WebEndpoint, AgentHost                string
 	AgentID, Prefix                       string
 	Source                                sourceView
+	Ungrouped                             []*panelView
 	Categories                            []categoryView
 	SingleChart                           *panelView
 	PageTitle                             string
@@ -236,7 +245,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 }
 
 // Dashboard panels need their controls and source-bound links on entry.
-// Only a standalone chart needs history before the first interaction.
+// Only a standalone panel needs readings in the initial HTML.
 func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs []config.Graph, singleChart bool) {
 	q := r.URL.Query()
 	interval := refreshInterval(q, s.cfg.Refresh.EffectiveInterval())
@@ -247,11 +256,12 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		views[i].Index = i
 	}
 	var focused *panelView
+	var ungrouped []*panelView
 	var categories []categoryView
 	if singleChart {
 		focused = &views[0]
 	} else {
-		categories = groupPanels(views)
+		ungrouped, categories = groupPanels(views)
 	}
 	scope := s.loadDashboardSource(r, q, focused)
 	q.Del("source")
@@ -302,13 +312,14 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		RangeValue:  global.value(),
 		RangeFrom:   from,
 		RangeTo:     to,
+		Ungrouped:   ungrouped,
 		Categories:  categories,
 		SingleChart: focused,
 		PageTitle:   title,
 	})
 }
 
-// handlePanel returns one panel body fragment: chart, no-data, or error
+// handlePanel returns one panel body fragment: chart, table, no-data, or error
 // state. The persistent panel body polls for this content. Each result
 // updates the connectivity state that drives the banner.
 func (s *Server) handlePanel(w http.ResponseWriter, r *http.Request) {
@@ -388,6 +399,9 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 	view.State = stateError
 	g := view.Graph
 	view.from, view.to = view.selected.bounds(s.now().UTC())
+	if g.Table {
+		return s.fetchTable(ctx, cancel, view, sourceID)
+	}
 	prefix := g.SharedMetricPrefix()
 	window := chart.Options{
 		From: view.from, To: view.to, Panel: g.Name, CompactYAxis: view.Compact,

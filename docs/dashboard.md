@@ -184,15 +184,21 @@ available. The second row pairs **Auto-refresh** with **Refresh**.
 
 ## Open categories and inspect readings
 
-Every new dashboard document checks the metrics source and starts with
-all categories closed. It reads no metric history until you open a row.
+The dashboard starts with all categories closed. [Ungrouped panels](graphs.md#panel-placement)
+(`category: false`) appear above them and load as soon as the dashboard
+verifies the metrics source, even with **Auto-refresh** set to **Off**.
+Tables load only snapshots until you select a metric to
+[inspect its history](charts.md#inspect-metric-history).
+
 Click or tap a category, or focus it and press **Enter** or **Space**.
 **Show All** opens the remaining groups. Once all are open, **Hide All**
-closes them. These actions leave the URL and browser history unchanged.
+closes them. Ungrouped panels stay visible. With no categories, the
+dashboard omits this button. Toggling categories leaves the URL and
+browser history unchanged.
 Reload, Back and Forward restore the URL settings with categories closed.
 
-Opening a category fetches its graphs even with **Auto-refresh** set to
-**Off**. Closing it keeps completed results, legend choices, zoom and
+Grouped panels first load when you open their category, even with polling
+off. Closing it keeps completed results, legend choices, zoom and
 series settings in that document. Reopening with the same selection and
 source shows the cached readings and their original update time, even for
 a rolling range. Use **Refresh** for current readings or wait for the next
@@ -200,8 +206,8 @@ scheduled update. A changed dashboard range takes effect on reopening
 for graphs that inherit it. Graphs with an unchanged override keep their
 results. An interrupted first load can retry on reopening.
 
-Without JavaScript, expand a category and use the new-tab icon beside
-the graph title. Each standalone chart loads immediately and shows
+Without JavaScript, expand the category if needed and use the new-tab icon
+in the panel header. Each standalone chart loads immediately and shows
 labeled series summaries.
 
 - By default, each panel starts with the **last 15 minutes** of its metrics.
@@ -226,7 +232,7 @@ labeled series summaries.
   zero counts as a measured value. A dynamic family with no known series
   has no legend divider.
 - If the agent becomes unreachable, the next refresh shows a banner
-  and open panels can report unavailable data. Refresh after the agent
+  and visible panels can report unavailable data. Refresh after the agent
   returns or wait for a scheduled update. The frontend can also start
   while the agent is down.
 - The page uses a light warm theme. All assets (including the vendored
@@ -283,6 +289,19 @@ verify source discovery at `GET /api/v1/source` and the metric history routes
 on every configured agent. Upgrade an agent first if it lacks a required
 capability. See the [HTTP API guide](api.md).
 
+### Panel placement and tables in 0.7.0
+
+Existing graph files keep their categories. To show a chart above them,
+upgrade `yama-web` to 0.7.0 or later and set [`category: false`](graphs.md#panel-placement).
+Placement alone requires no agent upgrade. For [metric tables](graphs.md#metric-tables),
+use `yama` 0.6.0 or later for snapshots and 0.7.0 or later for paged history.
+Restart `yama-web` after editing the graph files and reload open tabs.
+
+Before restoring a dashboard older than 0.7.0, check the shared graph file
+and all per-agent overrides. Remove table entries, explicit `format: chart`
+fields and Boolean `category: false` settings. Omit `category` to move a
+chart back to **Default**. No storage migration is needed.
+
 ### Dashboard logging in 0.3.0
 
 Existing dashboard settings continue to work with INFO text on stderr.
@@ -310,7 +329,7 @@ To roll back the frontend, restore a legacy configuration and remove
 migration or agent update for agents that already support source discovery.
 
 For graph categories alone, restart the upgraded `yama-web` and reload
-open tabs. Existing graphs appear under **Default**. You can add
+open tabs. Graphs without a category appear under **Default**. You can add
 `category` fields gradually. Remove them before returning to a web
 version whose strict configuration parser predates categories.
 

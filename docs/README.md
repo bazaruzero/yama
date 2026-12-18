@@ -20,6 +20,7 @@ PostgreSQL sample and check it with curl.
 - [Use the HTTP API](api.md) — [read a time range](api.md#read-a-series),
   [read a value as of a cutoff](api.md#read-the-latest-value),
   [inspect text history](api.md#read-text-history),
+  [page through stored readings](api.md#page-through-metric-history),
   [verify the PostgreSQL source](api.md#verify-the-source) or
   [fetch dynamic snapshots](api.md#read-a-dynamic-family).
 
@@ -30,9 +31,12 @@ PostgreSQL sample and check it with curl.
 - [Read dashboard logs](logging.md#dashboard-logging) — [locate the current file](logging.md#find-the-dashboard-log)
   and [diagnose a failed request](logging.md#diagnose-an-agent-request).
 - [Configure graphs](graphs.md) — [map series to panels](graphs.md#graph-fields),
+  [add a role and version table](graphs.md#metric-tables),
   [set thresholds](graphs.md#thresholds) and [plot counter rates](graphs.md#counter-rates).
 - [Explore charts](charts.md) — [change the time range](charts.md#chart-time-ranges),
   [show hidden series](charts.md#series-visibility) and [check refresh timing](charts.md#refresh-cadence).
+- [Inspect metric history](charts.md#inspect-metric-history) — check the role at
+  each end of an incident and look for changes in between.
 
 ## Configuration examples
 

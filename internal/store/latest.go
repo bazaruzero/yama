@@ -3,9 +3,11 @@ package store
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"time"
 	"unicode/utf8"
 
+	"github.com/bazaruzero/yama/internal/dynamic"
 	badger "github.com/dgraph-io/badger/v4"
 )
 
@@ -41,6 +43,10 @@ func (s *ScopedStore) LatestAt(name string, to time.Time) (Point, bool, error) {
 }
 
 func latestPoint(txn *badger.Txn, prefix []byte, name string, missingName bool, to time.Time) (Point, bool, error) {
+	return latestPointWithin(txn, prefix, name, missingName, to, math.MaxInt)
+}
+
+func latestPointWithin(txn *badger.Txn, prefix []byte, name string, missingName bool, to time.Time, textLimit int) (Point, bool, error) {
 	p := Point{Name: name}
 	var key []byte
 	var version uint64
@@ -66,13 +72,20 @@ func latestPoint(txn *badger.Txn, prefix []byte, name string, missingName bool, 
 	if err != nil {
 		return Point{}, false, err
 	}
-	err = item.Value(func(v []byte) error {
-		if key[len(prefix)] == pointKind {
-			return decodePointValue(key, v, &p)
-		}
-		return decodeTextValue(v, &p)
-	})
+	err = readScalar(item, key[len(prefix)] == textKind, &p, textLimit)
 	return p, err == nil, err
+}
+
+func readScalar(item *badger.Item, text bool, p *Point, textLimit int) error {
+	return item.Value(func(v []byte) error {
+		if !text {
+			return decodePointValue(item.Key(), v, p)
+		}
+		if len(v) > textLimit {
+			return dynamic.ErrRangeLimit
+		}
+		return decodeTextValue(v, p)
+	})
 }
 
 func decodeTextValue(v []byte, p *Point) error {
@@ -85,21 +98,31 @@ func decodeTextValue(v []byte, p *Point) error {
 }
 
 // Seek through the inclusive cutoff without fetching older values.
-func latestKey(txn *badger.Txn, prefix []byte, to time.Time) ([]byte, time.Time, uint64, error) {
+func seekScalar(txn *badger.Txn, prefix []byte, to time.Time) *badger.Iterator {
 	opts := badger.DefaultIteratorOptions
 	opts.Prefix = prefix
 	opts.Reverse = true
 	opts.PrefetchValues = false
 	it := txn.NewIterator(opts)
-	defer it.Close()
 	it.Seek(pointKey(prefix, to, signedTimeMask))
+	return it
+}
+
+func latestKey(txn *badger.Txn, prefix []byte, to time.Time) ([]byte, time.Time, uint64, error) {
+	it := seekScalar(txn, prefix, to)
+	defer it.Close()
 	if !it.ValidForPrefix(prefix) {
 		return nil, time.Time{}, 0, nil
 	}
 	key := it.Item().KeyCopy(nil)
-	if len(key) != len(prefix)+8 {
-		return nil, time.Time{}, 0, errors.New("corrupt timestamp key")
+	ts, err := scalarTime(key, len(prefix))
+	return key, ts, it.Item().Version(), err
+}
+
+func scalarTime(key []byte, prefixLen int) (time.Time, error) {
+	if len(key) != prefixLen+8 {
+		return time.Time{}, errors.New("corrupt timestamp key")
 	}
-	nanos := binary.BigEndian.Uint64(key[len(prefix):]) ^ signedTimeMask
-	return key, time.Unix(0, int64(nanos)).UTC(), it.Item().Version(), nil
+	nanos := binary.BigEndian.Uint64(key[prefixLen:]) ^ signedTimeMask
+	return time.Unix(0, int64(nanos)).UTC(), nil
 }

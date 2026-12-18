@@ -1,0 +1,29 @@
+{{with .Table -}}
+<div class="table-window" data-from="{{.From}}" data-to="{{.To}}"{{with $.UpdatedAt}} data-updated-at="{{.}}"{{end}}>
+  <div class="table-scroll">
+    <table class="metric-table" aria-label="{{$.Graph.Name}}">
+      <thead><tr><th scope="col">Metric</th><th scope="col">Value</th><th scope="col">Last Updated</th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr>
+          <th scope="row">
+            <button type="button" class="table-history" data-metric="{{urlquery .Name}}" title="{{.Name}}" aria-label="View history for {{.Label}}" aria-haspopup="dialog">
+              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"><path d="m4 1 5 5-5 5"/></svg>
+              <span class="table-label">{{.Label}}</span>
+            </button>
+          </th>
+          {{if .Reading}}
+          <td class="table-value" data-type="{{.Reading.Type}}">{{if and (eq .Reading.Type "text") (eq .Reading.Value "")}}<span class="table-empty">Empty string</span>{{else}}{{.ValueHTML}}{{end}}</td>
+          {{else}}
+          <td class="table-value">{{if .Unavailable}}<span class="table-unavailable">Unavailable</span>{{else}}<span class="table-missing" title="No data" aria-label="No data">—</span>{{end}}</td>
+          {{end}}
+          <td class="table-updated">{{with .Timestamp}}<time datetime="{{.}}">{{.}}</time>{{else}}—{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+</div>
+{{else -}}
+<div class="state error">Data unavailable</div>
+{{end -}}

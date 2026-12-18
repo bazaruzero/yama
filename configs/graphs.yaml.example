@@ -1,16 +1,19 @@
 # Dashboard panels. Copy to graphs.yaml and edit. Restart yama-web to reload it.
 # Each panel needs a unique name and either metric or family.
-# Optional category groups named and family graphs. Names are case-sensitive
-# after trimming surrounding spaces. Omit category or use "" for Default.
-# Default appears first when populated, then groups in order of first use.
-# Panels keep file order within each group. Open a group to load its graphs.
+# In yama-web 0.7.0+, set category: false to keep a chart or table above
+# all groups. These panels appear in file order, load after source verification
+# and stay visible after Hide All. "false" and no are ordinary group names.
+# Omit category or use "" for Default. Names are case-sensitive after trimming.
+# Default comes first among groups, then other groups in order of first use.
+# Each group keeps file order. Open a group to load its panels.
 # Read the optional description from the info button beside the panel title.
 # Enable the matching optional metrics in metrics.yaml first.
 # metric accepts a string or a nonempty ordered list of distinct series names.
-# A list can mix plain names and objects with name and optional color_hex.
+# Omit format for a chart. A metric list can mix plain names and objects
+# with name and optional color_hex (charts) or display_name (tables).
 # Alias case is significant. Quote the entire series name if needed, as in
 # "we.CPU". The SQL alias AS "CPU" is exposed as we.CPU, without inner quotes.
-# With at least two configured series, the legend and readings show suffixes
+# On charts with at least two series, the legend and readings show suffixes
 # if every name has the same nonempty parent before the last dot and a
 # nonempty suffix.
 # Parents match case-sensitively. [tx.total, tx.commits] shows total and commits.
@@ -19,7 +22,7 @@
 # Quote colors in "#RRGGBB" format. Top-level color_hex requires a scalar
 # metric. List overrides belong in the entries. Uncolored series use the
 # palette at their list position. family colors are assigned automatically.
-# Set transparency for a metric or family panel as an integer from 0 to 100.
+# Set transparency for a metric or family chart as an integer from 0 to 100.
 # At 0, marks are invisible and values stay inspectable. At 100, marks use
 # their full base color, including dense columns drawn over the chart grid.
 # Named and dynamic line fills keep a light, scaled gradient.
@@ -32,7 +35,7 @@
 # Thresholds keep their color at all data opacities. An omitted or empty
 # thresholds list uses the usual data-only scale.
 # column_chart accepts true or false. The default is false.
-# rate defaults to false. Enable it on a metric graph whose series are all
+# rate defaults to false. Enable it on a metric chart whose series are all
 # counters. Its values and thresholds are then in units per second.
 # Every chart shows individual readings or rates through 3,000 time positions
 # and 48,000 visible values. Denser ranges show interval means.
@@ -43,6 +46,19 @@ graphs:
     metric: select_1
     # color_hex: "#3EA31C"
     description: "SELECT 1 connectivity check against the monitored database"
+
+  # Optional table for yama-web 0.7.0 or later. Enable server_role and
+  # server_version in metrics.yaml. Use yama 0.6.0+ for values at the
+  # end of the period and 0.7.0+ for history. Omit chart settings.
+  # - name: "Server State"
+  #   category: false
+  #   format: table
+  #   metric:
+  #     - name: server_role
+  #       display_name: Role
+  #     - name: server_version
+  #       display_name: Version
+  #   description: "Select a metric to inspect stored readings for this period."
 
   # Optional single-series line with an explicit color.
   # - name: "Active Sessions"

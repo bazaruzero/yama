@@ -11,6 +11,7 @@ Use the endpoint for the process that collected your data.
 | `/api/v1/metrics/{name}/data` | Numeric history for a gauge, counter or named multi child |
 | `/api/v1/metrics/{name}/data?type=text` | Stored strings within a time range (agent 0.6.0 or later) |
 | `/api/v1/metrics/{name}/latest` | Latest scalar or named multi child through an optional cutoff (agent 0.6.0 or later) |
+| `/api/v1/metrics/{name}/history` | Opening and closing values plus one page of stored readings (agent 0.7.0 or later) |
 | `/api/v1/dynamic/snapshots?family={name}` | All categories of a dynamic query at each sample time |
 
 ## Read a series
@@ -126,8 +127,10 @@ including `""`, in ascending UTC RFC3339Nano timestamp order. The agent
 adds no points at either boundary. An empty array means the window
 contains no stored text samples for this name and source.
 
-To reconstruct a period, [pin the source](#verify-the-source) on each
-request. Read `/latest?to=<start>` for the opening state. A `404` leaves
+With agent 0.7.0 or later, [page through metric history](#page-through-metric-history)
+to see both text and numeric readings. On 0.6.0,
+[pin the source](#verify-the-source) on each request. Read
+`/latest?to=<start>` for the opening state. A `404` leaves
 it unknown until the first sample. Fetch `/data?type=text&from=<start>&to=<end>`
 and apply subsequent readings in order, counting a sample at the start once.
 If the name switched between numeric and text values, fetch numeric history
@@ -145,6 +148,71 @@ same timestamp can win the tie and hide the text value.
 
 Cancellation or a 30-second read timeout can produce `408`. Storage failures
 return a generic JSON `500`. These errors discard the partial array.
+
+## Page through metric history
+
+With agent 0.7.0 or later, GET `/api/v1/metrics/{name}/history` reads a
+scalar or named multi child. Use the original name, such as
+[`server_role`](metrics.md#record-server-role-and-version). Supply both
+RFC3339 bounds with `from` earlier than `to`. The optional `source` pins
+the target. [Get its ID](#verify-the-source) and choose a period that
+contains your readings.
+
+```sh
+source_id='paste the returned source_id here'
+url='http://127.0.0.1:8080/api/v1/metrics/server_role/history'
+from='2026-09-24T10:00:00Z'
+to='2026-09-24T11:00:00Z'
+curl -i --get --data-urlencode "source=$source_id" \
+  --data-urlencode "from=$from" --data-urlencode "to=$to" "$url"
+```
+
+For example, a node can be a replica at both ends of a period that
+includes a promotion.
+
+```json
+{
+  "at_start": {"timestamp":"2026-09-24T09:00:00Z","type":"text","value":"Replica"},
+  "at_end": {"timestamp":"2026-09-24T10:50:00Z","type":"text","value":"Replica"},
+  "records": [
+    {"timestamp":"2026-09-24T10:50:00Z","type":"text","value":"Replica"},
+    {"timestamp":"2026-09-24T10:30:00.123456789Z","type":"text","value":"Master"}
+  ],
+  "next": ""
+}
+```
+
+Each endpoint is the [latest reading](#read-the-latest-value) at or before
+its bound, or `null` when unknown. Timestamps use UTC RFC3339Nano.
+`records` contains up to 25 readings after `from` through `to`, newest
+first. A reading at `from` sets `at_start` and is excluded from `records`.
+Repeated values stay separate. When text and numeric readings share a
+timestamp, the later write comes first. An empty `records` array can
+coexist with known endpoint values.
+
+An empty `next` ends the list. To try paging, use `select_1` in the URL
+for a period with more than 25 samples. Pass each nonempty `next` string
+unchanged as `cursor` for the next older page. Keep the name, source and
+exact bounds the same.
+
+```sh
+cursor='paste the nonempty next string here'
+curl -i --get --data-urlencode "source=$source_id" \
+  --data-urlencode "from=$from" --data-urlencode "to=$to" \
+  --data-urlencode "cursor=$cursor" "$url"
+```
+
+Successful pages carry `Cache-Control: no-store` and `Yama-Source-ID`.
+Check the source on every page. Errors discard partial results.
+
+| HTTP status | Action |
+| --- | --- |
+| 400 | Check for missing bounds, empty, repeated or unknown parameters, invalid times or a cursor outside the period. Omit `cursor` on the first request. |
+| 404 | Check the route and agent version. Agent 0.6.0 lacks `/history`. An empty period returns 200 on 0.7.0. |
+| 408 | The request was canceled or preparation exceeded 30 seconds. Check client timeouts too. |
+| 409 | The source changed. Verify the new `Yama-Source-ID` before starting over. |
+| 422 | Encoded JSON exceeds 32 MiB including both endpoints. Try a shorter period. A single oversized value can still exceed the limit. The response carries `Yama-Source-ID`. |
+| 500 | Check the [agent log](logging.md#investigate-a-missing-sample) for `metric_read_failed`. |
 
 ## Verify the source
 

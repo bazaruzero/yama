@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -39,6 +41,7 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/chart-layout.js?v=empty-chart-1", "text/javascript", "YamaChartLayout"},
 		{"/static/column-paint.js", "text/javascript", "YamaColumnPaint"},
 		{"/static/panel-description.js", "text/javascript", "aria-expanded"},
+		{"/static/table.js", "text/javascript", "YamaTable"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
 		{"/static/yama.svg?v=3", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
 		{"/static/favicon.svg?v=1", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
@@ -306,6 +309,55 @@ func TestDashboardCategoryWithoutDefault(t *testing.T) {
 	}
 }
 
+func TestDashboardPanelsOutsideCategories(t *testing.T) {
+	const yaml = `
+graphs:
+  - {name: First, category: no, metric: m}
+  - {name: State, category: false, format: table, metric: role}
+  - {name: Other, metric: n}
+  - {name: Events, category: false, family: waits}
+  - {name: Last, category: "false", metric: p}
+`
+	path := filepath.Join(t.TempDir(), "graphs.yaml")
+	if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphs := cfg.Graphs
+	for _, tc := range []struct {
+		name   string
+		graphs []config.Graph
+		groups int
+	}{
+		{"mixed", graphs, 3},
+		{"ungrouped only", []config.Graph{graphs[1], graphs[3]}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := newTestServer(t, func(http.ResponseWriter, *http.Request) {
+				t.Error("initial dashboard requested panel data")
+			}, tc.graphs)
+			page := get(t, ts.URL+"/?refresh=off")
+			top, _, _ := strings.Cut(page, "<details")
+			state, events := strings.Index(top, `data-panel="State" data-table`), strings.Index(top, `data-panel="Events"`)
+			if state < 0 || events <= state || strings.Count(top, `data-panel="`) != 2 || strings.Count(page, `data-panel="`) != len(tc.graphs) {
+				t.Fatal("expected State then Events exactly once above all categories")
+			}
+			if strings.Count(page, "<details") != tc.groups || strings.Contains(page, "toggle-categories") != (tc.groups > 0) {
+				t.Fatalf("expected %d categories and a bulk button only for populated categories", tc.groups)
+			}
+			if tc.groups > 0 && !regexp.MustCompile(`(?s)<summary>Default</summary>.*<summary>no</summary>.*<summary>false</summary>`).MatchString(page) {
+				t.Error("expected Default, no and false in order")
+			}
+			if link := renderedLink(t, top, "chart-open"); link != "/chart?panel=State&refresh=off&source="+fixtureSource(t).ID {
+				t.Errorf("unexpected native table link %q", link)
+			}
+		})
+	}
+}
+
 func TestDashboardLegacyCategory(t *testing.T) {
 	graphs := []config.Graph{
 		{Name: "Zeta", Metric: config.MetricList{"m_z"}, Description: "last panel by config"},
@@ -420,7 +472,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=load-button-1"`, `href="/static/app.css?v=load-button-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=metric-table-1"`, `href="/static/app.css?v=metric-table-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -430,8 +482,8 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 func TestChartScriptOrder(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
 	for path, scripts := range map[string][]string{
-		"/":              {"axis-labels", "zoom", "stacked", "column-paint", "panel-description", "app"},
-		"/chart?panel=A": {"axis-labels", "zoom", "stacked", "chart-layout", "column-paint", "panel-description", "app"},
+		"/":              {"axis-labels", "zoom", "stacked", "column-paint", "panel-description", "table", "app"},
+		"/chart?panel=A": {"axis-labels", "zoom", "stacked", "chart-layout", "column-paint", "panel-description", "table", "app"},
 	} {
 		page := get(t, ts.URL+path)
 		last := -1
@@ -441,10 +493,10 @@ func TestChartScriptOrder(t *testing.T) {
 			case "axis-labels":
 				asset += "?v=graph-thresholds-1"
 			case "app":
-				asset += "?v=load-button-1"
+				asset += "?v=metric-table-1"
 			case "zoom", "stacked", "chart-layout":
 				asset += "?v=empty-chart-1"
-			case "panel-description", "column-paint":
+			case "panel-description", "column-paint", "table":
 				asset += "?v=1"
 			}
 			index := strings.Index(page, `src="/static/`+asset+`" defer`)

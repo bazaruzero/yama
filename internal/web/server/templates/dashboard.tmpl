@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
-  <link rel="stylesheet" href="/static/app.css?v=load-button-1">
+  <link rel="stylesheet" href="/static/app.css?v=metric-table-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
   <script src="/static/zoom.js?v=empty-chart-1" defer></script>
@@ -13,7 +13,8 @@
   {{if .SingleChart}}<script src="/static/chart-layout.js?v=empty-chart-1" defer></script>{{end}}
   <script src="/static/column-paint.js?v=1" defer></script>
   <script src="/static/panel-description.js?v=1" defer></script>
-  <script src="/static/app.js?v=load-button-1" defer></script>
+  <script src="/static/table.js?v=1" defer></script>
+  <script src="/static/app.js?v=metric-table-1" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -66,7 +67,7 @@
           Metrics source
         </dt>
         <dd id="metrics-source">{{.Source.Endpoint}}</dd>
-        <dd id="last-updated">Last updated <time>{{if .Categories}}—{{else}}Awaiting data{{end}}</time></dd>
+        <dd id="last-updated">Last updated <time>{{if and .Categories (not .Ungrouped)}}—{{else}}Awaiting data{{end}}</time></dd>
       </div>
       <div><dt>Web UI</dt><dd>{{.WebEndpoint}}</dd></div>
       <div><dt>Agent</dt><dd>{{.AgentHost}}{{if .AgentID}} <span class="agent-id">{{.AgentID}}</span>{{end}}</dd></div>
@@ -102,6 +103,11 @@
   </main>
   {{else}}
   <main class="categories">
+    {{with .Ungrouped}}
+    <div class="grid">
+      {{range .}}{{template "panel" .}}{{end}}
+    </div>
+    {{end}}
     {{range .Categories}}
     <details class="category">
       <summary>{{.Name}}</summary>
@@ -113,11 +119,48 @@
   </main>
   {{end}}
   </div>
+  <dialog id="metric-history" aria-labelledby="history-heading history-label">
+    <header>
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <path d="M2 2v5h5M2.5 7a7.5 7.5 0 1 1 .2 6M10 6v4l3 2"/>
+      </svg>
+      <h2 id="history-heading">Metric history</h2>
+      <button type="button" class="history-close" aria-label="Close history" autofocus>
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 3l8 8M3 11l8-8"/></svg>
+      </button>
+    </header>
+    <div class="history-name">
+      <h3 id="history-label"></h3>
+      <button type="button" class="history-hint" aria-label="Metric identifier" aria-expanded="false" aria-controls="history-identifier">i</button>
+    </div>
+    <div id="history-identifier" hidden></div>
+    <div class="history-period"><time></time><span aria-hidden="true">→</span><time></time></div>
+    <div class="history-status" role="status"></div>
+    <div class="history-page" hidden>
+      <dl class="history-bounds">
+        <div><dt>At start</dt><dd></dd></div>
+        <div><dt>At end</dt><dd></dd></div>
+      </dl>
+      <div class="history-caption"><h4 id="history-records">Stored readings</h4><span></span></div>
+      <div class="history-scroll" tabindex="0" role="region" aria-labelledby="history-records">
+        <table aria-labelledby="history-records">
+          <thead><tr><th scope="col">Timestamp</th><th scope="col">Value</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="history-empty">No stored readings in this period.</p>
+      <div class="history-pager">
+        <span role="status"></span>
+        <button type="button" class="history-newer">Newer</button>
+        <button type="button" class="history-older">Older</button>
+      </div>
+    </div>
+  </dialog>
 </body>
 </html>
 
 {{define "panel"}}
-    <section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.FamilyLines}} data-family-lines{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}{{with .Graph.Transparency}} data-plot-opacity="{{.}}" style="--plot-opacity:calc({{.}} / 100)"{{end}}>
+    <section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Table}} data-table{{end}}{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.FamilyLines}} data-family-lines{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}{{with .Graph.Transparency}} data-plot-opacity="{{.}}" style="--plot-opacity:calc({{.}} / 100)"{{end}}>
       <header class="panel-header">
         <div class="panel-title">
           <h2>{{.Graph.Name}}</h2>
@@ -130,6 +173,12 @@
             </div>
           </div>
           {{end}}
+          {{if .Graph.Table}}
+          <span class="table-cutoff"{{if not .Table}} hidden{{end}}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4v4l3 1"/></svg>
+            As of <time{{with .Table}} datetime="{{.To}}"{{end}}>{{with .Table}}{{.To}}{{end}}</time>
+          </span>
+          {{end}}
         </div>
         <div class="panel-controls">
           <label class="range-control">Panel range
@@ -139,19 +188,24 @@
             </select>
           </label>
           <div class="panel-actions">
+            {{if not .Graph.Table}}
             <button type="button" class="compact-toggle" aria-pressed="{{.Compact}}" aria-label="Compact Y-axis labels" title="Compact Y-axis labels"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10h6m-3-3 3 3-3 3M18 10h-6m3-3-3 3 3 3"/></svg></button>
             <button type="button" class="zoom-reset"{{if ne .RangeValue "fixed"}} hidden{{end}} aria-label="Reset time range for {{.Graph.Name}}">Reset</button>
-            <a class="chart-open" href="{{.ChartURL}}"{{if not .ChartAvailable}} hidden{{end}} target="_blank" rel="noopener" aria-label="Open chart {{.Graph.Name}} in a new tab" title="Open chart {{.Graph.Name}} in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></a>
+            {{end}}
+            {{$kind := "chart"}}{{if .Graph.Table}}{{$kind = "table"}}{{end}}
+            <a class="chart-open" href="{{.ChartURL}}"{{if not .ChartAvailable}} hidden{{end}} target="_blank" rel="noopener" aria-label="Open {{$kind}} {{.Graph.Name}} in a new tab" title="Open {{$kind}} {{.Graph.Name}} in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></a>
           </div>
         </div>
       </header>
       {{with .Graph.Thresholds}}<script type="application/json" class="graph-thresholds">{{.}}</script>{{end}}
       <div class="panel-body" hx-get="{{.PanelURL}}" hx-trigger="refreshTick, rangeChanged" hx-swap="innerHTML">{{if .State}}{{template "panelbody.tmpl" .}}{{end}}</div>
+      {{if not .Graph.Table}}
       <div class="chart-tooltip" role="tooltip" hidden>
         <time></time>
         <span class="reading"></span>
         {{if .Graph.Thresholds}}<span class="threshold-details" hidden></span>{{end}}
       </div>
+      {{end}}
     </section>
 {{end}}
 

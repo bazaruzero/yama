@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -186,8 +187,10 @@ func SafeLogName(name string) bool {
 }
 
 // Graph is a single panel definition from the graphs configuration file.
+// Ungrouped places the panel above categories for an explicit category: false.
 // Metric lists stored series names in configuration order.
 // MetricColors holds explicit color overrides by full series name.
+// Table selects scalar snapshots with optional MetricLabels by full name.
 // A dynamic graph refers to a Family instead.
 // FamilyLines displays a dynamic family as independent lines.
 // Rate displays the per-second increase of each named counter.
@@ -196,8 +199,11 @@ func SafeLogName(name string) bool {
 type Graph struct {
 	Name         string            `yaml:"name"`
 	Category     string            `yaml:"category,omitempty"`
+	Ungrouped    bool              `yaml:"-"`
 	Metric       MetricList        `yaml:"metric"`
 	MetricColors map[string]string `yaml:"-"`
+	Table        bool              `yaml:"-"`
+	MetricLabels map[string]string `yaml:"-"`
 	Description  string            `yaml:"description"`
 	Family       string            `yaml:"family"`
 	FamilyLines  bool              `yaml:"-"`
@@ -262,6 +268,7 @@ type GraphsConfig struct {
 // Nodes distinguish omissions from explicit null and prevent YAML coercion.
 type graphDefinition struct {
 	Name         string    `yaml:"name"`
+	Format       yaml.Node `yaml:"format"`
 	Category     yaml.Node `yaml:"category"`
 	Description  string    `yaml:"description"`
 	Metric       yaml.Node `yaml:"metric"`
@@ -288,7 +295,7 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&definitions); err != nil {
-		return nil, fmt.Errorf("parse graphs config %q: %w", path, config.DashboardYAMLDiagnostic(data, err))
+		return nil, fmt.Errorf("parse graphs config %q: %w", path, graphYAMLDiagnostic(data, err))
 	}
 	var cfg GraphsConfig
 	if definitions.Graphs != nil {
@@ -318,14 +325,61 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 	return &cfg, nil
 }
 
+// Duplicate and unknown graph keys fail strict decoding before
+// graph validation can provide the panel index. Never echo their values.
+func graphYAMLDiagnostic(data []byte, err error) error {
+	var raw struct {
+		Graphs []yaml.Node `yaml:"graphs"`
+	}
+	if yaml.Unmarshal(data, &raw) == nil {
+		// Derive the allowed keys from the strict decoder's own schema.
+		schema := reflect.TypeFor[graphDefinition]()
+		keys := make([]string, schema.NumField())
+		for i := range keys {
+			keys[i], _, _ = strings.Cut(schema.Field(i).Tag.Get("yaml"), ",")
+		}
+		for i := range raw.Graphs {
+			if _, fieldErr := systemFields(&raw.Graphs[i], fmt.Sprintf("graph #%d", i+1), keys...); fieldErr != nil {
+				return fieldErr
+			}
+		}
+	}
+	return config.DashboardYAMLDiagnostic(data, err)
+}
+
 func (d graphDefinition) graph() (Graph, error) {
 	graph := Graph{Name: d.Name, Description: d.Description}
-	if d.Category.Kind != 0 {
-		category, ok := graphString(&d.Category)
-		if !ok {
-			return Graph{}, fmt.Errorf("category must be a string")
+	if d.Format.Kind != 0 {
+		format, ok := graphString(&d.Format)
+		if !ok || (format != "chart" && format != "table") {
+			return Graph{}, fmt.Errorf("format must be chart or table")
 		}
-		graph.Category = strings.TrimSpace(category)
+		graph.Table = format == "table"
+	}
+	if graph.Table {
+		for _, field := range []struct {
+			name string
+			node *yaml.Node
+		}{
+			{"family", &d.Family}, {"chart", &d.Chart}, {"column_chart", &d.ColumnChart},
+			{"rate", &d.Rate}, {"transparency", &d.Transparency}, {"thresholds", &d.Thresholds},
+			{"color_hex", &d.ColorHex},
+		} {
+			if field.node.Kind != 0 {
+				return Graph{}, fmt.Errorf("format table cannot use %s", field.name)
+			}
+		}
+	}
+	if d.Category.Kind != 0 {
+		if category, ok := graphString(&d.Category); ok {
+			graph.Category = strings.TrimSpace(category)
+		} else {
+			var grouped bool
+			if graphBool(&d.Category, "category", &grouped) != nil || grouped {
+				return Graph{}, fmt.Errorf("category must be a string or false")
+			}
+			graph.Ungrouped = true
+		}
 	}
 	thresholds, err := graphThresholds(&d.Thresholds)
 	if err != nil {
@@ -410,7 +464,7 @@ func (d graphDefinition) graph() (Graph, error) {
 	}
 	seriesSeen := make(map[string]bool, len(graph.Metric))
 	for i, series := range graph.Metric {
-		if series == "" {
+		if series == "" || (graph.Table && strings.TrimSpace(series) == "") {
 			return Graph{}, fmt.Errorf("has an empty metric name")
 		}
 		if seriesSeen[series] {
@@ -439,21 +493,25 @@ func graphBool(node *yaml.Node, field string, value *bool) error {
 
 func (g *Graph) loadMetricList(list *yaml.Node) error {
 	g.Metric = make(MetricList, 0, len(list.Content))
+	overrides := &g.MetricColors
+	if g.Table {
+		overrides = &g.MetricLabels
+	}
 	for i, entry := range list.Content {
 		switch {
 		case entry.Kind == yaml.ScalarNode && entry.Tag == "!!str":
 			g.Metric = append(g.Metric, entry.Value)
 		case entry.Kind == yaml.MappingNode:
-			name, color, err := graphMetricObject(entry)
+			name, override, err := graphMetricObject(entry, g.Table)
 			if err != nil {
 				return fmt.Errorf("metric entry %d: %w", i+1, err)
 			}
 			g.Metric = append(g.Metric, name)
-			if color != "" {
-				if g.MetricColors == nil {
-					g.MetricColors = make(map[string]string)
+			if override != "" {
+				if *overrides == nil {
+					*overrides = make(map[string]string)
 				}
-				g.MetricColors[name] = color
+				(*overrides)[name] = override
 			}
 		default:
 			return fmt.Errorf("metric entry %d must be a string or an object", i+1)
@@ -462,7 +520,7 @@ func (g *Graph) loadMetricList(list *yaml.Node) error {
 	return nil
 }
 
-func graphMetricObject(entry *yaml.Node) (name, color string, err error) {
+func graphMetricObject(entry *yaml.Node, table bool) (name, override string, err error) {
 	seen := make(map[string]bool, 2)
 	for i := 0; i < len(entry.Content); i += 2 {
 		key := entry.Content[i]
@@ -482,9 +540,21 @@ func graphMetricObject(entry *yaml.Node) (name, color string, err error) {
 				return "", "", fmt.Errorf("name must be a nonblank string")
 			}
 		case "color_hex":
-			color, err = graphColor(value)
+			if table {
+				return "", "", fmt.Errorf("format table cannot use color_hex")
+			}
+			override, err = graphColor(value)
 			if err != nil {
 				return "", "", err
+			}
+		case "display_name":
+			if !table {
+				return "", "", fmt.Errorf("display_name requires format table")
+			}
+			label, ok := graphString(value)
+			override = strings.TrimSpace(label)
+			if !ok || override == "" {
+				return "", "", fmt.Errorf("display_name must be a nonblank string")
 			}
 		default:
 			return "", "", unknownGraphField(key)
@@ -493,7 +563,7 @@ func graphMetricObject(entry *yaml.Node) (name, color string, err error) {
 	if !seen["name"] {
 		return "", "", fmt.Errorf("missing name")
 	}
-	return name, color, nil
+	return name, override, nil
 }
 
 func unknownGraphField(key *yaml.Node) error {

@@ -4,8 +4,8 @@
 
 **YAMA** collects PostgreSQL metrics on a schedule. The `yama` agent runs
 your SQL queries, stores the results locally and serves them through a
-read-only HTTP API. The optional `yama-web` dashboard charts metrics from
-one or more agents.
+read-only HTTP API. The optional `yama-web` dashboard shows charts and
+metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
@@ -93,6 +93,11 @@ Open [the dashboard](http://127.0.0.1:8081), expand **Default** and select
 **local**. Expand **Default** again to see **Connectivity** plot `select_1`.
 Select **Refresh** to load the latest readings. Arrows replace the label
 until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
+
+With `yama-web` 0.7.0 or later, add the optional
+[Server State table](docs/graphs.md#metric-tables) to see the role and
+version at the end of a period. Agent 0.6.0 supports the table. Use agent
+0.7.0 or later to [inspect the readings in between](docs/charts.md#inspect-metric-history).
 
 The example dashboard writes its own numbered `yama-web-*.log` files in
 `./logs`. [Find the active file](docs/logging.md#find-the-dashboard-log)

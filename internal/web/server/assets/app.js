@@ -20,6 +20,8 @@
   const dashboard = document.getElementById("dashboard");
   const chartPath = (dashboard?.dataset.prefix || "") + "/chart";
   const sourceId = dashboard?.dataset.sourceId || "";
+  const tables = document.querySelector(".panel[data-table]") ?
+    window.YamaTable({dashboard, sourceId, readingTime, sourceConflict}) : null;
   let suspended = dashboard?.dataset.sourceBlocked === "true";
   let stopRefresh = () => {};
 
@@ -34,6 +36,7 @@
     if (suspended) return;
     suspended = true;
     stopRefresh();
+    tables?.dismiss();
     pointer = undefined;
     touch = undefined;
     focusedThreshold = undefined;
@@ -59,6 +62,11 @@
     }
     location.replace(url.href);
   }
+
+  function sourceConflict(status, id) {
+    if (status === 409 && /^[0-9a-f]{64}$/.test(id || "") && id !== sourceId) transitionSource();
+  }
+
   // The server stores range durations in a signed 64-bit count of nanoseconds.
   const maxRangeNanoseconds = (1n << 63n) - 1n;
 
@@ -151,6 +159,7 @@
   function clear(panel = tooltipPanel) {
     if (!panel) return;
     const tip = panel.querySelector(".chart-tooltip");
+    if (!tip) return;
     tip.hidden = true;
     const details = tip.querySelector(".threshold-details");
     if (details) details.hidden = true;
@@ -406,6 +415,7 @@
     panelFocus.delete(body);
     delete body.dataset.lastSuccess;
     body.replaceChildren();
+    if (body.closest("[data-table]")) tables.restore(body);
   }
 
   // htmx keeps only the last queued event per target. Track it by target
@@ -463,6 +473,7 @@
 
   function installSnapshot(body) {
     const owner = body.closest(".panel");
+    if (owner.hasAttribute("data-table")) return;
     const {panel} = owner.dataset;
     const family = window.YamaStacked?.familyIdentity(owner);
     const snapshot = family === undefined ? window.YamaZoom?.read(body, panel, epochNanos, sourceId) :
@@ -480,6 +491,7 @@
   }
 
   function rememberPanelFocus(body) {
+    if (body.closest("[data-table]")) return tables.remember(body);
     const active = document.activeElement;
     if (!body.contains(active)) return;
     if (active.matches(thresholdSelector)) {
@@ -571,6 +583,7 @@
   function restorePanelView(body) {
     if (body.matches(".panel-body")) {
       const panel = body.closest(".panel");
+      if (panel.hasAttribute("data-table")) return tables.restore(body);
       // A request may have started before the latest display preference.
       const compact = compactMode(readViewURL(), panel.dataset.panel);
       panel.querySelector(".compact-toggle").setAttribute("aria-pressed", String(compact));
@@ -841,7 +854,8 @@
 
   function setPanelPicker(panel, value) {
     setRangePicker(panel.querySelector(".panel-range"), value);
-    panel.querySelector(".zoom-reset").hidden = value !== "fixed";
+    const reset = panel.querySelector(".zoom-reset");
+    if (reset) reset.hidden = value !== "fixed";
   }
 
   function replaceLocalPanel(body, root) {
@@ -1044,9 +1058,7 @@
     if (!body.matches(".panel-body, #banner")) return;
     const xhr = event.detail.xhr;
     const responseSource = xhr.getResponseHeader("Yama-Source-ID");
-    if (!suspended && xhr.status === 409 && /^[0-9a-f]{64}$/.test(responseSource || "") && responseSource !== sourceId) {
-      transitionSource();
-    }
+    sourceConflict(xhr.status, responseSource);
     if (suspended || (xhr.status >= 200 && xhr.status < 300 && (!sourceId || responseSource !== sourceId))) {
       zoomSnapshots.delete(body);
       event.detail.shouldSwap = false;
@@ -1098,6 +1110,9 @@
 
   function panelMessage(body, loading) {
     const panel = body.closest(".panel");
+    const table = panel.hasAttribute("data-table");
+    // A partial table still has usable rows and an exact cutoff.
+    if (table && body.querySelector(".table-window")) return;
     const choice = panel.querySelector(".panel-range").value;
     const range = choice === "inherit" ? appliedSelection : choice;
     let start, end;
@@ -1118,7 +1133,7 @@
     const root = document.createElement("div");
     const text = loading ? "Loading…" : "Data unavailable";
     const state = loading ? "loading" : "error";
-    const message = start !== null && end !== null && start < end
+    const message = !table && start !== null && end !== null && start < end
       ? window.YamaPlot.emptyPlot(root, start, end, text, state)
       : window.YamaPlot.element(root, "div", {class: "state " + state}, text);
     message.setAttribute("role", "status");
@@ -1145,12 +1160,22 @@
     if (stalePanels.has(body)) discardSelection(body);
   }
 
-  function alignHeaders(category) {
+  function alignHeaders(grid) {
     // Observe the natural content boxes. Only pad the shorter header, keeping
     // the cards independent when one of their legends expands.
-    const headers = category.querySelectorAll(".panel-header");
-    for (let i = 1; i < headers.length; i += 2) {
-      const left = headers[i - 1], right = headers[i];
+    tables?.layout(grid);
+    let pending;
+    for (const right of grid.querySelectorAll(".panel-header")) {
+      if (right.closest("[data-table]")) {
+        pending = undefined;
+        continue;
+      }
+      if (!pending) {
+        pending = right;
+        continue;
+      }
+      const left = pending;
+      pending = undefined;
       let a = 0, b = 0;
       const observer = new ResizeObserver(entries => {
         for (const entry of entries) {
@@ -1167,28 +1192,28 @@
 
   function setupCategories(updateStatus) {
     const button = document.getElementById("toggle-categories");
-    if (!button) return;
     const categories = Array.from(document.querySelectorAll("details.category"));
     const allOpen = () => categories.every(category => category.open);
-    function sync(category) {
-      button.textContent = allOpen() ? "Hide All" : "Show All";
-      for (const body of category.querySelectorAll(".panel-body")) {
-        if (!category.open) closePanel(body);
-        else if (suspended) panelMessage(body, false);
-        else if (!body.firstElementChild?.dataset.updatedAt && !body.classList.contains("htmx-request")) {
-          triggerLoad(body, "refreshTick");
-        }
-      }
-      updateStatus();
-    }
     // Native toggle events cover both manual and bulk changes. HTMX binds
     // the fragment triggers at DOMContentLoaded, after deferred scripts run.
-    for (const category of categories) {
-      alignHeaders(category);
-      category.addEventListener("toggle", () => sync(category));
-      if (category.open) sync(category);
+    for (const grid of document.querySelectorAll(".categories div.grid")) {
+      const category = grid.closest(".category");
+      alignHeaders(grid);
+      function sync() {
+        if (button) button.textContent = allOpen() ? "Hide All" : "Show All";
+        for (const body of grid.querySelectorAll(".panel-body")) {
+          if (!displayed(body)) closePanel(body);
+          else if (suspended || (!category && !sourceId)) panelMessage(body, false);
+          else if (!body.firstElementChild?.dataset.updatedAt && !body.classList.contains("htmx-request")) {
+            triggerLoad(body, "refreshTick");
+          }
+        }
+        updateStatus();
+      }
+      category?.addEventListener("toggle", sync);
+      if (displayed(grid)) sync();
     }
-    button.addEventListener("click", () => {
+    button?.addEventListener("click", () => {
       const open = !allOpen();
       for (const category of categories) category.open = open;
     });
@@ -1585,7 +1610,7 @@
       }
       const endpoint = new URL(event.detail.path, location.href);
       let fields = sourceFields(viewQueryFields(), sourceId);
-      if (endpoint.pathname === chartPath && event.detail.elt.closest(".category")) {
+      if (endpoint.pathname === chartPath && event.detail.elt.closest(".categories")) {
         // Only the panel's own link selects a graph for this dashboard fragment.
         fields = fields.filter(field => queryFieldName(field) !== "panel");
         fields.push(new URLSearchParams({panel: endpoint.searchParams.get("panel")}).toString());
@@ -1629,7 +1654,7 @@
   window.addEventListener("pageshow", event => {
     if (event.persisted) reloadPinnedView();
   });
-  for (const panel of document.querySelectorAll(".panel")) {
+  for (const panel of document.querySelectorAll(".panel:not([data-table])")) {
     panel.addEventListener("pointermove", event => {
       if (suspended || event.pointerType === "touch" || drag) return;
       const {clientX: x, clientY: y} = event;

@@ -283,3 +283,16 @@ The agent guides SHALL document the minimum version, opt-in defaults, type and c
 #### Scenario: Inspect an upgrade
 - **WHEN** a DBA needs the server version for a historical window
 - **THEN** the API guide shows how to read the last saved value through the end and list actual text samples, including when the range is empty
+
+### Requirement: Table panel guidance
+
+The guides SHALL document agent and dashboard requirements, opt-in YAML examples, annotations, time semantics, a paged HTTP example, data limits, source safety and how to distinguish errors from empty states. They SHALL keep the default chart example working.
+
+#### Scenario: Reconstruct an incident
+- **WHEN** the operator follows the role and version examples
+- **THEN** they can enable a table, select a historical period, inspect stored values in both directions and understand why a timestamp can predate the period
+- **AND** they can distinguish a missing history route from a period with no records
+
+#### Scenario: Place the server state above categories
+- **WHEN** an operator follows the graph configuration and upgrade guides
+- **THEN** they can distinguish Boolean `category: false` from a string label or Default, predict loading and bulk actions, and remove the option before a downgrade

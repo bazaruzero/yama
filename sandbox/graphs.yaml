@@ -1,4 +1,14 @@
 graphs:
+  - name: "Server State"
+    category: false
+    format: table
+    metric:
+      - name: server_role
+        display_name: Role
+      - name: server_version
+        display_name: Version
+    description: "Select a metric to inspect stored readings for this period."
+
   - name: "Connection Utilization %"
     category: "Activity"
     metric: cu

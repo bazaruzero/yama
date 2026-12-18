@@ -2,9 +2,10 @@
 
 [Documentation](README.md)
 
-[Fields](#graph-fields) · [Colors](#colors-and-transparency) ·
-[Thresholds](#thresholds) · [Rates](#counter-rates) ·
-[Sparse history](#plot-sparse-history) · [Families](#dynamic-families)
+[Fields](#graph-fields) · [Placement](#panel-placement) · [Tables](#metric-tables) ·
+[Colors](#colors-and-transparency) · [Thresholds](#thresholds) ·
+[Rates](#counter-rates) · [Sparse history](#plot-sparse-history) ·
+[Families](#dynamic-families)
 
 Edit the file selected by [yama-web](dashboard.md#configure-multiple-agents)
 and restart `yama-web`. Invalid graph definitions stop startup. For a
@@ -12,9 +13,9 @@ worked example, [enable the query and panel together](metrics.md#show-active-ses
 In an existing file add items under the current `graphs` key. The examples
 below are separate configurations.
 
-`graphs.yaml` defines one panel per entry. Within each category, panels
-follow file order, with up to two per row on wide screens and one on narrow
-screens. The [graph example](../configs/graphs.yaml.example) includes
+`graphs.yaml` defines one panel per entry. Charts fit two per row on wide
+screens and one on narrow screens. Tables span a full row.
+The [graph example](../configs/graphs.yaml.example) includes
 optional panels for the metrics in [metrics.yaml.example](../configs/metrics.yaml.example).
 Use `graphs: []` for a dashboard with no panels.
 
@@ -42,13 +43,17 @@ graphs:
 
 ## Graph fields
 
+Charts use the fields below. [Tables](#metric-tables) use only `name`,
+`format`, `category`, `description` and `metric`.
+
 | Field | Rule |
 | --- | --- |
-| `name` | Required panel title, unique across all categories |
-| `category` | Optional string on a `metric` or `family` graph. Omitted or blank strings use `Default`. Non-string values, including explicit null, fail startup. |
+| `name` | Required panel title, unique across the file |
+| `format` | `chart` (default) or `table` |
+| `category` | Optional category name or Boolean `false` for an [ungrouped panel](#panel-placement). Omit for `Default`. |
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
-| `family` | One dynamic metric name. Choose either `metric` or `family` for each graph |
+| `family` | One dynamic metric name in place of `metric` on a chart |
 | `rate` | Optional YAML Boolean, defaults to `false`. Set `true` on a graph of named counters to show their increase per second |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
@@ -56,17 +61,73 @@ graphs:
 | `column_chart` | YAML boolean, defaults to `false` |
 | `chart` | Family-only display mode. Accepts `line`, `stacked_area`, or `stacked_bar` |
 
-The dashboard trims surrounding whitespace from category names and preserves
-case and internal spaces. Graphs with the same category appear together
-even when separated in the file. **Default** appears first when populated,
-including graphs explicitly assigned to it. Other categories follow their
-first appearance. In the example, **Default** contains Active Sessions
-and **Waits** contains Wait Event Types and Wait Activity. Grouping graphs
-leaves the series in a dynamic family unchanged.
+## Panel placement
+
+In `yama-web` 0.7.0 or later, set `category: false` on a named chart, a
+family chart or a table to keep it above all categories. Ungrouped panels
+appear in file order without a category heading. They load as soon as
+the dashboard verifies the source and stay visible after **Hide All**.
+
+The YAML Boolean `false` is the only allowed non-string value.
+`category: "false"` and `category: no` name ordinary categories.
+Boolean `true`, null (including `category:` with no value), numbers,
+lists and mappings fail startup.
+
+Omit `category`, use a blank string or set `category: Default` for **Default**.
+It appears first among populated categories. Other categories follow their
+first appearance in the file. The dashboard trims surrounding whitespace
+and preserves case and internal spaces. Each category keeps its panels
+in file order. In the example above, **Default** contains Active Sessions and
+**Waits** contains Wait Event Types and Wait Activity. Grouping leaves the
+series in a dynamic family unchanged.
+
+## Metric tables
+
+Use `yama-web` 0.7.0 or later. Agent 0.6.0 supports the table through
+[`/latest`](api.md#read-the-latest-value). For [paged history](api.md#page-through-metric-history),
+upgrade the agent to 0.7.0 or later first. No data conversion is needed.
+
+Enable [server_role and server_version](metrics.md#record-server-role-and-version)
+in `metrics.yaml`, restart `yama` and wait for the first readings. In your
+copy of [graphs.yaml.example](../configs/graphs.yaml.example), uncomment
+the **Server State** entry from `- name` through `description`. Keep the
+indentation shown here.
+
+```yaml
+graphs:
+  - name: "Server State"
+    category: false
+    format: table
+    metric:
+      - name: server_role
+        display_name: Role
+      - name: server_version
+        display_name: Version
+    description: "Select a metric to inspect stored readings for this period."
+```
+
+Restart `yama-web` and reload the dashboard. If you enabled **Server State**
+in your copy of `graphs.yaml.example`, it appears above **Default**.
+In the [sandbox](../sandbox/graphs.yaml) it appears above **Activity**.
+Select **Role** or **Version** to
+[inspect its history](charts.md#inspect-metric-history).
+
+Use a single name or mix names and objects in a list. Tables accept text,
+gauges, raw counters and named multi children such as `db_stats.commits`.
+Set `display_name` only beside `name` in a table's metric list, even for
+one metric. The dashboard trims surrounding spaces and rejects blank labels.
+This table and its history show the label or, by default, the full name.
+Lookups and duplicate checks always use the original name.
+
+Omit `family`, `chart`, `column_chart`, `rate`, `transparency`, `thresholds`
+and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
+stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
+to a dashboard older than 0.7.0, remove table entries and any explicit
+`format: chart` and Boolean `category: false` fields on remaining charts.
 
 ## Colors and transparency
 
-For a scalar `metric`, an optional `color_hex` belongs at the graph level.
+For a chart with a scalar `metric`, the optional `color_hex` goes at graph level.
 In a metric list, each entry is a plain name or an object with `name` and
 optional `color_hex`.
 This includes lists with just one entry. The plain form
@@ -134,7 +195,7 @@ graph structure on startup and can start while the agent is down. It does
 not check whether a named series or family exists on the agent at startup.
 Enable the matching agent metric and allow it to collect before expecting data.
 
-A named graph with at least two configured series uses the text after the
+A named chart with at least two configured series uses the text after the
 last dot in legends and readings when every name has a nonempty suffix and
 the same nonempty parent. Parents match case-sensitively.
 For example, `[tx.total, tx.commits]` displays
@@ -204,11 +265,11 @@ display rates with two decimal places.
 
 ## Plot sparse history
 
-Graphs use stored numeric readings and dynamic snapshots within the chosen
+Charts use stored numeric readings and dynamic snapshots within the chosen
 window. With [`changes_only`](metrics.md#save-only-changes), a window can
 be empty even while polling succeeds. Widen it to include earlier changes.
-Use the [latest endpoint](api.md#read-the-latest-value) with `to` set to
-the window's end for stored scalar state, including text values.
+Use a [metric table](#metric-tables) or the [latest endpoint](api.md#read-the-latest-value)
+with `to` set to the window's end for stored scalar state, including text values.
 
 Counter rates divide increases by the elapsed time between stored readings.
 A filtered counter may have too few readings in the window to calculate a

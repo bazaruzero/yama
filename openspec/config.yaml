@@ -38,11 +38,11 @@ context: |
   - internal/collect    Collector (query and persist observations) and
                         Scheduler (cycle-based, per-metric intervals,
                         per-metric dedup dispatch, bounded worker pool)
-  - internal/store      Source-scoped Badger history, change detection
-                        and latest scalar reads
+  - internal/store      Source-scoped Badger history, change detection,
+                        latest and paged scalar reads
   - internal/api        read-only REST API (net/http ServeMux patterns)
   - internal/web/*      dashboard: config, agent HTTP client, chart
-                        rendering, server (htmx panel fragments,
+                        and table rendering, server (htmx panel fragments,
                         embedded assets)
 
   Runtime configs (examples in configs/, working copies at repo root are
@@ -80,6 +80,13 @@ context: |
     {timestamp, type, value} for a scalar or multi child at or before
     an optional inclusive RFC3339 to. Ignore from for this lookup.
     Missing values at the requested time return a JSON 404.
+    GET /api/v1/metrics/{name}/history requires increasing RFC3339
+    from and to bounds. Accept optional source and cursor selectors.
+    Return nullable at_start and at_end readings, up to 25 records
+    in (from, to] newest first (latest write first on ties), and
+    next (empty at the end). Preserve repeated values and types.
+    Limit encoded JSON to 32 MiB and preparation to 30 seconds.
+    Discard partial results on failure.
   - Graceful shutdown on SIGINT/SIGTERM: stop the API, cancel collection,
     drain workers, close storage and logging. Keep existing I/O timeouts.
     Synchronous log writes can block on the destination.
@@ -87,7 +94,14 @@ context: |
     the frontend origin; all assets are embedded (no CDN). The frontend
     starts and degrades gracefully while the agent is down, and recovers
     without restart.
-  - Timestamps are UTC everywhere; the API serializes RFC3339Nano.
+  - Graph format defaults to chart. A table reads each named scalar
+    or multi child through the same inclusive panel end on one source.
+    Only table metric list objects may set display_name. Keep original
+    names for lookups. Fetch history only on demand, pin the source
+    and preserve the drawer's exact bounds through refresh. Close the
+    drawer on source change.
+  - Store and transport timestamps in UTC (RFC3339Nano in the API).
+    Display dashboard times in the browser's timezone.
 
   Diagnostics for both binaries on every change, including unrelated features
   - Assess logging impact against docs/logging.md and the agent-logging,
@@ -100,8 +114,9 @@ context: |
   - Log safe causes and available SQLSTATE. Exclude credentials, DSNs, raw
     driver errors, rows and SQL except opted-in inline SQL at DEBUG startup.
   - Keep dashboard diagnostics scoped by instance and configured agent_id.
-    Include safe operation, graph, metric or family context. Exclude URLs,
-    request arguments, raw errors, response bodies and samples. Use existing
+    Include safe operation, graph, metric or family context. Observe latest
+    and history separately. Exclude display labels, cursors, URLs, request
+    arguments, raw errors, response bodies and samples. Use existing
     requests only. Group connection failures by agent and other failures by
     operation and metric or family. Report changed causes, limit repeated
     notices to once per minute and require a later complete success for recovery.
@@ -156,8 +171,8 @@ context: |
 
   Existing spec capabilities (openspec/specs/): agent-config, agent-logging,
   metric-collection, metric-storage, metric-api, web-dashboard,
-  ui-config. Check them before proposing a change; new work should fit
-  these capabilities or explicitly justify adding new ones.
+  ui-config, project-documentation. Check them before proposing a change.
+  New work should fit these capabilities or explicitly justify adding new ones.
 
 rules:
   proposal:

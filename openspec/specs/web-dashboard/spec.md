@@ -42,7 +42,7 @@ Tooltip and legend values SHALL display large numbers in full decimal notation. 
 - **AND** hidden named series and those with no usable points display no numeric statistics
 
 ### Requirement: Dashboard page from graphs config
-The system SHALL serve an HTML dashboard for each configured agent at `/agents/{id}/` on the configured listen address, with one titled panel per configured graph inside its category, in file order within that category. A named metric graph SHALL render one line per referenced series by default. With columns selected, a named multi group SHALL render stacked columns, and other named series SHALL render side-by-side columns on a common zero baseline. Series SHALL share a common absolute Y axis. The panel SHALL use the configured series order, identify each named series in its legend with its available current value and per-series range statistics regardless of the number of visible series, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to first expansion, focused chart tab, refreshed panels, and browser-local redraws.
+The system SHALL serve an HTML dashboard for each configured agent at `/agents/{id}/` on the configured listen address, with one titled panel per configured graph in the ungrouped grid or its category, in file order within each grid. A table SHALL display one ordered scalar snapshot with optional on-demand history. In chart format a named metric graph SHALL render one line per referenced series by default. With columns selected, a named multi group SHALL render stacked columns, and other named series SHALL render side-by-side columns on a common zero baseline. Chart series SHALL share a common absolute Y axis. A chart panel SHALL use the configured series order, identify each named series in its legend with its available current value and per-series range statistics regardless of the number of visible series, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to first display, focused chart tab, refreshed panels, and browser-local redraws.
 
 Each panel with a nonblank configured `description` SHALL show a circled **i** button immediately after the title on the dashboard and in the standalone chart view. The description SHALL start hidden. Omitted, empty, and whitespace-only descriptions SHALL use the same compact header without the button. The popover SHALL show the configured text and its line breaks as plain text, retain the plot position, and keep the text readable in narrow views.
 
@@ -51,12 +51,12 @@ Hover or keyboard focus SHALL preview the description. A user SHALL be able to m
 Showing or hiding the description SHALL preserve the applied chart state, URL and plotted data. A panel body refresh SHALL preserve the header and its open description. The configured text SHALL be available when chart data or the agent is unavailable.
 When the trigger leaves the viewport, a pinned description SHALL become hidden and resume when the trigger returns, provided it has not been dismissed. If focus was in the description when it becomes hidden, focus SHALL return to the trigger without scrolling the page.
 
-Each named series SHALL use its configured `color_hex` within its graph when supplied. Otherwise it SHALL use the fixed repeating palette at its position in the full configured list, including positions occupied by hidden, overridden, or empty series. Its line and translucent gradient, column, legend marker, and tooltip marker SHALL use the same base color. Different graphs MAY use different overrides for the same series. The effective color SHALL persist through refresh, visibility changes, zoom, and history navigation. Dynamic category colors SHALL continue to follow the existing automatic assignment.
+Each named chart series SHALL use its configured `color_hex` within its graph when supplied. Otherwise it SHALL use the fixed repeating palette at its position in the full configured list, including positions occupied by hidden, overridden, or empty series. Its line and translucent gradient, column, legend marker, and tooltip marker SHALL use the same base color. Different graphs MAY use different overrides for the same series. The effective color SHALL persist through refresh, visibility changes, zoom, and history navigation. Dynamic category colors SHALL continue to follow the existing automatic assignment.
 
 The dashboard SHALL retain the light warm theme, at most two panels per row, and one panel per row on narrow screens. The frontend SHALL serve all assets itself and start even when the agent is unreachable.
 
 #### Scenario: Dashboard renders all configured panels
-- **WHEN** the graphs config defines three graphs and the browser opens that agent’s dashboard
+- **WHEN** the graphs config defines three grouped graphs and the browser opens that agent’s dashboard
 - **THEN** the page shows collapsed categories and opening them exposes all three panels, each with its configured title and a description control if it has description text
 
 #### Scenario: Preview and keep a graph description open
@@ -171,7 +171,9 @@ The directory, each dashboard and each standalone chart SHALL display one access
 
 ### Requirement: Independent graph categories
 
-The dashboard SHALL render each populated category once as a full-width rounded disclosure with a left chevron, plain text name, visible keyboard focus and no graph count. The open row SHALL use a downward chevron, warm background and left accent. The closed row SHALL use a rightward chevron. The entire row SHALL toggle its own charts with pointer, touch, Enter or Space and expose its state to assistive technology. Collapsed controls SHALL be outside the tab order. Default SHALL appear first when populated. Other groups SHALL follow first occurrence in configuration order. Each SHALL retain the responsive two-column grid with one column on narrow screens.
+The dashboard SHALL render each populated category once as a full-width rounded disclosure with a left chevron, plain text name, visible keyboard focus and no graph count. The open row SHALL use a downward chevron, warm background and left accent. The closed row SHALL use a rightward chevron. The entire row SHALL toggle its own charts with pointer, touch, Enter or Space and expose its state to assistive technology. Collapsed controls SHALL be outside the tab order. Default SHALL appear first among categories when populated. Other groups SHALL follow first occurrence in configuration order. Each SHALL retain the responsive two-column grid with one column on narrow screens.
+
+Panels configured with `category: false` SHALL appear once in file order in a responsive grid above Default and all other categories, without a category name, disclosure or extra heading. This grid SHALL share the dashboard layout for charts and full-width tables. It SHALL be absent when empty. Category toggles and **Show All** or **Hide All** SHALL leave these panels visible. With no populated categories the dashboard SHALL omit the bulk control.
 
 The dashboard SHALL start every document with all categories collapsed. Expansion SHALL leave the URL and history unchanged. With at least one category there SHALL be exactly one bulk button to the right of **Dashboard range** in the first row, above **Refresh** in the second row. It SHALL read **Show All** when any category is closed, and **Hide All** when every category is open. The standalone view SHALL have **Refresh** without category controls.
 
@@ -200,12 +202,21 @@ The dashboard SHALL start every document with all categories collapsed. Expansio
 - **THEN** its state and chevron follow the actions and the next Tab skips the hidden chart controls
 - **AND** a fresh page load restores the URL selections with all categories closed
 
+#### Scenario: Mixed placement
+- **WHEN** the file lists a Sessions chart, a table with `category: false`, a chart without a category field and a family chart with `category: false`
+- **THEN** the table and family chart appear above the closed Default and Sessions sections in that order
+- **AND** after Show All and Hide All the two ungrouped panels remain visible with their selections intact
+
+#### Scenario: Only ungrouped panels
+- **WHEN** every panel specifies `category: false`
+- **THEN** the dashboard displays all panels without a section row or bulk control
+
 ### Requirement: On-demand category history
 
-The dashboard SHALL request history only for open categories. First expansion SHALL immediately load each of that group's graphs with its effective selection, including when polling is Off. The dashboard SHALL keep the loaded result and panel preferences for this document across collapse. Reopening with an unchanged selection and verified source SHALL reuse that result until manual or automatic refresh. A changed effective range SHALL obtain matching data when next displayed. An incomplete load SHALL remain eligible for retry. Late results SHALL NOT replace a newer selection or repopulate an invalidated source.
+The dashboard SHALL load ungrouped panels on initialization after source verification, even with polling Off. For grouped panels it SHALL request data only for open categories. A table SHALL request only its snapshot until the user opens a row. Opening a category for the first time SHALL immediately load its panels with its effective selection, including when polling is Off. The dashboard SHALL keep the loaded result and panel preferences for this document across collapse. Reopening with an unchanged selection and verified source SHALL reuse that result until manual or automatic refresh. A changed effective range SHALL obtain matching data when next displayed. An incomplete load SHALL remain eligible for retry. Late results SHALL NOT replace a newer selection or repopulate an invalidated source.
 
 #### Scenario: Entry, expansion and refresh
-- **WHEN** the dashboard opens and automatic or manual refresh runs with all groups closed
+- **WHEN** the dashboard opens and automatic or manual refresh runs with all groups closed and no ungrouped panels
 - **THEN** no named readings or dynamic snapshots are requested and the existing source and status checks still work
 - **AND** expanding a group with a named series and a family fetches those histories only
 - **AND** Show All makes all graphs available without duplicating requests for already loaded matching data
@@ -225,8 +236,14 @@ The dashboard SHALL request history only for open categories. First expansion SH
 - **THEN** a missing result can load again and an obsolete response cannot overwrite a newer view
 - **AND** a verified source switch invalidates cached results even for closed categories
 
+#### Scenario: Visible panels load independently
+- **WHEN** a dashboard with a verified source opens with polling Off, two ungrouped panels and a closed section
+- **THEN** both visible panels load once with their effective bounds and the section requests no data
+- **AND** opening and closing the section does not reload the ungrouped panels
+- **AND** range changes and manual refresh still update eligible visible panels
+
 ### Requirement: Server-side metric retrieval from the agent
-The dashboard SHALL query the read-only agent server-side with the effective panel bounds and verified source ID. A named-series panel SHALL fetch once per required series. A dynamic panel SHALL request its full family window once and fetch smaller windows only following a verified dynamic history size refusal. The web frontend SHALL calculate display intervals from verified original readings. The dashboard SHALL discover and verify its source without reading any metric history on entry. All subsequent reads SHALL use the verified source of that document. A standalone chart SHALL request its own history on entry. The frontend SHALL verify source ownership of successful responses before using the points. Browser requests SHALL stay on the dashboard origin.
+The dashboard SHALL query the read-only agent server-side with the effective panel bounds and verified source ID. A named-series panel SHALL fetch once per required series. A dynamic panel SHALL request its full family window once and fetch smaller windows only following a verified dynamic history size refusal. The web frontend SHALL calculate display intervals from verified original readings. The dashboard SHALL discover and verify its source without reading any metric history while serving the initial dashboard HTML. After successful source verification the browser SHALL request the ungrouped panels from the frontend on initialization. All subsequent reads SHALL use the verified source of that document. A standalone chart SHALL request its own history on entry. The frontend SHALL verify source ownership of successful responses before using the points. Browser requests SHALL stay on the dashboard origin.
 
 #### Scenario: Browser-origin-only data flow
 - **WHEN** the viewer selects a range
@@ -250,7 +267,7 @@ The dashboard SHALL query the read-only agent server-side with the effective pan
 - **THEN** the affected view shows unavailable data and displays no unverified readings
 
 ### Requirement: Automatic refresh without reload
-The dashboard SHALL refresh only panels in expanded categories and the independent source and connectivity status using the URL-selected cadence or configured default without reloading the page during ordinary refresh for an established source. Source establishment and source transitions SHALL follow the source-aware view requirements. The dashboard SHALL offer Off, 5s, 10s, 30s, 1m, 5m and custom whole minute or hour intervals from one minute to 24 hours. An absent or invalid URL cadence SHALL use the configured interval, which defaults to five seconds when omitted. Cadence changes SHALL replace URL history. Choosing **Custom period** SHALL set **Auto-refresh** to **Off** and pause panel and banner polling before Apply.
+The dashboard SHALL refresh ungrouped panels, panels in expanded categories and the independent source and connectivity status using the URL-selected cadence or configured default without reloading the page during ordinary refresh for an established source. Source establishment and source transitions SHALL follow the source-aware view requirements. The dashboard SHALL offer Off, 5s, 10s, 30s, 1m, 5m and custom whole minute or hour intervals from one minute to 24 hours. An absent or invalid URL cadence SHALL use the configured interval, which defaults to five seconds when omitted. Cadence changes SHALL replace URL history. Choosing **Custom period** SHALL set **Auto-refresh** to **Off** and pause panel and banner polling before Apply.
 
 #### Scenario: Default cadence
 - **WHEN** the viewer opens the dashboard without a valid URL cadence and `refresh.interval` is omitted
@@ -266,7 +283,7 @@ The dashboard SHALL refresh only panels in expanded categories and the independe
 
 #### Scenario: Pause and manual refresh
 - **WHEN** Off is selected
-- **THEN** all recurring panel, banner, and source polling stop and **Refresh** triggers manual revalidation of the source and current open panels, or of the single chart on a standalone page
+- **THEN** all recurring panel, banner, and source polling stop and **Refresh** triggers manual revalidation of the source and currently displayed panels, or of the single chart on a standalone page
 
 #### Scenario: Fixed period
 - **WHEN** a fixed period refreshes
@@ -814,10 +831,10 @@ On both pages, **Last updated** SHALL appear directly below the database address
 - **THEN** one deployment panel fits beside the logo and the controls without overlaps
 - **AND** the logo, panel and controls share a row with no extra deployment row
 - **AND** the timestamp fits within the standard header height and aligns with the left edge of the database address
-- **AND** in the absence of a banner the first category or chart starts 12 CSS pixels below the header at default font size
+- **AND** in the absence of a banner the first visible category or panel starts 12 CSS pixels below the header at default font size
 
 #### Scenario: A change in displayed panels
-- **WHEN** the operator expands a dashboard category, receives data and closes all categories again
+- **WHEN** a dashboard has only grouped panels and the operator expands a category, receives data and closes all categories again
 - **THEN** the same line under the address goes from a dash to the displayed panels' last update time and back to a dash
 - **AND** a standalone chart awaiting its first successful update shows its initial placeholder in the same location
 
@@ -1442,9 +1459,9 @@ as soon as the button has no outstanding work.
 
 #### Scenario: Manual refresh across chart views
 
-- **WHEN** Refresh requests connectivity and the open panels or standalone chart, even with polling off
+- **WHEN** Refresh requests connectivity and the displayed panels or standalone chart, even with polling off
 - **THEN** the arrows remain until the last associated request ends, including any queued by the action
-- **AND** with all categories closed the indicator follows the connectivity check alone
+- **AND** with all categories closed and no ungrouped panels the indicator follows the connectivity check alone
 
 #### Scenario: Apply a period
 
@@ -1457,3 +1474,65 @@ as soon as the button has no outstanding work.
 - **WHEN** another action starts before a manual request finishes or a panel is closed during a load
 - **THEN** an earlier completion cannot clear newer work and canceled work cannot leave arrows on the button
 - **AND** unrelated requests do not prevent a completed action from showing its label
+
+### Requirement: Full-width scalar tables
+
+A table SHALL start a new row spanning the available columns in order and size itself to the rendered rows, including wrapped content. Normally cap dashboard panels at the height of one responsive chart with its legend closed and standalone panels at the available viewport. Leave room for the column headings and a readable row even when the controls wrap in a small window. Scroll excess rows under fixed headings and preserve the scroll position through refresh. Tables SHALL retain normal panel navigation, descriptions, loading rules for their placement, separate tabs, shared and individual ranges, refresh controls, status and source ownership. They SHALL omit chart-only controls, plots, gestures, statistics and legends. Adjacent charts SHALL continue to align within each actual row.
+
+The table SHALL allocate 27% of its width to Metric, 50% to Value and 23% to Last Updated in both the dashboard and standalone views. Rows SHALL follow configuration order. Show the display name where set and otherwise the full name. The configured identifier SHALL remain discoverable in a hint for labeled rows. Values SHALL use black text, including in history. Render strings as inert text and make shortened values available in full. Distinguish empty strings, zero, absent data and failures. Use local times consistent with the dashboard and distinguish the selected cutoff, observation time and successful refresh.
+
+The empty plot grid and time axis for loading, errors and missing data SHALL apply only to charts. A table SHALL show a status message while awaiting its first result or if the whole panel fails. Each row SHALL show a dash for a confirmed missing reading or `Unavailable` for a failed read.
+
+#### Scenario: Compare table to adjacent charts
+- **WHEN** a table is placed before, between or after ordinary panels and the viewport changes
+- **THEN** it occupies a whole row, charts retain their order and opening a chart legend does not grow the table
+- **AND** long entries remain inspectable and additional rows scroll within the panel
+
+#### Scenario: A short table
+- **WHEN** the dashboard or standalone view shows a table whose rows fit within the available height
+- **THEN** the panel ends after the last visible row with normal bottom padding and no unused scroll area
+- **AND** if an entry wraps or expands the panel follows its height up to the limit
+
+#### Scenario: Read a server version
+- **WHEN** the available table width changes or the table opens in a separate tab
+- **THEN** Metric, Value and Last Updated keep their 27%, 50% and 23% shares
+- **AND** a single-line version string that fits the Value cell is fully visible without interaction
+
+#### Scenario: Historical snapshot
+- **WHEN** a displayed panel requests text, gauges, counters and named multi children
+- **THEN** the server uses one source and end instant and one latest-through-end request per metric, including when the last reading predates the start
+- **AND** the row shows that stored timestamp, with no later sample or inferred value substituted
+
+#### Scenario: No data or row failure
+- **WHEN** one source-confirmed reading does not yet exist and another read fails
+- **THEN** the former shows missing data, the latter indicates unavailability and successful rows stay visible
+- **AND** an incomplete update cannot advance the last successful refresh
+
+### Requirement: Frozen history drawer
+
+Activating a metric by mouse, touch or keyboard SHALL open a dismissible right-hand drawer showing its label, selected bounds, At start and At end with their stored timestamps. Only opening or navigating history SHALL request corresponding history pages. The browser SHALL use the dashboard origin and the server SHALL restrict the request to the configured table, metric, current agent and verified source. The drawer SHALL use the exact bounds shown at opening, independent of later rolling refreshes. It SHALL show all recorded readings after the start through the end in descending order, including repetitions, in scrollable pages of 25 with Newer and Older controls and no total count. Include a reading at the start once as opening state. Preserve exact timestamps across pages. Closing by button, Escape or outside click SHALL restore access to the originating table and discard pending history. A source switch SHALL invalidate the drawer and prevent delayed responses from populating another view.
+
+#### Scenario: A temporary promotion
+- **WHEN** a replica is promoted and becomes a replica again within the selection
+- **THEN** both endpoint states show Replica and the drawer includes both recorded transitions
+
+#### Scenario: Page through rolling data
+- **WHEN** the DBA requests an older page and the dashboard refreshes
+- **THEN** the table can advance while the open drawer retains its bounds and page
+- **AND** Newer retraces the earlier pages and reopening selects the refreshed bounds
+
+#### Scenario: Incomplete history
+- **WHEN** the source returns no records, fails, exceeds limits or lacks the history endpoint
+- **THEN** the drawer distinguishes empty results from unavailability without unbounded fallback or replacing verified table readings
+
+#### Scenario: A late response
+- **WHEN** a drawer closes, another metric opens or a verified source conflict occurs during a request
+- **THEN** the obsolete response cannot display its data
+
+### Requirement: Table request diagnostics
+
+The dashboard SHALL report latest and history operations through its existing agent incident, repeat, recovery and redaction rules. Only safe configured identifiers may appear. Values, aliases, cursors, URLs and raw errors SHALL remain private.
+
+#### Scenario: Missing or failed rows
+- **WHEN** the source confirms missing data, a read fails repeatedly, or an operation later succeeds
+- **THEN** expected absence creates no failure, repeats are limited to once a minute and a later complete success recovers only the relevant incident

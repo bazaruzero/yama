@@ -262,6 +262,34 @@ test('dot and slash graph names select the exact chart on expansion and refresh'
   }
 });
 
+test('an ungrouped-only dashboard loads exact chart names and effective ranges without a bulk button', async t => {
+  const graphsYAML = `graphs:
+  - {name: ".", metric: total, category: false}
+  - {name: "/", metric: balance, category: false}
+  - {name: Events, family: wait_activity, category: false}
+`;
+  const fx = await launch(t, family, {graphsYAML});
+  const page = await newPage(t);
+  const start = '2026-01-01T00:15:00Z';
+  const url = fx.origin + view + '&panel=other&pa%6Eel=other&p.%2F.from=' + start + '&p.%2F.to=' + to;
+  await page.goto(url);
+  assert.equal(await page.locator('details, #toggle-categories').count(), 0);
+  await page.locator('#last-updated time[datetime]').waitFor();
+  assert.equal(await page.locator('svg.chart:visible').count(), 3);
+  assert.equal(await page.locator('[data-panel="/"] .hit').count(), 1);
+  const reads = () => fx.requests.filter(r => r.kind !== 'discover');
+  assert.deepEqual(reads().map(r => r.kind).sort(), ['dynamic', 'point', 'point']);
+  assert.deepEqual(reads().map(r => r.from).sort(), [from, from, start]);
+  assert.ok(reads().every(r => r.to === to && r.source === first.source_id));
+  await refresh(page);
+  assert.equal(reads().length, 6);
+  assert.ok(await stamp(page));
+  await page.goto(url + '&source=' + second.source_id);
+  await page.locator('.use-current-source').waitFor();
+  assert.equal(await page.locator('.panel-body .error:visible').count(), 3);
+  assert.equal(reads().length, 6);
+});
+
 test('Show All fills only missing histories and a cached investigation keeps its oldest time', async t => {
   const page = await open(t);
   const button = page.locator('#toggle-categories');

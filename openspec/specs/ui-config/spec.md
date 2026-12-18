@@ -37,13 +37,13 @@ The system SHALL load a frontend system configuration file in YAML format contai
 - **AND** an explicit positive health interval in integer seconds changes only directory checks
 
 ### Requirement: Graphs configuration file
-The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field SHALL accept a single series name or a nonempty ordered list of entries. Each entry SHALL be either a string naming the series or an object with a nonblank string `name` and an optional `color_hex` field. The list SHALL accept any mixture of these forms, including plain metric names and multi children, and each series name SHALL occur at most once. A family graph SHALL declare one nonempty dynamic family name. Either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The family-only `chart` setting SHALL accept `line`, `stacked_area` and `stacked_bar`. When `column_chart` is omitted, these values select independent lines, stacked areas and stacked columns respectively. An explicit `column_chart` value takes precedence over `stacked_area` or `stacked_bar`. The frontend SHALL reject `chart: line` combined with either explicit Boolean value for `column_chart`, naming the file, graph and conflicting fields. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
+The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field SHALL accept a single series name or a nonempty ordered list of entries. Each entry SHALL be either a string naming the series or an object with a nonblank string `name` and an optional `color_hex` for charts or an optional `display_name` for tables. The list SHALL accept any mixture of these forms, including plain metric names and multi children, and each series name SHALL occur at most once. A family graph SHALL declare one nonempty dynamic family name. In chart format either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The family-only `chart` setting SHALL accept `line`, `stacked_area` and `stacked_bar`. When `column_chart` is omitted, these values select independent lines, stacked areas and stacked columns respectively. An explicit `column_chart` value takes precedence over `stacked_area` or `stacked_bar`. The frontend SHALL reject `chart: line` combined with either explicit Boolean value for `column_chart`, naming the file, graph and conflicting fields. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
 
 A graph-level `color_hex` SHALL be accepted only with a scalar string `metric`. In a list, each override SHALL occur in the object naming its series. A family graph SHALL reject `color_hex`. A supplied color SHALL be a YAML string consisting of a hash followed by exactly six hexadecimal digits, allowing either case. A null or malformed value SHALL cause startup to fail with an error identifying the file, graph, and color field. A missing name or a malformed, unknown, or duplicate object field SHALL be reported with the file, graph, and affected entry.
 
 The frontend SHALL validate local graph definitions without validating metric names or family names against the agent at startup.
 
-Either graph form MAY specify the graph-level field `transparency` as a YAML integer from 0 through 100 inclusive. Omission SHALL select the chart type's existing appearance. The field SHALL apply to the whole graph. A value outside the accepted range, a value of another YAML type including explicit null, or a `transparency` field inside a metric list entry SHALL cause startup to fail with an error identifying the file, graph, and field.
+In chart format either graph form MAY specify the graph-level field `transparency` as a YAML integer from 0 through 100 inclusive. Omission SHALL select the chart type's existing appearance. The field SHALL apply to the whole graph. A value outside the accepted range, a value of another YAML type including explicit null, or a `transparency` field inside a metric list entry SHALL cause startup to fail with an error identifying the file, graph, and field.
 
 #### Scenario: Graph with all fields
 - **WHEN** the graphs config defines a graph with name, metric, and description
@@ -147,7 +147,7 @@ Either graph form MAY specify the graph-level field `transparency` as a YAML int
 
 ### Requirement: Optional graph category
 
-Each `metric` or `family` graph in `graphs.yaml` MAY declare a single `category` string at graph level. The frontend SHALL trim surrounding whitespace, preserve internal spelling and case, and use `Default` for missing or blank strings. An explicit `Default` SHALL address the same category. The frontend SHALL reject non-string values including explicit null at startup with the file, graph and field identified. Graph names SHALL remain unique across the file.
+Each `metric` or `family` graph in `graphs.yaml` MAY declare `category` at graph level as a string or Boolean `false`. The frontend SHALL trim surrounding whitespace, preserve internal spelling and case, and use `Default` for missing or blank strings. An explicit `Default` SHALL address the same category. Boolean `false` SHALL place any chart or table outside all categories. Strings such as `"false"` and `no` SHALL remain ordinary labels. The frontend SHALL reject Boolean `true`, explicit null and all other unsupported types at startup with the file, graph and field identified. Graph names SHALL remain unique across the file.
 
 #### Scenario: Mixed configuration
 - **WHEN** one graph omits the field, one uses a whitespace string and one uses `Default`
@@ -159,12 +159,17 @@ Each `metric` or `family` graph in `graphs.yaml` MAY declare a single `category`
 - **AND** the category has no effect on dynamic series identities
 
 #### Scenario: Invalid category
-- **WHEN** a graph uses a number, Boolean, null, sequence or mapping for category
+- **WHEN** a graph uses a number, Boolean `true`, null, sequence or mapping for category
 - **THEN** startup fails with the file, graph name and category field in the diagnostic
 
 #### Scenario: Duplicate graph across categories
 - **WHEN** graphs in two categories use the same graph name
 - **THEN** startup fails with a duplicate graph diagnostic
+
+#### Scenario: Opt out of grouping
+- **WHEN** a named chart, a family chart and a table use `category: false`
+- **THEN** each appears outside the category disclosures
+- **AND** graphs using `category: "false"` and `category: no` belong to sections named false and no respectively
 
 ### Requirement: Configured agent endpoint for display
 The frontend SHALL use each agent's effective host and port as the displayed agent endpoint. These fields identify the API destination. The frontend SHALL obtain the monitored PostgreSQL source via that API without requiring access to the agent's configuration file.
@@ -304,3 +309,20 @@ Invalid or overflow values SHALL fail before opening output.
 
 - **WHEN** the configured mask uses {agent.name} in place of {ui.name}
 - **THEN** startup fails identifying log.file_mask and {ui.name}
+
+### Requirement: Table format and metric labels
+
+A graph SHALL accept the optional YAML string `format` with values `chart` (default) or `table`. The per-graph configuration rules for `rate` and `thresholds` SHALL apply only to charts. A table SHALL use `metric` and retain category, description, name and ordered references. It SHALL reject `family`, `chart`, `column_chart`, `rate`, `transparency`, `thresholds` and `color_hex` at any applicable level even when explicitly false or empty. Only a table metric list object MAY specify `display_name`, a nonblank string trimmed for display. The original name SHALL continue to identify the metric and determine duplicates. Invalid inputs including explicit nulls SHALL fail startup with a diagnostic naming the file, offending panel or index and field.
+
+#### Scenario: Backward compatibility
+- **WHEN** format is omitted or set to chart
+- **THEN** existing chart settings and validation remain in effect
+
+#### Scenario: Labeled entries
+- **WHEN** a table combines a plain metric name with an object naming server_role and labeling it Role
+- **THEN** the references retain file order and only the labeled entry receives a display override in this table
+- **AND** a single name or one-item list is also valid
+
+#### Scenario: Incompatible settings
+- **WHEN** a table includes a family or plot setting, a chart uses a display name, or a format or label is invalid
+- **THEN** the dashboard rejects the definition locally and identifies the invalid field

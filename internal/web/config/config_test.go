@@ -172,24 +172,41 @@ graphs:
   - {name: E, metric: count, category: "sessions  & IO"}
   - {name: F, family: waits, category: Default}
   - {name: G, metric: count, category: ""}
+  - {name: H, metric: count, category: no}
+  - {name: I, metric: count, format: table, category: " no "}
+  - {name: J, family: waits, category: 'no'}
+  - {name: K, family: waits, category: No}
+  - {name: L, metric: count, category: NO}
+  - {name: M, metric: count, category: " false "}
+  - {name: N, metric: count, category: false}
+  - {name: O, metric: count, format: table, category: &outside False}
+  - {name: P, family: waits, category: *outside}
+  - {name: Q, family: waits, category: FALSE}
 `)
 	cfg, err := LoadGraphs(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"", "", "Sessions  & IO", "Sessions  & IO", "sessions  & IO", "Default", ""}
+	want := []struct {
+		category  string
+		ungrouped bool
+	}{
+		{"", false}, {"", false}, {"Sessions  & IO", false}, {"Sessions  & IO", false}, {"sessions  & IO", false},
+		{"Default", false}, {"", false}, {"no", false}, {"no", false}, {"no", false}, {"No", false}, {"NO", false},
+		{"false", false}, {"", true}, {"", true}, {"", true}, {"", true},
+	}
 	if len(cfg.Graphs) != len(want) || cfg.Graphs[3].Family != "waits" || !slices.Equal(cfg.Graphs[2].Metric, MetricList{"count"}) {
 		t.Fatalf("categories changed configured graphs: %+v", cfg.Graphs)
 	}
 	for i, g := range cfg.Graphs {
-		if g.Category != want[i] {
-			t.Errorf("graph %s category = %q, want %q", g.Name, g.Category, want[i])
+		if g.Category != want[i].category || g.Ungrouped != want[i].ungrouped {
+			t.Errorf("graph %s category = %q, ungrouped = %t, want %+v", g.Name, g.Category, g.Ungrouped, want[i])
 		}
 	}
 }
 
 func TestLoadGraphsCategoryRejections(t *testing.T) {
-	for _, value := range []string{"42", "false", "null", "~", "[IO]", "{key: IO}"} {
+	for _, value := range []string{"42", "true", "!!bool invalid", "null", "~", "[IO]", "{key: IO}"} {
 		t.Run(value, func(t *testing.T) {
 			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Sessions\n    family: waits\n    category: "+value+"\n")
 			_, err := LoadGraphs(path)

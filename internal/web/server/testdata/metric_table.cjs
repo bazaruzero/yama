@@ -1,0 +1,633 @@
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {once} = require('node:events');
+const {mkdtemp, rmdir, unlink, writeFile} = require('node:fs/promises');
+const http = require('node:http');
+const {tmpdir} = require('node:os');
+const path = require('node:path');
+const {before, beforeEach, test} = require('node:test');
+const {setTimeout: delay} = require('node:timers/promises');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {descriptor, fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
+
+const host = '127.0.0.1';
+const prefix = '/agents/default/';
+const from = '2026-01-01T00:00:00.123456789Z';
+const to = '2026-01-01T01:00:00.987654321Z';
+const fixed = new URLSearchParams({from, to, refresh: 'off'}).toString();
+const second = descriptor('second.postgres', 5432, 'other');
+const cursor = 'opaque +/%&#=';
+const role = 'db.<role> +&%/\r\nA';
+const version = ' <img src=x onerror=alert(1)> & PostgreSQL 16\r\nbuild\rrevision\n' + 'edition'.repeat(24) + ' ';
+const serverVersion = 'PostgreSQL 15.14 on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit';
+const label = 'Version <img src=x> & build';
+const longTitle = 'Transactions across all monitored instances and databases, including maintenance and reporting';
+const metrics = [{name: role, display_name: 'Role'}, {name: 'version', display_name: label},
+  'db.empty', 'tx.commits', 'missing', 'db.version', ...Array.from({length: 19}, (_, i) => 'connections.' + i)];
+const inactive = Array.from({length: 10}, (_, i) => 'inactive.' + i);
+const graphs = [
+  {name: 'Sessions', metric: 'sessions'},
+  {name: 'State', format: 'table', description: 'PostgreSQL <state>', metric: metrics},
+  {name: 'Summary', format: 'table', metric: 'tx.commits'},
+  {name: longTitle, metric: 'transactions'},
+  {name: 'Other', metric: 'other'},
+  {name: 'Closed', category: 'Secondary', format: 'table', metric: inactive},
+];
+
+let browser, defaultOrigin, source, unavailable, historyFailure;
+const requests = [];
+const reading = (timestamp, value, type = 'text') => ({timestamp, value, type});
+function latest(name, cutoff) {
+  if (name === role) return reading(cutoff, 'Replica');
+  if (name === 'version') return reading('2025-05-10T23:45:18.123456789Z', version);
+  if (name === 'db.version') return reading(cutoff, serverVersion);
+  if (name === 'db.empty') return reading(cutoff, '');
+  if (name === 'tx.commits') return reading(cutoff, 0, 'counter');
+  return reading(cutoff, 42, 'gauge');
+}
+
+function history(name, query) {
+  if (name === 'missing') return {at_start: null, at_end: null, records: [], next: ''};
+  const at_end = latest(name, query.to);
+  if (name === 'version') return {at_start: at_end, at_end, records: [], next: ''};
+  if (name !== role) return {at_start: null, at_end, records: [at_end], next: ''};
+  // The 25th and 26th records are different types saved at the same instant.
+  const at_start = reading(query.from, 'Replica');
+  const stamp = minute => new Date(Date.parse(query.from) + minute * 60000).toISOString().replace(/\.\d+Z$/, '.333333333Z');
+  const middle = Array.from({length: 23}, (_, i) => reading(stamp(29 - i), i === 1 ? 'Primary' : 'Replica'));
+  const records = query.cursor ? [reading(stamp(5), 0, 'gauge')] : [at_end, ...middle, reading(stamp(5), 'Replica')];
+  return {at_start, at_end, records, next: query.cursor ? '' : cursor};
+}
+
+function agentRequest(req, res) {
+  const url = new URL(req.url, 'http://' + host);
+  if (serveSource(url, res, source)) return;
+  const [, metric, kind] = /^\/api\/v1\/metrics\/([^/]+)\/(\w+)$/.exec(url.pathname) || [];
+  if (!kind) return res.writeHead(404).end();
+  const name = decodeURIComponent(metric), query = Object.fromEntries(url.searchParams);
+  requests.push({kind, name, ...query});
+  const send = (status, body) => res.writeHead(status, pointHeaders(source)).end(JSON.stringify(body));
+  if (query.source !== source.source_id) return send(409, {error: 'source changed'});
+  if (kind === 'data') return send(200, [{timestamp: query.from, value: 1}, {timestamp: query.to, value: 3}]);
+  if (kind === 'history') {
+    if (historyFailure === 404) return res.writeHead(404).end('not found');
+    if (historyFailure) return send(historyFailure, {error: 'private upstream detail'});
+    return send(200, history(name, query));
+  }
+  if (kind !== 'latest') return res.writeHead(404).end();
+  if (name === 'missing') return send(404, {error: 'no stored value'});
+  if (name === unavailable) return send(500, {error: 'temporary failure'});
+  send(200, latest(name, query.to));
+}
+
+async function listen(server) {
+  server.listen(0, host);
+  await once(server, 'listening');
+  return server.address().port;
+}
+
+async function launch(t, graphs) {
+  const agent = http.createServer(agentRequest);
+  const scratch = await mkdtemp(path.join(tmpdir(), 'yama-table-browser-'));
+  const config = path.join(scratch, 'webui.yaml'), panels = path.join(scratch, 'graphs.yaml');
+  let web;
+  t.after(async () => {
+    if (web?.pid && web.exitCode === null) {
+      const ended = once(web, 'exit');
+      web.kill();
+      await ended;
+    }
+    await new Promise(resolve => agent.close(resolve));
+    for (const file of [config, panels]) await unlink(file);
+    await rmdir(scratch);
+  });
+  const agentPort = await listen(agent);
+  const reservation = http.createServer();
+  const port = await listen(reservation);
+  await new Promise(resolve => reservation.close(resolve));
+  await writeFile(config, JSON.stringify({agent: {host, port: agentPort}, ui: {listen: host + ':' + port}}));
+  await writeFile(panels, JSON.stringify({graphs}));
+  const binary = process.env.YAMA_WEB_BINARY || path.resolve(__dirname, '../../../../bin',
+    process.platform === 'win32' ? 'yama-web.exe' : 'yama-web');
+  web = spawn(binary, ['--config', config, '--graphs', panels], {windowsHide: true});
+  let stderr = '', startupError;
+  web.stderr.on('data', bytes => { stderr += bytes; });
+  web.on('error', err => { startupError = err; });
+  const deadline = Date.now() + 5000;
+  while (!stderr.includes('dashboard listening')) {
+    if (startupError) throw startupError;
+    if (web.exitCode !== null || Date.now() > deadline) throw new Error(stderr || 'Startup timeout');
+    await delay(30);
+  }
+  return 'http://' + host + ':' + port;
+}
+
+before(async t => {
+  defaultOrigin = await launch(t, graphs);
+  browser = await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true});
+  t.after(() => browser.close());
+});
+
+beforeEach(() => {
+  source = fixtureSource;
+  unavailable = undefined;
+  historyFailure = undefined;
+  requests.length = 0;
+});
+
+const panel = '[data-panel=State]';
+const settled = page => page.waitForFunction(() => !document.querySelector('.htmx-request, .htmx-settling, .loading'));
+const historyRequests = () => requests.filter(r => r.kind === 'history');
+async function open(t, {standalone = false, query = fixed, width = 1500, panels = graphs, ...options} = {}) {
+  const origin = panels === graphs ? defaultOrigin : await launch(t, panels);
+  const page = await browser.newPage({timezoneId: 'Europe/Moscow', viewport: {width, height: 900}, ...options});
+  page.setDefaultTimeout(4000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    if (new URL(request.url()).origin !== origin) errors.push('off-origin request');
+  });
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, [], 'browser errors');
+  });
+  if (query.includes('refresh=5s')) await page.clock.install();
+  await page.goto(origin + prefix + (standalone ? 'chart?panel=State&' : '?') + query);
+  if (!standalone && !panels.some(g => g.category === false)) {
+    assert.deepEqual(requests, []);
+    await page.locator('summary').first().click();
+  }
+  await page.locator(panel + ' .metric-table').waitFor();
+  await settled(page);
+  return page;
+}
+
+async function resize(page, width) {
+  await page.setViewportSize({width, height: 900});
+  // Read geometry after resize handlers and header observers have run.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function checkShortTable(table, count) {
+  const layout = await table.evaluate(card => {
+    const rows = card.querySelectorAll('tbody tr');
+    const scroll = card.querySelector('.table-scroll');
+    const style = getComputedStyle(card);
+    const bottom = card.getBoundingClientRect().bottom - parseFloat(style.borderBottomWidth) - parseFloat(style.paddingBottom);
+    return {rows: rows.length, gap: bottom - rows[rows.length - 1].getBoundingClientRect().bottom,
+      overflow: scroll.scrollHeight - scroll.clientHeight, width: innerWidth};
+  });
+  assert.equal(layout.rows, count);
+  assert.ok(Math.abs(layout.gap) <= 1, layout.width + ': extra space below last row ' + layout.gap);
+  assert.equal(layout.overflow, 0);
+}
+
+async function checkRows(page, grid) {
+  assert.deepEqual(await grid.locator('.panel').evaluateAll(nodes => nodes.map(n => n.dataset.panel)),
+    ['Sessions', 'State', 'Summary', longTitle, 'Other']);
+  for (const width of [1500, 958, 860, 390, 320]) {
+    await resize(page, width);
+    const bounds = await grid.evaluate(grid => {
+      const rect = node => node.getBoundingClientRect();
+      const panels = [...grid.querySelectorAll('.panel')];
+      return {grid: rect(grid), cards: panels.map(rect), plots: panels.map(n => rect(n.querySelector('.panel-body'))),
+        overflow: document.documentElement.scrollWidth - innerWidth};
+    });
+    const [odd, state, summary, left, right] = bounds.cards;
+    for (const table of [state, summary]) assert.equal(table.width, bounds.grid.width, 'grid width at ' + width);
+    assert.ok(Math.abs(state.height - odd.height) <= 1, width + ': ' + state.height + ' vs ' + odd.height);
+    await checkShortTable(grid.locator('[data-panel=Summary]'), 1);
+    assert.equal(bounds.overflow, 0);
+    assert.ok(odd.bottom < state.y && state.bottom < summary.y && summary.bottom < left.y);
+    if (width > 900) {
+      assert.ok(left.x < right.x && left.y === right.y);
+      assert.ok(Math.abs(bounds.plots[3].y - bounds.plots[4].y) <= 1);
+      assert.ok(Math.abs(left.height - right.height) <= 1);
+    } else assert.ok(left.bottom < right.y);
+  }
+  const state = page.locator(panel);
+  const closed = await state.boundingBox();
+  await page.locator('[data-panel=Sessions] .legend-toggle').click();
+  assert.equal((await state.boundingBox()).height, closed.height);
+  assert.equal(historyRequests().length, 0);
+  assert.ok(!requests.some(r => inactive.includes(r.name)));
+}
+
+test('full-width tables stop at the last row or closed chart height and only adjacent charts align', async t => {
+  const page = await open(t);
+  await checkRows(page, page.locator('details[open] .grid').first());
+});
+
+test('ungrouped charts and tables load once above closed sections and keep their grid through bulk actions', async t => {
+  const ungrouped = graphs.map(g => g.category ? g : {...g, category: false});
+  const page = await open(t, {panels: ungrouped});
+  const grid = page.locator('.categories > .grid');
+  assert.deepEqual(await page.locator('summary').allTextContents(), ['Secondary']);
+  assert.equal(await page.locator('details[open]').count(), 0);
+  assert.equal(await grid.locator('.table-value').first().innerText(), 'Replica');
+  assert.equal(await grid.locator('svg.chart:visible').count(), 3);
+  assert.ok(requests.every(r => r.source === fixtureSource.source_id && r.to === to));
+  assert.equal(requests.length, metrics.length + 4);
+  const stamp = () => page.locator('#last-updated time').getAttribute('datetime');
+  const first = await stamp();
+  assert.ok(first);
+  await checkRows(page, grid);
+  const reads = requests.length;
+  await page.click('#toggle-categories');
+  await page.locator('details .metric-table').waitFor();
+  await page.click('#toggle-categories');
+  await page.getByText('Show All', {exact: true}).waitFor();
+  assert.deepEqual(requests.slice(reads).map(r => r.name).sort(), inactive);
+  assert.equal(await stamp(), first);
+  assert.ok(await grid.locator('.legend:visible').isVisible());
+  assert.deepEqual(await page.locator('.panel:visible h2').allTextContents(), ['Sessions', 'State', 'Summary', longTitle, 'Other']);
+  await page.selectOption('#dashboard-range', '1h');
+  await settled(page);
+  assert.notEqual(await grid.locator('.table-cutoff time').first().getAttribute('datetime'), to);
+  assert.equal(requests.length, reads * 2 + inactive.length);
+  await page.click('#refresh-now');
+  await settled(page);
+  assert.equal(requests.length, reads * 3 + inactive.length);
+  assert.equal(historyRequests().length, 0);
+});
+
+for (const view of ['grouped', 'ungrouped', 'standalone']) {
+  test(view + ' table fits two rows as values expand and wrap', async t => {
+    const state = {...graphs[1], metric: [metrics[0], {name: 'version', display_name: 'Version'}]};
+    if (view === 'ungrouped') state.category = false;
+    const page = await open(t, {standalone: view === 'standalone', panels: [state]});
+    const table = page.locator(panel);
+    await checkShortTable(table, 2);
+    const closed = await table.boundingBox();
+    await table.locator('.table-value').last().focus();
+    assert.ok((await table.boundingBox()).height > closed.height, 'expanded value grows the panel');
+    await checkShortTable(table, 2);
+    await table.locator('.table-history').first().focus();
+    assert.equal((await table.boundingBox()).height, closed.height);
+    await resize(page, 390);
+    await checkShortTable(table, 2);
+  });
+}
+
+test('an ungrouped table measures wrapped controls before a chart opens and waits for a verified source', async t => {
+  const page = await open(t, {panels: [graphs[0], {name: 'State', format: 'table', category: false, metric: inactive}]});
+  assert.deepEqual(requests.map(r => r.name).sort(), inactive);
+  await resize(page, 910);
+  const state = page.locator(panel);
+  const initial = await state.boundingBox();
+  await page.click('summary');
+  await page.locator('svg.chart').waitFor();
+  assert.ok(Math.abs(initial.height - (await page.locator('[data-panel=Sessions]').boundingBox()).height) <= 1);
+  source = null;
+  await page.reload();
+  await state.locator('.error').waitFor();
+  assert.equal(requests.length, inactive.length + 1);
+  source = fixtureSource;
+  await page.click('#refresh-now');
+  await state.locator('.metric-table').waitFor();
+  assert.equal(requests.length, inactive.length * 2 + 1);
+});
+
+test('a long table in its own category accounts for wrapped controls with all charts closed', async t => {
+  const page = await open(t);
+  const first = page.locator('summary').first();
+  const expected = [];
+  for (const width of [1500, 1100, 910, 901, 900, 390, 375]) {
+    await resize(page, width);
+    expected.push([width, (await page.locator('[data-panel=Sessions]').boundingBox()).height]);
+  }
+  await first.click();
+  const count = requests.length;
+  await page.locator('summary').last().click();
+  const only = page.locator('[data-panel=Closed]');
+  await only.locator('.metric-table').waitFor();
+  for (const [width, closed] of expected) {
+    await resize(page, width);
+    const {height} = await only.boundingBox();
+    assert.ok(Math.abs(height - closed) <= 1, width + ': ' + height + ' vs ' + closed);
+  }
+  assert.deepEqual(requests.slice(count).map(r => r.name).sort(), inactive);
+});
+
+test('table rows separate cutoff, observed time, empty string, zero and absence without chart controls', async t => {
+  const page = await open(t, {width: 390});
+  const table = page.locator(panel);
+  assert.deepEqual(await table.locator('thead th').allTextContents(), ['Metric', 'Value', 'Last Updated']);
+  assert.deepEqual((await table.locator('.table-label').allTextContents()).slice(0, 5),
+    ['Role', label, 'db.empty', 'tx.commits', 'missing']);
+  assert.equal(await table.locator('.table-history').first().getAttribute('title'), role);
+  const actual = table.locator('.table-value');
+  assert.deepEqual((await actual.allTextContents()).slice(0, 5), ['Replica', version, 'Empty string', '0', '—']);
+  assert.equal(await actual.nth(1).getAttribute('title'), version);
+  assert.equal(await table.locator('img, .chart, .chart-tooltip, .empty-plot, .legend, .zoom-reset, .compact-toggle').count(), 0);
+  assert.ok(await actual.evaluateAll(nodes => nodes.every(n => getComputedStyle(n).color === 'rgb(0, 0, 0)')));
+  const cutoff = table.locator('.table-cutoff time');
+  assert.equal(await cutoff.getAttribute('datetime'), to);
+  assert.match(await cutoff.innerText(), /2026-01-01 04:00:00 UTC\+03:00/);
+  const updated = table.locator('.table-updated').nth(1);
+  const observation = updated.locator('time');
+  assert.equal(await observation.getAttribute('datetime'), '2025-05-10T23:45:18.123456789Z');
+  assert.equal(await observation.innerText(), '2025-05-11 02:45:18');
+  assert.equal(await observation.getAttribute('title'), '2025-05-11 02:45:18.123456789 UTC+03:00');
+  assert.ok((await actual.first().boundingBox()).width > 100);
+  assert.ok((await updated.boundingBox()).width > 60);
+  assert.ok(requests.every(r => r.source === fixtureSource.source_id && r.to === to));
+  await table.locator('.panel-description-button').click();
+  assert.equal(await table.locator('.panel-description-text').innerText(), 'PostgreSQL <state>');
+  await table.locator('.panel-range').selectOption('1h');
+  await settled(page);
+  assert.equal(await actual.nth(1).textContent(), version);
+  assert.notEqual(await cutoff.getAttribute('datetime'), to);
+  const link = new URL(await table.locator('.chart-open').getAttribute('href'), page.url());
+  assert.equal(link.searchParams.get('p.State.range'), '1h');
+  assert.equal(link.searchParams.get('source'), fixtureSource.source_id);
+  await table.locator('.panel-range').selectOption('inherit');
+  await settled(page);
+  assert.equal(await cutoff.getAttribute('datetime'), to);
+  await page.locator('summary').first().click();
+  const count = requests.length;
+  await page.click('#refresh-now');
+  await settled(page);
+  assert.equal(requests.length, count);
+});
+
+for (const standalone of [false, true]) {
+  test((standalone ? 'standalone' : 'dashboard') + ' leaves a readable row under sticky headings with tall controls', async t => {
+    const panels = standalone ? graphs : [graphs[1], {...graphs[1], name: longTitle + ' ' + longTitle}];
+    const page = await open(t, {standalone, panels, viewport: {width: 320, height: 520}});
+    const room = await page.locator('.table-scroll').last().evaluate(scroll =>
+      scroll.getBoundingClientRect().bottom - scroll.querySelector('tbody tr').getBoundingClientRect().bottom);
+    assert.ok(room >= -1, 'first row clipped by ' + -room + 'px');
+  });
+
+  test((standalone ? 'standalone' : 'dashboard') + ' keeps column proportions and fits the server version on wide screens', async t => {
+    const page = await open(t, {standalone});
+    const versionText = page.locator(panel).getByText(serverVersion, {exact: true});
+    for (const width of [1500, 390]) {
+      await resize(page, width);
+      assert.ok(await versionText.isVisible());
+      const layout = await versionText.evaluate(entry => {
+        const table = entry.closest('table');
+        const scroll = table.closest('.table-scroll');
+        return {
+          table: table.getBoundingClientRect().width,
+          cells: [...entry.closest('tr').cells].map(cell => cell.getBoundingClientRect().width),
+          overflow: scroll.scrollWidth - scroll.clientWidth,
+          pageOverflow: document.documentElement.scrollWidth - innerWidth,
+          clipped: entry.scrollWidth > entry.clientWidth || entry.scrollHeight > entry.clientHeight,
+        };
+      });
+      assert.equal(layout.overflow, 0);
+      assert.equal(layout.pageOverflow, 0);
+      if (width === 1500) assert.equal(layout.clipped, false, 'server version clipped at ' + width);
+      for (const [i, share] of [0.27, 0.50, 0.23].entries()) {
+        const expected = layout.table * share;
+        assert.ok(Math.abs(layout.cells[i] - expected) <= 1, width + ': ' + layout.cells[i] + ' vs ' + expected);
+      }
+    }
+  });
+
+  test((standalone ? 'standalone' : 'dashboard') + ' keeps sticky headings, scroll and last success through partial refreshes', async t => {
+    const page = await open(t, {standalone});
+    const table = page.locator(panel);
+    const scroll = table.locator('.table-scroll');
+    if (standalone) {
+      assert.equal(await page.locator('.panel').count(), 1);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), 900);
+      assert.ok((await scroll.boundingBox()).height > 450);
+    }
+    const stamp = () => page.locator('#last-updated time').getAttribute('datetime');
+    // The initial dashboard time may come from a faster chart. Once the
+    // other cards refresh, this table's previous success must be oldest.
+    const success = await table.locator('.table-window').getAttribute('data-updated-at');
+    assert.ok(success && success !== to);
+    await scroll.evaluate(el => { el.scrollTop = 152; });
+    const top = () => scroll.evaluate(el => el.scrollTop);
+    assert.equal(await top(), 152);
+    const header = table.locator('thead th').first();
+    assert.ok(Math.abs((await header.boundingBox()).y - (await scroll.boundingBox()).y) <= 1);
+    for (const failure of ['version', 'version', undefined]) {
+      unavailable = failure;
+      await page.click('#refresh-now');
+      await settled(page);
+      assert.equal(await top(), 152);
+      assert.equal(await table.locator('.table-unavailable').count(), failure ? 1 : 0);
+      assert.equal(await table.locator('.table-value').first().innerText(), 'Replica');
+      if (failure) assert.equal(await stamp(), success);
+      else assert.notEqual(await stamp(), success);
+    }
+    assert.deepEqual(historyRequests(), []);
+  });
+}
+
+const trigger = (page, index = 0) => page.locator(panel + ' .table-history').nth(index);
+const records = drawer => drawer.locator('tbody tr');
+const older = drawer => drawer.getByRole('button', {name: 'Older'});
+const newer = drawer => drawer.getByRole('button', {name: 'Newer'});
+const close = drawer => drawer.getByRole('button', {name: 'Close history'});
+const focused = control => control.evaluate(el => el === document.activeElement);
+const bounds = drawer => drawer.locator('.history-period time').evaluateAll(nodes => nodes.map(n => n.dateTime));
+const historyPath = url => url.pathname === prefix + 'table-history';
+
+async function activate(page, index = 0, action = control => control.click()) {
+  await action(trigger(page, index));
+  const drawer = page.getByRole('dialog', {name: /Metric history/});
+  assert.ok(await drawer.isVisible(), 'history opens immediately');
+  return drawer;
+}
+
+test('keyboard inspection keeps nanosecond bounds, repetitions and the type switch between 25 and 1', async t => {
+  const query = new URLSearchParams({range: '3h', refresh: 'off', 'p.State.from': from, 'p.State.to': to});
+  const page = await open(t, {query: query.toString()});
+  const url = page.url();
+  assert.deepEqual(historyRequests(), []);
+  const drawer = await activate(page, 0, button => button.press('Enter'));
+  await records(drawer).nth(24).waitFor();
+  const box = await drawer.boundingBox();
+  assert.equal(box.x + box.width, 1500);
+  assert.ok(box.width < 600 && box.height === 900);
+  assert.ok(await focused(close(drawer)));
+  assert.deepEqual(await bounds(drawer), [from, to]);
+  assert.match(await drawer.locator('.history-period').innerText(), /03:00:00/);
+  assert.equal(await drawer.getByRole('heading', {name: 'Role'}).getAttribute('title'), role);
+  const hint = drawer.getByRole('button', {name: 'Metric identifier'});
+  await hint.press('Space');
+  assert.equal(await drawer.locator('#history-identifier:visible').textContent(), role);
+  await hint.press('Enter');
+  assert.ok(await drawer.locator('#history-identifier').isHidden());
+  assert.deepEqual(await drawer.locator('dt').allTextContents(), ['At start', 'At end']);
+  assert.deepEqual(await drawer.locator('dd .history-value').allTextContents(), ['Replica', 'Replica']);
+  assert.deepEqual(await drawer.locator('dd time').evaluateAll(nodes => nodes.map(n => n.dateTime)), [from, to]);
+  assert.equal(await records(drawer).count(), 25);
+  assert.deepEqual((await records(drawer).locator('.history-value').allTextContents()).slice(0, 4),
+    ['Replica', 'Replica', 'Primary', 'Replica']);
+  const times = await records(drawer).locator('time').evaluateAll(nodes => nodes.map(n => n.dateTime));
+  assert.equal(times[0], to);
+  assert.equal(times[24], '2026-01-01T00:05:00.333333333Z');
+  assert.ok(!times.includes(from));
+  assert.ok(await drawer.locator('.history-value').evaluateAll(nodes =>
+    nodes.every(node => getComputedStyle(node).color === 'rgb(0, 0, 0)')));
+  assert.ok(await drawer.locator('.history-scroll').evaluate(n => n.scrollHeight > n.clientHeight));
+  assert.ok(await newer(drawer).isDisabled());
+  assert.equal(historyRequests().length, 1);
+  await older(drawer).click();
+  await drawer.getByText('0', {exact: true}).waitFor();
+  assert.equal(await records(drawer).count(), 1);
+  assert.equal(await records(drawer).locator('time').getAttribute('datetime'), times[24]);
+  assert.ok(await older(drawer).isDisabled());
+  await newer(drawer).press('Space');
+  await records(drawer).nth(24).waitFor();
+  assert.deepEqual(historyRequests().map(r => r.cursor), [undefined, cursor, undefined]);
+  for (const r of historyRequests()) {
+    assert.deepEqual([r.name, r.source, r.from, r.to], [role, fixtureSource.source_id, from, to]);
+  }
+  await page.keyboard.press('Escape');
+  assert.ok(await drawer.isHidden());
+  assert.ok(await focused(trigger(page)));
+  assert.equal(page.url(), url);
+});
+
+test('touch inspection in a narrow standalone tab shows full inert values, empty strings and absent readings', async t => {
+  const page = await open(t, {width: 390, hasTouch: true, standalone: true});
+  assert.equal(await page.locator('.table-value').nth(1).textContent(), version);
+  for (const [index, title, closing] of [[1, label, version], [2, 'db.empty', 'Empty string'],
+    [3, 'tx.commits', '0'], [4, 'missing', '—']]) {
+    const drawer = await activate(page, index, button => button.tap());
+    await drawer.locator('dd .history-value').last().waitFor();
+    assert.ok(await drawer.getByRole('heading', {name: title, exact: true}).isVisible());
+    assert.equal(await drawer.locator('dd .history-value').last().textContent(), closing);
+    assert.equal(await drawer.locator('img').count(), 0);
+    assert.ok(await drawer.evaluate(n => n.scrollWidth <= n.clientWidth && n.clientWidth <= innerWidth));
+    if (index === 1 || index === 4) {
+      assert.ok(await drawer.getByText(/No stored readings/).isVisible());
+      assert.equal(await records(drawer).count(), 0);
+    }
+    await close(drawer).tap();
+    assert.ok(await focused(trigger(page, index)));
+  }
+});
+
+test('touch and keyboard can read a clipped table value in full without history support', async t => {
+  historyFailure = 404;
+  const page = await open(t, {width: 390, hasTouch: true});
+  const values = page.locator(panel + ' .table-value');
+  const long = values.nth(1);
+  const height = async () => (await long.boundingBox()).height;
+  const collapsed = await height();
+  assert.ok(collapsed < 80);
+  await long.tap();
+  assert.ok(await height() > 150, 'tap reveals the complete stored value');
+  assert.equal(await long.textContent(), version);
+  await trigger(page, 1).focus();
+  assert.equal(await height(), collapsed);
+  await page.keyboard.press('Tab');
+  assert.ok(await height() > 150, 'keyboard focus reveals the complete stored value');
+  await trigger(page).focus();
+  await page.keyboard.press('Tab');
+  assert.ok(await focused(trigger(page, 1)), 'short values do not create a tab stop');
+  assert.deepEqual(historyRequests(), []);
+});
+
+test('rolling refresh advances the table behind the frozen page, restores focus and reopens on the new bounds', async t => {
+  const page = await open(t, {query: 'range=1h&refresh=5s'});
+  const window = () => page.locator(panel + ' .table-window').evaluate(n => [n.dataset.from, n.dataset.to]);
+  const before = await window();
+  const drawer = await activate(page);
+  await older(drawer).click();
+  await drawer.getByText('0', {exact: true}).waitFor();
+  await page.clock.fastForward(5000);
+  await page.waitForFunction(to => document.querySelector('[data-panel=State] .table-window').dataset.to !== to, before[1]);
+  await settled(page);
+  const after = await window();
+  assert.deepEqual(await bounds(drawer), before);
+  assert.equal(await records(drawer).count(), 1);
+  assert.equal(historyRequests().length, 2);
+  await newer(drawer).click();
+  await records(drawer).nth(24).waitFor();
+  assert.deepEqual(historyRequests().map(r => [r.from, r.to]), [before, before, before]);
+  await page.mouse.click(5, 5);
+  assert.ok(await drawer.isHidden());
+  assert.ok(await focused(trigger(page)));
+  await activate(page);
+  await records(drawer).nth(24).waitFor();
+  assert.deepEqual(await bounds(drawer), after);
+  assert.deepEqual([historyRequests().at(-1).from, historyRequests().at(-1).to], after);
+});
+
+test('legacy, oversized and unverified history leave the verified table usable without an unbounded fallback', async t => {
+  const page = await open(t, {standalone: true});
+  const reads = requests.length;
+  for (const [status, message] of [[404, /does not support/], [422, /response limit/], [500, /unavailable/], [0, /unavailable/]]) {
+    historyFailure = status;
+    if (!status) await page.route(historyPath, async route => {
+      const response = await route.fetch();
+      await route.fulfill({response, headers: {...response.headers(), 'yama-source-id': second.source_id}});
+    }, {times: 1});
+    const drawer = await activate(page);
+    await drawer.getByText(message).waitFor();
+    assert.doesNotMatch(await drawer.innerText(), /private|No stored readings|Replica/);
+    assert.equal(await records(drawer).count(), 0);
+    await close(drawer).click();
+    assert.equal(await page.locator('.table-value').first().innerText(), 'Replica');
+  }
+  assert.equal(historyRequests().length, 4);
+  assert.equal(requests.length, reads + 4);
+});
+
+test('a failed older page retains the last successful page and retries its exact continuation', async t => {
+  const page = await open(t);
+  const drawer = await activate(page);
+  await records(drawer).nth(24).waitFor();
+  historyFailure = 500;
+  await older(drawer).click();
+  await drawer.getByText(/unavailable/).waitFor();
+  assert.equal(await records(drawer).count(), 25);
+  assert.ok(await newer(drawer).isDisabled());
+  historyFailure = undefined;
+  await older(drawer).click();
+  await drawer.getByText('0', {exact: true}).waitFor();
+  assert.deepEqual(historyRequests().map(r => r.cursor), [undefined, cursor, cursor]);
+  assert.doesNotMatch(await drawer.innerText(), /unavailable/);
+});
+
+test('a closed drawer cannot overwrite another metric with a late response', {timeout: 15000}, async t => {
+  const page = await open(t);
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route(historyPath, async route => {
+    const response = await route.fetch();
+    held.resolve();
+    await release.promise;
+    await route.fulfill({response});
+  }, {times: 1});
+  const drawer = await activate(page);
+  await held.promise;
+  const failed = page.waitForEvent('requestfailed', request => historyPath(new URL(request.url())));
+  await close(drawer).click();
+  await activate(page, 1);
+  await drawer.getByText(/No stored readings/).waitFor();
+  release.resolve();
+  await failed;
+  assert.equal(await drawer.locator('dd .history-value').last().textContent(), version);
+  assert.equal(await records(drawer).count(), 0);
+});
+
+test('a verified history conflict invalidates all old table and drawer readings', async t => {
+  const page = await open(t);
+  const drawer = await activate(page);
+  await records(drawer).nth(24).waitFor();
+  await page.evaluate(() => {
+    window.addEventListener('pagehide', () => {
+      sessionStorage.remaining = document.querySelectorAll('.table-value, dialog[open], dialog .history-value').length;
+    });
+  });
+  source = second;
+  await older(drawer).click();
+  await page.locator('.banner-notice').waitFor();
+  // The new server-rendered banner can appear before the deferred dashboard
+  // script pins the verified source in the browser URL.
+  await page.waitForURL(url => url.searchParams.get('source') === second.source_id);
+  assert.equal(await page.evaluate(() => sessionStorage.remaining), '0');
+  assert.ok(await drawer.isHidden());
+  assert.equal(await page.locator('.table-window').count(), 0);
+});

@@ -26,6 +26,7 @@ const defaultWindow = 3 * time.Hour
 type metricReader interface {
 	Latest(name string) (store.Point, bool, error)
 	LatestAt(name string, to time.Time) (store.Point, bool, error)
+	ScalarHistory(ctx context.Context, name string, from, to time.Time, cursor *store.HistoryCursor) (store.HistoryPage, error)
 	Query(name string, from, to time.Time) ([]store.Point, error)
 	VisitText(ctx context.Context, name string, from, to time.Time, visit func(store.Point) error) error
 	Source() source.Descriptor
@@ -60,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/source", s.handleSource)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/data", s.handleMetricData)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/latest", s.handleMetricLatest)
+	mux.HandleFunc("GET /api/v1/metrics/{name}/history", s.handleMetricHistory)
 	mux.HandleFunc("GET /api/v1/dynamic/snapshots", s.handleDynamicHistory)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

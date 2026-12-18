@@ -1,9 +1,11 @@
-# Using charts
+# Using charts and metric tables
 
 [Documentation](README.md)
 
-Open a category on the [dashboard](dashboard.md) to load its panels.
-Use [series visibility](charts.md#series-visibility) to investigate missing values,
+On the [dashboard](dashboard.md), [ungrouped panels](graphs.md#panel-placement)
+load as soon as the source is verified. Open a category to load its panels.
+[Inspect metric history](#inspect-metric-history) to check for a role change.
+Use [series visibility](#series-visibility) to investigate missing values,
 [zoom](#drag-to-zoom) for more detail and [refresh](#refresh-cadence)
 to check for newer readings.
 
@@ -19,7 +21,7 @@ a **Start** and **End** to the second in the displayed browser timezone.
 Choosing **Custom period** sets **Auto-refresh** to **Off** and stops polling.
 The menu shows **Custom period** while you edit. The current chart range
 stays applied until you select **Apply**. Applying a new period refreshes
-open panels that inherit the dashboard range and keeps all series settings
+visible panels that inherit the dashboard range and keeps all series settings
 and panel overrides. Arrows replace **Apply** while those panels load.
 The label stays visible if the period is invalid or no panel needs data.
 Automatic and manual refreshes reuse the fixed bounds.
@@ -44,15 +46,68 @@ fractional seconds.
 
 | Example query | Result |
 | --- | --- |
-| `?range=3h` | Each panel shows the last three hours when opened. |
+| `?range=3h` | Each panel inherits a three-hour window. |
 | `?range=3h&p.Active%20Sessions.range=15m` | Active Sessions shows fifteen minutes and other panels inherit three hours. |
 | `?from=2026-10-20T18:00:00Z&to=2026-10-20T21:00:00Z` | Polls repeatedly fetch the same fixed period. |
 
 Use either `range` or a complete, increasing RFC3339 `from` and `to` pair.
 Prefix any of these keys with `p.<graph name>.` for one panel. URL-encode
 graph names and timestamp offsets. Invalid or conflicting panel selections
-inherit the dashboard range. The dashboard and standalone charts use a rolling
+inherit the dashboard range. The dashboard and standalone panels use a rolling
 15-minute window when the dashboard range is absent or invalid.
+
+## Inspect metric history
+
+To investigate a failover, find the [Server State table](graphs.md#metric-tables)
+at the top of the example dashboard. Set **Panel range** to
+**Use dashboard range**. In **Dashboard range** choose
+**Custom period**, enter the incident's start and end in your browser's
+timezone and select **Apply**. The new-tab icon opens the table separately.
+
+- **As of** is the cutoff for every row. **Value** shows the last reading
+  saved at or before that instant. **Last Updated** is the reading's own
+  time. With [change filtering](metrics.md#save-only-changes), an unchanged
+  version can predate the entire period.
+- **Last updated** under **Metrics source** tracks [dashboard refreshes](#refresh-cadence).
+  If a row says **Unavailable**, other rows can still load, but the table's
+  last successful refresh time stays unchanged. `yama-web` also marks a row
+  **Unavailable** if its `/latest` response body exceeds 32 MiB, even when
+  the agent returns `200 OK`. [Check the response directly](api.md#read-the-latest-value)
+  using the same metric and cutoff.
+- A dash in **Value** means the source has no reading through the cutoff.
+  **Empty string** and `0` are stored values. Focus or tap a shortened
+  **Version** value to read it in full.
+
+The table grows with its rows, including wrapped text and expanded values.
+On the dashboard it can grow as tall as a chart with its legend closed.
+In a separate tab it can use the available window height. Scroll inside
+longer tables to see more rows while the column headings stay in view.
+
+Click or tap **Role** under **Metric**, or focus it and press **Enter**.
+The **Metric history** drawer opens on the right. Select **i** beside the
+label to see the original name, `server_role`. Compare **At start** and
+**At end** with **Stored readings**. Both ends can say `Replica` even if
+the agent recorded `Master` in between.
+
+The list includes every stored reading after the start through the exact
+end, newest first, including repetitions. A reading at the start goes in
+**At start** and is excluded from the list. Scroll through up to 25
+readings per page. **Records 1–25** shows the positions on that page.
+Use **Older** to go back and **Newer** to return. The dashboard requests
+history only when you open the drawer or change pages.
+
+The drawer keeps the exact period it opened with, even if the table's
+rolling range advances. Use **Close history**, press **Escape** or click
+outside, then reopen the metric for the refreshed period. A verified
+[source change](dashboard.md#source-context-and-shared-links) clears the
+old readings and closes the drawer.
+
+| Drawer message | What to check |
+| --- | --- |
+| No stored readings in this period. | The list is empty. An earlier value can still explain both endpoints. |
+| This agent does not support metric history. | Upgrade `yama` to 0.7.0 or later. The table still works with 0.6.0. |
+| History exceeds the response limit. | Try a shorter period. The [32 MiB limit](api.md#page-through-metric-history) includes both endpoint values. |
+| History unavailable. | Check the [dashboard log](logging.md#diagnose-an-agent-request) and retry. A failed page request leaves the previous page visible. |
 
 ## Display limits and averaging
 
@@ -111,7 +166,7 @@ choice through refreshes, range changes, zoom and **Reset**. Reloading
 the dashboard closes all legends. Opening or closing a legend leaves the
 series selection and shared link unchanged.
 
-The table lists **Series**, **Current**, **Min**, **Max** and **Mean**.
+The legend lists **Series**, **Current**, **Min**, **Max** and **Mean**.
 Each row uses the series color. A dash means the statistic is unavailable.
 Each visible series has its own minimum, maximum and arithmetic mean for
 the panel's selected period. These statistics use the original observations
@@ -172,22 +227,24 @@ the config omits it. Cadence changes replace the current history entry.
 
 Scheduled updates and **Refresh** check connectivity and the metrics
 source even when all categories are closed. **Off** stops both status
-and chart polling. **Refresh** runs one update even while paused. Both
-manual and scheduled updates fetch only graphs in open categories or
-the single standalone chart. Relative ranges advance to the current
-time and fixed ranges retain their bounds.
+and panel polling. **Refresh** runs one update even while paused. Both
+manual and scheduled updates refresh ungrouped panels and panels in open
+categories. A standalone tab refreshes only its own panel. Relative ranges
+advance to the current time and fixed ranges retain their bounds.
 
 When you select **Refresh**, centered arrows replace the label until the
-connectivity check and all requested charts finish, even if a request
+connectivity check and all requested panels finish, even if a request
 fails. Scheduled updates leave the label visible. The arrows on **Refresh**
 and the calendar's **Apply** button rotate unless your device requests
 reduced motion.
 
-On the dashboard and standalone chart, **Last updated** appears below
+On the dashboard and standalone panel, **Last updated** appears below
 the database address in **Metrics source**. It shows the oldest successful
-update among the displayed panels in your browser's timezone. It shows a
-dash with all categories closed and **Awaiting data** while any displayed
-panel lacks a first success. Pausing preserves each panel's update time.
+update among the displayed panels in your browser's timezone. After
+**Hide All**, it still tracks ungrouped panels. A dash means all configured
+panels are in closed categories. **Awaiting data** means at least one
+visible panel has yet to load successfully. Pausing preserves each panel's
+update time.
 If a panel fails to refresh, it keeps its last successful update time.
 **Last updated** can still advance when another panel with older data
 refreshes successfully.

@@ -106,9 +106,11 @@ or write follows the usual `collection_failed` reporting and retry rules.
 
 For a sparse series, use [a cutoff](api.md#read-the-latest-value) to find
 the last stored state before or at the end of a window. An empty
-[text range](api.md#read-text-history) can be normal. Each failed storage
-read on `/latest` or `/data` logs `metric_read_failed` at ERROR with a safe
-cause. A text range that exceeds the response limit returns HTTP 422
+[text range](api.md#read-text-history) can be normal. A failed storage
+read on `/latest`, `/data` or [`/history`](api.md#page-through-metric-history)
+logs `metric_read_failed` at ERROR in `component=api` with a safe cause.
+The same event covers a non-finite number in a latest value or history
+page. A text range or history page over the limit returns HTTP 422
 without a storage failure event. Try shorter periods. Splitting cannot
 retrieve a single sample whose encoded response exceeds 32 MiB. If you
 know its timestamp, `/latest?to=<sample-time>` returns the last scalar
@@ -376,7 +378,7 @@ time=2026-12-15T09:10:20.456Z level=INFO event=agent_recovered instance=ops agen
   tabs and operations. Any successful operation on that agent can confirm
   contact again.
 - For `scope=operation`, check the affected `operation`. `source` covers
-  discovery and directory checks, `series` reads one metric and `family`
+  discovery and directory checks, `series` reads a chart series and `family`
   reads one dynamic history. `timeout`, `invalid_response`, `http_status`,
   `dynamic_busy` and `dynamic_unsupported` stay local to that operation and
   configured metric or family. A numeric `http_status` helps diagnose HTTP
@@ -386,6 +388,15 @@ time=2026-12-15T09:10:20.456Z level=INFO event=agent_recovered instance=ops agen
   waiting for a local slot do not open incidents. Late completions cannot
   reverse newer transitions.
 
+For a [metric table](charts.md#inspect-metric-history), look for
+`component=agent` with `operation=latest` for a row or `operation=history`
+for a drawer page. A confirmed missing value or empty page counts as a
+successful read. A plain 404 on `/latest` cannot confirm absence. A 404
+on `/history` can mean the agent needs upgrading. A successful row refresh
+leaves a history incident open until a later page request succeeds for
+the same agent and metric. For `cause=timeout`, check
+[`agents.<id>.timeout`](dashboard.md#configure-multiple-agents) (default `5s`).
+
 These are observations of existing API calls. The dashboard adds no probes,
 access log or statistics. A recovery confirms neither PostgreSQL connectivity
 nor the duration of an outage. Check [sample freshness](api.md#read-a-series)
@@ -393,9 +404,10 @@ and [collector errors](#investigate-a-missing-sample) separately. Restarting
 the dashboard clears incident counts.
 
 Diagnostics include plain configured `graph`, `metric` and `family` names
-when safe. Request URLs, browser arguments, credentials, raw errors, response
-bodies and sample values stay out of these records even at DEBUG. Use
-non-sensitive identifiers and configuration paths.
+when safe. Display labels, cursors, request URLs, browser arguments,
+credentials, raw errors, response bodies and sample values stay out of
+these records even at DEBUG. Use non-sensitive identifiers and
+configuration paths.
 
 ### Check dashboard startup and shutdown
 
