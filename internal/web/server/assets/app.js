@@ -18,6 +18,9 @@
   const dynamicShareWarning = new WeakSet();
   const chartLayout = window.YamaChartLayout;
   const dashboard = document.getElementById("dashboard");
+  const dashboardReset = document.getElementById("dashboard-reset");
+  let dashboardZoom = dashboard?.dataset.zoomFrom ?
+    {from: dashboard.dataset.zoomFrom, to: dashboard.dataset.zoomTo} : null;
   const chartPath = (dashboard?.dataset.prefix || "") + "/chart";
   const sourceId = dashboard?.dataset.sourceId || "";
   const tables = document.querySelector(".panel[data-table]") ?
@@ -410,11 +413,15 @@
     return !body.closest(".category:not([open])");
   }
 
-  function discardSelection(body) {
+  function clearReadings(body) {
     zoomSnapshots.delete(body);
+    body.replaceChildren();
+  }
+
+  function discardSelection(body) {
     panelFocus.delete(body);
     delete body.dataset.lastSuccess;
-    body.replaceChildren();
+    clearReadings(body);
     if (body.closest("[data-table]")) tables.restore(body);
   }
 
@@ -453,11 +460,20 @@
     });
   });
 
+  // Aborting an htmx request immediately starts its last queued event. Drop
+  // that obsolete read too, including when the new view renders locally.
+  const abortingPanels = new WeakSet();
+  function abortPanel(body) {
+    abortingPanels.add(body);
+    htmx.trigger(body, "htmx:abort");
+    abortingPanels.delete(body);
+  }
+
   function redrawPanel(panel, button) {
     if (suspended) return;
     const body = panel.querySelector(".panel-body");
     stalePanels.add(body);
-    htmx.trigger(body, "htmx:abort");
+    abortPanel(body);
     if (displayed(body)) triggerLoad(body, "rangeChanged", button);
     else discardSelection(body);
   }
@@ -599,6 +615,7 @@
   }
 
   const rangeKeys = ["range", "from", "to"];
+  const zoomKeys = rangeKeys.map(key => "zoom." + key);
   const panelRangeKeys = [...rangeKeys, "zoomBack"];
   const maxRequestTargetBytes = 8192;
   const utf8 = new TextEncoder();
@@ -615,6 +632,9 @@
 
   function viewQueryFields() {
     return location.search.slice(1).split("&").filter(field => {
+      // Trust the server's initial validation. Dropping just a malformed
+      // duplicate could revive a rejected pair on the next fragment request.
+      if (!dashboardZoom && zoomKeys.includes(queryFieldName(field))) return false;
       if (!field || validQueryField(field)) return Boolean(field);
       // A malformed dynamic selector still counts toward the server's duplicate check.
       const name = queryFieldName(field);
@@ -689,8 +709,24 @@
   function chartLink(panel, current) {
     const name = panel.dataset.panel;
     const prefix = "p." + name + ".";
-    const keys = [...rangeKeys, "refresh", "source", ...panelRangeKeys.map(key => prefix + key), prefix + "series", compactKey(name)];
+    const keys = [...rangeKeys, "refresh", "source", prefix + "series", compactKey(name)];
     const fields = [new URLSearchParams({panel: name}).toString()];
+    if (dashboardZoom) {
+      // A standalone tab owns a local zoom and one local Reset destination.
+      const saved = panel.querySelector(".panel-range").dataset.baseRange;
+      const backup = new URLSearchParams();
+      if (saved === "fixed") {
+        const params = new URLSearchParams(current.join("&"));
+        for (const key of ["from", "to"]) {
+          const value = params.get(prefix + key);
+          const time = pendingPanelInstant(value);
+          backup.set(key, time === null ? value : window.YamaPlot.timestamp(time));
+        }
+      } else if (saved !== "inherit") backup.set("range", saved);
+      fields.push(new URLSearchParams({
+        [prefix + "from"]: dashboardZoom.from, [prefix + "to"]: dashboardZoom.to, [prefix + "zoomBack"]: backup,
+      }).toString());
+    } else keys.push(...panelRangeKeys.map(key => prefix + key));
     fields.push(...current.filter(field => keys.includes(queryFieldName(field))));
     if (panel.hasAttribute("data-family")) {
       const filter = readDynamicFilter(panel, current);
@@ -860,7 +896,7 @@
 
   function replaceLocalPanel(body, root) {
     // A view action can start another request while a zoom gesture is in progress.
-    htmx.trigger(body, "htmx:abort");
+    abortPanel(body);
     rememberPanelFocus(body);
     stalePanels.delete(body);
     body.replaceChildren(root);
@@ -896,6 +932,7 @@
 
   function applyZoom(panel, chart, from, to) {
     if (suspended) return;
+    if (dashboardReset) return applyDashboardZoom({from, to});
     const url = readViewURL();
     const prefix = "p." + panel.dataset.panel + ".";
     const editedKeys = rangeKeys.map(key => prefix + key);
@@ -917,23 +954,24 @@
     url.searchParams.set(prefix + "to", to);
     writeViewHistory(url, editedKeys);
     setPanelPicker(panel, "fixed");
-    if (panel.hasAttribute("data-family")) {
-      if (!renderDynamic(panel, from, to)) redrawPanel(panel);
-      return;
-    }
+    if (!renderZoom(panel, url, from, to)) redrawPanel(panel);
+  }
+
+  function renderZoom(panel, url, from, to) {
+    if (panel.hasAttribute("data-family")) return renderDynamic(panel, from, to);
     const body = panel.querySelector(".panel-body");
     const snapshot = zoomSnapshots.get(body);
     if (snapshot?.sourceId === sourceId) {
       const names = Array.from(body.querySelectorAll(".legend-chip"), chip => chip.dataset.series);
-      const visible = selectedSeries(url, prefix + "series", names);
+      const visible = selectedSeries(url, "p." + panel.dataset.panel + ".series", names);
       const root = window.YamaZoom.render(snapshot, from, to, visible, epochNanos,
         compactMode(url, panel.dataset.panel), panel.hasAttribute("data-column-chart"));
       if (root) {
         replaceLocalPanel(body, root);
-        return;
+        return true;
       }
     }
-    redrawPanel(panel);
+    return false;
   }
 
   function resetZoom(panel) {
@@ -961,15 +999,63 @@
     }
     writeViewHistory(url, editedKeys);
     setPanelPicker(panel, value);
-    if (panel.hasAttribute("data-family")) {
-      const scope = value === "fixed" ? prefix : "";
-      if (value === "fixed" || (value === "inherit" && document.getElementById("dashboard-range").value === "fixed")) {
-        const from = url.searchParams.get(scope + "from"), to = url.searchParams.get(scope + "to");
-        if (from && to && renderDynamic(panel, from, to)) return;
-      }
-      zoomSnapshots.delete(panel.querySelector(".panel-body"));
-    }
+    if (restoreDynamicRange(panel, url)) return;
+    if (panel.hasAttribute("data-family")) zoomSnapshots.delete(panel.querySelector(".panel-body"));
     redrawPanel(panel);
+  }
+
+  function restoreDynamicRange(panel, url, changeBase = false) {
+    if (!panel.hasAttribute("data-family")) return false;
+    const value = panel.querySelector(".panel-range").value;
+    // Calendar Apply always fetches a newly applied dashboard period.
+    if (value !== "fixed" && (value !== "inherit" || changeBase || appliedSelection !== "fixed")) return false;
+    const scope = value === "fixed" ? "p." + panel.dataset.panel + "." : "";
+    return renderDynamic(panel, url.searchParams.get(scope + "from"), url.searchParams.get(scope + "to"));
+  }
+
+  // Set all controls and links before any panel can start a request. A nested
+  // drag changes only the temporary pair, never the underlying selections.
+  function applyDashboardZoom(zoom, url = readViewURL(), {changeBase, button} = {}) {
+    if (suspended) return;
+    cancelDrag(false);
+    dashboardZoom = zoom;
+    for (const key of zoomKeys) url.searchParams.delete(key);
+    if (zoom) {
+      url.searchParams.set("zoom.from", zoom.from);
+      url.searchParams.set("zoom.to", zoom.to);
+      dashboard.dataset.zoomFrom = zoom.from;
+      dashboard.dataset.zoomTo = zoom.to;
+    } else {
+      delete dashboard.dataset.zoomFrom;
+      delete dashboard.dataset.zoomTo;
+    }
+    dashboardReset.hidden = !zoom;
+    calendar.setZoom(zoom, changeBase);
+    const panels = dashboard.querySelectorAll(".panel[data-panel]");
+    for (const panel of panels) {
+      const picker = panel.querySelector(".panel-range");
+      if (zoom) picker.dataset.baseRange ??= picker.value;
+      setPanelPicker(panel, zoom ? "fixed" : picker.dataset.baseRange);
+      if (!zoom) delete picker.dataset.baseRange;
+      picker.disabled = Boolean(zoom);
+      const reset = panel.querySelector(".zoom-reset");
+      if (reset) reset.setAttribute("aria-label", zoom ? "Reset dashboard zoom" : "Reset time range for " + panel.dataset.panel);
+    }
+    writeViewHistory(url, changeBase ? [...zoomKeys, ...rangeKeys] : zoomKeys);
+    for (const panel of panels) {
+      if (displayed(panel)) {
+        if (zoom ? renderZoom(panel, url, zoom.from, zoom.to) : restoreDynamicRange(panel, url, changeBase)) continue;
+        // A failed request for a different window must not leave old chart
+        // samples or a table with a stale cutoff under the new selection.
+        const body = panel.querySelector(".panel-body");
+        clear(panel);
+        rememberPanelFocus(body);
+        clearReadings(body);
+        // Preserve the table's scroll and focus until the next snapshot arrives.
+        if (panel.hasAttribute("data-table")) panel.querySelector(".table-cutoff").hidden = true;
+      }
+      redrawPanel(panel, button);
+    }
   }
 
   function cancelDrag(resumeRequest = true) {
@@ -1002,7 +1088,7 @@
       interruptedRequest: body.classList.contains("htmx-request")};
     touch = undefined;
     pointer = {panel, x: event.clientX, y: event.clientY};
-    htmx.trigger(body, "htmx:abort");
+    abortPanel(body);
     clear(panel);
     plotSurface(chart).appendChild(selection);
     chart.setPointerCapture(event.pointerId);
@@ -1087,8 +1173,11 @@
     }
     const compact = event.target.closest(".compact-toggle");
     if (compact) toggleCompact(compact.closest(".panel"));
-    const reset = event.target.closest(".zoom-reset");
-    if (reset) resetZoom(reset.closest(".panel"));
+    const reset = event.target.closest(".zoom-reset, #dashboard-reset");
+    if (reset) {
+      if (dashboardZoom) applyDashboardZoom(null);
+      else if (reset !== dashboardReset) resetZoom(reset.closest(".panel"));
+    }
     const showAll = event.target.closest(".dynamic-show-all");
     if (showAll) editDynamicFilter(showAll.closest(".panel"), null);
     const chip = event.target.closest(".legend button[data-series]");
@@ -1116,7 +1205,10 @@
     const choice = panel.querySelector(".panel-range").value;
     const range = choice === "inherit" ? appliedSelection : choice;
     let start, end;
-    if (choice === "fixed") {
+    if (dashboardZoom) {
+      start = epochNanos(dashboardZoom.from);
+      end = epochNanos(dashboardZoom.to);
+    } else if (choice === "fixed") {
       const prefix = "p." + panel.dataset.panel + ".";
       const {searchParams} = readViewURL();
       start = pendingPanelInstant(searchParams.get(prefix + "from"));
@@ -1156,7 +1248,7 @@
     if (body.contains(focusedThreshold?.line)) focusedThreshold = undefined;
     if (drag?.body === body) cancelDrag(false);
     clear(panel);
-    htmx.trigger(body, "htmx:abort");
+    abortPanel(body);
     if (stalePanels.has(body)) discardSelection(body);
   }
 
@@ -1357,6 +1449,7 @@
 
   function applyRangeChange(url, editedKeys, {panel, unchanged, button} = {}) {
     if (suspended) return;
+    if (dashboardZoom && !panel) return applyDashboardZoom(null, url, {changeBase: true, button});
     writeViewHistory(url, editedKeys);
     const panels = panel ? [panel] : document.querySelectorAll(".panel");
     for (const target of panels) {
@@ -1410,7 +1503,7 @@
     const timezoneLabel = document.getElementById("absolute-timezone");
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     timezoneLabel.textContent = "Timezone: " + timezone;
-    appliedSelection = picker.value;
+    appliedSelection = picker.dataset.baseRange ?? picker.value;
     let timezoneChanged = false;
     let invalidControl;
 
@@ -1466,9 +1559,13 @@
         return true;
       }
 
-      if (appliedTimestamp) input.value = localCalendarTime(localDate(appliedTimestamp));
-      updateChoices();
-      if (appliedTimestamp && candidates.length > 1) occurrence.value = wholeSecondISO(localDate(appliedTimestamp));
+      function populate(timestamp) {
+        appliedTimestamp = timestamp;
+        input.value = timestamp ? localCalendarTime(localDate(timestamp)) : "";
+        updateChoices();
+        if (timestamp && candidates.length > 1) occurrence.value = wholeSecondISO(localDate(timestamp));
+      }
+      populate(appliedTimestamp);
       input.addEventListener("input", () => {
         if (input.value !== displayedValue) appliedTimestamp = undefined;
         updateChoices();
@@ -1495,7 +1592,22 @@
       function rememberApplied(timestamp) {
         appliedTimestamp = timestamp;
       }
-      return {input, read, rememberApplied};
+      let baseDraft;
+      function setZoom(zoom, keepDraft) {
+        if (zoom) {
+          baseDraft ??= {value: input.value, occurrence: occurrence.value, appliedTimestamp};
+          populate(zoom[key]);
+        } else {
+          if (!keepDraft) {
+            input.value = baseDraft.value;
+            appliedTimestamp = baseDraft.appliedTimestamp;
+            updateChoices();
+            occurrence.value = baseDraft.occurrence;
+          }
+          baseDraft = undefined;
+        }
+      }
+      return {input, read, rememberApplied, setZoom};
     }
 
     const start = setupBound("from", "Start");
@@ -1504,7 +1616,32 @@
       form.hidden = false;
       checkTimezone();
     }
+    let baseCalendar;
+    function setZoom(zoom, changeBase) {
+      // A preset hides an open draft for later editing. Reset or a preset
+      // chosen with the form closed recovers the pre-zoom draft.
+      const keepDraft = changeBase && !form.hidden;
+      clearValidation();
+      if (zoom) {
+        // Only the first drag has a live calendar to save. On reload the
+        // server supplies the applied range, without any unapplied draft.
+        if (!picker.dataset.baseRange) baseCalendar = {value: picker.value, hidden: form.hidden};
+        picker.dataset.baseRange = appliedSelection;
+        setRangePicker(picker, "fixed", picker.firstElementChild);
+      } else {
+        delete picker.dataset.baseRange;
+        setRangePicker(picker, appliedSelection, picker.firstElementChild);
+        if (baseCalendar && !changeBase) {
+          picker.value = baseCalendar.value;
+          form.hidden = baseCalendar.hidden;
+        } else form.hidden = appliedSelection !== "fixed";
+        baseCalendar = undefined;
+      }
+      start.setZoom(zoom, keepDraft);
+      end.setZoom(zoom, keepDraft);
+    }
     if (appliedSelection === "fixed") openForm();
+    if (dashboardZoom) setZoom(dashboardZoom);
 
     picker.addEventListener("change", () => {
       const value = picker.value;
@@ -1513,8 +1650,10 @@
         openForm();
         return;
       }
-      form.hidden = true;
-      if (value === appliedSelection) return;
+      if (!dashboardZoom) {
+        form.hidden = true;
+        if (value === appliedSelection) return;
+      }
       const url = readViewURL();
       url.searchParams.delete("from");
       url.searchParams.delete("to");
@@ -1562,6 +1701,7 @@
       start.rememberApplied(from.timestamp);
       end.rememberApplied(to.timestamp);
     });
+    return {setZoom};
   }
 
   // HTML normalizes line endings in attributes. The server's encoded link
@@ -1570,7 +1710,7 @@
     const link = panel.querySelector(".chart-open");
     panel.dataset.panel = new URLSearchParams(link.search).get("panel");
   }
-  setupAbsoluteRange(setupRefresh());
+  const calendar = setupAbsoluteRange(setupRefresh());
   if (sourceId) {
     const url = new URL(location.href);
     const fields = viewQueryFields().filter(field => queryFieldName(field) !== "source-changed");
@@ -1604,7 +1744,7 @@
   // switches from a fixed period back to an inherited rolling range.
   document.addEventListener("htmx:configRequest", event => {
     if (event.detail.elt.matches(".panel-body, #banner")) {
-      if (suspended || !displayed(event.detail.elt)) {
+      if (suspended || abortingPanels.has(event.detail.elt) || !displayed(event.detail.elt)) {
         event.preventDefault();
         return;
       }
@@ -1634,7 +1774,7 @@
   document.addEventListener("change", event => {
     if (suspended) return;
     const select = event.target;
-    if (!select.matches(".panel-range")) return;
+    if (dashboardZoom || !select.matches(".panel-range")) return;
     const panel = select.closest(".panel");
     const prefix = "p." + panel.dataset.panel + ".";
     const url = readViewURL();

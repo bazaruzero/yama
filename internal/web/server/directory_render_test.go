@@ -17,9 +17,9 @@ func TestDirectoryInitialTables(t *testing.T) {
 		t.Fatal("description rendered as markup")
 	}
 	for _, want := range []string{
-		`<h1><a href="/">`, "East", "<table", ">Agent<", ">Environment<", ">Agent endpoint<", ">Metrics source<", ">Status<",
-		`href="/agents/replica/"`, "&lt;i&gt;replica&lt;/i&gt;", "QA", "east.example:8080", "Checking",
-		"West", "<table", `href="/agents/primary/"`, "west.example:8081",
+		`<h1><a href="/">`, "East", "<table", ">Agent<", ">Environment<", ">Agent endpoint<", ">Agent status<", ">Metrics source<",
+		`href="/agents/replica/"`, "&lt;i&gt;replica&lt;/i&gt;", "QA", "east.example:8080", ">Checking<", ">—</code>",
+		"West", "<table", `href="/agents/primary/"`, "west.example:8081", ">Checking<", ">—</code>",
 	} {
 		_, rest, ok := strings.Cut(page, want)
 		if !ok {

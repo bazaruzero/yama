@@ -173,6 +173,7 @@ type panelView struct {
 	Legend                  template.HTML
 	Presets                 []string
 	RangeValue, WindowLabel string
+	BaseRangeValue          string
 	Graph                   config.Graph
 	Table                   *tableWindow
 	PanelURL                string
@@ -228,8 +229,9 @@ type dashboardView struct {
 	RefreshValue, DefaultRefresh          string
 	RefreshSeconds, DefaultRefreshSeconds float64
 	Presets                               []string
-	RangeValue                            string
+	RangeValue, BaseRangeValue            string
 	RangeFrom, RangeTo                    string
+	ZoomFrom, ZoomTo                      string
 	WebEndpoint, AgentHost                string
 	AgentID, Prefix                       string
 	Source                                sourceView
@@ -250,9 +252,13 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 	q := r.URL.Query()
 	interval := refreshInterval(q, s.cfg.Refresh.EffectiveInterval())
 	global := dashboardRange(q)
+	var zoom *timeRange
+	if !singleChart {
+		zoom = dashboardZoom(q, r.URL.RawQuery)
+	}
 	views := make([]panelView, len(graphs))
 	for i, graph := range graphs {
-		views[i] = panelMetadata(graph, q, r.URL.RawQuery, global)
+		views[i] = panelMetadata(graph, q, r.URL.RawQuery, global, zoom)
 		views[i].Index = i
 	}
 	var focused *panelView
@@ -275,7 +281,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 	for i := range views {
 		panel := &views[i]
 		panel.ChartAvailable = scope.ID != ""
-		panel.ChartURL = s.prefix + chartViewURL(panel.Graph.Name, q, panel.filter.value)
+		panel.ChartURL = s.prefix + chartViewURL(panel.Graph.Name, q, panel.filter.value, zoom)
 		switch panel.Graph.Name {
 		case ".", "..", "/":
 			// These names can be normalized away as path segments.
@@ -291,16 +297,11 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		if scope.ID == "" {
 			// A discovery probe is unbound. Leave the browser URL pinned.
 			q.Del("source")
-			focused.PanelURL = s.prefix + chartViewURL(focused.Graph.Name, q, focused.filter.value)
+			focused.PanelURL = s.prefix + chartViewURL(focused.Graph.Name, q, focused.filter.value, nil)
 		}
 		title = focused.Graph.Name + " — YAMA"
 	}
-	var from, to string
-	if global.preset == "" {
-		from = global.from.Format(time.RFC3339Nano)
-		to = global.to.Format(time.RFC3339Nano)
-	}
-	s.render(w, r, http.StatusOK, "dashboard.tmpl", dashboardView{
+	view := dashboardView{
 		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
 		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(),
 		WebEndpoint: s.endpoint(r),
@@ -310,13 +311,21 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		Source:      scope,
 		Presets:     presets,
 		RangeValue:  global.value(),
-		RangeFrom:   from,
-		RangeTo:     to,
 		Ungrouped:   ungrouped,
 		Categories:  categories,
 		SingleChart: focused,
 		PageTitle:   title,
-	})
+	}
+	if global.preset == "" {
+		view.RangeFrom = global.from.Format(time.RFC3339Nano)
+		view.RangeTo = global.to.Format(time.RFC3339Nano)
+	}
+	if zoom != nil {
+		view.BaseRangeValue, view.RangeValue = view.RangeValue, zoom.value()
+		view.ZoomFrom = zoom.from.Format(time.RFC3339Nano)
+		view.ZoomTo = zoom.to.Format(time.RFC3339Nano)
+	}
+	s.render(w, r, http.StatusOK, "dashboard.tmpl", view)
 }
 
 // handlePanel returns one panel body fragment: chart, table, no-data, or error
@@ -339,7 +348,7 @@ func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, g config.Gr
 		return
 	}
 	q := r.URL.Query()
-	panel := panelMetadata(g, q, r.URL.RawQuery, dashboardRange(q))
+	panel := panelMetadata(g, q, r.URL.RawQuery, dashboardRange(q), dashboardZoom(q, r.URL.RawQuery))
 	view, conflict := s.fetchPanel(r.Context(), panel, q, id)
 	if conflict != nil {
 		writeSourceConflict(w, conflict.CurrentID)
@@ -364,24 +373,29 @@ func (s *Server) handleBanner(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "banner.tmpl", bannerView{BackendDown: s.conn.failed(id)})
 }
 
-func panelMetadata(g config.Graph, q url.Values, rawQuery string, selected timeRange) panelView {
+func panelMetadata(g config.Graph, q url.Values, rawQuery string, selected timeRange, zoom *timeRange) panelView {
 	value := "inherit"
 	if override, ok := readRange(q, "p."+g.Name+"."); ok {
 		selected = override
 		value = selected.value()
+	}
+	var base string
+	if zoom != nil {
+		base, value, selected = value, zoom.value(), *zoom
 	}
 	var filter dynamicFilter
 	if g.Family != "" {
 		filter = readDynamicFilter(q, rawQuery, g.Name, g.Family)
 	}
 	return panelView{
-		Graph:       g,
-		Presets:     presets,
-		RangeValue:  value,
-		WindowLabel: selected.label(),
-		Compact:     compactMode(q, g.Name),
-		filter:      filter,
-		selected:    selected,
+		Graph:          g,
+		Presets:        presets,
+		RangeValue:     value,
+		BaseRangeValue: base,
+		WindowLabel:    selected.label(),
+		Compact:        compactMode(q, g.Name),
+		filter:         filter,
+		selected:       selected,
 	}
 }
 

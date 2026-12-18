@@ -202,8 +202,8 @@ test('a dense rate view fetches exact bounds on zoom and starts calculation at t
   const reads = fixture.requests.slice(mark).filter(request => request.kind === 'point');
   assert.equal(reads.length, 2);
   for (const read of reads) {
-    assert.equal(read.from, requested.get('p.Rate.from'));
-    assert.equal(read.to, requested.get('p.Rate.to'));
+    assert.equal(read.from, requested.get('zoom.from'));
+    assert.equal(read.to, requested.get('zoom.to'));
   }
   const firstRate = Math.ceil((Date.parse(reads[0].from) - Date.parse(from)) / 1000) + 1;
   assert.deepEqual((await plotted(panel)).slice(0, 2),

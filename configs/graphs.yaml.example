@@ -6,6 +6,8 @@
 # Omit category or use "" for Default. Names are case-sensitive after trimming.
 # Default comes first among groups, then other groups in order of first use.
 # Each group keeps file order. Open a group to load its panels.
+# In yama-web 0.9.0+, dragging across a chart selects one period for all
+# charts and tables. Closed groups load that period when opened.
 # Read the optional description from the info button beside the panel title.
 # Enable the matching optional metrics in metrics.yaml first.
 # metric accepts a string or a nonempty ordered list of distinct series names.

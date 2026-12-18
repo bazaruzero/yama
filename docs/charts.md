@@ -13,7 +13,8 @@ to check for newer readings.
 
 Choose **1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h or 24h** for the dashboard. Each panel
 inherits that range until you choose a panel override. Clearing the override
-restores the dashboard selection. A relative range advances with each poll.
+restores the dashboard selection. [Dashboard zoom](#drag-to-zoom) temporarily
+overrides both choices. A relative range advances with each poll.
 The URL records your choices so you can share a view or revisit it with Back.
 
 In **Dashboard range**, choose **Custom period** below **Last 24h** to enter
@@ -27,9 +28,10 @@ The label stays visible if the period is invalid or no panel needs data.
 Automatic and manual refreshes reuse the fixed bounds.
 Choose a dashboard preset to resume a rolling range and hide the calendar.
 Choose **Custom period** again to reopen the calendar with its draft intact.
-Choosing the already applied preset closes the calendar without refreshing
-the charts. Auto-refresh stays Off after Apply or a preset change until you
-choose a cadence. You can still use **Refresh** while paused.
+Outside dashboard zoom, choosing the already applied preset closes the
+calendar without refreshing the charts. Auto-refresh stays Off after Apply
+or a preset change until you choose a cadence. You can still use **Refresh**
+while paused.
 
 If a clock change skips a local time, choose another time. When a time
 occurs twice, choose the occurrence by its UTC offset and timestamp. The
@@ -200,22 +202,52 @@ shorten the time window.
 
 ## Drag to zoom
 
-Drag horizontally inside a chart with the mouse to inspect a smaller period.
-The selected panel redraws with finer intervals while the selection is dense
-and shows the original values and exact timestamps as soon as both limits fit.
-For example, a fifteen-minute selection of 180 five-second samples can show
-each reading. The panel reuses complete verified originals when available and
-keeps the last successful fetch time. It fetches the exact selected period
-when it has only means or lacks complete raw coverage. A covered period
-without readings shows “No data”. Other panels keep their selections.
+Drag horizontally inside a chart with a desktop mouse. Release inside the
+plot to apply the selected interval across this agent's dashboard. Press
+**Escape** to cancel. Drags shorter than eight pixels or ending outside the
+plot leave the view unchanged.
 
-Use **Reset** to restore the panel's range before zooming.
-A restored rolling range ends at the new request time. Choose a preset
-to return to a rolling range. Zoom and Reset update browser history and can
-be shared by URL. Nested zooms keep the original reset destination in
-`p.<graph name>.zoomBack`. Automatic and manual refresh retain zoomed bounds.
-Drags shorter than eight pixels or ending outside the plot are cancelled.
-Press Escape to cancel a selection. This interaction uses a desktop mouse.
+In the [sandbox dashboard](../sandbox/graphs.yaml), select 14:05 to 14:12
+on **Transaction Rate**. Compare sessions and waits over those seven
+minutes. Open **Vacuum** to see the same period on **Dead Tuples**, even
+if its previous range was **Last 24h**. The **Server State** table shows
+the latest readings through 14:12. Open a row to
+[inspect its history](#inspect-metric-history) from 14:05 to 14:12.
+
+While zoomed, **Dashboard range** shows **Fixed period**. The individual
+**Panel range** controls are disabled. Series choices, compact labels and
+legends stay in effect. The dashboard keeps your chosen refresh cadence.
+Both scheduled and manual refresh use the same fixed bounds. Closed
+categories wait until you open them.
+
+- **Narrow the interval** by dragging again on any chart. Use browser Back
+  and Forward to revisit individual steps. On navigation, categories start
+  closed as usual.
+- **Restore all periods** with **Reset** in the header or on any chart.
+  One click returns to the choices before the first drag, including each
+  panel's own range. A restored rolling range ends at the new request time.
+  If a calendar draft was open before that drag, Reset also brings it back
+  on the same page. Reloading the page clears unsaved drafts.
+- **Change the dashboard period** by choosing a preset or applying a valid
+  **Custom period**. Either ends zoom and restores individual overrides.
+  Dragging with the calendar open updates its fields in place. If the
+  calendar is closed, choose **Custom period** to see the interval and
+  pause polling. Editing one endpoint keeps the other's exact time.
+  A preset hides the calendar and keeps the draft for the next time
+  you open it.
+- **Share the investigation** by copying the dashboard URL. The
+  `zoom.from` and `zoom.to` fields record the selected instants alongside
+  the original periods. Older frontends use the original periods.
+- **Explore one chart** by opening its [own tab](#open-a-chart-in-its-own-tab).
+  It starts at the selected interval. Further drags and **Reset** in that
+  tab affect only that chart.
+
+Each chart reuses complete original readings from the verified source when
+available. A local redraw keeps the last successful fetch time. A chart
+with only interval means or incomplete coverage requests the exact period.
+As you narrow the window, each chart shows original values and timestamps
+once it fits both [display limits](#display-limits-and-averaging). A covered
+period without readings shows a no-data message.
 
 ## Refresh cadence
 

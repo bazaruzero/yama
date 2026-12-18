@@ -3,6 +3,7 @@ package server
 import (
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -40,6 +41,27 @@ func dashboardRange(q url.Values) timeRange {
 	return timeRange{preset: defaultRangePreset}
 }
 
+func dashboardZoom(q url.Values, rawQuery string) *timeRange {
+	zoom, ok := readRange(q, "zoom.")
+	if !ok || zoom.preset != "" {
+		return nil
+	}
+	// Query silently drops malformed fields. A duplicate or conflicting
+	// preset must still invalidate the pair even if its value was dropped.
+	fields := 0
+	for pair := range strings.SplitSeq(rawQuery, "&") {
+		key, _, _ := strings.Cut(pair, "=")
+		switch name, _ := url.QueryUnescape(key); name {
+		case "zoom.from", "zoom.to", "zoom.range":
+			fields++
+		}
+	}
+	if fields != 2 {
+		return nil
+	}
+	return &zoom
+}
+
 func (r timeRange) value() string {
 	if r.preset == "" {
 		return "fixed"
@@ -66,17 +88,20 @@ func (r timeRange) label() string {
 	}
 }
 
+func (r timeRange) setFields(q url.Values, prefix string) {
+	if r.preset != "" {
+		q.Set(prefix+"range", r.preset)
+		return
+	}
+	q.Set(prefix+"from", r.from.Format(time.RFC3339Nano))
+	q.Set(prefix+"to", r.to.Format(time.RFC3339Nano))
+}
+
 func (r timeRange) panelURL(name, sourceID, filter string) string {
 	path := "/panels/" + url.PathEscape(name)
 	q := url.Values{}
-	switch r.preset {
-	case defaultRangePreset:
-		// The default range needs no query fields.
-	case "":
-		q.Set("from", r.from.Format(time.RFC3339Nano))
-		q.Set("to", r.to.Format(time.RFC3339Nano))
-	default:
-		q.Set("range", r.preset)
+	if r.preset != defaultRangePreset {
+		r.setFields(q, "")
 	}
 	if sourceID != "" {
 		q.Set("source", sourceID)

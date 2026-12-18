@@ -98,6 +98,11 @@ Open [the dashboard](http://127.0.0.1:19269), expand **Default** and select
 Select **Refresh** to load the latest readings. Arrows replace the label
 until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
 
+With `yama-web` 0.9.0 or later, [drag across a chart](docs/charts.md#drag-to-zoom)
+to inspect the same period on all charts and tables. Open another category
+to compare its readings. Select **Reset** in the header or on any chart
+to restore the previous periods.
+
 With `yama-web` 0.7.0 or later, add the optional
 [Server State table](docs/graphs.md#metric-tables) to see the role and
 version at the end of a period. Agent 0.6.0 supports the table. Use agent

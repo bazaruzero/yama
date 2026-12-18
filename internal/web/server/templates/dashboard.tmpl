@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
-  <link rel="stylesheet" href="/static/app.css?v=metric-table-1">
+  <link rel="stylesheet" href="/static/app.css?v=dashboard-zoom-1">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
   <script src="/static/zoom.js?v=empty-chart-1" defer></script>
@@ -14,7 +14,7 @@
   <script src="/static/column-paint.js?v=1" defer></script>
   <script src="/static/panel-description.js?v=1" defer></script>
   <script src="/static/table.js?v=1" defer></script>
-  <script src="/static/app.js?v=metric-table-1" defer></script>
+  <script src="/static/app.js?v=dashboard-zoom-1" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -25,17 +25,18 @@
       </filter>
     </defs>
   </svg>
-  <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}" data-prefix="{{.Prefix}}">
+  <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}" data-prefix="{{.Prefix}}"{{if .ZoomFrom}} data-zoom-from="{{.ZoomFrom}}" data-zoom-to="{{.ZoomTo}}"{{end}}>
   <header class="dashboard-header">
     <h1><a href="/"><img class="dashboard-logo" src="/static/yama.svg?v=3" alt="YAMA — Yet Another Monitoring Agent" width="1252" height="514"></a></h1>
     <div class="dashboard-controls">
       <div class="range-control dashboard-actions">
         <label for="dashboard-range">Dashboard range</label>
-        <select id="dashboard-range" aria-controls="absolute-range">
+        <select id="dashboard-range" aria-controls="absolute-range"{{with .BaseRangeValue}} data-base-range="{{.}}"{{end}}>
           {{template "range-options" .}}
           <option value="custom">Custom period</option>
         </select>
         {{if .Categories}}<button type="button" id="toggle-categories">Show All</button>{{end}}
+        {{if not .SingleChart}}<button type="button" id="dashboard-reset" aria-label="Reset dashboard zoom"{{if not .ZoomFrom}} hidden{{end}}>Reset</button>{{end}}
         <label for="refresh-cadence">Auto-refresh</label>
         <select id="refresh-cadence">
           <option value="off"{{if eq .RefreshValue "off"}} selected{{end}}>Off</option>
@@ -182,7 +183,7 @@
         </div>
         <div class="panel-controls">
           <label class="range-control">Panel range
-            <select class="panel-range" aria-label="Time range for {{.Graph.Name}}">
+            <select class="panel-range" aria-label="Time range for {{.Graph.Name}}"{{with .BaseRangeValue}} data-base-range="{{.}}" disabled{{end}}>
               <option value="inherit"{{if eq .RangeValue "inherit"}} selected{{end}}>Use dashboard range</option>
               {{template "range-options" .}}
             </select>
@@ -190,7 +191,7 @@
           <div class="panel-actions">
             {{if not .Graph.Table}}
             <button type="button" class="compact-toggle" aria-pressed="{{.Compact}}" aria-label="Compact Y-axis labels" title="Compact Y-axis labels"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10h6m-3-3 3 3-3 3M18 10h-6m3-3-3 3 3 3"/></svg></button>
-            <button type="button" class="zoom-reset"{{if ne .RangeValue "fixed"}} hidden{{end}} aria-label="Reset time range for {{.Graph.Name}}">Reset</button>
+            <button type="button" class="zoom-reset"{{if ne .RangeValue "fixed"}} hidden{{end}} aria-label="{{if .BaseRangeValue}}Reset dashboard zoom{{else}}Reset time range for {{.Graph.Name}}{{end}}">Reset</button>
             {{end}}
             {{$kind := "chart"}}{{if .Graph.Table}}{{$kind = "table"}}{{end}}
             <a class="chart-open" href="{{.ChartURL}}"{{if not .ChartAvailable}} hidden{{end}} target="_blank" rel="noopener" aria-label="Open {{$kind}} {{.Graph.Name}} in a new tab" title="Open {{$kind}} {{.Graph.Name}} in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></a>

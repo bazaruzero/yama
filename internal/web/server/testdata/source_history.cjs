@@ -603,7 +603,9 @@ test('a paused dashboard makes no periodic discovery and reuses the source snaps
   await page.mouse.up();
   assert.equal(await source(page).innerText(), firstLabel);
   assert.equal(pinned(page), first.source_id);
-  assert.ok(new URL(page.url()).searchParams.has('p.Queries.zoomBack'));
+  const query = new URL(page.url()).searchParams;
+  assert.ok(query.has('zoom.from') && query.has('zoom.to'));
+  assert.equal(query.has('p.Queries.zoomBack'), false);
   assert.deepEqual(requests, []);
   assert.deepEqual([discoveries.length, metricRequests.length], counts);
 });

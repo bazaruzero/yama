@@ -162,7 +162,7 @@ func TestChartViewURL(t *testing.T) {
 				prefix + "series": {"reads", "writes"}, prefix + "zoomBack": {"5m"},
 			}
 			original := q.Encode()
-			if got := chartViewURL(name, q, ""); got != "/chart?"+want.Encode() {
+			if got := chartViewURL(name, q, "", nil); got != "/chart?"+want.Encode() {
 				t.Errorf("chartViewURL = %q, want /chart?%s", got, want.Encode())
 			}
 			if q.Encode() != original {

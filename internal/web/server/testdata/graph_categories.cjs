@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const {after, before, beforeEach, test: nodeTest} = require('node:test');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {dragChart, showGraphs} = require('./dashboard_fixture.cjs');
 const {launch, family, first, second, view, from, to} = require('./dynamic_fixture.cjs');
 
 const graphsYAML = `graphs:
@@ -505,6 +506,290 @@ test('native keyboard and touch disclosure keeps focus visible, skips hidden cha
     assert.equal(refresh.width, bulk.width);
     assert.ok(bulk.y + bulk.height < refresh.y);
   }
+});
+
+const zoomStart = '2026-01-01T00:06:42.123456789Z', zoomEnd = '2026-01-01T00:49:17.987654321Z';
+const shared = '&' + new URLSearchParams({'zoom.from': zoomStart, 'zoom.to': zoomEnd});
+const ranges = page => page.locator('.panel-range').evaluateAll(nodes => nodes.map(n => n.value));
+const plot = (page, name) => page.locator('[data-panel=' + name + '] svg.chart');
+const axes = chart => chart.evaluate(svg => [svg.dataset.from, svg.dataset.to]);
+
+async function selectWindow(page, name) {
+  const before = await page.evaluate(() => history.length);
+  await dragChart(page, plot(page, name), 0.12, 0.89);
+  assert.equal(await page.evaluate(() => history.length), before + 1);
+  const query = new URLSearchParams(await page.evaluate(() => location.search));
+  const selected = [query.get('zoom.from'), query.get('zoom.to')];
+  assert.deepEqual(await axes(plot(page, name)), selected);
+  return selected;
+}
+
+test('dashboard zoom replaces one window across neighboring charts and restores all choices after reload and Back', async t => {
+  const path = '/agents/default/?range=3h&p.Events.range=15m&p.Totals.from=' + from + '&p.Totals.to=' + to +
+    '&p.Totals.series=balance&p.Totals.compact=1&refresh=off&keep=a%20b';
+  const page = await open(t, path);
+  await showGraphs(page);
+  const base = page.url();
+  await page.click('[data-panel=Totals] .legend-toggle');
+  const firstWindow = await selectWindow(page, 'Totals');
+  await ready(page, 3);
+  for (const name of ['Events', 'Other']) assert.deepEqual(await axes(plot(page, name)), firstWindow);
+  const firstURL = page.url();
+  const next = await selectWindow(page, 'Events');
+  assert.notDeepEqual(next, firstWindow);
+  for (const name of ['Other', 'Totals']) assert.deepEqual(await axes(plot(page, name)), next);
+  assert.ok(page.url().startsWith(base + '&'));
+  assert.equal(await page.locator('[data-panel=Totals] .compact-toggle').getAttribute('aria-pressed'), 'true');
+  assert.ok(await page.locator('[data-panel=Totals] .legend').isVisible());
+  assert.equal(await plot(page, 'Totals').locator('.hit[data-series=total]').count(), 0);
+  assert.equal(await page.locator('#dashboard-range').inputValue(), 'fixed');
+  assert.equal(await page.locator('.panel-range:disabled').count(), 3);
+  assert.deepEqual(await ranges(page), ['fixed', 'fixed', 'fixed']);
+  assert.equal(await page.getByRole('button', {name: 'Reset dashboard zoom'}).count(), 4);
+  const link = new URL(await page.locator('[data-panel=Events] .chart-open').getAttribute('href'), page.url());
+  assert.equal(link.searchParams.get('p.Events.zoomBack'), 'range=15m');
+  assert.equal(link.searchParams.has('zoom.from'), false);
+  const standalone = await newPage(t);
+  await standalone.goto(link.href);
+  assert.deepEqual(await axes(plot(standalone, 'Events')), next);
+  await standalone.click('.zoom-reset');
+  assert.equal(await standalone.locator('.panel-range').inputValue(), '15m');
+  assert.deepEqual(await axes(plot(page, 'Events')), next);
+  await page.reload();
+  assert.equal(await page.locator('details[open]').count(), 0);
+  await showGraphs(page);
+  assert.deepEqual(await axes(plot(page, 'Totals')), next);
+  const before = await page.evaluate(() => history.length);
+  await page.locator('[data-panel=Other] .zoom-reset').press('Enter');
+  await ready(page, 3);
+  assert.equal(await page.evaluate(() => history.length), before + 1);
+  assert.equal(page.url(), base);
+  assert.deepEqual(await ranges(page), ['inherit', 'fixed', '15m']);
+  assert.equal(await page.locator('#dashboard-range').inputValue(), '3h');
+  assert.equal(await page.locator('.panel-range:disabled').count(), 0);
+  assert.deepEqual(await axes(plot(page, 'Totals')), [from, to]);
+  assert.deepEqual(historyReads().slice(-3).map(r => Date.parse(r.to) - Date.parse(r.from)).sort((a, b) => a - b),
+    [900000, 3600000, 10800000]);
+  for (const expected of [next, firstWindow]) {
+    await Promise.all([page.waitForEvent('load'), page.goBack()]);
+    assert.equal(await page.locator('details[open]').count(), 0);
+    await showGraphs(page);
+    assert.deepEqual(await axes(plot(page, 'Other')), expected);
+  }
+  assert.equal(page.url(), firstURL);
+  await page.locator('#dashboard-reset').press('Space');
+  await ready(page, 3);
+  assert.equal(page.url(), base);
+  assert.deepEqual(await ranges(page), ['inherit', 'fixed', '15m']);
+});
+
+test('dashboard zoom defers closed panels, discards delayed old results and reuses only matching cached periods', async t => {
+  const page = await open(t);
+  const summary = page.locator(other + ' summary');
+  await page.click(activity + ' summary');
+  await ready(page, 2);
+  const initial = await stamp(page);
+  const firstWindow = await selectWindow(page, 'Totals');
+  assert.deepEqual(await axes(plot(page, 'Events')), firstWindow);
+  assert.equal(await stamp(page), initial);
+  assert.deepEqual(kinds(), ['dynamic', 'point']);
+  assert.equal(await page.locator('details[open]').count(), 1);
+  const link = new URL(await page.locator('[data-panel=Other] .chart-open').getAttribute('href'), page.url());
+  assert.deepEqual([link.searchParams.get('p.Other.from'), link.searchParams.get('p.Other.to')], firstWindow);
+  assert.equal(link.searchParams.get('p.Other.zoomBack'), '');
+  await summary.click();
+  await ready(page, 3);
+  assert.deepEqual(await axes(plot(page, 'Other')), firstWindow);
+  const held = await hold(t, page, '/agents/default/panels/Other');
+  await page.click('#refresh-now');
+  await held.pending;
+  await summary.click();
+  await ready(page, 2);
+  const count = historyReads().length;
+  const next = await selectWindow(page, 'Events');
+  assert.equal(historyReads().length, count);
+  await page.click('#toggle-categories');
+  await ready(page, 3);
+  await held.release();
+  assert.deepEqual(await axes(plot(page, 'Other')), next);
+  assert.deepEqual(historyReads().slice(count).map(r => [r.from, r.to]), [next]);
+  const result = await plot(page, 'Other').elementHandle();
+  await summary.click();
+  await summary.click();
+  await ready(page, 3);
+  assert.ok(await result.isVisible());
+  assert.equal(historyReads().length, count + 1);
+});
+
+test('dashboard zoom supersedes the active and queued refresh on a neighboring chart', async t => {
+  const page = await open(t);
+  await showGraphs(page);
+  const held = await hold(t, page, '/agents/default/panels/Events');
+  const previous = await page.locator('[data-panel=Events] .panel-body').getAttribute('data-last-success');
+  await page.click('#refresh-now');
+  await held.pending;
+  await page.click('#refresh-now');
+  await page.waitForFunction(() => document.querySelectorAll('.htmx-request').length === 1);
+  const count = historyReads().length;
+  const selected = await selectWindow(page, 'Totals');
+  await held.release();
+  await ready(page, 3);
+  assert.equal(historyReads().length, count, 'the obsolete queued refresh must not fetch the local zoom again');
+  assert.deepEqual(await axes(plot(page, 'Events')), selected);
+  assert.equal(await page.locator('[data-panel=Events] .panel-body').getAttribute('data-last-success'), previous);
+  assert.equal(await page.locator('#refresh-now').getAttribute('aria-busy'), null);
+});
+
+test('dashboard zoom seeds the calendar from precise bounds and keeps overrides through rejected and accepted Apply', async t => {
+  const page = await open(t, selected + shared + '&p.Other.range=1h', {timezoneId: 'Asia/Kolkata'});
+  await showGraphs(page);
+  const url = page.url(), count = historyReads().length, before = await page.evaluate(() => history.length);
+  await page.selectOption('#dashboard-range', 'custom');
+  assert.equal(await page.locator('#absolute-from').inputValue(), '2026-01-01T05:36:42');
+  assert.equal(await page.locator('#absolute-to').inputValue(), '2026-01-01T06:19:17');
+  await page.fill('#absolute-to', '');
+  await page.click('#absolute-range button');
+  assert.ok(await page.locator('#absolute-to[aria-invalid=true]').isVisible());
+  assert.equal(page.url(), url);
+  assert.equal(historyReads().length, count);
+  assert.deepEqual(await axes(plot(page, 'Other')), [zoomStart, zoomEnd]);
+  await page.fill('#absolute-to', '2026-01-01T06:15');
+  await page.click('#absolute-range button');
+  await ready(page, 3);
+  assert.equal(await page.evaluate(() => history.length), before + 1);
+  const params = new URL(page.url()).searchParams;
+  assert.equal(params.has('zoom.from'), false);
+  assert.equal(params.get('from'), zoomStart);
+  assert.equal(params.get('to'), '2026-01-01T00:45:00Z');
+  assert.deepEqual(await axes(plot(page, 'Totals')), [zoomStart, '2026-01-01T00:45:00Z']);
+  assert.deepEqual(historyReads().slice(count).map(r => r.kind).sort(), ['dynamic', 'point', 'point'],
+    'Apply refreshes inheriting charts even inside complete dynamic coverage');
+  assert.deepEqual(await ranges(page), ['1h', 'inherit', 'inherit']);
+  assert.ok(await page.locator('#dashboard-reset').isHidden());
+  assert.ok(await page.locator('[data-panel=Other] .nodata').isVisible());
+});
+
+test('dashboard zoom keeps the open draft and its untouched fractional bound through a preset change', async t => {
+  const page = await open(t, '/agents/default/?range=3h&refresh=off' + shared, {timezoneId: 'UTC'});
+  await showGraphs(page);
+  await page.selectOption('#dashboard-range', 'custom');
+  await page.fill('#absolute-to', '2026-01-01T00:35:06');
+  await page.selectOption('#dashboard-range', '1h');
+  await ready(page, 3);
+  assert.ok(await page.locator('#absolute-range').isHidden());
+  assert.equal(new URL(page.url()).searchParams.get('range'), '1h');
+  await page.selectOption('#dashboard-range', 'custom');
+  assert.equal(await page.locator('#absolute-from').inputValue(), '2026-01-01T00:06:42');
+  assert.equal(await page.locator('#absolute-to').inputValue(), '2026-01-01T00:35:06');
+  await page.click('#absolute-range button');
+  await ready(page, 3);
+  const params = new URL(page.url()).searchParams;
+  assert.deepEqual([params.get('from'), params.get('to')], [zoomStart, '2026-01-01T00:35:06Z']);
+  assert.deepEqual(await axes(plot(page, 'Events')), [zoomStart, '2026-01-01T00:35:06Z']);
+});
+
+test('dashboard zoom restores the original fixed calendar on Reset and exits for the original preset', async t => {
+  const page = await open(t, selected, {timezoneId: 'UTC'});
+  await showGraphs(page);
+  const first = await selectWindow(page, 'Events');
+  assert.ok(await page.locator('#absolute-range').isVisible(), 'an open calendar stays in place during zoom');
+  assert.deepEqual(await page.locator('#absolute-range input').evaluateAll(inputs => inputs.map(input => input.valueAsNumber)),
+    first.map(time => Math.floor(Date.parse(time) / 1000) * 1000));
+  await page.selectOption('#dashboard-range', 'custom');
+  await page.fill('#absolute-from', '');
+  const second = await selectWindow(page, 'Totals');
+  assert.notDeepEqual(first, second);
+  assert.ok(await page.locator('#absolute-range').isVisible());
+  await page.selectOption('#dashboard-range', 'custom');
+  assert.ok(await page.locator('#absolute-from').inputValue());
+  await page.click('#dashboard-reset');
+  await ready(page, 3);
+  assert.ok(await page.locator('#absolute-range').isVisible());
+  assert.equal(await page.locator('#absolute-from').inputValue(), '2026-01-01T00:00');
+  assert.equal(await page.locator('#absolute-to').inputValue(), '2026-01-01T01:00');
+  await page.goto(fixture.origin + '/agents/default/?range=3h&p.Events.range=15m&refresh=off' + shared);
+  await showGraphs(page);
+  assert.ok(await page.locator('#absolute-range').isHidden());
+  await page.selectOption('#dashboard-range', '3h');
+  await ready(page, 3);
+  assert.equal(new URL(page.url()).searchParams.has('zoom.to'), false);
+  assert.deepEqual(await ranges(page), ['inherit', 'inherit', '15m']);
+  assert.equal(await page.locator('.panel-range:disabled').count(), 0);
+  assert.ok(await page.locator('#absolute-range').isHidden());
+  await page.selectOption('#dashboard-range', 'custom');
+  assert.equal(await page.locator('#absolute-from').inputValue(), '', 'a hidden calendar keeps its pre-zoom draft');
+  assert.equal(await page.locator('#absolute-to').inputValue(), '');
+});
+
+test('dashboard zoom Reset reopens an unapplied calendar draft over a rolling range after nested drags', async t => {
+  const page = await open(t, '/agents/default/?range=3h&refresh=5s&p.Totals.from=' + from + '&p.Totals.to=' + to,
+    {timezoneId: 'UTC'});
+  await page.selectOption('#dashboard-range', 'custom');
+  await page.fill('#absolute-from', '2026-01-01T00:05:06');
+  await page.fill('#absolute-to', '2026-01-01T00:45:07');
+  const original = page.url();
+  await page.click(activity + ' summary');
+  await ready(page, 2);
+  await selectWindow(page, 'Totals');
+  await ready(page, 2);
+  await selectWindow(page, 'Events');
+  const count = historyReads().length;
+  await page.click('#dashboard-reset');
+  await ready(page, 2);
+  assert.equal(page.url(), original);
+  assert.equal(await page.locator('#refresh-cadence').inputValue(), 'off');
+  const rolling = historyReads().slice(count).find(r => r.kind === 'dynamic');
+  assert.equal(Date.parse(rolling.to) - Date.parse(rolling.from), 10800000);
+  assert.equal(await page.locator('#dashboard-range').inputValue(), 'custom');
+  assert.ok(await page.locator('#absolute-range').isVisible());
+  assert.equal(await page.locator('#absolute-from').inputValue(), '2026-01-01T00:05:06');
+  assert.equal(await page.locator('#absolute-to').inputValue(), '2026-01-01T00:45:07');
+
+  await selectWindow(page, 'Totals');
+  await page.reload();
+  await page.click('#dashboard-reset');
+  assert.equal(await page.locator('#dashboard-range').inputValue(), '3h');
+  assert.ok(await page.locator('#absolute-range').isHidden());
+});
+
+test('dashboard zoom retains scheduled refresh and accessible Reset at narrow widths', async t => {
+  const page = await newPage(t);
+  await page.clock.install();
+  await page.goto(fixture.origin + selected.replace('off', '5s'));
+  await page.click(activity + ' summary');
+  await ready(page, 2);
+  const selectedBounds = await selectWindow(page, 'Events');
+  assert.equal(await page.locator('#refresh-cadence').inputValue(), '5s');
+  const banner = page.waitForResponse(r => new URL(r.url()).pathname === '/agents/default/banner');
+  await page.clock.fastForward(5000);
+  await banner;
+  await ready(page, 2);
+  assert.deepEqual(historyReads().slice(2).map(r => [r.from, r.to]), [selectedBounds, selectedBounds]);
+  for (const width of [900, 560, 390, 320]) {
+    await page.setViewportSize({width, height: 800});
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), width);
+    for (const id of ['dashboard-range', 'toggle-categories', 'dashboard-reset', 'refresh-cadence', 'refresh-now']) {
+      const rect = await page.locator('#' + id).boundingBox();
+      assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width, id + ' at ' + width);
+    }
+  }
+  await page.selectOption('#dashboard-range', 'custom');
+  assert.equal(await page.locator('#refresh-cadence').inputValue(), 'off');
+  await page.locator('#dashboard-reset').press('Enter');
+  await ready(page, 2);
+  assert.deepEqual(await axes(plot(page, 'Events')), [from, to]);
+});
+
+test('dashboard zoom cannot be revived by dropping a malformed duplicate or refreshing a standalone tab', async t => {
+  const page = await open(t, selected + shared + '&zoom%2Efrom=%zz');
+  await page.click(activity + ' summary');
+  await ready(page, 2);
+  assert.equal(await page.locator('.panel-range:disabled').count(), 0);
+  assert.deepEqual(await axes(plot(page, 'Totals')), [from, to]);
+  await page.goto(fixture.origin + selected.replace('/?', '/chart?panel=Totals&') + shared);
+  assert.deepEqual(await axes(plot(page, 'Totals')), [from, to]);
+  await refresh(page);
+  assert.deepEqual(await axes(plot(page, 'Totals')), [from, to]);
 });
 
 test('a row opened while app.js is pending loads once after initialization', async t => {

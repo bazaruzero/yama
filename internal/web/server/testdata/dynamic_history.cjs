@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {after, before, beforeEach, test: nodeTest} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const {showGraphs} = require('./dashboard_fixture.cjs');
+const {showGraphs, dragChart} = require('./dashboard_fixture.cjs');
 const {family, first, second, from, to, times, view, sample, snapshot, launch} = require('./dynamic_fixture.cjs');
 
 const field = 'p.Wait activity.dynamic_series';
@@ -26,7 +26,11 @@ const chip = (page, name) => body(page).locator(`button[data-series=${JSON.strin
 const link = page => panel(page).locator('.chart-open');
 const params = page => new URL(page.url()).searchParams;
 const format = time => time.replace('.000Z', 'Z');
-const bounds = page => [params(page).get(prefix + 'from'), params(page).get(prefix + 'to')];
+function bounds(page) {
+  const url = new URL(page.url());
+  const scope = url.pathname.endsWith('/chart') ? prefix : 'zoom.';
+  return [url.searchParams.get(scope + 'from'), url.searchParams.get(scope + 'to')];
+}
 const dynamicRequests = () => fixture.requests.filter(request => request.kind === 'dynamic');
 const urlField = (key, value) => new URLSearchParams([[key, value]]).toString();
 const selected = page => body(page).locator('button[aria-pressed=true]').evaluateAll(nodes => nodes.map(node => node.dataset.series));
@@ -80,18 +84,8 @@ function refresh(page) {
   return page.getByRole('button', {name: 'Refresh', exact: true}).click();
 }
 
-async function drag(page, start, end, target = chart(page)) {
-  await target.scrollIntoViewIfNeeded();
-  const locations = await target.evaluate((svg, fractions) => {
-    const {plotLeft, plotRight, plotTop, plotBottom} = svg.dataset;
-    const surface = (window.YamaChartLayout?.surface(svg) ?? svg).getScreenCTM();
-    return fractions.map(fraction => new DOMPoint(Number(plotLeft) + (Number(plotRight) - Number(plotLeft)) * fraction,
-      (Number(plotTop) + Number(plotBottom)) / 2).matrixTransform(surface).toJSON());
-  }, [start, end]);
-  await page.mouse.move(locations[0].x, locations[0].y);
-  await page.mouse.down();
-  await page.mouse.move(locations[1].x, locations[1].y, {steps: 4});
-  await page.mouse.up();
+function drag(page, start, end, target = chart(page)) {
+  return dragChart(page, target, start, end);
 }
 
 const observations = page => chart(page).locator('.hit').evaluateAll(nodes => nodes.map(({dataset}) =>
@@ -274,7 +268,7 @@ test('without columns, the standard charts round mean values in both renderers',
   await checkMeans();
   const requests = engine.requests.length;
   await drag(page, 0.08, 0.65);
-  await drag(page, 0.08, 0.65, named.locator('svg.chart'));
+  assert.deepEqual(await named.locator('svg.chart').evaluate(svg => [svg.dataset.from, svg.dataset.to]), bounds(page));
   await checkMeans();
   assert.equal(engine.requests.length, requests, 'local zoom uses the original samples');
 });
@@ -666,7 +660,7 @@ test('local zoom ending on an empty snapshot shows dashes for all current readin
   };
 
   await drag(page, 0.08, 0.73);
-  await page.waitForURL(url => url.searchParams.has(prefix + 'to'));
+  await page.waitForURL(url => url.searchParams.has('zoom.to'));
   assert.ok(Date.parse(bounds(page)[1]) >= Date.parse(times[3]));
   assert.ok(Date.parse(bounds(page)[1]) < Date.parse(times[4]));
   assert.deepEqual(await observations(page), expectedObservations(sample.slice(0, 4)));
@@ -989,7 +983,7 @@ test('source transition freezes dynamic and ordinary panels before a late old-so
   assert.equal(params(page).get('source'), second.source_id);
   await showGraphs(page);
   assert.deepEqual(await selected(page), ['CPU', 'Timeout']);
-  assert.deepEqual(bounds(page), [new URL(zoomed).searchParams.get(prefix + 'from'), new URL(zoomed).searchParams.get(prefix + 'to')]);
+  assert.deepEqual(bounds(page), [new URL(zoomed).searchParams.get('zoom.from'), new URL(zoomed).searchParams.get('zoom.to')]);
   assert.deepEqual(new Set((await observations(page)).map(row => row[2])), new Set([9, 3]));
   await followHistory(page, 'goBack');
   assert.equal(params(page).get('source'), first.source_id);
@@ -1170,8 +1164,9 @@ test('dense family lines fetch original readings on close zoom', async t => {
   const requests = () => engine.requests.filter(r => r.kind === 'dynamic');
   const before = requests().length;
   await fetchPanel(page, () => drag(page, 0.01, 0.22));
-  assert.equal(requests().length, before + 1);
-  assert.deepEqual([requests().at(-1).from, requests().at(-1).to], bounds(page));
+  await page.waitForFunction(() => !document.querySelector('.panel-body.htmx-request'));
+  assert.equal(requests().length, before + 2, 'both the line and stacked panels lack complete originals');
+  for (const read of requests().slice(before)) assert.deepEqual([read.from, read.to], bounds(page));
   assert.notEqual(await chart(page).getAttribute('data-resolution'), 'interval');
   const readings = (await observations(page)).map(([stamp, ...values]) => [Date.parse(stamp), ...values]);
   assert.deepEqual(readings, expectedObservations(originals).map(([stamp, ...values]) => [Date.parse(stamp), ...values]));
@@ -1180,7 +1175,7 @@ test('dense family lines fetch original readings on close zoom', async t => {
 
   await divider(page).click();
   await chip(page, 'monitoring').click();
-  assert.equal(requests().length, before + 1);
+  assert.equal(requests().length, before + 2);
   assert.deepEqual(await selected(page), ['monitoring']);
   assert.equal(await linePaths(page).count(), 3, 'local isolation should keep the three individual monitoring marks');
   assert.deepEqual(await lineColors(page), {monitoring: colors.monitoring});

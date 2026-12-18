@@ -8,6 +8,7 @@ const path = require('node:path');
 const {before, beforeEach, test} = require('node:test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {dragChart} = require('./dashboard_fixture.cjs');
 const {descriptor, fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
 
 const host = '127.0.0.1';
@@ -435,6 +436,81 @@ async function activate(page, index = 0, action = control => control.click()) {
   assert.ok(await drawer.isVisible(), 'history opens immediately');
   return drawer;
 }
+
+test('dashboard zoom and Reset preserve long-table scroll and restore the focused row after a drag', async t => {
+  const page = await open(t);
+  const scroll = page.locator(panel + ' .table-scroll');
+  const top = () => scroll.evaluate(el => el.scrollTop);
+  const row = trigger(page, 7);
+  await row.focus();
+  await scroll.evaluate(el => { el.scrollTop = 152; });
+  assert.equal(await top(), 152);
+  await dragChart(page, page.locator('[data-panel=Sessions] svg.chart'), 0.14, 0.88);
+  await settled(page);
+  const afterZoom = await top();
+  const restoredFocus = await focused(row);
+  await scroll.evaluate(el => { el.scrollTop = 167; });
+  await page.click('#dashboard-reset');
+  await settled(page);
+  assert.deepEqual([afterZoom, await top()], [152, 167]);
+  assert.ok(restoredFocus);
+  assert.deepEqual(historyRequests(), []);
+});
+
+test('dashboard zoom coordinates ungrouped charts, overridden table snapshots and on-demand history', async t => {
+  const panels = [graphs[0], {...graphs[1], metric: 'tx.commits'}, graphs[4]].map(g => ({...g, category: false}));
+  const page = await open(t, {panels, query: fixed + '&p.State.range=3h&p.Other.range=15m'});
+  const table = page.locator(panel);
+  const before = await page.evaluate(() => history.length);
+  requests.length = 0;
+  await dragChart(page, page.locator('[data-panel=Sessions] svg.chart'), 0.14, 0.88);
+  await settled(page);
+  const query = new URL(page.url()).searchParams;
+  const selected = [query.get('zoom.from'), query.get('zoom.to')];
+  assert.equal(await page.evaluate(() => history.length), before + 1);
+  assert.deepEqual(await page.locator('[data-panel=Other] svg.chart').evaluate(svg => [svg.dataset.from, svg.dataset.to]), selected);
+  assert.ok(await page.locator('[data-panel=Sessions] .nodata').isVisible(), 'covered empty window reuses originals');
+  assert.deepEqual(requests.map(r => [r.kind, r.source, r.to]).sort(), [
+    ['data', fixtureSource.source_id, selected[1]], ['latest', fixtureSource.source_id, selected[1]],
+  ]);
+  assert.equal(requests.find(r => r.kind === 'data').from, selected[0]);
+  assert.equal(await table.locator('.table-cutoff time').getAttribute('datetime'), selected[1]);
+  assert.ok(await table.locator('.panel-range').isDisabled());
+  assert.equal(await table.locator('.zoom-reset').count(), 0);
+  const link = new URL(await table.locator('.chart-open').getAttribute('href'), page.url()).searchParams;
+  assert.deepEqual([link.get('p.State.from'), link.get('p.State.to')], selected);
+  assert.equal(link.get('p.State.zoomBack'), 'range=3h');
+  const drawer = await activate(page);
+  await records(drawer).first().waitFor();
+  assert.deepEqual(await bounds(drawer), selected);
+  assert.deepEqual(historyRequests().map(r => [r.from, r.to]), [selected]);
+  await close(drawer).click();
+  await page.click('[data-panel=Sessions] .zoom-reset');
+  await settled(page);
+  assert.equal(await table.locator('.panel-range').inputValue(), '3h');
+  assert.equal(historyRequests().length, 1);
+});
+
+test('dashboard zoom removes obsolete readings on failed chart and table requests and allows retry', async t => {
+  const page = await open(t, {panels: [graphs[0], {...graphs[1], metric: 'tx.commits'}, graphs[4]],
+    query: fixed + '&p.Other.range=1h'});
+  for (const name of ['Other', 'State']) {
+    await page.route(url => url.pathname === prefix + 'panels/' + name, route => route.fulfill({status: 503}), {times: 1});
+  }
+  await dragChart(page, page.locator('[data-panel=Sessions] svg.chart'), 0.18, 0.83);
+  await settled(page);
+  assert.equal(await page.locator('.panel-body .error:visible').count(), 2);
+  assert.equal(await page.locator('.metric-table, .table-cutoff:visible, [data-panel=Other] .hit').count(), 0);
+  assert.ok(await page.locator('[data-panel=Sessions] .nodata').isVisible());
+  const query = new URL(page.url()).searchParams;
+  await page.click('#refresh-now');
+  await settled(page);
+  assert.equal(await page.locator('.panel-body .error').count(), 0);
+  assert.equal(await page.locator('.table-cutoff time').getAttribute('datetime'), query.get('zoom.to'));
+  for (const svg of await page.locator('svg.chart').all()) {
+    assert.deepEqual(await svg.evaluate(svg => [svg.dataset.from, svg.dataset.to]), [query.get('zoom.from'), query.get('zoom.to')]);
+  }
+});
 
 test('keyboard inspection keeps nanosecond bounds, repetitions and the type switch between 25 and 1', async t => {
   const query = new URLSearchParams({range: '3h', refresh: 'off', 'p.State.from': from, 'p.State.to': to});

@@ -236,7 +236,7 @@ test('local empty zoom keeps the named series open and matches a fetched fixed r
   assert.equal(await quiet.locator('.legend-chip .missing').count(), 4);
   assert.equal(await stamp(page), before);
   const params = new URL(page.url()).searchParams, ticks = await endpoints(quiet);
-  assert.deepEqual(ticks.map(([time]) => time), [params.get('p.Quiet.from'), params.get('p.Quiet.to')]);
+  assert.deepEqual(ticks.map(([time]) => time), [params.get('zoom.from'), params.get('zoom.to')]);
   assert.equal(reads(), 4);
   await page.reload();
   await showGraphs(page);

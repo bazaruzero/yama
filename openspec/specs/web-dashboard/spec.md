@@ -12,7 +12,7 @@ The vertical chart domain SHALL reserve at least eight percent of the observed v
 - **THEN** its upper tick is above 2 and its reported maximum remains 2
 
 ### Requirement: Decimal chart summaries and range mean
-Tooltip and legend values SHALL display large numbers in full decimal notation. For recorded metric values, the current, minimum, maximum and tooltip displays SHALL retain their existing precision. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible named series or dynamic category with readings SHALL show its minimum, maximum and arithmetic mean over its own observations within the effective panel range, before display averaging. A named rate series SHALL use valid unrounded rates from pairs inside that range. A stacked series SHALL use its individual values, independent of the other layers. A measured zero SHALL count. A named series with no usable observations SHALL have no numeric range statistics. The effective range SHALL use the panel override when present and otherwise the dashboard selection. Means SHALL display two decimal places, with halfway values rounded away from zero. Out-of-range readings and missing observations SHALL NOT contribute.
+Tooltip and legend values SHALL display large numbers in full decimal notation. For recorded metric values, the current, minimum, maximum and tooltip displays SHALL retain their existing precision. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible named series or dynamic category with readings SHALL show its minimum, maximum and arithmetic mean over its own observations within the effective panel range, before display averaging. A named rate series SHALL use valid unrounded rates from pairs inside that range. A stacked series SHALL use its individual values, independent of the other layers. A measured zero SHALL count. A named series with no usable observations SHALL have no numeric range statistics. The effective range SHALL use the active dashboard zoom first, then a valid panel override, then the dashboard selection. Means SHALL display two decimal places, with halfway values rounded away from zero. Out-of-range readings and missing observations SHALL NOT contribute.
 
 #### Scenario: Large current value
 - **WHEN** a visible series has a current value of 1809010
@@ -358,7 +358,6 @@ For a graph with columns and `transparency: 100`, the frontend SHALL keep the pa
 - **WHEN** resize or refresh leaves a stationary pointer over an inspectable part of a chart
 - **THEN** the horizontal guide stays at the pointer level and spans the current plot width, and the vertical guide aligns to the time selected by the current plot
 
-
 #### Scenario: Dense window
 - **WHEN** a panel displays 360 samples
 - **THEN** its raw curve is continuous without per-sample dots and the operator can inspect an individual reading
@@ -432,7 +431,7 @@ The dashboard SHALL display axis labels and inspected sample times in the viewin
 - **THEN** each timestamp uses the offset applicable at its own instant
 
 ### Requirement: Shareable time range selection
-The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Each valid panel selection SHALL override the global selection. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Absent or invalid dashboard selections SHALL use the rolling fifteen-minute default. Absent or invalid panel overrides SHALL inherit the dashboard selection. The dashboard SHALL also offer an absolute calendar form that applies both fixed bounds in one action. Invalid form submissions SHALL preserve the last applied range and URL. The URL SHALL reproduce the current selections across navigation, sharing and reload.
+The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets globally and per panel, applying user changes immediately without a full-page reload. Outside dashboard zoom each valid panel selection SHALL override the global selection. A valid dashboard zoom SHALL temporarily override both. Each scope SHALL accept a rolling preset or fixed increasing timestamp pair. Absent or invalid dashboard selections SHALL use the rolling fifteen-minute default. Absent or invalid panel overrides SHALL inherit the dashboard selection. The dashboard SHALL also offer an absolute calendar form that applies both fixed bounds in one action. Invalid form submissions SHALL preserve the last applied range and URL. The URL SHALL reproduce the current selections across navigation, sharing and reload.
 
 #### Scenario: Default range
 - **WHEN** a dashboard or standalone chart opens without a valid dashboard range
@@ -464,7 +463,7 @@ The dashboard SHALL offer 1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h and 24h presets glob
 - **AND** selecting **Custom period** again reopens the calendar with those draft values
 
 #### Scenario: Choosing the already applied preset hides the calendar
-- **WHEN** the operator selects the already applied standard preset while the calendar is open
+- **WHEN** the operator selects the already applied standard preset while the calendar is open without dashboard zoom
 - **THEN** the calendar closes without changing the applied range, charts, URL, or history or issuing a request
 
 #### Scenario: Open the custom period form from Dashboard range
@@ -546,11 +545,11 @@ The dashboard SHALL derive the local update timestamp from the oldest last succe
 - **THEN** the last successful timestamp stays visible
 
 ### Requirement: Panel-local drag zoom
-The dashboard SHALL allow a desktop mouse drag inside a chart plot to select a fixed sub-period and immediately re-render that panel. It SHALL reuse loaded original samples without a request when every visible series has explicit complete coverage of the selected inclusive period. Completeness SHALL identify the interval for which all original samples were loaded; the first and last sample timestamps alone SHALL NOT establish it. Averaged intervals SHALL NOT establish original coverage. If any visible series lacks verified complete originals for the selected bounds, including when only interval means are available, the panel SHALL fetch the exact inclusive period through the existing frontend path.
+A desktop mouse drag inside a chart plot SHALL select a fixed sub-period. On the dashboard it SHALL initiate shared zoom. On a standalone chart it SHALL remain local to that chart. Each displayed chart SHALL independently reuse loaded original samples without a request when every visible series has explicit complete coverage of the selected inclusive period. Completeness SHALL identify the interval for which all original samples were loaded; the first and last sample timestamps alone SHALL NOT establish it. Averaged intervals SHALL NOT establish original coverage. If any visible series lacks verified complete originals for the selected bounds, including when only interval means are available, the panel SHALL fetch the exact inclusive period through the existing frontend path.
 
 Each local or fetched zoom SHALL re-evaluate both drawing limits on the original data in its own selected bounds. A selection within both limits SHALL use raw timestamp and value inspection. A still-dense selection SHALL compute means from its own original observations at the appropriate interval width. The scale SHALL fit the displayed values and the legend SHALL use original measurements. A completely covered period with zero readings SHALL show the usual no-data state without fetching. A local redraw SHALL preserve the last successful fetch timestamp. Reset SHALL restore the original range and fetch it unless a dynamic panel can restore a fixed period from complete verified original coverage. Manual and automatic refresh SHALL continue retrieving data for the currently selected bounds.
 
-The selected bounds SHALL persist in the URL and browser history. Other panel selections and series visibility SHALL remain intact. Accidental drags shorter than eight screen pixels and releases outside the plot SHALL leave the view unchanged. A refresh SHALL NOT replace the plot during a gesture, and a superseded response SHALL NOT overwrite a completed local zoom.
+The selected bounds SHALL persist in the URL and browser history. The underlying panel selections and series visibility SHALL remain intact. Accidental drags shorter than eight screen pixels and releases outside the plot SHALL leave the view unchanged. A refresh SHALL NOT replace the plot during a gesture, and a superseded response SHALL NOT overwrite a completed local zoom.
 
 #### Scenario: Precise drill-down
 - **WHEN** a viewer drags over five minutes within a day of second-resolution readings
@@ -558,8 +557,8 @@ The selected bounds SHALL persist in the URL and browser history. Other panel se
 
 #### Scenario: Complete hour reused without polling
 - **WHEN** polling is paused and a viewer selects five minutes within an hour for which all visible series have complete original samples
-- **THEN** the panel redraws with zero network requests, the same scale and summaries as rendering those original samples for the selected bounds, and hover identifies the original sample time and value
-- **AND** the selected bounds create one history entry while other panel ranges and series selections remain intact
+- **THEN** that panel redraws without making any network requests of its own, the same scale and summaries as rendering those original samples for the selected bounds, and hover identifies the original sample time and value
+- **AND** the selected bounds create one history entry while underlying range preferences and series selections remain intact
 
 #### Scenario: Incomplete visible series
 - **WHEN** any visible series offers only interval means or has partial, unknown, missing or invalid original coverage for the selection
@@ -578,7 +577,7 @@ The selected bounds SHALL persist in the URL and browser history. Other panel se
 - **THEN** local rendering retains those original readings and computes summaries without rounding timestamp comparisons to milliseconds
 
 #### Scenario: Reset and history
-- **WHEN** the viewer resets a zoomed panel
+- **WHEN** the viewer resets a zoomed standalone panel
 - **THEN** the panel returns to its prior range at the appropriate detail, evaluating a restored rolling range at the new request time, and Back can restore the zoomed period
 - **AND** a dynamic panel can restore a fixed period locally when its complete original snapshots still cover those bounds
 
@@ -625,7 +624,7 @@ On panels configured with multiple named metric series, a plain legend-chip clic
 - **THEN** it retains the selected metrics, colors, fixed bounds and local timestamps
 
 ### Requirement: Absolute calendar time selection
-The dashboard SHALL provide labeled calendar and time inputs for the start and end of an absolute dashboard period, supporting one-second precision and displaying the browser timezone beside the inputs. Draft edits SHALL leave the applied charts and URL unchanged. A successful Apply SHALL record the resolved instants in the existing RFC 3339 `from` and `to` URL parameters, create one browser history entry, and immediately refresh only inheriting panels. Existing panel overrides, series selections, zoom reset state, refresh cadence, and unrelated URL parameters SHALL be preserved. A fixed URL SHALL populate the inputs in the viewing browser's local time. Leaving a populated bound unchanged SHALL preserve its exact original instant, including fractional seconds.
+The dashboard SHALL provide labeled calendar and time inputs for the start and end of an absolute dashboard period, supporting one-second precision and displaying the browser timezone beside the inputs. Draft edits SHALL leave the applied charts and URL unchanged. A successful Apply SHALL record the resolved instants in the existing RFC 3339 `from` and `to` URL parameters, create one browser history entry, and immediately refresh inheriting panels. Outside dashboard zoom, overrides SHALL require no redraw. On exiting dashboard zoom, the dashboard SHALL also restore overridden panels to their individual periods. Existing panel overrides, series selections, panel zoom reset state, refresh cadence, and unrelated URL parameters SHALL be preserved. A fixed URL SHALL populate the inputs in the viewing browser's local time. Leaving a populated bound unchanged SHALL preserve its exact original instant, including fractional seconds.
 
 If the absolute period form detects a change to the browser's IANA timezone while editing or applying a draft, it SHALL display the current browser timezone and inline reload guidance. It SHALL reject Apply until reload, even if the browser returns to the previous timezone. Rejected submissions SHALL preserve the applied range, URL, history, and charts and issue no requests.
 
@@ -647,7 +646,7 @@ If the absolute period form detects a change to the browser's IANA timezone whil
 - **AND** switching back to UTC after the form detects the change still requires reload before applying
 
 #### Scenario: Draft and panel overrides
-- **WHEN** the operator edits both calendar fields and then applies a valid period while another panel has its own range and series selection
+- **WHEN** outside dashboard zoom the operator edits both calendar fields and then applies a valid period while another panel has its own range and series selection
 - **THEN** draft editing issues no requests, Apply adds one history entry, and the overridden panel retains its range and series selection without a redraw caused by Apply
 
 #### Scenario: Missing or non-increasing bounds
@@ -1240,7 +1239,7 @@ Adjacent cards in one two-column dashboard row SHALL align their plot areas, tim
 
 ### Requirement: Grouped agent directory
 
-A bare GET / SHALL show the grouped agent directory for any positive number of agents. The frontend SHALL render configured information and usable links immediately without waiting on agent requests. It SHALL show the frontend hostname and bound port, agent names, optional descriptions, agent endpoints, health, PostgreSQL sources and environments in the existing warm theme. The table columns SHALL appear in this order — Agent, Environment, Agent endpoint, Metrics source, Status. Missing or blank group labels SHALL belong to Default. Groups SHALL open independently, support expand and collapse all and expose agent and health totals while closed. Start with all groups collapsed and sort by group and agent name. All agents SHALL remain selectable, including during checks and outages.
+A bare GET / SHALL show the grouped agent directory for any positive number of agents. The frontend SHALL render configured information and usable links immediately without waiting on agent requests. It SHALL show the frontend hostname and bound port, agent names, optional descriptions, agent endpoints, health, PostgreSQL sources and environments in the existing warm theme. The table columns SHALL appear in this order — Agent, Environment, Agent endpoint, Agent status, Metrics source. Each row SHALL match the column order. Agent status SHALL describe the result of the agent API check. Missing or blank group labels SHALL belong to Default. Groups SHALL open independently, support expand and collapse all and expose agent and health totals while closed. Start with all groups collapsed and sort by group and agent name. All agents SHALL remain selectable, including during checks and outages.
 
 Search SHALL match names, descriptions, endpoints and sources without case sensitivity. Users SHALL be able to combine search with group, environment and All, UP or DOWN filters, sort within groups, clear filters and distinguish empty results. Filter edits SHALL reveal matching groups. Check results SHALL respect the current controls and disclosure choices. Keyboard, pointer and narrow displays SHALL support selection and readable addresses.
 
@@ -1286,6 +1285,11 @@ The directory SHALL group the YAMA logo, Agents title, Web UI address, last chec
 - **THEN** the available controls and full frontend address remain readable and accessible
 - **AND** clearing the search and clearing all filters remain distinct actions
 - **AND** a phone user retains access to sorting when results exist
+
+#### Scenario: Compare an agent check with its database address
+- **WHEN** the operator expands a group on the Agents page
+- **THEN** the fourth column is Agent status and the last data column is Metrics source
+- **AND** each header sorts its corresponding values and remains aligned with its cells as check results arrive
 
 ### Requirement: Directory agent availability
 
@@ -1536,3 +1540,84 @@ The dashboard SHALL report latest and history operations through its existing ag
 #### Scenario: Missing or failed rows
 - **WHEN** the source confirms missing data, a read fails repeatedly, or an operation later succeeds
 - **THEN** expected absence creates no failure, repeats are limited to once a minute and a later complete success recovers only the relevant incident
+
+### Requirement: Synchronized dashboard zoom
+
+The dashboard SHALL apply one fixed inclusive interval to every chart and
+table in the current dashboard on a valid mouse release. It SHALL use the
+same exact instants from the originating chart regardless of panel width,
+original period, category, series, chart type or data availability. It SHALL
+update the displayed panels immediately, leave category disclosure unchanged
+and load closed panels for the effective interval only when opened. A cached
+result for a different period SHALL NOT appear as the selected one. An
+individual failed load SHALL NOT undo other panels' selection. The existing
+source checks, series visibility, legend state, compact labels and cadence
+SHALL be preserved. Manual and scheduled refresh SHALL retain the bounds.
+
+During zoom, **Dashboard range** SHALL show **Fixed period** and remain
+usable. Every **Panel range** SHALL be disabled and display **Fixed period**.
+The header and every dashboard chart SHALL offer an accessible **Reset**
+for the entire dashboard. A table SHALL retain the shared selection without
+a chart gesture or panel Reset. Reset SHALL remove the temporary selection,
+restore all prior range choices and re-enable the individual selectors.
+A newly chosen dashboard preset or an accepted calendar period SHALL end
+zoom and replace only the underlying dashboard selection. Each chart's
+independent controls SHALL resume their usual behavior on exit.
+
+A dashboard zoom SHALL be shareable as one increasing fixed pair
+`zoom.from` and `zoom.to` under the normal fixed range validity rules.
+The URL SHALL retain the original dashboard and panel choices. Invalid,
+duplicate, incomplete or conflicting zoom fields SHALL have no effect.
+Each completed drag or shared Reset SHALL add one history entry. A standalone
+link SHALL reproduce its effective range, source, display choices and
+individual reset destination independently of the dashboard.
+
+#### Scenario: Compare sessions and vacuum
+- **WHEN** two of three sections are open and the operator selects 14:05 to 14:12 in Sessions
+- **THEN** all charts and tables in both open sections and above the categories show the selected period despite any overrides
+- **AND** a table shows the last recorded value through 14:12 and opening its history uses both selected boundaries
+
+#### Scenario: Open more panels after zoom
+- **WHEN** an operator with polling off opens previously hidden sections after one or more selections
+- **THEN** no request for a closed section preceded its opening and every newly displayed panel uses the latest exact period
+- **AND** opening all or closing and reopening a section preserves the selection and permits reuse of unchanged matching results
+
+#### Scenario: Different data coverage
+- **WHEN** one chart has complete originals, another only interval means and a third fails to load
+- **THEN** the first redraws locally, the second requests the selected bounds and the third remains recoverable without misrepresenting the old window
+- **AND** late responses cannot replace the selection and a covered empty chart retains the selected axis and shared Reset
+
+#### Scenario: Nested investigation and reset from either location
+- **WHEN** the original dashboard uses Last 3h, individual panels use Last 15m and an absolute range, and the operator makes two drags on different charts
+- **THEN** all panels use the second period and individual range changes are unavailable
+- **AND** activating Reset on any chart or in the header restores the original three choices at once, reevaluating rolling periods at request time
+
+#### Scenario: Choose another period
+- **WHEN** the operator selects a preset, including the original preset, or applies a valid calendar period while zoomed
+- **THEN** the shared selection ends and inheriting panels use the new period while overridden panels recover their original choices
+- **AND** merely editing or submitting an invalid period leaves the shared selection and reset destinations intact
+
+#### Scenario: Return to an unfinished calendar entry
+- **WHEN** the operator opens Custom period over Last 3h, enters a draft, zooms twice and selects Reset in the same document
+- **THEN** during zoom the calendar stays visible and shows the most recent selection
+- **AND** after Reset the charts return to their original ranges and the open calendar shows the draft that preceded the first zoom
+- **AND** the menu shows Custom period, polling stays paused and the draft remains unapplied
+
+#### Scenario: Reopen a draft after choosing a preset
+- **WHEN** the operator edits one calendar bound during zoom, chooses Last 1h and opens Custom period again
+- **THEN** the calendar retains the edited value and the exact untouched instant, including fractional seconds
+- **AND** the inherited range remains Last 1h until the operator applies a different period
+
+#### Scenario: Inspect a row in a long table
+- **WHEN** the operator scrolls down a table, zooms on a chart and later resets the dashboard
+- **THEN** each table replacement keeps the scroll position from before that action within the available rows
+- **AND** the previous cutoff is hidden while the replacement is pending
+
+#### Scenario: Revisit an investigation
+- **WHEN** the operator uses Back or Forward, reloads or shares the zoomed dashboard
+- **THEN** the exact selected instants and reset destinations are available on the restored page with the usual initially closed categories
+- **AND** opening a standalone chart from the zoomed dashboard permits independent changes and Reset without altering the original tab
+
+#### Scenario: Malformed shared link
+- **WHEN** zoom bounds are missing, duplicated, malformed, non-increasing, too far apart or combined with a zoom preset
+- **THEN** ordinary dashboard and panel choices apply with independent selectors available

@@ -122,6 +122,16 @@ Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
 
+To repeat just the dashboard zoom checks, run the category and table tests
+below. They cover shared intervals, delayed responses, table history and
+restoring the original periods.
+
+```sh
+node --test --test-name-pattern='dashboard zoom' \
+  internal/web/server/testdata/graph_categories.cjs \
+  internal/web/server/testdata/metric_table.cjs
+```
+
 ## Dashboard design tokens
 
 The embedded stylesheet in `internal/web/server/assets/app.css` defines

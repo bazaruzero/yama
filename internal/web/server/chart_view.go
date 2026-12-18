@@ -10,7 +10,7 @@ import (
 
 // chartViewURL keeps the selected panel's state and shared settings intact.
 // The view state resolvers interpret those values on arrival.
-func chartViewURL(name string, q url.Values, filter string) string {
+func chartViewURL(name string, q url.Values, filter string, zoom *timeRange) string {
 	selected := url.Values{"panel": {name}}
 	prefix := "p." + name + "."
 	for _, key := range []string{
@@ -24,6 +24,17 @@ func chartViewURL(name string, q url.Values, filter string) string {
 	}
 	if filter != "" {
 		selected.Set(dynamicFilterKey(name), filter)
+	}
+	if zoom != nil {
+		// A standalone tab owns its own zoom. Its first Reset restores the
+		// panel choice (an empty backup means inherit), even for Last 15m.
+		backup := url.Values{}
+		if override, ok := readRange(q, prefix); ok {
+			override.setFields(backup, "")
+		}
+		selected.Set(prefix+"zoomBack", backup.Encode())
+		selected.Del(prefix + "range")
+		zoom.setFields(selected, prefix)
 	}
 	return "/chart?" + selected.Encode()
 }

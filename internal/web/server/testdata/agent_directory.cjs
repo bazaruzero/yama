@@ -350,6 +350,7 @@ test('failed status requests retain the verified source until the frontend repor
   await page.goto(origin);
   await page.locator('.groupbar').click();
   const primary = row(page, 'primary');
+  const cells = primary.getByRole('cell');
   await label(primary, 'UP');
   const success = new Date((await (await first).json()).last_success).toISOString();
   async function refreshWith(reply) {
@@ -365,12 +366,13 @@ test('failed status requests retain the verified source until the frontend repor
     route => route.fulfill({json: {status: 'UP', source: 'invalid', last_success: 'bad timestamp'}}),
   ]) {
     await refreshWith(failure);
-    assert.match(await primary.innerText(), /fixture.postgres:5432\/observations[\s\S]*Last known · .*\s+DOWN/);
+    assert.equal(await cells.nth(3).innerText(), 'DOWN');
+    assert.match(await cells.nth(4).innerText(), /fixture\.postgres:5432\/observations\s+Last known · \d\d:\d\d:\d\d/);
     assert.equal(await primary.locator('time').getAttribute('datetime'), success);
   }
   // After a restart the server has no verified source for this ID.
   await refreshWith(route => route.fulfill({json: {status: 'DOWN'}}));
-  await label(primary, 'Unavailable');
+  await label(cells.nth(4), 'Unavailable');
   await refreshWith(route => route.abort());
   assert.doesNotMatch(await primary.innerText(), /Last known|fixture.postgres/);
 });
@@ -403,9 +405,11 @@ test('keyboard disclosure, combined filters and counts survive manual checks', a
   await search.fill('BACKUP ' + bad.port);
   assert.deepEqual(await ids(page), ['replica']);
   await label(page, '<b>Backup</b>');
-  const header = await button(page, 'Status').boundingBox();
-  const badge = await row(page, 'replica').locator('.status').boundingBox();
-  assert.ok(Math.abs(header.x - badge.x) < 2, 'status begins under its column header');
+  for (const [name, selector] of [['Agent status', '.status'], ['Metrics source', '.db']]) {
+    const header = await button(page, name).boundingBox();
+    const value = await row(page, 'replica').locator(selector).boundingBox();
+    assert.ok(Math.abs(header.x - value.x) < 2, name + ' begins under its column header');
+  }
   assert.ok(await row(page, 'replica').evaluate(tr => {
     const sheet = getComputedStyle(tr.closest('.sheet'));
     return sheet.overflow === 'clip' || sheet.overflow === 'hidden' ||
@@ -459,14 +463,19 @@ test('the five approved columns sort their own data and reordering keeps a focus
   await page.goto(origin);
   await page.locator('.groupbar').click();
   const headers = page.locator('thead button');
-  assert.deepEqual(await headers.allTextContents(), ['Agent', 'Environment', 'Agent endpoint', 'Metrics source', 'Status']);
+  assert.deepEqual(await headers.allTextContents(), ['Agent', 'Environment', 'Agent endpoint', 'Agent status', 'Metrics source']);
   await button(page, /UP\s*2/).waitFor();
+  const cells = row(page, 'alpha').getByRole('cell');
+  assert.deepEqual(await cells.allInnerTexts(), ['alpha', 'Test', host + ':' + a.port, 'UP', 'zed.test:5432/db']);
+  assert.ok((await cells.nth(4).boundingBox()).width > (await cells.nth(3).boundingBox()).width,
+    'the database address has more room than the status badge');
   const forward = ['alpha', 'beta'], reverse = ['beta', 'alpha'];
-  for (const [column, expected] of [[0, reverse], [1, reverse], [2, a.port < b.port ? forward : reverse], [3, reverse]]) {
+  for (const [column, expected] of [[0, reverse], [1, reverse], [2, a.port < b.port ? forward : reverse], [4, reverse]]) {
     await headers.nth(column).click();
     assert.deepEqual(await ids(page), expected);
   }
-  await headers.nth(4).press('Enter');
+  const status = headers.nth(3);
+  await status.press('Enter');
   assert.deepEqual(await ids(page), forward);
   const gate = Promise.withResolvers();
   t.after(gate.resolve);
@@ -476,10 +485,12 @@ test('the five approved columns sort their own data and reordering keeps a focus
   const link = row(page, 'beta').locator('a');
   await link.focus();
   gate.resolve();
-  await label(row(page, 'beta'), 'DOWN');
+  const betaCells = row(page, 'beta').getByRole('cell');
+  await label(betaCells.nth(3), 'DOWN');
+  await label(betaCells.nth(4), 'alpha.test:5432/db');
   assert.deepEqual(await ids(page), reverse);
   assert.ok(await link.evaluate(el => el === document.activeElement));
-  await headers.nth(4).press('Space');
+  await status.press('Space');
   assert.deepEqual(await ids(page), forward);
 
   const up = button(page, /^UP\b/);

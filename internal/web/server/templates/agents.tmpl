@@ -6,7 +6,7 @@
   <title>YAMA Agents</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
   <link rel="stylesheet" href="/static/app.css?v=metric-table-1">
-  <link rel="stylesheet" href="/static/agents.css?v=4">
+  <link rel="stylesheet" href="/static/agents.css?v=5">
   <script src="/static/agents.js?v=4" defer></script>
 </head>
 <body data-interval="{{.IntervalSeconds}}">
@@ -64,8 +64,8 @@
                 <th scope="col"><button class="sort" data-sort="id">Agent<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
                 <th scope="col"><button class="sort" data-sort="env">Environment<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
                 <th scope="col"><button class="sort" data-sort="endpoint">Agent endpoint<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
+                <th scope="col"><button class="sort" data-sort="status">Agent status<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
                 <th scope="col"><button class="sort" data-sort="source">Metrics source<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
-                <th scope="col"><button class="sort" data-sort="status">Status<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
                 <th aria-hidden="true"></th>
               </tr></thead>
               <tbody>
@@ -77,11 +77,11 @@
                   </td>
                   <td class="where"><span class="env">{{if .Environment}}{{.Environment}}{{else}}—{{end}}</span></td>
                   <td class="address-cell server-cell"><span class="cell-label">Agent</span><span>{{.Endpoint}}</span></td>
+                  <td class="agent-state"><span class="status checking"><span class="dot"></span><span>Checking</span></span></td>
                   <td class="source-cell">
                     <span class="cell-label">Source</span><code class="db unavailable">—</code>
                     <span class="last" hidden><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 .6 6M12 7v5l3 2"/></svg><span>Last known · <time></time></span></span>
                   </td>
-                  <td class="agent-state"><span class="status checking"><span class="dot"></span><span>Checking</span></span></td>
                   <td class="end" aria-hidden="true"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></td>
                 </tr>
     {{end}}

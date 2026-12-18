@@ -1235,25 +1235,32 @@ test('dashboard local and fetched zoom and Reset leave copyable exact bounds and
     await t.test(local ? 'local' : 'fetched', async t => {
       denseReads = !local;
       t.after(() => { denseReads = false; });
+      const start = observed.length;
       const page = await dashboard(t, {
         range: '3h', refresh: 'off', 'p.Queries.series': 'reads',
         'p.Queries.from': hour[0], 'p.Queries.to': hour[1],
       });
+      const peers = observed.slice(start).map(r => r.metric).filter(name => name !== 'reads');
       const mark = observed.length;
-      if (local) {
-        await withoutRequests(page, () => drag(page));
-      } else {
-        await chartRequest(page, '/agents/default/panels/Queries', () => drag(page));
-        metricRequests(mark, 'reads', zoomed);
-      }
+      await chartRequest(page, '/agents/default/panels/Other', () => drag(page));
+      await page.waitForFunction(() => !document.querySelector('.htmx-request'));
+      const reads = observed.slice(mark);
+      assert.deepEqual(reads.map(r => r.metric).sort(), (local ? [...peers] : [...peers, 'reads']).sort());
+      for (const {from, to} of reads) assert.deepEqual([from, to], zoomed);
+      assert.deepEqual(await bounds(page), zoomed);
+      assert.deepEqual(await bounds(page, 'Other'), zoomed);
       const copied = (await linkAddress(page)).searchParams;
       assert.deepEqual([copied.get('p.Queries.from'), copied.get('p.Queries.to')], zoomed);
       assert.equal(copied.get('p.Queries.zoomBack'), new URLSearchParams({from: hour[0], to: hour[1]}).toString());
       assert.equal(copied.get('p.Queries.series'), 'reads');
       assert.equal(copied.get('refresh'), 'off');
       const resetMark = observed.length;
-      await chartRequest(page, '/agents/default/panels/Queries', () => panel(page).getByRole('button', {name: 'Reset time range for Queries'}).click());
-      metricRequests(resetMark, 'reads', hour);
+      await chartRequest(page, '/agents/default/panels/Queries', () => panel(page).getByRole('button', {name: 'Reset dashboard zoom'}).click());
+      await page.waitForFunction(() => !document.querySelector('.htmx-request'));
+      const restored = observed.slice(resetMark);
+      assert.deepEqual(restored.map(r => r.metric).sort(), [...peers, 'reads'].sort());
+      assert.deepEqual(restored.find(r => r.metric === 'reads'), {metric: 'reads', from: hour[0], to: hour[1]});
+      for (const r of restored.filter(r => r.metric !== 'reads')) assert.equal(nanos(r.to) - nanos(r.from), 10800000000000n);
       const reset = (await linkAddress(page)).searchParams;
       assert.deepEqual([reset.get('p.Queries.from'), reset.get('p.Queries.to')], hour);
       assert.equal(reset.has('p.Queries.zoomBack'), false);

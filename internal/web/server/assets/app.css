@@ -170,6 +170,14 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { filter: brightness(1.16) satur
 }
 .dashboard-actions label { grid-column: 1; }
 .dashboard-actions select { min-height: 30px; }
+.dashboard-actions:has(#toggle-categories):has(#dashboard-reset:not([hidden])) {
+  grid-template-columns: auto max-content max-content max-content;
+  #refresh-now { grid-column: 3 / -1; }
+  @media (max-width: 440px) {
+    grid-template-columns: auto max-content max-content;
+    #dashboard-reset { grid-column: 1 / -1; }
+  }
+}
 .dashboard-controls, .panel-controls, #custom-refresh {
   display: flex;
   align-items: center;
@@ -209,7 +217,7 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { filter: brightness(1.16) satur
 @media (prefers-reduced-motion: no-preference) {
   .load-button[aria-busy="true"] > svg { animation: load-spin 1.05s linear infinite; }
 }
-#refresh-now, #toggle-categories {
+#refresh-now, #toggle-categories, #dashboard-reset {
   appearance: none;
   min-height: 30px;
   padding: var(--space-1) var(--space-3);
@@ -221,7 +229,7 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { filter: brightness(1.16) satur
   box-shadow: none;
 }
 #toggle-categories { min-width: 79px; color: #8a4928; }
-#refresh-now:hover, #toggle-categories:hover { background: var(--panel); border-color: var(--accent); }
+#refresh-now:hover, #toggle-categories:hover, #dashboard-reset:hover { background: var(--panel); border-color: var(--accent); }
 .dashboard-controls button:hover, .absolute-range button:hover, .zoom-reset:hover, .chart-open:hover, .dynamic-show-all:hover { background: var(--surface-soft); border-color: var(--accent); }
 .dashboard-controls button:focus-visible, .absolute-range button:focus-visible, .zoom-reset:focus-visible, .compact-toggle:focus-visible, .chart-open:focus-visible, .range-control input:focus-visible, .dynamic-show-all:focus-visible {
   outline: 2px solid var(--accent);
@@ -341,7 +349,7 @@ main.grid, .categories div.grid {
 }
 @media (scripting: none) {
   .categories :is(.compact-toggle, .zoom-reset, .panel-controls .range-control),
-  #toggle-categories { display: none; }
+  #toggle-categories, #dashboard-reset { display: none; }
   .categories .panel-header { margin-bottom: 0; }
 }
 main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }

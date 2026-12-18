@@ -683,6 +683,7 @@ test('Applying a period cancels a pending inherited-chart zoom', async t => {
   assert.equal(await chart.locator('.zoom-selection').count(), 0);
   assert.equal(await historyLength(page), originalHistory + 1);
   assert.equal(params(page).has('p.Inherited.from'), false);
+  assert.equal(params(page).has('zoom.from'), false);
   assertRequests(since, {reads: moscowBounds});
 });
 

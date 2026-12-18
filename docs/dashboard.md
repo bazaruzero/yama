@@ -139,6 +139,10 @@ Each group shows its own agent count and availability even when collapsed.
 Select a group heading or focus it and press **Enter** or **Space** to
 open it. Use **Expand all** to compare groups.
 
+In each table, **Agent status** follows **Agent endpoint** and shows the
+result of the agent API check. The last column, **Metrics source**, shows
+the PostgreSQL host, port and database reported by that agent.
+
 Search by name, description, address or database. Combine the environment
 and group filters with **DOWN** to find unavailable agents. Matching
 groups open automatically. **Clear filters** restores your previous
@@ -208,8 +212,14 @@ series settings in that document. Reopening with the same selection and
 source shows the cached readings and their original update time, even for
 a rolling range. Use **Refresh** for current readings or wait for the next
 scheduled update. A changed dashboard range takes effect on reopening
-for graphs that inherit it. Graphs with an unchanged override keep their
-results. An interrupted first load can retry on reopening.
+for graphs that inherit it. Graphs with an unchanged override normally keep
+their results. An interrupted first load can retry on reopening.
+
+[Drag across a chart](charts.md#drag-to-zoom) to compare all panels over the
+same interval, including panels with their own ranges. The dashboard updates
+ungrouped panels and open categories immediately. Other categories use the
+selected interval when opened. **Reset** in the header or on any chart
+restores the previous dashboard and panel ranges.
 
 Without JavaScript, expand the category if needed and use the new-tab icon
 in the panel header. Each standalone chart loads immediately and shows

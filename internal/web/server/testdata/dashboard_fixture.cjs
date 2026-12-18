@@ -17,4 +17,18 @@ function isBrowserTabIcon(request, origin) {
   return request.resourceType() === 'other' && request.url() === origin + '/static/favicon.svg?v=1';
 }
 
-module.exports = {showGraphs, isBrowserTabIcon};
+async function dragChart(page, target, start, end) {
+  await target.scrollIntoViewIfNeeded();
+  const locations = await target.evaluate((svg, fractions) => {
+    const {plotLeft, plotRight, plotTop, plotBottom} = svg.dataset;
+    const surface = (window.YamaChartLayout?.surface(svg) ?? svg).getScreenCTM();
+    return fractions.map(fraction => new DOMPoint(Number(plotLeft) + (Number(plotRight) - Number(plotLeft)) * fraction,
+      (Number(plotTop) + Number(plotBottom)) / 2).matrixTransform(surface).toJSON());
+  }, [start, end]);
+  await page.mouse.move(locations[0].x, locations[0].y);
+  await page.mouse.down();
+  await page.mouse.move(locations[1].x, locations[1].y, {steps: 4});
+  await page.mouse.up();
+}
+
+module.exports = {showGraphs, isBrowserTabIcon, dragChart};
