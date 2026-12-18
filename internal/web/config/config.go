@@ -110,9 +110,9 @@ func (cfg *SystemConfig) InstanceName() string {
 
 const (
 	defaultAgentHost       = "localhost"
-	defaultAgentPort       = 8080
+	defaultAgentPort       = 19260
 	defaultAgentTimeout    = 5 * time.Second
-	defaultUIListen        = ":8081"
+	defaultUIListen        = ":19269"
 	defaultRefreshInterval = 5 * time.Second
 )
 

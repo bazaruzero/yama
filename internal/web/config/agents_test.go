@@ -81,6 +81,7 @@ agents:
     group: Berlin
     graphs: custom.yaml
   3: {host: "[::1]", port: 1, group: "   "}
+  previous: {host: pg-3.example, port: 8080}
 refresh: {interval: 15s, agent_healthcheck_interval: 1.5s}
 `)
 	cfg, err := LoadSystem(path)
@@ -88,13 +89,16 @@ refresh: {interval: 15s, agent_healthcheck_interval: 1.5s}
 		t.Fatal(err)
 	}
 	a, b, c := cfg.Agents["DB_1.eu-west"], cfg.Agents["db_1.eu-west"], cfg.Agents["3"]
-	if len(cfg.Agents) != 3 || a.Host != "2001:db8::1" || a.Port != 8080 || a.EffectiveTimeout() != 5*time.Second ||
+	if len(cfg.Agents) != 4 || a.Host != "2001:db8::1" || a.Port != 19260 || a.EffectiveTimeout() != 5*time.Second ||
 		a.Group != "Default" || a.Environment != "" || c.Host != "[::1]" || c.Port != 1 || c.Group != "Default" {
 		t.Fatalf("unexpected agents or defaults: %+v", cfg.Agents)
 	}
 	if b.Host != "pg-2.example" || b.Port != 65535 || b.EffectiveTimeout() != 2*time.Second ||
 		b.Description != "Standby" || b.Environment != "staging" || b.Group != "Berlin" || b.Graphs != "custom.yaml" {
 		t.Fatalf("unexpected overrides: %+v", b)
+	}
+	if previous := cfg.Agents["previous"]; previous.Host != "pg-3.example" || previous.Port != 8080 {
+		t.Fatalf("unexpected previous endpoint: %+v", previous)
 	}
 	if cfg.Refresh.EffectiveInterval() != 15*time.Second || cfg.Refresh.EffectiveAgentHealthcheckInterval() != 1500*time.Millisecond {
 		t.Fatalf("unexpected refresh: %+v", cfg.Refresh)
@@ -104,20 +108,35 @@ refresh: {interval: 15s, agent_healthcheck_interval: 1.5s}
 func TestLoadSystemLegacyRegistry(t *testing.T) {
 	for _, tt := range []struct {
 		data, host   string
+		port         int
+		listen       string
 		poll, health time.Duration
 	}{
-		{"{}", "localhost", 5 * time.Second, 30 * time.Second},
-		{"agent: {host: main}\nrefresh: {interval: 15}", "main", 15 * time.Second, 30 * time.Second},
-		{"refresh: {agent_healthcheck_interval: 10}", "localhost", 5 * time.Second, 10 * time.Second},
+		{"{}", "localhost", 19260, ":19269", 5 * time.Second, 30 * time.Second},
+		{"agent: {host: main}\nrefresh: {interval: 15}", "main", 19260, ":19269", 15 * time.Second, 30 * time.Second},
+		{
+			"ui: {listen: ''}\nrefresh: {agent_healthcheck_interval: 10}",
+			"localhost", 19260, ":19269", 5 * time.Second, 10 * time.Second,
+		},
+		{
+			"agent: {host: 127.0.0.1, port: 8080}\nui: {listen: '127.0.0.1:8081'}",
+			"127.0.0.1", 8080, "127.0.0.1:8081", 5 * time.Second, 30 * time.Second,
+		},
 	} {
 		cfg, err := LoadSystem(writeConfig(t, "webui.yaml", tt.data))
 		if err != nil {
 			t.Fatal(err)
 		}
 		a := cfg.Agents["default"]
-		if len(cfg.Agents) != 1 || a != cfg.Agent || a.Host != tt.host || a.Port != 8080 || a.Group != "Default" ||
+		if len(cfg.Agents) != 1 || a != cfg.Agent || a.Group != "Default" ||
 			cfg.Refresh.EffectiveInterval() != tt.poll || cfg.Refresh.EffectiveAgentHealthcheckInterval() != tt.health {
 			t.Errorf("unexpected legacy defaults for %q: %+v", tt.data, cfg)
+		}
+		if a.Host != tt.host || a.Port != tt.port {
+			t.Errorf("default agent for %q = %s:%d, want %s:%d", tt.data, a.Host, a.Port, tt.host, tt.port)
+		}
+		if cfg.UI.Listen != tt.listen {
+			t.Errorf("ui.listen for %q = %q, want %q", tt.data, cfg.UI.Listen, tt.listen)
 		}
 	}
 }

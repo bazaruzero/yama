@@ -49,8 +49,26 @@ postgres:
 	if cfg.Storage.DataDir != "./data" {
 		t.Errorf("data_dir default: got %q", cfg.Storage.DataDir)
 	}
-	if cfg.API.Listen != ":8080" {
-		t.Errorf("listen default: got %q", cfg.API.Listen)
+	if cfg.API.Listen != ":19260" {
+		t.Errorf("api.listen = %q, want :19260", cfg.API.Listen)
+	}
+}
+
+func TestLoadAgentAPIListen(t *testing.T) {
+	for _, tt := range []struct{ name, listen, want string }{
+		{"empty", "", ":19260"},
+		{"previous loopback address", "127.0.0.1:8080", "127.0.0.1:8080"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeTemp(t, "postgres: {host: pg, user: yama}\napi: {listen: '"+tt.listen+"'}")
+			cfg, err := LoadAgent(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.API.Listen != tt.want {
+				t.Errorf("api.listen = %q, want %q", cfg.API.Listen, tt.want)
+			}
+		})
 	}
 }
 

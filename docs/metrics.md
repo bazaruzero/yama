@@ -34,7 +34,7 @@ or append the item above once. The example here adds optional timing
 overrides. After restarting `yama`, check the result from another terminal.
 
 ```sh
-curl -i http://127.0.0.1:8080/api/v1/metrics/active_sessions/data
+curl -i http://127.0.0.1:19260/api/v1/metrics/active_sessions/data
 ```
 
 A count of zero means the query ran and found no matching rows visible
@@ -158,8 +158,8 @@ Restart `yama` and let it collect at least once. `server_role` reports
 the string from `version()`.
 
 ```sh
-curl -fsS http://127.0.0.1:8080/api/v1/metrics/server_role/latest
-curl -fsS http://127.0.0.1:8080/api/v1/metrics/server_version/latest
+curl -fsS http://127.0.0.1:19260/api/v1/metrics/server_role/latest
+curl -fsS http://127.0.0.1:19260/api/v1/metrics/server_version/latest
 ```
 
 To investigate an upgrade, pass the end time to

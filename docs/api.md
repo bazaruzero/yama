@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-These read-only requests use the [agent](agent.md) on port 8080.
+These read-only requests use the [agent](agent.md) on port 19260.
 Use the endpoint for the process that collected your data.
 
 | GET path | Result |
@@ -25,7 +25,7 @@ identify the source in the `Yama-Source-ID` header.
 Omit both bounds for the last three hours.
 
 ```sh
-curl "http://127.0.0.1:8080/api/v1/metrics/select_1/data"
+curl "http://127.0.0.1:19260/api/v1/metrics/select_1/data"
 ```
 
 For a fixed period supply both inclusive RFC3339 timestamps. An omitted or
@@ -33,13 +33,13 @@ empty `from` defaults to three hours before request time, even with an explicit
 `to`. An omitted or empty `to` defaults to now.
 
 ```sh
-curl "http://127.0.0.1:8080/api/v1/metrics/select_1/data?from=2026-09-24T10:00:00Z&to=2026-09-24T11:00:00Z"
+curl "http://127.0.0.1:19260/api/v1/metrics/select_1/data?from=2026-09-24T10:00:00Z&to=2026-09-24T11:00:00Z"
 ```
 
 Supply only `from` to read from a fixed point until now.
 
 ```sh
-curl "http://127.0.0.1:8080/api/v1/metrics/select_1/data?from=2026-09-24T10:30:00Z"
+curl "http://127.0.0.1:19260/api/v1/metrics/select_1/data?from=2026-09-24T10:30:00Z"
 ```
 
 For example, two successful `SELECT 1` samples look like this.
@@ -77,7 +77,7 @@ malformed or repeated `to` returns JSON `400 Bad Request`. Enable
 [server_role](metrics.md#record-server-role-and-version) for this example.
 
 ```sh
-curl -i 'http://127.0.0.1:8080/api/v1/metrics/server_role/latest?from=2026-09-24T11:00:00Z'
+curl -i 'http://127.0.0.1:19260/api/v1/metrics/server_role/latest?from=2026-09-24T11:00:00Z'
 ```
 
 ```json
@@ -105,7 +105,7 @@ Enable [server_version](metrics.md#record-server-role-and-version) on agent
 investigation window, use the window's end as `to`.
 
 ```sh
-curl -i 'http://127.0.0.1:8080/api/v1/metrics/server_version/latest?to=2026-09-24T11:00:00Z'
+curl -i 'http://127.0.0.1:19260/api/v1/metrics/server_version/latest?to=2026-09-24T11:00:00Z'
 ```
 
 Suppose the agent recorded PostgreSQL 15 at 09:00 UTC and PostgreSQL 16
@@ -117,7 +117,7 @@ The 14:00 cutoff returns the version 16 string recorded at 12:00.
 To list every stored text sample, set both bounds to cover the full history.
 
 ```sh
-curl -i 'http://127.0.0.1:8080/api/v1/metrics/server_version/data?type=text&from=0001-01-01T00:00:00Z&to=9999-12-31T23:59:59Z'
+curl -i 'http://127.0.0.1:19260/api/v1/metrics/server_version/data?type=text&from=0001-01-01T00:00:00Z&to=9999-12-31T23:59:59Z'
 ```
 
 `type=text` uses the [same inclusive bounds and defaults](#read-a-series)
@@ -160,7 +160,7 @@ contains your readings.
 
 ```sh
 source_id='paste the returned source_id here'
-url='http://127.0.0.1:8080/api/v1/metrics/server_role/history'
+url='http://127.0.0.1:19260/api/v1/metrics/server_role/history'
 from='2026-09-24T10:00:00Z'
 to='2026-09-24T11:00:00Z'
 curl -i --get --data-urlencode "source=$source_id" \
@@ -220,7 +220,7 @@ Discover the effective PostgreSQL host, port, database, and source ID
 with this request.
 
 ```sh
-curl "http://127.0.0.1:8080/api/v1/source"
+curl "http://127.0.0.1:19260/api/v1/source"
 ```
 
 Pass the returned `source_id` as `source` to require that specific source.
@@ -228,7 +228,7 @@ Pass the returned `source_id` as `source` to require that specific source.
 ```sh
 source_id='paste the returned source_id here'
 curl -i --get --data-urlencode "source=$source_id" \
-  "http://127.0.0.1:8080/api/v1/metrics/select_1/data"
+  "http://127.0.0.1:19260/api/v1/metrics/select_1/data"
 ```
 
 An empty, malformed, or repeated `source` returns `400 Bad Request`. A
@@ -251,7 +251,7 @@ from the discovery example above or omit the source option.
 ```sh
 curl -i --get --data-urlencode 'family=wait_activity' \
   --data-urlencode "source=$source_id" \
-  'http://127.0.0.1:8080/api/v1/dynamic/snapshots'
+  'http://127.0.0.1:19260/api/v1/dynamic/snapshots'
 ```
 
 The response includes `family` and `snapshots`. Each snapshot has a

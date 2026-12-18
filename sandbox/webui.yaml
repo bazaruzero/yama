@@ -2,7 +2,7 @@
 agents:
   agent-prod:
     host: "localhost"       # YAMA API host, separate from the PostgreSQL host
-    port: 8080              # optional, from the agent's api.listen
+    port: 19260             # matches api.listen in config.yaml
     timeout: 5s             # optional deadline for a request to this agent
     description: "Main billing database"
     environment: "Production"
@@ -10,7 +10,7 @@ agents:
 
   agent-uat:
     host: "localhost"       # YAMA API host, separate from the PostgreSQL host
-    port: 8081              # optional, from the agent's api.listen
+    port: 19261             # matches api.listen in config_uat.yaml
     timeout: 5s             # optional deadline for a request to this agent
     description: "Test database"
     environment: "UAT"
@@ -20,11 +20,11 @@ agents:
 
 # agent:
 #  host: "localhost"   # host of the running YAMA agent to visualize
-#  port: 8080          # the agent's api.listen port
+#  port: 19260         # the agent's api.listen port
 
 ui:
   name: ""            # optional log identity, defaults to hostname and listen port
-  listen: ":8089"     # dashboard listen address
+  listen: ":19269"    # dashboard listen address
 
 log:
   level: info

@@ -9,6 +9,10 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+**Breaking change in 0.8.0.** The default agent API port changes from
+8080 to 19260 and the dashboard from 8081 to 19269. Before upgrading,
+[pin the current ports or update listeners and clients together](docs/dashboard.md#migrate-network-ports).
+
 **Upgrading to 0.5.0?** Move `postgres.application_name` to
 `postgres.session_params.application_name` before restarting. The old key
 stops startup with exit 78. [Check migration and restart rules](docs/agent.md#upgrade-and-rollback)
@@ -37,7 +41,7 @@ and [dashboard upgrade guide](docs/dashboard.md#upgrade-and-rollback).
 In `config.yaml`, set `postgres.host` and `postgres.user`. Check the port
 (`5432`), database (`postgres`) and SSL mode (`prefer`). Both example servers
 listen on all interfaces. For local access only, change `api.listen` from
-`:8080` to `"127.0.0.1:8080"`.
+`:19260` to `"127.0.0.1:19260"`.
 
 The example names connections `yama monitoring`, disables parallel query
 and starts transactions read-only. Review [PostgreSQL session parameters](docs/agent.md#postgresql-session-parameters)
@@ -57,7 +61,7 @@ Leave `postgres.password` commented out. Press Enter for an empty password.
 ### 2. Check collection in terminal 2
 
 ```bash
-curl -fsS http://127.0.0.1:8080/api/v1/metrics/select_1/data
+curl -fsS http://127.0.0.1:19260/api/v1/metrics/select_1/data
 ```
 
 The example runs `SELECT 1` every 10 seconds. Look for a recent timestamp
@@ -82,14 +86,14 @@ cp configs/webui.yaml.example ./webui.yaml
 cp configs/graphs.yaml.example ./graphs.yaml
 ```
 
-In `webui.yaml`, set `ui.listen` to `"127.0.0.1:8081"` and `agents.local.host`
-to `"127.0.0.1"`. Keep the agent port at `8080`.
+In `webui.yaml`, set `ui.listen` to `"127.0.0.1:19269"` and `agents.local.host`
+to `"127.0.0.1"`. Keep `agents.local.port` at `19260`.
 
 ```bash
 ./bin/yama-web
 ```
 
-Open [the dashboard](http://127.0.0.1:8081), expand **Default** and select
+Open [the dashboard](http://127.0.0.1:19269), expand **Default** and select
 **local**. Expand **Default** again to see **Connectivity** plot `select_1`.
 Select **Refresh** to load the latest readings. Arrows replace the label
 until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
@@ -105,6 +109,20 @@ and check `ready` or errors for `agent_id=local`. Check terminal 2 for early
 startup and log file errors. Omit `log` in `webui.yaml` for INFO on stderr.
 
 **Stop** each process with **Ctrl+C** in its terminal.
+
+## Network ports
+
+| TCP port | Service | Listen setting |
+| --- | --- | --- |
+| 19260 | First agent API (default) | `api.listen` in `config.yaml` |
+| 19261–19268 | Additional agent APIs on the same host (suggested) | Set a distinct `api.listen` for each agent |
+| 19269 | Dashboard (default) | `ui.listen` in `webui.yaml` |
+
+You can set either listener to an available port outside this range.
+Match each API port in `agents.<id>.port` or the legacy `agent.port`
+in `webui.yaml`. Browsers connect to the dashboard. PostgreSQL keeps
+its own `postgres.port` (default 5432). If a listener cannot bind,
+startup fails without trying another port.
 
 ## License
 

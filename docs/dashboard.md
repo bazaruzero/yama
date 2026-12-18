@@ -33,9 +33,10 @@ cp configs/graphs.yaml.example ./graphs.yaml
 
 Copy [webui.yaml.example](../configs/webui.yaml.example) and
 [graphs.yaml.example](../configs/graphs.yaml.example) only for a new setup.
-The example serves all interfaces on `:8081`. For local use set `ui.listen`
-to `"127.0.0.1:8081"` and `agents.local.host` to `"127.0.0.1"`
-for a [local agent](agent.md) listening there on port 8080.
+An omitted or empty `ui.listen` serves all interfaces on `:19269`, as
+in the example. For local use set `ui.listen` to `"127.0.0.1:19269"`
+and `agents.local.host` to `"127.0.0.1"` for a [local agent](agent.md)
+listening there on port 19260.
 
 ## Run with the local agent
 
@@ -43,7 +44,7 @@ for a [local agent](agent.md) listening there on port 8080.
 ./bin/yama-web --config ./webui.yaml --graphs ./graphs.yaml
 ```
 
-Then open `http://127.0.0.1:8081`. The directory starts with every group
+Then open `http://127.0.0.1:19269`. The directory starts with every group
 collapsed, even when only one agent is configured. Open a group and
 select an agent to view its dashboard. The YAMA logo highlights on
 hover and keyboard focus. Activate it on any page to return to the list.
@@ -74,7 +75,7 @@ agents:
     group: Billing
   billing-replica:
     host: db02.example.com
-    port: 8080
+    port: 19260
     timeout: 3s
     description: Read replica
     environment: Production
@@ -85,7 +86,7 @@ agents:
     group: CRM
     graphs: graphs/crm.yaml
 ui:
-  listen: ":8081"
+  listen: ":19269"
 refresh:
   interval: 5s
   agent_healthcheck_interval: 30s
@@ -96,16 +97,20 @@ Use ASCII letters, digits, periods, underscores and hyphens. The names
 `.` and `..` are reserved. Keep the same ID when an endpoint moves and
 give an unrelated system its own ID. Configure at least one named entry.
 
+Match each port to the agent's `api.listen`. For more agents on the same
+host, use 19261–19268 or any other available [TCP ports](../README.md#network-ports).
+Each omitted port defaults to 19260, even when another entry uses it.
+
 | Field | Default | Meaning |
 |---|---|---|
 | `agents.<id>.host` | Required | YAMA agent hostname or IP as seen by yama-web, without scheme or port |
-| `agents.<id>.port` | `8080` | Agent API port, from 1 to 65535 |
+| `agents.<id>.port` | `19260` | Agent API port, from 1 to 65535 |
 | `agents.<id>.timeout` | `5s` | Deadline for each request to this agent |
 | `agents.<id>.description` | Empty | Plain text shown with the ID |
 | `agents.<id>.environment` | Empty | Free-form label for filtering |
 | `agents.<id>.group` | `Default` | Group heading in the directory |
 | `agents.<id>.graphs` | `--graphs` | Complete replacement graph file for this agent |
-| `ui.listen` | `:8081` | Dashboard listen address |
+| `ui.listen` | `:19269` | Dashboard listen address |
 | `ui.name` | Hostname and configured listen port | Optional log identity for the dashboard process |
 | `log` | INFO text on stderr | [Dashboard levels, files and rotation](logging.md#dashboard-logging) |
 | `refresh.interval` | `5s` | Automatic panel refresh interval |
@@ -259,7 +264,7 @@ port and agent ID. When shown side by side, the source and services each
 occupy half of the panel.
 
 For example, an HTTPS proxy on port `443` can forward to `yama-web` on port
-`8081`, and the header will show `web-01:8081` when the process runs on
+`19269`, and the header will show `web-01:19269` when the process runs on
 `web-01`. In a container the hostname can be the container name. Configure
 the web client with the agent endpoint that serves discovery and metric
 requests directly.
@@ -289,6 +294,32 @@ verify source discovery at `GET /api/v1/source` and the metric history routes
 on every configured agent. Upgrade an agent first if it lacks a required
 capability. See the [HTTP API guide](api.md).
 
+### Migrate network ports
+
+**0.8.0 changes the defaults.** With mixed versions, an omitted port
+can send the dashboard to the wrong agent or leave it unreachable.
+
+1. Before upgrading, set each `api.listen` and the dashboard's `ui.listen`
+   to their current addresses. The former defaults were `:8080` and `:8081`.
+   Keep existing bind hosts, including `127.0.0.1` for loopback.
+2. In `webui.yaml`, pin each `agents.<id>.port` or the legacy `agent.port`
+   to its API port. If both sections were absent, add
+   `agent: {host: localhost, port: 8080}` to keep the former destination.
+3. Upgrade and restart one process at a time. After each restart, check
+   [a recent metric](api.md#read-a-series) at the configured port and
+   verify each [directory entry](#find-an-agent) shows the expected
+   endpoint, source and **UP** status.
+
+To adopt the [new ports](../README.md#network-ports), change each listener
+and its clients together. Update firewall rules, proxy targets, API clients
+and dashboard links. With a blank or omitted `ui.name`, changing the UI
+port also changes the [log identity and marker path](logging.md#find-the-dashboard-log).
+Update log collection, restart affected processes and repeat the checks.
+
+For rollback, restore the previous listener addresses, client settings,
+access rules, proxies and log collection before reverting the binaries.
+Restart and repeat the checks. HTTP v1 and stored data are unchanged.
+
 ### Panel placement and tables in 0.7.0
 
 Existing graph files keep their categories. To show a chart above them,
@@ -316,8 +347,9 @@ agent upgrade or data migration.
 ### Earlier dashboard changes
 
 Legacy `agent.host`, `agent.port` and `agent.timeout` settings continue
-to work under the ID `default`. Omitting both sections preserves the
-original `localhost:8080` endpoint. Use one configuration format at a time.
+to work under the ID `default`. In 0.8.0 the legacy port defaults to
+19260. Omitting both sections selects `localhost:19260` under that ID.
+Use one format at a time.
 To add agents, replace `agent` with `agents` and give each entry an ID.
 Keep `default` for the original agent to preserve its scoped links.
 

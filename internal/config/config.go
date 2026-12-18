@@ -110,7 +110,7 @@ const (
 	defaultInterval        = 10 * time.Second
 	defaultQueryTimeout    = 3 * time.Second
 	defaultDataDir         = "./data"
-	defaultListen          = ":8080"
+	defaultListen          = ":19260"
 )
 
 // LoadAgent reads and validates the agent configuration file, applying

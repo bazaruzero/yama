@@ -70,6 +70,7 @@ storage:
   data_dir: "./data"   # writable Badger directory, relative to the process working directory
 
 # History is scoped to the effective postgres.host, port, and database above.
-# Use 127.0.0.1:8080 to serve a dashboard on the same host over loopback only.
+# Use 127.0.0.1:19260 for loopback only.
+# Suggested ports for more agents are 19261–19268. The dashboard uses 19269.
 api:
-  listen: ":8080"      # dashboard agent.port must match this port
+  listen: ":19260"     # match this port in webui.yaml for this agent

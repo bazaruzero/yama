@@ -28,14 +28,14 @@ func TestLoadSystemDefaults(t *testing.T) {
 	if cfg.Agent.Host != "pgbox" {
 		t.Errorf("host = %q, want pgbox", cfg.Agent.Host)
 	}
-	if cfg.Agent.Port != 8080 {
-		t.Errorf("port = %d, want 8080", cfg.Agent.Port)
+	if cfg.Agent.Port != 19260 {
+		t.Errorf("port = %d, want 19260", cfg.Agent.Port)
 	}
 	if got := cfg.Agent.EffectiveTimeout(); got != 5*time.Second {
 		t.Errorf("timeout = %s, want 5s", got)
 	}
-	if cfg.UI.Listen != ":8081" {
-		t.Errorf("listen = %q, want :8081", cfg.UI.Listen)
+	if cfg.UI.Listen != ":19269" {
+		t.Errorf("listen = %q, want :19269", cfg.UI.Listen)
 	}
 	if got := cfg.Refresh.EffectiveInterval(); got != 5*time.Second {
 		t.Errorf("interval = %s, want 5s", got)

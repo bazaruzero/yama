@@ -1,9 +1,10 @@
 # Copy to webui.yaml. Restart yama-web after editing the configuration or graphs.
 # Use stable agent IDs in links. Each named agent needs its API host.
+# Suggested ports for more agents are 19261–19268. The dashboard uses 19269.
 agents:
   local:
     host: "localhost"       # YAMA API host, separate from the PostgreSQL host
-    port: 8080              # optional, from the agent's api.listen
+    port: 19260             # optional, from the agent's api.listen
     timeout: 5s             # optional deadline for a request to this agent
     # description: "Main billing database"
     # environment: "Production"
@@ -19,11 +20,11 @@ agents:
 # The legacy single-agent format also works. Use it in place of agents above.
 # agent:
 #   host: "localhost"
-#   port: 8080
+#   port: 19260
 
 ui:
   name: ""             # optional log identity, defaults to hostname and listen port
-  listen: ":8081"      # yama-web bind address, use 127.0.0.1:8081 for loopback
+  listen: ":19269"     # yama-web bind address, use 127.0.0.1:19269 for loopback
 
 # This example selects managed files. Omit log for INFO text on stderr.
 # Give each dashboard a distinct name in a shared log directory.

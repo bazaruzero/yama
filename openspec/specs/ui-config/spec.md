@@ -5,11 +5,11 @@ Defines how the frontend validates system settings, agent endpoints and shared o
 ## Requirements
 
 ### Requirement: Frontend system configuration file
-The system SHALL load a frontend system configuration file in YAML format containing the legacy agent backend address (`agent.host` defaults to `localhost`, `agent.port` defaults to `8080`), the HTTP timeout for calls to the agent (`agent.timeout`, a positive duration defaulting to `5s`), the dashboard listen address (`ui.listen`, defaulting to `:8081`), and the polling interval for automatic refresh (`refresh.interval`, a positive duration defaulting to `5s`). The system SHALL apply documented defaults for every optional field. Any duration field set to zero or a negative value, and any field that cannot be parsed, SHALL cause exit with a non-zero status and an error naming the file and field. Unknown and duplicate fields SHALL be rejected. The frontend SHALL accept either the legacy `agent` section or a nonempty `agents` map, rejecting simultaneous sections. With legacy settings or no section, the sole ID SHALL be `default`. The independent positive duration `refresh.agent_healthcheck_interval` SHALL default to 30s. These durations SHALL accept duration strings and integer seconds.
+The system SHALL load a frontend system configuration file in YAML format containing the legacy agent backend address (`agent.host` defaults to `localhost`, `agent.port` defaults to `19260`), the HTTP timeout for calls to the agent (`agent.timeout`, a positive duration defaulting to `5s`), the dashboard listen address (`ui.listen`, defaulting to `:19269`), and the polling interval for automatic refresh (`refresh.interval`, a positive duration defaulting to `5s`). The system SHALL apply documented defaults for every optional field. Any duration field set to zero or a negative value, and any field that cannot be parsed, SHALL cause exit with a non-zero status and an error naming the file and field. Unknown and duplicate fields SHALL be rejected. The frontend SHALL accept either the legacy `agent` section or a nonempty `agents` map, rejecting simultaneous sections. With legacy settings or no section, the sole ID SHALL be `default`. The independent positive duration `refresh.agent_healthcheck_interval` SHALL default to 30s. These durations SHALL accept duration strings and integer seconds.
 
 #### Scenario: Minimal config applies defaults
 - **WHEN** the frontend is started with a system config containing only the agent address fields
-- **THEN** the frontend listens on `:8081`, polls every 5 seconds, and bounds agent calls at 5 seconds
+- **THEN** the frontend listens on `:19269`, polls every 5 seconds, and bounds agent calls at 5 seconds
 
 #### Scenario: Fully specified config honored
 - **WHEN** the system config sets the agent host/port to a remote agent, `ui.listen` to a custom address, and a 30-second polling interval
@@ -35,6 +35,14 @@ The system SHALL load a frontend system configuration file in YAML format contai
 - **WHEN** a legacy deployment sets a 15-second chart refresh and no health interval
 - **THEN** it has one agent named default and the directory checks every 30 seconds
 - **AND** an explicit positive health interval in integer seconds changes only directory checks
+
+#### Scenario: Preserve listener and agent port during an upgrade
+- **WHEN** the operator sets `agent.port` to 8080 and `ui.listen` to `127.0.0.1:8081`
+- **THEN** the dashboard connects to port 8080 and listens only on `127.0.0.1:8081`
+
+#### Scenario: Dashboard address unavailable
+- **WHEN** the selected dashboard address is already in use
+- **THEN** startup fails without trying a neighboring port
 
 ### Requirement: Graphs configuration file
 The system SHALL load a separate graphs YAML file defining dashboard panels. Each graph SHALL declare a unique nonempty display `name` and MAY declare a `description` (default empty). A graph SHALL use either `metric` or `family`. The `metric` field SHALL accept a single series name or a nonempty ordered list of entries. Each entry SHALL be either a string naming the series or an object with a nonblank string `name` and an optional `color_hex` for charts or an optional `display_name` for tables. The list SHALL accept any mixture of these forms, including plain metric names and multi children, and each series name SHALL occur at most once. A family graph SHALL declare one nonempty dynamic family name. In chart format either graph form MAY set the Boolean field `column_chart`, which defaults to `false`. The family-only `chart` setting SHALL accept `line`, `stacked_area` and `stacked_bar`. When `column_chart` is omitted, these values select independent lines, stacked areas and stacked columns respectively. An explicit `column_chart` value takes precedence over `stacked_area` or `stacked_bar`. The frontend SHALL reject `chart: line` combined with either explicit Boolean value for `column_chart`, naming the file, graph and conflicting fields. The system SHALL reject malformed references, mixed definitions, invalid Boolean values, duplicate graph names, and unknown fields at startup with an error naming the file and offending graph or field.
@@ -179,8 +187,8 @@ The frontend SHALL use each agent's effective host and port as the displayed age
 - **THEN** the displayed agent endpoint uses that host and port, and source discovery is performed against that endpoint
 
 #### Scenario: Default agent endpoint
-- **WHEN** both legacy agent address fields are omitted
-- **THEN** the frontend displays `localhost:8080` as the agent endpoint
+- **WHEN** neither an `agent` nor an `agents` section is provided
+- **THEN** the frontend displays `localhost:19260` as the agent endpoint
 
 ### Requirement: Named multi group in column charts
 A named graph with `column_chart: true` and at least two series SHALL select stacked columns when each series name has nonempty parent and child parts separated by the last dot, and all parents are identical. The frontend SHALL check the full configured list, including hidden and empty series, without contacting the agent. This convention applies to both string and object metric entries. The list's configured order SHALL define the bottom-to-top order. Other named column graphs SHALL use adjacent columns.
@@ -231,16 +239,20 @@ A graph MAY declare `rate` as a graph-level YAML Boolean. The default SHALL be `
 
 ### Requirement: Named agent registry
 
-Each named agent SHALL have a unique case-sensitive ID made of ASCII letters, digits, hyphens, underscores and dots excluding empty, dot and double dot. The frontend SHALL require a nonblank host, accept ports 1 through 65535 with 8080 as the omitted value, and apply a positive timeout defaulting to 5s. It SHALL accept optional string fields `description`, `environment`, `group` and `graphs`. The frontend SHALL reject malformed entries, invalid values and unknown fields at startup with the configuration file and offending setting identified. Configuration validation SHALL require no network access.
+Each named agent SHALL have a unique case-sensitive ID made of ASCII letters, digits, hyphens, underscores and dots excluding empty, dot and double dot. The frontend SHALL require a nonblank host, accept ports 1 through 65535 with 19260 as the omitted value, and apply a positive timeout defaulting to 5s. It SHALL accept optional string fields `description`, `environment`, `group` and `graphs`. The frontend SHALL reject malformed entries, invalid values and unknown fields at startup with the configuration file and offending setting identified. Configuration validation SHALL require no network access.
 
 #### Scenario: Several endpoints
 - **WHEN** the operator defines two named hosts and overrides port and timeout for only the second
-- **THEN** the first uses port 8080 and a five-second timeout and the second uses its overrides
+- **THEN** the first uses port 19260 and a five-second timeout and the second uses its overrides
 - **AND** either endpoint can be unavailable when the frontend starts
 
 #### Scenario: Invalid settings
 - **WHEN** an entry repeats an ID, has an unsafe path segment, omits its host, uses an invalid port or timeout, or supplies an unknown field
 - **THEN** the frontend rejects the configuration before listening
+
+#### Scenario: Agents upgraded separately
+- **WHEN** a dashboard lists one host with no port and a second host with port 8080
+- **THEN** it connects to the first host on 19260 and the second on 8080
 
 ### Requirement: Graph files per agent
 

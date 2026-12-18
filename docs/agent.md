@@ -51,9 +51,12 @@ cp configs/metrics.yaml.example ./metrics.yaml
 ```
 
 Set `postgres.host`, `postgres.user` and the database connection details
-for the monitored instance. The example binds `api.listen` to `:8080` on
-all interfaces. Set it to `"127.0.0.1:8080"` for local access only. Match
-the agent address and port in `webui.yaml` if using a dashboard.
+for the monitored instance. An omitted or empty `api.listen` binds to
+`:19260` on all interfaces, as in the example. Set it to
+`"127.0.0.1:19260"` for local access only. For additional agents on
+the same host, try 19261–19268 or choose other available
+[TCP ports](../README.md#network-ports). Match each agent's address
+and port in `webui.yaml` if using a dashboard.
 
 ## Agent settings
 
@@ -80,7 +83,7 @@ the agent address and port in `webui.yaml` if using a dashboard.
 | `collector.query_timeout` | `3s` | Default timeout per metric query |
 | `sql_dir` | Unset | Optional directory for query files, relative to the working directory if the path is relative |
 | `storage.data_dir` | `./data` | Writable Badger directory, relative to the working directory |
-| `api.listen` | `:8080` | HTTP listen address for the agent |
+| `api.listen` | `:19260` | HTTP listen address for the agent |
 
 Use positive durations such as `5s` or integer seconds. The global query
 timeout must fit within the global interval. A metric's effective
@@ -204,7 +207,7 @@ Edit `/etc/yama/config.yaml` as root. Set the intended host, SSL mode,
 database and least-privilege PostgreSQL role. If needed, store
 `postgres.password` in this protected file. Keep secrets out of the
 unit, [service environment](https://man7.org/linux/man-pages/man5/systemd.exec.5.html),
-command line and shell history. Set `api.listen` to `"127.0.0.1:8080"` for
+command line and shell history. Set `api.listen` to `"127.0.0.1:19260"` for
 local use and `log.output` to `stderr` for the journal. With file output,
 the example's `./logs` resolves under `/var/lib/yama`, as does `./data`.
 Give the service read access to any [SQL files](metrics.md#queries-in-sql-files)
@@ -328,6 +331,14 @@ one series saved every ten seconds adds 8,640 points per full day
 of uninterrupted collection. A shorter chart window leaves stored data intact.
 
 ## Upgrade and rollback
+
+**0.8.0 changes the default API port from 8080 to 19260.** To keep the
+old default, set `api.listen` to `":8080"` before upgrading. Preserve any
+explicit address, including a loopback binding such as `"127.0.0.1:8080"`.
+To move the API, update the dashboard, other clients, proxies and
+firewall rules with it. [Check a recent sample](api.md#read-a-series)
+after restarting. For rollback, restore the previous addresses on both
+ends before reverting the binary. See [mixed-version upgrades](dashboard.md#migrate-network-ports).
 
 **0.6.0 adds text metrics, change-only storage and latest reads.** Install
 agent 0.6.0 or later before adding `type: text` or `changes_only` to

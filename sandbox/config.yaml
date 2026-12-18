@@ -50,4 +50,4 @@ storage:
   data_dir: "./data"
 
 api:
-  listen: ":8080"
+  listen: ":19260"

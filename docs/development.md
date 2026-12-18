@@ -25,10 +25,15 @@ The optional CSS target uses the committed stylesheet unless both
 Rebuild after editing embedded assets. `make clean` removes `bin/`.
 
 The shared Linux [sandbox launcher](../sandbox/run.sh) changes into
-`sandbox/` and sends SIGTERM to matching processes whose working directory
-is `sandbox/`. It starts `sandbox` and `agent-uat`, which use numbered files
-in `sandbox/logs/` and report statistics every five minutes. The dashboard
-on `:8089` manages its own numbered files in the same directory. See how to
+`sandbox/` and runs `pkill yama`. **This can stop any matching process
+you can signal on the host**, including those outside the sandbox.
+The dashboard on `:19269` lists `agent-prod` at
+`localhost:19260` (agent name `sandbox`, `config.yaml`) and `agent-uat`
+at `localhost:19261` (`config_uat.yaml`). Before 0.8.0 the sandbox used
+8080 and 8081 for the APIs and 8089 for the dashboard.
+
+Both agents report statistics every five minutes. All three processes
+manage their own numbered files in `sandbox/logs/`. See how to
 [find each agent's current log](logging.md#find-the-current-log) and
 [locate the dashboard log](logging.md#find-the-dashboard-log). The launcher
 leaves existing data in place and discards all three processes' stdout

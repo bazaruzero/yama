@@ -290,7 +290,7 @@ in `webui.yaml` give the example's defaults. Restart after editing.
 ```yaml
 ui:
   name: ""
-  listen: ":8081"
+  listen: ":19269"
 log:
   output: file
   dir: "./logs"
@@ -318,10 +318,13 @@ rejects collector options `log.stats`, `log.include_sql` and
 
 Set `ui.name` to a stable string such as `ops` to use it as `instance` and
 the filename identity. A blank or omitted name uses the local hostname
-and the configured `ui.listen` port. On host `lab` the example uses
-`instance=lab:8081` and `yama-web-lab-8081-2026-12-15-1.log` for the first
-file on 2026-12-15 UTC. The [sandbox](../sandbox/webui.yaml) uses
-`instance=lab:8089` and `yama-web-lab-8089-2026-12-15-1.log`.
+and the configured `ui.listen` port. On host `lab` both the example and
+the [sandbox](../sandbox/webui.yaml) use `instance=lab:19269` and
+`yama-web-lab-19269-2026-12-15-1.log` for the first file on 2026-12-15 UTC.
+When [changing ports](dashboard.md#migrate-network-ports) with no explicit
+name, update collectors that match the instance, filenames or
+`.yama-start` marker path. Manage [archive retention](#manage-archives)
+for the previous identity separately.
 
 Even with stderr alone and no file mask, a nonblank `ui.name` may contain
 only Unicode letters, marks and numbers, ordinary spaces, periods,
@@ -338,12 +341,12 @@ to dashboard files and whenever a mask is supplied, even for stderr. Set
 an explicit portable `ui.name` if the hostname is unsuitable for filenames.
 
 With rotation enabled, run this in Bash from the dashboard working directory
-after the first record. Set `ui=ops` for that explicit name, or use
-`ui="$(hostname)-8089"` from `sandbox/` for the sandbox. Adjust both paths
-if you changed `log.dir`.
+after the first record. For the sandbox, run it from `sandbox/`.
+Set `ui=ops` for that explicit name. Adjust both paths if you changed
+`log.dir`.
 
 ```bash
-ui="$(hostname)-8081"
+ui="$(hostname)-19269"
 if active=$(tail -n 1 -- "./logs/.yama-web-$ui.yama-start") && [ -n "$active" ]; then
   tail -n 30 -- "./logs/$active"
 fi

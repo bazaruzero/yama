@@ -26,7 +26,8 @@ func TestDashboardLogging(t *testing.T) {
 	}
 	key := logname.Key{Date: "2026-12-15", Seq: 1}
 	for _, tc := range []struct{ name, settings, port string }{
-		{"legacy", "agent: {host: pg}", "8081"},
+		{"legacy", "agent: {host: pg}", "19269"},
+		{"previous loopback address", "ui: {listen: '127.0.0.1:8081'}", "8081"},
 		{"directory", "agents: {a: {host: a}, b: {host: b}}\nui: {listen: '[::1]:8089', name: '  '}\nlog: {}", "8089"},
 		{"ephemeral", "ui: {listen: ':0'}", "0"},
 		{"empty port", "ui: {listen: 'localhost:'}", "0"},
@@ -53,16 +54,22 @@ func TestDashboardLogging(t *testing.T) {
 			}
 		})
 	}
-	t.Run("automatic filename", func(t *testing.T) {
-		cfg, err := LoadSystem(writeConfig(t, "webui.yaml", "ui: {listen: ':8089'}\nlog: {level: error, output: file, dir: ./logs}"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cfg.Log.Level != "error" || cfg.Log.FileAgent != "web-"+host+"-8089" || cfg.Log.FileMask == nil ||
-			cfg.Log.FileMask.Render(key) != "yama-web-"+host+"-8089-2026-12-15-1.log" {
-			t.Fatalf("unexpected file settings: %+v", cfg.Log)
-		}
-	})
+	for _, tc := range []struct{ settings, port string }{
+		{"", "19269"},
+		{"ui: {listen: ':8089'}", "8089"},
+	} {
+		t.Run("automatic filename "+tc.port, func(t *testing.T) {
+			cfg, err := LoadSystem(writeConfig(t, "webui.yaml", tc.settings+"\nlog: {level: error, output: file, dir: ./logs}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			identity := "web-" + host + "-" + tc.port
+			if cfg.Log.Level != "error" || cfg.Log.FileAgent != identity || cfg.Log.FileMask == nil ||
+				cfg.Log.FileMask.Render(key) != "yama-"+identity+"-2026-12-15-1.log" {
+				t.Fatalf("unexpected file settings: %+v", cfg.Log)
+			}
+		})
+	}
 	t.Run("explicit identity and independent override", func(t *testing.T) {
 		t.Setenv("YAMA_LOG_LEVEL", "error")
 		t.Setenv("YAMA_WEB_LOG_LEVEL", "debug")
