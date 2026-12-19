@@ -298,10 +298,12 @@ shorten the time window.
 
 ## Drag to zoom
 
-Drag horizontally inside a chart with a desktop mouse. Release inside the
-plot to apply the selected interval across this agent's dashboard. Press
-**Escape** to cancel. Drags shorter than eight pixels or ending outside the
-plot leave the view unchanged.
+Start inside the plot and drag with a desktop mouse. The band follows your
+horizontal position even above or below the plot. Drag past either edge to
+select the first or last instant shown. Move back toward the plot to adjust
+the endpoint again. Release anywhere to apply the selected interval across
+this agent's dashboard, or press **Escape** before release to cancel.
+The band must span at least eight screen pixels inside the plot.
 
 In the [sandbox dashboard](../sandbox/graphs.yaml), select 14:05 to 14:12
 on **Transaction Rate**. Compare sessions and waits over those seven

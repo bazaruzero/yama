@@ -427,8 +427,19 @@
       && point.y >= Number(plotTop) && point.y <= Number(plotBottom) ? point : null;
   }
 
-  function plotPosition(chart, event) {
-    return plotPoint(chart, event.clientX, event.clientY)?.x ?? null;
+  function dragEndpoint(chart, startX, clientX) {
+    const matrix = plotSurface(chart).getScreenCTM();
+    if (!matrix || !(matrix.a > 0)) return null;
+    const left = Number(chart.dataset.plotLeft), right = Number(chart.dataset.plotRight);
+    // Both chart layouts translate and scale the horizontal time axis.
+    const screenLeft = left * matrix.a + matrix.e, screenRight = right * matrix.a + matrix.e;
+    if (!(screenRight > screenLeft)) return null;
+    const screenX = Math.max(screenLeft, Math.min(screenRight, clientX));
+    const x = screenX === screenLeft ? left : screenX === screenRight ? right : (screenX - matrix.e) / matrix.a;
+    const screenStart = startX * matrix.a + matrix.e;
+    // Allow for rounding when projecting the plot anchor back into screen coordinates.
+    const tolerance = 4 * Number.EPSILON * Math.max(1, Math.abs(screenStart), Math.abs(screenX), Math.abs(matrix.e));
+    return {x, wideEnough: Math.abs(screenX - screenStart) >= 8 - tolerance};
   }
 
   function plotSurface(chart) {
@@ -1112,8 +1123,9 @@
     if (suspended || !sourceId || event.button !== 0 || event.pointerType !== "mouse" || drag) return;
     const chart = event.target.closest(".panel[data-panel] svg.chart");
     if (!chart) return;
-    const x = plotPosition(chart, event);
-    if (x === null) return;
+    const point = plotPoint(chart, event.clientX, event.clientY);
+    if (!point) return;
+    const x = point.x;
     const panel = chart.closest(".panel");
     const body = panel.querySelector(".panel-body");
     const selection = document.createElementNS(chart.namespaceURI, "rect");
@@ -1122,7 +1134,7 @@
     selection.setAttribute("y", chart.dataset.plotTop);
     selection.setAttribute("height", Number(chart.dataset.plotBottom) - Number(chart.dataset.plotTop));
     selection.setAttribute("width", 0);
-    drag = {chart, panel, body, selection, x, clientX: event.clientX, id: event.pointerId,
+    drag = {chart, panel, body, selection, x, id: event.pointerId,
       interruptedRequest: body.classList.contains("htmx-request")};
     touch = undefined;
     pointer = {panel, x: event.clientX, y: event.clientY};
@@ -1135,21 +1147,21 @@
   document.addEventListener("pointermove", event => {
     if (drag?.id !== event.pointerId) return;
     pointer = {panel: drag.panel, x: event.clientX, y: event.clientY};
-    const x = plotPosition(drag.chart, event);
-    drag.selection.setAttribute("x", x === null ? drag.x : Math.min(x, drag.x));
-    drag.selection.setAttribute("width", x === null ? 0 : Math.abs(x - drag.x));
+    const x = dragEndpoint(drag.chart, drag.x, event.clientX)?.x ?? drag.x;
+    drag.selection.setAttribute("x", Math.min(x, drag.x));
+    drag.selection.setAttribute("width", Math.abs(x - drag.x));
   });
   document.addEventListener("pointerup", event => {
     if (drag?.id !== event.pointerId) return;
-    const {chart, panel, x, clientX} = drag;
+    const {chart, panel, x} = drag;
     pointer = {panel, x: event.clientX, y: event.clientY};
-    const end = plotPosition(chart, event);
-    if (end === null || Math.abs(event.clientX - clientX) < 8) {
+    const end = dragEndpoint(chart, x, event.clientX);
+    if (!end?.wideEnough) {
       cancelDrag();
       return;
     }
-    const from = zoomTime(chart, Math.min(x, end));
-    const to = zoomTime(chart, Math.max(x, end));
+    const from = zoomTime(chart, Math.min(x, end.x));
+    const to = zoomTime(chart, Math.max(x, end.x));
     if (!from || !to || from === to) {
       cancelDrag();
       return;

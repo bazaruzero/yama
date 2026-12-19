@@ -120,7 +120,8 @@ A dash before the estimate means the key had no reading. Set
 With `yama-web` 0.9.0 or later, [drag across a chart](docs/charts.md#drag-to-zoom)
 to inspect the same period on all charts and tables. Open another category
 to compare its readings. Select **Reset** in the header or on any chart
-to restore the previous periods.
+to restore the previous periods. In 0.11.1 or later, start inside the plot
+and release past either edge to select through the first or last instant shown.
 
 With `yama-web` 0.7.0 or later, add the optional
 [Server State table](docs/graphs.md#metric-tables) to see the role and

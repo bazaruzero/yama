@@ -125,7 +125,7 @@ async function dashboard(t, query = fixed, setup, timezoneId = 'Europe/Moscow') 
 }
 
 const panel = page => page.locator('[data-panel="Metrics"]');
-async function startDrag(page, start = 180, end = 240, target = panel(page)) {
+async function startDrag(page, start = 180, end = 240, target = panel(page), startY = 400) {
   // Give the plot 720 screen pixels (five seconds each in the one-hour fixture)
   // so real mouse gestures select independently known, exact time bounds.
   const chart = target.locator('svg.chart');
@@ -141,14 +141,13 @@ async function startDrag(page, start = 180, end = 240, target = panel(page)) {
     svg.setAttribute('viewBox', plotLeft + ' 0 ' + (Number(plotRight) - Number(plotLeft)) + ' 260');
     svg.setAttribute('preserveAspectRatio', 'none');
   });
-  await page.mouse.move(20 + start, 400);
+  await page.mouse.move(20 + start, startY);
   await page.mouse.down();
   await page.mouse.move(20 + end, 400);
 }
 
-async function drag(page, start, end, cancel = false) {
+async function drag(page, start, end) {
   await startDrag(page, start, end);
-  if (cancel) await page.keyboard.press('Escape');
   await page.mouse.up();
 }
 
@@ -775,16 +774,98 @@ test('Reset reevaluates the inherited rolling hour', async t => {
   assert.deepEqual(bounds(page), [null,null]);
 });
 
-test('small, outside and Escape-cancelled gestures keep history and requests unchanged', async t => {
+test('dashboard measures the visible drag after a resize', async t => {
   const page = await dashboard(t);
-  const original = page.url(), length = await page.evaluate(() => history.length);
-  for (const args of [[180,187], [180,725], [180,240,true]]) {
-    assert.deepEqual(await traffic(page, () => drag(page, ...args)), quiet);
-    assert.equal(page.url(), original);
-    assert.equal(await page.evaluate(() => history.length), length);
-    assert.equal(await panel(page).locator('.zoom-selection').count(), 0);
-  }
+  const graph = panel(page), original = page.url(), length = await page.evaluate(() => history.length);
+  assert.deepEqual(await traffic(page, async () => {
+    await startDrag(page, 713, 713);
+    await graph.locator('svg.chart').evaluate(svg => { svg.style.width = '740px'; });
+    await page.mouse.move(810, 400);
+    const width = await graph.locator('.zoom-selection').evaluate(rect => rect.getBoundingClientRect().width);
+    assert.ok(width > 7 && width < 8, 'the resized band is narrower than eight screen pixels');
+    await page.mouse.up();
+  }), quiet);
+  assert.equal(page.url(), original);
+  assert.equal(await page.evaluate(() => history.length), length);
+  assert.equal(await graph.locator('.zoom-selection').count(), 0);
 });
+
+test('standalone drag follows the reflowed plot through its right edge', async t => {
+  const page = await dashboard(t);
+  const graph = panel(page);
+  await page.goto(new URL(await graph.locator('.chart-open').getAttribute('href'), origin).href);
+  const grid = graph.locator('svg.chart .grid').nth(1);
+  await grid.scrollIntoViewIfNeeded();
+  const {x, y, width, right} = await grid.evaluate(line => line.getBoundingClientRect().toJSON());
+  const start = Math.round(x + width / 4), middle = Math.round(x + width / 2);
+  const bandRight = () => graph.locator('.zoom-selection').evaluate(rect => rect.getBoundingClientRect().right);
+  await page.mouse.move(start, y);
+  await page.mouse.down();
+  await page.mouse.move(middle, y);
+  assert.ok(Math.abs(await bandRight() - middle) < 1, 'band follows the mouse on the transformed surface');
+  await page.mouse.move(Math.ceil(right) + 5, y);
+  assert.ok(Math.abs(await bandRight() - right) < 1, 'band reaches the visible grid edge');
+  await page.mouse.up();
+  assert.equal(bounds(page)[1], hour[1]);
+  assert.equal(await graph.locator('svg.chart').getAttribute('data-to'), hour[1]);
+});
+
+for (const view of ['dashboard', 'standalone']) {
+  test(view + ' chart edge gestures', async t => {
+    const cases = [
+      {name: 'release past left', end: -15, edge: 0, expected: [hour[0], five[0]]},
+      {name: 'release past right', end: 810, edge: 720, expected: [five[0], hour[1]]},
+      {name: 'return above', end: -15, edge: 0, returnY: 280, expected: five},
+      {name: 'return below', end: 810, edge: 720, returnY: 580, expected: five},
+      {name: 'seven pixels inside', end: 187, edge: 187},
+      {name: 'Escape inside', end: 240, edge: 240, cancel: true},
+      {name: 'seven visible pixels', start: 713, end: 810, edge: 720},
+      {name: 'eight visible pixels', start: 8, end: -15, edge: 0,
+        expected: [hour[0], '2026-01-01T00:00:40.123456789Z']},
+      {name: 'outside start', startY: 301, end: 240},
+      {name: 'Escape past edge', end: 810, edge: 720, cancel: true},
+    ];
+    for (const {name, start = 180, startY, end, edge, returnY, cancel, expected} of cases) {
+      await t.test(name, async t => {
+        const page = await dashboard(t, {...fixed, 'p.Other.from': hour[0], 'p.Other.to': hour[1]});
+        if (view === 'standalone') {
+          const href = await panel(page).locator('.chart-open').getAttribute('href');
+          await page.goto(new URL(href, origin).href);
+        }
+        const original = page.url(), length = await page.evaluate(() => history.length);
+        const graph = panel(page), selection = graph.locator('.zoom-selection');
+        const chartBounds = () => graph.locator('svg.chart').evaluate(svg => [svg.dataset.from, svg.dataset.to]);
+        async function checkBand(at) {
+          const box = await selection.evaluate(rect => rect.getBoundingClientRect().toJSON());
+          assert.ok(box.height > 0, 'selection is visible');
+          assert.ok(Math.abs(box.x - (20 + Math.min(start, at))) < 0.01, `selection left at ${box.x}, expected ${20 + Math.min(start, at)}`);
+          assert.ok(Math.abs(box.width - Math.abs(start - at)) < 0.01, `selection width ${box.width}, expected ${Math.abs(start - at)}`);
+        }
+        assert.deepEqual(await traffic(page, async () => {
+          await startDrag(page, start, end, graph, startY);
+          if (edge === undefined) assert.equal(await selection.count(), 0);
+          else await checkBand(edge);
+          if (returnY) {
+            await page.mouse.move(20 + 240, returnY);
+            await checkBand(240);
+          }
+          if (cancel) {
+            await page.keyboard.press('Escape');
+            assert.equal(await selection.count(), 0);
+          }
+          assert.equal(page.url(), original);
+          assert.deepEqual(await chartBounds(), hour);
+          await page.mouse.up();
+        }), quiet);
+        assert.equal(await selection.count(), 0);
+        assert.equal(await page.evaluate(() => history.length), length + (expected ? 1 : 0));
+        if (expected) assert.deepEqual(bounds(page), expected);
+        else assert.equal(page.url(), original);
+        assert.deepEqual(await chartBounds(), expected || hour);
+      });
+    }
+  });
+}
 
 for (const status of [503, 204]) {
   test('panel HTTP ' + status + ' clears eligibility while the previous plot is visible', async t => {

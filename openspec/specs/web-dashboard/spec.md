@@ -545,11 +545,13 @@ The dashboard SHALL derive the local update timestamp from the oldest last succe
 - **THEN** the last successful timestamp stays visible
 
 ### Requirement: Panel-local drag zoom
-A desktop mouse drag inside a chart plot SHALL select a fixed sub-period. On the dashboard it SHALL initiate shared zoom. On a standalone chart it SHALL remain local to that chart. Each displayed chart SHALL independently reuse loaded original samples without a request when every visible series has explicit complete coverage of the selected inclusive period. Completeness SHALL identify the interval for which all original samples were loaded; the first and last sample timestamps alone SHALL NOT establish it. Averaged intervals SHALL NOT establish original coverage. If any visible series lacks verified complete originals for the selected bounds, including when only interval means are available, the panel SHALL fetch the exact inclusive period through the existing frontend path.
+A desktop mouse drag starting inside a chart plot SHALL select a fixed sub-period. On the dashboard it SHALL initiate shared zoom. On a standalone chart it SHALL remain local to that chart. Each displayed chart SHALL independently reuse loaded original samples without a request when every visible series has explicit complete coverage of the selected inclusive period. Completeness SHALL identify the interval for which all original samples were loaded; the first and last sample timestamps alone SHALL NOT establish it. Averaged intervals SHALL NOT establish original coverage. If any visible series lacks verified complete originals for the selected bounds, including when only interval means are available, the panel SHALL fetch the exact inclusive period through the existing frontend path.
 
 Each local or fetched zoom SHALL re-evaluate both drawing limits on the original data in its own selected bounds. A selection within both limits SHALL use raw timestamp and value inspection. A still-dense selection SHALL compute means from its own original observations at the appropriate interval width. The scale SHALL fit the displayed values and the legend SHALL use original measurements. A completely covered period with zero readings SHALL show the usual no-data state without fetching. A local redraw SHALL preserve the last successful fetch timestamp. Reset SHALL restore the original range and fetch it unless a dynamic panel can restore a fixed period from complete verified original coverage. Manual and automatic refresh SHALL continue retrieving data for the currently selected bounds.
 
-The selected bounds SHALL persist in the URL and browser history. The underlying panel selections and series visibility SHALL remain intact. Accidental drags shorter than eight screen pixels and releases outside the plot SHALL leave the view unchanged. A refresh SHALL NOT replace the plot during a gesture, and a superseded response SHALL NOT overwrite a completed local zoom.
+While a drag is active the selection SHALL extend from its fixed starting point to the current horizontal pointer position, limited to the left and right edges of the plot. Vertical movement SHALL have no effect. The endpoint SHALL follow the pointer again as soon as its horizontal position returns within the plot. Releasing the mouse button anywhere during a valid drag SHALL apply the indicated period once. A release beyond an edge SHALL use the exact start or end of the displayed time range.
+
+The selected bounds SHALL persist in the URL and browser history. The underlying panel selections and series visibility SHALL remain intact. Selections narrower than eight horizontal screen pixels within the plot, cancelled gestures and gestures starting outside the plot SHALL leave the view unchanged. Escape SHALL cancel an active drag. A refresh SHALL NOT replace the plot during a gesture, and a superseded response SHALL NOT overwrite a completed local zoom.
 
 #### Scenario: Precise drill-down
 - **WHEN** a viewer drags over five minutes within a day of second-resolution readings
@@ -594,9 +596,22 @@ The selected bounds SHALL persist in the URL and browser history. The underlying
 - **WHEN** a viewer completes an eligible local zoom while an older panel request is interrupted
 - **THEN** the older response cannot replace the zoomed chart or cause an additional immediate fetch
 
+#### Scenario: Select through the final instant
+- **WHEN** a viewer starts a drag inside a dashboard plot, moves beyond its right edge and holds the button
+- **THEN** the selection remains visible up to that edge without changing the period or URL
+- **AND** releasing there after selecting at least eight pixels zooms the dashboard through the exact end of the originating plot
+
+#### Scenario: Select from the first instant
+- **WHEN** a viewer drags left by at least eight pixels inside a standalone plot and releases past its left edge
+- **THEN** the chart alone zooms from its exact displayed start to the instant where the drag began
+
+#### Scenario: Return from the edge
+- **WHEN** a viewer drags beyond an edge, moves back horizontally over the time range and releases above or below the plot with a valid selection
+- **THEN** the endpoint follows the returning pointer and the applied period ends at the selected horizontal position on that side of the starting point
+
 #### Scenario: Cancelled gesture
-- **WHEN** a drag is too small or ends outside the plot
-- **THEN** panel and URL state remain unchanged
+- **WHEN** the viewer presses Escape before release, starts outside the plot or selects fewer than eight pixels within the plot even after moving far beyond an edge
+- **THEN** no selection remains after release and the panel, URL and history remain unchanged
 
 #### Scenario: Wide, narrower and raw on the same graph
 

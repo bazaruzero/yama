@@ -131,7 +131,7 @@ func TestZoomAssetDelivery(t *testing.T) {
 		"/static/stacked.js?v=stacked-area-5",
 		"/static/column-paint.js?v=1",
 		"/static/table.js?v=1",
-		"/static/app.js?v=stacked-area-4",
+		"/static/app.js?v=zoom-edges-1",
 	} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(ts.URL + path)
