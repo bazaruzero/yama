@@ -537,7 +537,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=zoom-edges-1"`, `href="/static/app.css?v=stacked-area-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=chart-units-1"`, `href="/static/app.css?v=chart-units-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -558,7 +558,7 @@ func TestChartScriptOrder(t *testing.T) {
 			case "stacked":
 				asset += "?v=stacked-area-5"
 			case "app":
-				asset += "?v=zoom-edges-1"
+				asset += "?v=chart-units-1"
 			case "area-smoothing":
 				asset += "?v=stacked-area-4"
 			case "axis-labels", "chart-layout":
@@ -574,6 +574,32 @@ func TestChartScriptOrder(t *testing.T) {
 			}
 			last = index
 		}
+	}
+}
+
+func TestChartUnitFragment(t *testing.T) {
+	graphs := []config.Graph{
+		{Name: "Percent", Metric: config.MetricList{"m"}, Unit: "<b>&</b>"},
+		{Name: "Plain", Metric: config.MetricList{"m"}},
+	}
+	var empty atomic.Bool
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if empty.Load() {
+			fmt.Fprint(w, "[]")
+			return
+		}
+		okAgent(w, r)
+	}, graphs)
+	body := getBound(t, ts.URL+"/panels/Percent")
+	if strings.Count(body, `class="chart-unit"`) != 1 || !strings.Contains(body, `>&lt;b&gt;&amp;&lt;/b&gt;</span>`) {
+		t.Error("expected one escaped unit on the populated chart")
+	}
+	if strings.Contains(getBound(t, ts.URL+"/panels/Plain"), `class="chart-unit"`) {
+		t.Error("unexpected unit on unlabeled chart")
+	}
+	empty.Store(true)
+	if strings.Contains(getBound(t, ts.URL+"/panels/Percent"), `class="chart-unit"`) {
+		t.Error("unexpected unit on empty frame")
 	}
 }
 

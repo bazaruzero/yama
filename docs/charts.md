@@ -235,6 +235,13 @@ Refresh requests for named graphs fetch only the visible series, while
 dynamic graphs fetch complete family snapshots. Edits to calendar fields enter
 the link when you select **Apply**.
 
+## Chart units
+
+A configured chart unit, such as `%` or `calls/second`, reads from bottom to top
+beside the Y-axis numbers. Hover over a shortened unit to read the full text.
+The caption applies to the entire chart. Numeric values, compact tick labels,
+rate suffixes, tooltips, legends and thresholds keep their usual formatting.
+
 ## Compact Y-axis labels
 
 Select the inward-arrows button labeled **Compact Y-axis labels** in a

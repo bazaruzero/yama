@@ -758,7 +758,7 @@ Its requests SHALL retrieve only that panel's visible series. Range, series, zoo
 - **THEN** the standalone page shows the existing corresponding state while retaining its chart identity and controls
 
 ### Requirement: Per-panel compact Y-axis view
-Each dashboard and standalone panel SHALL have a default-off square compact-label toggle with a centered inward-arrow icon before the Reset/new-tab pair. It SHALL use the existing orange active styling when enabled, without a checkmark or reserved checkmark space, and provide an accessible pressed state, English name/tooltip and keyboard operation. Each panel SHALL be independent. There SHALL be no new graph configuration fields, unit captions or unit conversion.
+Each dashboard and standalone panel SHALL have a default-off square compact-label toggle with a centered inward-arrow icon before the Reset/new-tab pair. It SHALL use the existing orange active styling when enabled, without a checkmark or reserved checkmark space, and provide an accessible pressed state, English name/tooltip and keyboard operation. Each panel SHALL be independent. The compact toggle SHALL have no graph configuration field. It SHALL preserve any configured unit label and SHALL NOT convert values or supply a unit.
 
 Exactly one `p.<graph name>.compact=1` value SHALL enable the mode; absence, invalid or repeated values SHALL disable it. Toggling Off SHALL remove that parameter. The selected mode SHALL survive reload, history and copied/new-tab URLs, with unrelated panel state excluded from the selected chart's link. Existing raw-query and exact-name behavior SHALL remain intact.
 
@@ -805,8 +805,8 @@ Compact captions SHALL use decimal K/M/B/T suffixes at 10^3/10^6/10^9/10^12, wit
 - **THEN** recovery uses the retained valid mode and invalid selections fall back to Off without altering other view state
 
 #### Scenario: Existing configuration stays strict
-- **WHEN** existing graphs YAML is loaded or unsupported compact/unit fields are supplied
-- **THEN** existing configuration behavior is preserved and unsupported fields remain rejected
+- **WHEN** a graphs file omits the unit, sets a chart unit or supplies an unsupported field such as `compact_y_axis` or `units`
+- **THEN** charts with or without a unit are valid and unsupported fields remain rejected
 
 ### Requirement: Deployment context in chart headers
 The dashboard and standalone chart SHALL show a compact deployment panel. **Metrics source** SHALL show the verified PostgreSQL host, port, and database behind the readings. **Web UI** SHALL show the frontend process hostname and bound TCP port. **Agent** SHALL show the configured API host, port and agent ID. When the panel displays the fields side by side, the source and service sections SHALL have equal width. At desktop widths with sufficient space, the panel SHALL fill the space between the logo and the controls, and its divider SHALL bisect the panel. When the controls require additional room, the panel MAY occupy a full row below them. A full-width panel above two columns of charts SHALL keep its divider aligned with the center of their gap. On narrow pages the fields SHALL stack in that order. Labels and full values SHALL be readable and selectable without hover. Standalone desktop charts SHALL retain their viewport fit.
@@ -1731,3 +1731,31 @@ With active smoothing_missing zero the family area SHALL use the same window of 
 #### Scenario: Width and selection changes
 - **WHEN** zoom, resize, refresh or filtering changes the window or available series
 - **THEN** recompute from base data and retain no estimated targets for hidden members or bypassed windows
+
+### Requirement: Vertical chart unit label
+
+A dashboard or standalone chart with a configured unit and a value axis SHALL display the unit once as plain text. It SHALL read from bottom to top, centered vertically beside the plot, to the left of the Y tick numbers. Charts without a unit SHALL retain their existing layout and reserve no space for a label. Views without a value axis SHALL omit the label.
+
+A unit SHALL remain independent of compact labels, legends, tooltips, thresholds, rate formatting and numeric calculations. Refreshes, series changes, zoom and resize SHALL retain the correct label without obscuring values or disrupting plot alignment, inspection or drag selection. Long text SHALL stay within the space for the label and the full text SHALL remain available.
+
+#### Scenario: Chart units beside the ticks
+
+- **WHEN** an operator views a percentage chart and opens a rate chart with `unit: "calls/second"` in its own tab
+- **THEN** each chart shows its own vertical unit to the left of the numbers
+- **AND** the rate caption appears exactly as supplied without an extra suffix
+
+#### Scenario: Units remain attached to the graph
+
+- **WHEN** an operator changes compact mode, filters a family chart, zooms using loaded samples or refreshes the view
+- **THEN** each plotted chart retains exactly its configured unit and its usual numeric formats
+
+#### Scenario: Unlabeled and empty charts
+
+- **WHEN** a chart has no configured unit or displays only a time axis during loading, a failure or an empty result
+- **THEN** it displays no unit and keeps its previous dimensions
+- **AND** a configured label returns when a value axis returns
+
+#### Scenario: Long text in a narrow view
+
+- **WHEN** a unit contains markup-like text and exceeds the available plot height
+- **THEN** it is treated as text and the full caption is available without covering the ticks, data, time axis or legend

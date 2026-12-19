@@ -453,6 +453,29 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
 .panel-header, .legend { overflow-wrap: anywhere; }
 .panel-body { min-height: 10rem; }
 :is(.chart, .empty-chart) { width: 100%; height: auto; display: block; }
+.unit-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  column-gap: var(--space-1);
+  aspect-ratio: 800 / 260;
+}
+.unit-plot > .chart { height: 100%; min-height: 0; }
+.chart-unit {
+  writing-mode: vertical-rl;
+  text-orientation: sideways;
+  transform: rotate(180deg);
+  /* The dashboard viewBox reserves 14 units above the grid and 30 below. */
+  align-self: center;
+  position: relative;
+  top: -3.077%;
+  max-height: 83%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-detail);
+  color: var(--muted);
+}
 :is(.chart, .empty-chart) .grid { stroke: var(--grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .chart .line { stroke-width: 1; vector-effect: non-scaling-stroke; }
 :is(.chart, .empty-chart) .label {
@@ -491,12 +514,15 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
   flex: 1 0 auto;
   min-width: 0;
 }
-.focused-chart :is(.chart, .empty-plot) {
+.focused-chart :is(.chart, .unit-plot, .empty-plot) {
   /* Keep intrinsic viewBox dimensions out of the flex calculation. */
   flex: 1 0 12rem;
   height: 0;
 }
 .focused-chart :is(.chart, .empty-chart) :is(.label, .coverage-note) { font-size: 13px; }
+.focused-chart .unit-plot { aspect-ratio: auto; }
+.focused-chart .unit-plot > .chart { height: 100%; }
+.focused-chart .chart-unit { top: -6px; max-height: calc(100% - 40px); }
 .focused-chart :is(.chart, .empty-chart) .label-x { visibility: visible; }
 @media (scripting: none) and (max-width: 640px) {
   /* No pixel-based reflow is available without the standalone layout script. */
@@ -650,7 +676,7 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
       .dashboard-header h1 { min-height: 64px; }
       .dashboard-logo { height: 48px; }
       .dashboard-actions { row-gap: var(--space-1); }
-      :is(.chart, .empty-plot) { flex-basis: 11.25rem; }
+      :is(.chart, .unit-plot, .empty-plot) { flex-basis: 11.25rem; }
     }
     .absolute-range:not([hidden]) {
       display: grid;
@@ -679,7 +705,7 @@ main.grid-single-chart { grid-template-columns: minmax(0, 1fr); }
     grid-template-columns: min(44%, 11rem) 1fr min(44%, 11rem);
     grid-template-rows: auto 38px;
   }
-  .categories .panel-body > div:has(> .dynamic-share-feedback) > :is(.chart, .empty-plot, .legend) {
+  .categories .panel-body > div:has(> .dynamic-share-feedback) > :is(.chart, .unit-plot, .empty-plot, .legend) {
     grid-column: 1 / -1;
   }
   .categories .dynamic-share-feedback { grid-area: 2 / 1; align-self: center; margin-top: 10px; font-size: 0.75rem; }

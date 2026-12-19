@@ -98,6 +98,7 @@ graphs:
   #   metric: [database_stats.commits, database_stats.rollbacks]
   #   chart: stacked_area
   #   rate: true
+  #   unit: "transactions/second"  # Optional Y-axis caption in yama-web 0.12.0+.
   #   smoothing_px: 0
 
   # Optional adjacent columns using metrics from different groups.

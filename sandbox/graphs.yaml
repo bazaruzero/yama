@@ -9,7 +9,8 @@ graphs:
         display_name: Version
     description: "Select a metric to inspect stored readings for this period."
 
-  - name: "Connection Utilization %"
+  - name: "Connection Utilization"
+    unit: "%"
     category: "Activity"
     metric: connection_utilization
     thresholds:
@@ -23,6 +24,7 @@ graphs:
         line_style: solid
 
   - name: "Transaction Rate"
+    unit: "tx/sec"
     category: "Activity"
     metric: [transactions.total, transactions.commits, transactions.rollbacks]
     rate: true

@@ -652,6 +652,8 @@
       // A request may have started before the latest display preference.
       const compact = compactMode(readViewURL(), panel.dataset.panel);
       panel.querySelector(".compact-toggle").setAttribute("aria-pressed", String(compact));
+      const labeledChart = body.querySelector(".unit-plot > .chart");
+      if (labeledChart && !chartLayout) labeledChart.setAttribute("preserveAspectRatio", "none");
       window.YamaAxis.apply(body, compact);
       if (dynamicShareWarning.has(body)) showDynamicShareWarning(body);
       prepareLegend(panel, body);
@@ -943,6 +945,13 @@
   }
 
   function replaceLocalPanel(body, root) {
+    const chart = root.querySelector("svg.chart");
+    const template = body.closest(".panel").querySelector(".unit-plot-template");
+    if (chart && template) {
+      const plot = template.content.firstElementChild.cloneNode(true);
+      chart.replaceWith(plot);
+      plot.append(chart);
+    }
     // A view action can start another request while a zoom gesture is in progress.
     abortPanel(body);
     rememberPanelFocus(body);

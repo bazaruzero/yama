@@ -103,6 +103,9 @@ Open [the dashboard](http://127.0.0.1:19269), expand **Default** and select
 Select **Refresh** to load the latest readings. Arrows replace the label
 until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
 
+With `yama-web` 0.12.0 or later, add `unit: "%"` to a [graph definition](docs/graphs.md#graph-fields)
+to label the Y axis on a percentage chart.
+
 With `yama-web` 0.10.0 or later, use `chart: stacked_area` to compare
 [commit and rollback rates](docs/graphs.md#counter-rates) in one stack.
 For [dynamic waits](docs/graphs.md#dynamic-families), set

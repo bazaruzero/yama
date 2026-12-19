@@ -173,6 +173,104 @@ graphs:
 	}
 }
 
+func TestLoadGraphsUnit(t *testing.T) {
+	for _, tc := range []struct {
+		name, metricUnit, familyUnit, metricWant, familyWant string
+	}{
+		{"independent labels", `, unit: "%"`, `, unit: "  calls/second  "`, "%", "calls/second"},
+		{"free text", `, unit: "  Bytes  & <items>  "`, `, unit: 'false'`, "Bytes  & <items>", "false"},
+		{"omitted", "", "", "", ""},
+		{"empty", `, unit: ""`, `, unit: ""`, "", ""},
+		{"whitespace", `, unit: " \t "`, `, unit: "   "`, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n"+
+				"  - {name: Metric, metric: utilization"+tc.metricUnit+"}\n"+
+				"  - {name: Family, family: events"+tc.familyUnit+"}\n")
+			cfg, err := LoadGraphs(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Graphs) != 2 {
+				t.Fatalf("got %d graphs, want 2", len(cfg.Graphs))
+			}
+			if got := cfg.Graphs[0].Unit; got != tc.metricWant {
+				t.Errorf("metric unit = %q, want %q", got, tc.metricWant)
+			}
+			if got := cfg.Graphs[1].Unit; got != tc.familyWant {
+				t.Errorf("family unit = %q, want %q", got, tc.familyWant)
+			}
+		})
+	}
+}
+
+func TestLoadGraphsUnitRejections(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+	}{
+		{"integer", "8675309"},
+		{"fraction", "88.125"},
+		{"boolean", "true"},
+		{"null", "null"},
+		{"empty value", ""},
+		{"sequence", "[PRIVATE_UNIT]"},
+		{"mapping", "{key: PRIVATE_UNIT}"},
+		{"tagged scalar", "!!int PRIVATE_UNIT"},
+		{"tagged collection", "!!str [PRIVATE_UNIT]"},
+	} {
+		for _, graph := range []struct{ name, field string }{
+			{"metric", "metric: utilization"}, {"family", "family: events"},
+		} {
+			t.Run(tc.name+"/"+graph.name, func(t *testing.T) {
+				path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Activity\n    "+graph.field+"\n    unit: "+tc.value+"\n")
+				_, err := LoadGraphs(path)
+				if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) ||
+					!strings.Contains(err.Error(), `graph "Activity"`) || !strings.Contains(err.Error(), "unit must be a string") {
+					t.Errorf("want file, graph and string validation without private values, got %v", err)
+					return
+				}
+				diagnostic := strings.ReplaceAll(err.Error(), strconv.Quote(path), "")
+				if (tc.value != "" && strings.Contains(diagnostic, tc.value)) || strings.Contains(diagnostic, "PRIVATE_UNIT") {
+					t.Errorf("error exposes supplied unit: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestLoadGraphsMisplacedUnit(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields, location string
+	}{
+		{"metric", "metric: [utilization, {name: sessions, unit: PRIVATE_UNIT}]", "metric entry 2"},
+		{"threshold", "metric: utilization, thresholds: [{value: 80, unit: PRIVATE_UNIT}]", "thresholds entry 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - {name: Activity, "+tc.fields+"}\n")
+			_, err := LoadGraphs(path)
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) ||
+				!strings.Contains(err.Error(), `graph "Activity"`) || !strings.Contains(err.Error(), tc.location) ||
+				!strings.Contains(err.Error(), `unknown field "unit"`) || strings.Contains(err.Error(), "PRIVATE_UNIT") {
+				t.Errorf("want file, graph, entry and unit field without private values, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadGraphsUnsafeNameUnit(t *testing.T) {
+	path := writeConfig(t, "graphs.yaml", `
+graphs:
+  - {name: First, metric: utilization}
+  - {name: "user:PRIVATE_NAME", metric: utilization, unit: [PRIVATE_UNIT]}
+`)
+	_, err := LoadGraphs(path)
+	if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) ||
+		!strings.Contains(err.Error(), "graph #2") || !strings.Contains(err.Error(), "unit must be a string") ||
+		strings.Contains(err.Error(), "PRIVATE_") {
+		t.Errorf("want file, graph index and unit field without private values, got %v", err)
+	}
+}
+
 func TestLoadGraphsCategory(t *testing.T) {
 	path := writeConfig(t, "graphs.yaml", `
 graphs:
@@ -528,8 +626,8 @@ func TestLoadGraphsRejections(t *testing.T) {
 		},
 		{
 			name:    "unknown field",
-			content: "graphs:\n  - name: A\n    metric: m1\n    unit: q\n",
-			wantErr: "unit",
+			content: "graphs:\n  - name: A\n    metric: m1\n    units: q\n",
+			wantErr: "units",
 		},
 		{
 			name:    "unsupported compact axis field",

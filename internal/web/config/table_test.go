@@ -61,6 +61,28 @@ graphs:
 	}
 }
 
+func TestLoadGraphsTableUnit(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+	}{
+		{"nonempty", "PRIVATE_UNIT"},
+		{"empty", `""`},
+		{"whitespace", `"   "`},
+		{"null", "null"},
+		{"wrong type", "[PRIVATE_UNIT]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - {name: State, format: table, metric: role, unit: "+tc.value+"}\n")
+			_, err := LoadGraphs(path)
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) ||
+				!strings.Contains(err.Error(), `graph "State"`) || !strings.Contains(err.Error(), "format table cannot use unit") ||
+				strings.Contains(err.Error(), "PRIVATE_UNIT") {
+				t.Errorf("want file, graph and incompatible unit field without private values, got %v", err)
+			}
+		})
+	}
+}
+
 func TestLoadTableErrors(t *testing.T) {
 	for i, tc := range []struct{ fields, field string }{
 		{"format: null, metric: role", "format"},

@@ -107,6 +107,7 @@ node --test internal/web/server/testdata/reuse_samples_on_zoom.cjs
 node --test internal/web/server/testdata/date_time_picker.cjs
 node --test internal/web/server/testdata/compact_axis_labels.cjs
 node --test internal/web/server/testdata/compact_axis_toggle.cjs
+node --test internal/web/server/testdata/chart_units.cjs
 node --test internal/web/server/testdata/source_history.cjs
 node --test internal/web/server/testdata/graph_categories.cjs
 node --test internal/web/server/testdata/metric_table.cjs

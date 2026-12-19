@@ -54,6 +54,7 @@ Charts use the fields below. [Tables](#metric-tables) use only `name`,
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name in place of `metric` on a chart |
+| `unit` | Optional chart-wide string, such as `"%"` or `"calls/second"`, shown beside the Y axis. Omit it or use a blank string to leave the axis unlabeled. |
 | `rate` | Optional YAML Boolean, defaults to `false`. Set `true` on a graph of named counters to show their increase per second |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
@@ -64,6 +65,10 @@ Charts use the fields below. [Tables](#metric-tables) use only `name`,
 | `stack_groups` | Optional mapping for a family area to [inherit order and colors](#inherit-group-colors) from a named chart |
 | `smoothing_px` | Optional nonnegative integer for [stacked areas](#area-smoothing). Defaults to `11` CSS pixels. Use `0` to disable. |
 | `smoothing_missing` | For family areas only. Choose `break` (default) or `zero` for [missing members](#smooth-a-changing-family). |
+
+Upgrade `yama-web` to 0.12.0 or later before adding `unit` to a chart. Reload the
+configuration by restarting `yama-web`. Remove the field before downgrading
+to an older version. The agent needs no changes.
 
 ## Panel placement
 
