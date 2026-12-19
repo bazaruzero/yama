@@ -20,6 +20,29 @@ func TestZoomSnapshot(t *testing.T) {
 		Panel: "Queries " + unsafeName,
 	}
 
+	t.Run("named rate area", func(t *testing.T) {
+		window := opts
+		window.StackedArea, window.Rate = true, true
+		series := []Series{{Name: "commits", Points: []agent.Point{
+			{Timestamp: window.From, Value: 20}, {Timestamp: window.To, Value: 40},
+		}}}
+		data, err := ZoomSnapshot(series, window, sourceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			StackedArea, StackColumns, Rate bool
+			Series                          []zoomSeries
+		}
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.StackedArea || got.StackColumns || !got.Rate || len(got.Series) != 1 ||
+			len(got.Series[0].Points) != 2 || got.Series[0].Points[0].Value != 20 || got.Series[0].Points[1].Value != 40 {
+			t.Errorf("expected named area mode with original counters: %s", data)
+		}
+	})
+
 	t.Run("mixed coverage", func(t *testing.T) {
 		cases := []struct {
 			name     string

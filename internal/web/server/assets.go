@@ -8,7 +8,7 @@ import (
 	"github.com/bazaruzero/yama/logo"
 )
 
-//go:embed assets/htmx.min.js assets/app.css assets/axis-labels.js assets/zoom.js assets/stacked.js assets/chart-layout.js assets/column-paint.js assets/panel-description.js assets/app.js
+//go:embed assets/htmx.min.js assets/app.css assets/axis-labels.js assets/zoom.js assets/area-smoothing.js assets/stacked.js assets/chart-layout.js assets/column-paint.js assets/panel-description.js assets/app.js
 //go:embed assets/table.js assets/agents.css assets/agents.js
 var assetsFS embed.FS
 
@@ -44,6 +44,9 @@ func staticHandler() http.Handler {
 	})
 	mux.HandleFunc("GET /static/zoom.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "zoom.js", "text/javascript; charset=utf-8")
+	})
+	mux.HandleFunc("GET /static/area-smoothing.js", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, "area-smoothing.js", "text/javascript; charset=utf-8")
 	})
 	mux.HandleFunc("GET /static/stacked.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "stacked.js", "text/javascript; charset=utf-8")

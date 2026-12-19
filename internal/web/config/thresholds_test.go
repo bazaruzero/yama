@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -125,7 +126,7 @@ func TestLoadGraphThresholdErrors(t *testing.T) {
 			if err == nil {
 				t.Fatal("LoadGraphs succeeded, want a configuration error")
 			}
-			for _, want := range []string{path, `graph "Activity"`, tc.location, tc.detail} {
+			for _, want := range []string{strconv.Quote(path), `graph "Activity"`, tc.location, tc.detail} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %q, want it to contain %q", err, want)
 				}

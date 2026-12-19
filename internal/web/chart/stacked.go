@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"html"
 	"math"
 	"slices"
@@ -23,9 +22,16 @@ const nonFiniteStackMessage = "Cannot stack a non-finite total. Change the serie
 type stackCategory struct {
 	key, color                string
 	escapedName, escapedLabel string
+	order                     int
+	group                     *familyGroup
 	visible                   bool
 	mean                      valueMean
 	min, max                  float64
+}
+
+type familyGroup struct {
+	name, base string
+	priority   int
 }
 
 type stackSample struct {
@@ -35,21 +41,26 @@ type stackSample struct {
 }
 
 type stackFrame struct {
-	time     time.Time
-	interval plotInterval
-	samples  []stackSample
+	time          time.Time
+	interval      plotInterval
+	samples       []stackSample
+	emptySnapshot bool
+	breakBefore   bool
 }
 
 // DynamicPlot collects verified snapshots over one panel window.
 type DynamicPlot struct {
-	family     string
-	opts       Options
-	visible    func(string) bool
-	plot       *plotAccumulator[*stackCategory]
-	categories map[string]*stackCategory
-	readings   []plotReading[*stackCategory]
-	latest     []dynamic.Observation
-	baseType   dynamic.ValueType
+	family      string
+	opts        Options
+	visible     func(string) bool
+	plot        *plotAccumulator[*stackCategory]
+	categories  map[string]*stackCategory
+	ordered     []*stackCategory
+	priorities  map[string]*familyGroup
+	emptyFrames []int
+	readings    []plotReading[*stackCategory]
+	latest      []dynamic.Observation
+	baseType    dynamic.ValueType
 
 	seen, selected, mixed, negative, overflow bool
 	originals                                 []dynamic.Snapshot
@@ -59,8 +70,23 @@ type DynamicPlot struct {
 // NewDynamicPlot starts a chart for the exact selected bounds. A nil
 // predicate selects all observed categories.
 func NewDynamicPlot(family string, visible func(string) bool, opts Options) *DynamicPlot {
+	priorities := make(map[string]*familyGroup, len(opts.StackOrder))
+	for index, key := range opts.StackOrder {
+		priorities[key] = &familyGroup{name: key, priority: index}
+	}
+	if groups := opts.StackGroups; groups != nil {
+		for _, source := range groups.Categories {
+			group := priorities[source.Name]
+			if group == nil {
+				group = &familyGroup{name: source.Name, priority: len(priorities)}
+				priorities[source.Name] = group
+			}
+			group.base = Series{ColorHex: source.ColorHex}.colorAt(source.MetricIndex)
+		}
+	}
 	return &DynamicPlot{
 		family: family, opts: opts, visible: visible,
+		priorities: priorities,
 		plot:       newPlotAccumulator[*stackCategory](opts.From, opts.To),
 		categories: make(map[string]*stackCategory),
 		originals:  make([]dynamic.Snapshot, 0),
@@ -73,6 +99,7 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 		return
 	}
 	p.seen = true
+	p.ordered = nil
 	p.latest = snapshot.Observations
 	if len(snapshot.Observations) > 0 {
 		p.mixed = p.mixed || p.baseType != "" && p.baseType != snapshot.ValueType
@@ -84,8 +111,17 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 		if category == nil {
 			name := escapedIdentity(observation.Key)
 			category = &stackCategory{
-				key: observation.Key, color: stackedColor(p.family, observation.Key), escapedName: name, escapedLabel: name,
+				key: observation.Key, order: len(p.priorities), escapedName: name, escapedLabel: name,
 				visible: p.visible == nil || p.visible(observation.Key), min: observation.Value, max: observation.Value,
+			}
+			if groups := p.opts.StackGroups; groups != nil {
+				group, _, _ := strings.Cut(observation.Key, groups.Separator)
+				category.group = p.priorities[group]
+				if category.group == nil {
+					category.group = &familyGroup{name: group, priority: len(p.priorities)}
+				}
+			} else if entry := p.priorities[observation.Key]; entry != nil {
+				category.order = entry.priority
 			}
 			p.categories[observation.Key] = category
 		}
@@ -98,11 +134,16 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 		}
 	}
 	p.selected = p.selected || len(p.readings) != 0
-	rankStack(p.readings)
+	p.orderReadings(p.readings)
 	if !p.opts.FamilyLines {
 		p.overflow = p.overflow || !finiteStackTotal(p.readings)
 	}
 	p.plot.addFrame(snapshot.Timestamp, p.readings)
+	// Retain true empties independently of zoom coverage, which may be
+	// unavailable even for a small visible selection.
+	if !p.plot.averaged && len(snapshot.Observations) == 0 && !p.opts.Columns && !p.opts.FamilyLines {
+		p.emptyFrames = append(p.emptyFrames, len(p.plot.raw)-1)
+	}
 
 	if p.originals != nil {
 		p.observed += len(snapshot.Observations)
@@ -122,12 +163,18 @@ func (p *DynamicPlot) ZoomSnapshot(ctx context.Context, sourceID string) ([]byte
 	if p.originals == nil {
 		return nil, nil
 	}
-	return stackedZoomSnapshot(ctx, p.family, p.originals, p.opts, sourceID)
+	return stackedZoomSnapshot(ctx, p.family, p.originals, p.opts, sourceID, p)
 }
 
 // Render draws the visible snapshots for the original window and discards the
 // staged view on cancellation.
 func (p *DynamicPlot) Render(ctx context.Context) View {
+	return p.RenderWithPalette(ctx, nil, "")
+}
+
+// RenderWithPalette reuses colors only within a verified source and the
+// graph that owns the palette. Pass nil for a standalone rendering.
+func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPalette, sourceID string) View {
 	if ctx.Err() != nil {
 		return View{}
 	}
@@ -140,7 +187,17 @@ func (p *DynamicPlot) Render(ctx context.Context) View {
 	case len(p.categories) == 0:
 		return chartState(view, "No categories observed", p.opts)
 	}
-	view.Legend = stackedLegend(ctx, p.categories, p.latest)
+	frames, averaged, fits := p.plot.result()
+	if averaged {
+		for _, frame := range frames {
+			if ctx.Err() != nil {
+				return View{}
+			}
+			p.orderReadings(frame.readings)
+		}
+	}
+	stacks, earliest, high := p.prepareColors(ctx, palette, sourceID, frames)
+	view.Legend = stackedLegend(ctx, p.ordered, p.latest)
 	if ctx.Err() != nil {
 		return View{}
 	}
@@ -156,20 +213,8 @@ func (p *DynamicPlot) Render(ctx context.Context) View {
 	case p.overflow:
 		return chartState(view, nonFiniteStackMessage, p.opts)
 	}
-	frames, averaged, fits := p.plot.result()
-	if ctx.Err() != nil {
-		return View{}
-	}
 	if !fits {
 		return chartState(view, plotSeriesLimitMessage, p.opts)
-	}
-	if averaged {
-		for _, frame := range frames {
-			if ctx.Err() != nil {
-				return View{}
-			}
-			rankStack(frame.readings)
-		}
 	}
 	if p.opts.FamilyLines {
 		view.Chart = renderDynamicLineSVG(ctx, p.family, frames, p.opts)
@@ -178,12 +223,13 @@ func (p *DynamicPlot) Render(ctx context.Context) View {
 		}
 		return view
 	}
-	stacks, earliest, high := prepareStack(ctx, frames, func(category *stackCategory) *stackCategory { return category })
-	if ctx.Err() != nil {
-		return View{}
-	}
 	if math.IsInf(high, 0) || math.IsNaN(high) {
 		return chartState(view, nonFiniteStackMessage, p.opts)
+	}
+	if !averaged {
+		for _, index := range p.emptyFrames {
+			stacks[index].emptySnapshot = true
+		}
 	}
 	view.Chart = renderStackSVG(ctx, p.family, stacks, earliest, high, p.opts, decimalValue)
 	if ctx.Err() != nil {
@@ -192,8 +238,24 @@ func (p *DynamicPlot) Render(ctx context.Context) View {
 	return view
 }
 
-func rankStack(readings []plotReading[*stackCategory]) {
+func compareStackOrder(a, b *stackCategory) int {
+	if a.group != nil {
+		// Compare unknown groups before their keys. For example, A:x
+		// belongs next to A even though A- sorts before A:x.
+		return cmp.Or(cmp.Compare(a.group.priority, b.group.priority),
+			cmp.Compare(a.group.name, b.group.name), cmp.Compare(a.key, b.key))
+	}
+	if order := cmp.Compare(a.order, b.order); order != 0 {
+		return order
+	}
+	return cmp.Compare(a.key, b.key)
+}
+
+func (p *DynamicPlot) orderReadings(readings []plotReading[*stackCategory]) {
 	slices.SortFunc(readings, func(a, b plotReading[*stackCategory]) int {
+		if !p.opts.Columns && !p.opts.FamilyLines {
+			return compareStackOrder(a.key, b.key)
+		}
 		if order := cmp.Compare(b.value, a.value); order != 0 {
 			return order
 		}
@@ -269,17 +331,6 @@ func sortedObservations(observations []dynamic.Observation) []dynamic.Observatio
 	return sorted
 }
 
-func stackedColor(family, key string) string {
-	hash := fnv.New32a()
-	hash.Write([]byte(family))
-	hash.Write([]byte{0})
-	hash.Write([]byte(key))
-	sum := hash.Sum32()
-	mixed := sum ^ sum>>16
-	// Derive all three channels from the identity to avoid repeating a short color cycle.
-	return fmt.Sprintf("hsl(%d %d%% %d%%)", mixed%360, 52+(mixed>>16)%17, 40+(mixed>>24)%15)
-}
-
 var identityEscapes = strings.NewReplacer("\r", "&#13;", "\n", "&#10;", "\t", "&#9;")
 
 func escapedIdentity(text string) string {
@@ -299,32 +350,20 @@ func FamilyDataAttributes(family string) string {
 		`" data-family-identity="` + escapedIdentity(string(exact)) + `"`
 }
 
-func stackedLegend(ctx context.Context, categories map[string]*stackCategory, latest []dynamic.Observation) string {
+func stackedLegend(ctx context.Context, categories []*stackCategory, latest []dynamic.Observation) string {
 	current := make(map[string]float64, len(latest))
 	for _, observation := range latest {
 		current[observation.Key] = observation.Value
 	}
-	keys := make([]string, 0, len(categories))
-	for key := range categories {
-		if ctx.Err() != nil {
-			return ""
-		}
-		keys = append(keys, key)
-	}
-	if ctx.Err() != nil {
-		return ""
-	}
-	slices.Sort(keys)
 	var b strings.Builder
 	b.WriteString(`<ul class="legend" aria-label="Series">`)
-	for i, key := range keys {
+	for i, category := range categories {
 		if ctx.Err() != nil {
 			return ""
 		}
-		category := categories[key]
 		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span>`,
 			category.escapedName, i, category.color, category.escapedName, category.visible, category.escapedLabel)
-		if value, found := current[key]; found {
+		if value, found := current[category.key]; found {
 			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, decimalValue(value))
 		}
 		fmt.Fprintf(&b, ` <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
@@ -334,35 +373,25 @@ func stackedLegend(ctx context.Context, categories map[string]*stackCategory, la
 	return b.String()
 }
 
-func sameStackMembers(a, b stackFrame) bool {
-	if len(a.samples) != len(b.samples) {
-		return false
-	}
-	for i := range a.samples {
-		if a.samples[i].category != b.samples[i].category {
-			return false
-		}
-	}
-	return true
-}
-
 type stackedCoverage struct {
-	Version   int                `json:"version"`
-	SourceID  string             `json:"sourceId"`
-	Panel     string             `json:"panel"`
-	Family    string             `json:"family"`
-	From      time.Time          `json:"from"`
-	To        time.Time          `json:"to"`
-	Snapshots []dynamic.Snapshot `json:"snapshots"`
+	Version        int                `json:"version"`
+	SourceID       string             `json:"sourceId"`
+	Panel          string             `json:"panel"`
+	Family         string             `json:"family"`
+	From           time.Time          `json:"from"`
+	To             time.Time          `json:"to"`
+	StackOrder     []string           `json:"stackOrder"`
+	CategoryColors [][2]string        `json:"categoryColors"`
+	Snapshots      []dynamic.Snapshot `json:"snapshots"`
 }
 
 // StackedZoomSnapshot encodes complete original coverage. Oversize verified
 // ranges return nil, requiring a fetch when a narrower period is selected.
 func StackedZoomSnapshot(family string, snapshots []dynamic.Snapshot, opts Options, sourceID string) ([]byte, error) {
-	return stackedZoomSnapshot(context.Background(), family, snapshots, opts, sourceID)
+	return stackedZoomSnapshot(context.Background(), family, snapshots, opts, sourceID, nil)
 }
 
-func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic.Snapshot, opts Options, sourceID string) ([]byte, error) {
+func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic.Snapshot, opts Options, sourceID string, plot *DynamicPlot) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -372,7 +401,10 @@ func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic
 	if len(snapshots) > maxPlotTimes {
 		return nil, nil
 	}
-	coverage := stackedCoverage{1, sourceID, opts.Panel, family, opts.From.UTC(), opts.To.UTC(), make([]dynamic.Snapshot, 0, len(snapshots))}
+	coverage := stackedCoverage{
+		Version: 1, SourceID: sourceID, Panel: opts.Panel, Family: family,
+		From: opts.From.UTC(), To: opts.To.UTC(), Snapshots: make([]dynamic.Snapshot, 0, len(snapshots)),
+	}
 	observations := 0
 	categories := make(map[string]struct{})
 	for i, snapshot := range snapshots {
@@ -405,6 +437,37 @@ func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic
 			snapshot.Observations = []dynamic.Observation{}
 		}
 		coverage.Snapshots = append(coverage.Snapshots, snapshot)
+	}
+	// A standalone coverage request has no preceding render. Reconstruct
+	// the same raw view only after validating the bounds and original data.
+	if plot == nil {
+		plot = NewDynamicPlot(family, nil, opts)
+		for _, snapshot := range coverage.Snapshots {
+			plot.Add(snapshot)
+		}
+	}
+	if plot.ordered == nil {
+		plot.prepareColors(ctx, nil, sourceID, plot.plot.raw)
+	}
+	// Color pairs follow the legend. Only grouped areas also use that
+	// order for the stack. Hidden identities remain in both lists.
+	coverage.CategoryColors = make([][2]string, 0, len(categories))
+	for _, c := range plot.ordered {
+		coverage.CategoryColors = append(coverage.CategoryColors, [2]string{c.key, c.color})
+	}
+	if !opts.Columns && !opts.FamilyLines {
+		ordered := plot.ordered
+		if opts.StackGroups == nil && len(opts.StackOrder) > 0 {
+			ordered = slices.Clone(ordered)
+			slices.SortFunc(ordered, compareStackOrder)
+		}
+		coverage.StackOrder = make([]string, 0, len(categories))
+		for _, c := range ordered {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			coverage.StackOrder = append(coverage.StackOrder, c.key)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

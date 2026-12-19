@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,6 +13,41 @@ import (
 
 	"github.com/bazaruzero/yama/internal/web/config"
 )
+
+func TestAreaDisplayDataPreservesUnroundedValuesAndFallback(t *testing.T) {
+	enabled, disabled := 11, 0
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"timestamp":"2026-01-01T00:01:00.123456789Z","value":1.23456789},{"timestamp":"2026-01-01T00:01:05Z","value":6}]`)
+	}, []config.Graph{
+		{Name: "Enabled", Metric: config.MetricList{"sessions"}, StackedArea: true, SmoothingPx: &enabled},
+		{Name: "Disabled", Metric: config.MetricList{"sessions"}, StackedArea: true, SmoothingPx: &disabled},
+	})
+	for _, graph := range []string{"Enabled", "Disabled"} {
+		for _, path := range []string{"/panels/" + graph + "?", "/chart?panel=" + graph + "&"} {
+			body := getBound(t, ts.URL+path+"from=2026-01-01T00:00:00Z&to=2026-01-01T00:30:00Z")
+			if !strings.Contains(body, `<path class="stack-layer"`) ||
+				!strings.Contains(body, `aria-label="sessions 2026-01-01T00:01:00.123456789Z 1.23"`) {
+				t.Errorf("%s missing the original area or its accessible reading", path)
+			}
+			base := regexp.MustCompile(`<metadata class="area-base">([^<]+)</metadata>`).FindStringSubmatch(body)
+			if graph == "Disabled" {
+				if base != nil {
+					t.Errorf("%s disabled area received display data", path)
+				}
+				continue
+			}
+			var frames []struct {
+				Time    string
+				Samples [][2]float64
+			}
+			if base == nil || json.Unmarshal([]byte(base[1]), &frames) != nil || len(frames) != 2 ||
+				frames[0].Time != "2026-01-01T00:01:00.123456789Z" || len(frames[0].Samples) != 1 ||
+				frames[0].Samples[0] != [2]float64{0, 1.23456789} {
+				t.Errorf("%s missing exact pre-formatting display data for smoothing", path)
+			}
+		}
+	}
+}
 
 func TestNamedMultiColumns(t *testing.T) {
 	const graphs = `
@@ -39,6 +75,19 @@ graphs:
   - name: Signed
     column_chart: true
     metric: [signed.a, signed.b]
+  - name: Signed area
+    chart: stacked_area
+    metric: [signed.a, signed.b]
+  - name: Single area
+    chart: stacked_area
+    metric: we.IO
+  - name: Mixed area
+    chart: stacked_area
+    metric: [we.CPU, {name: active_sessions, color_hex: "#164ABC"}]
+    transparency: 0
+  - name: Grouped area
+    chart: stacked_area
+    metric: [we.CPU, we.IO]
 `
 	path := filepath.Join(t.TempDir(), "graphs.yaml")
 	if err := os.WriteFile(path, []byte(graphs), 0600); err != nil {
@@ -108,10 +157,24 @@ graphs:
 			"Single":            `class="metric-bar"`,
 			"Lines":             `<path class="line"`,
 			"Signed":            "Cannot stack negative values",
+			"Signed area":       "Cannot stack negative values",
+			"Single area":       `<path class="stack-layer" data-series="we.IO"`,
+			"Mixed area":        `<path class="stack-layer" data-series="active_sessions" fill="#164ABC"`,
+			"Grouped area":      `<path class="stack-layer" data-series="we.CPU"`,
 		} {
 			if !strings.Contains(panel(t, name), want) {
 				t.Errorf("panel %q did not render %q", name, want)
 			}
+		}
+	})
+	t.Run("area labels and opacity", func(t *testing.T) {
+		if !strings.Contains(panel(t, "Grouped area"), `aria-label="IO `+before+` 1.00"`) {
+			t.Error("grouped area did not use short labels")
+		}
+		body := get(t, ts.URL+"/?"+query.Encode())
+		if !strings.Contains(body, `data-panel="Mixed area" data-plot-opacity="0"`) ||
+			!strings.Contains(panel(t, "Mixed area"), `aria-label="we.CPU `+before+` 4.00"`) {
+			t.Error("transparent mixed area lost its explicit opacity or full reading labels")
 		}
 	})
 }

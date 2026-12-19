@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func TestLoadAgentGraphsReportsBrokenReference(t *testing.T) {
 	} {
 		cfg := &SystemConfig{Agents: map[string]AgentConfig{"east": {Graphs: tt.override}}}
 		_, err := LoadAgentGraphs(cfg, "webui.yaml", tt.common)
-		if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "east") {
+		if err == nil || !strings.Contains(err.Error(), strconv.Quote(tt.want)) || !strings.Contains(err.Error(), "east") {
 			t.Errorf("expected error naming east and %q, got %v", tt.want, err)
 		}
 	}
@@ -196,7 +197,7 @@ func TestLoadSystemRejectsInvalidSettings(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeConfig(t, "webui.yaml", tt.data)
 			_, err := LoadSystem(path)
-			if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), tt.field) {
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) || !strings.Contains(err.Error(), tt.field) {
 				t.Fatalf("want error naming file and %q, got %v", tt.field, err)
 			}
 		})

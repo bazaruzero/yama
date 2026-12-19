@@ -158,9 +158,21 @@ func stackTopAt(t *testing.T, layers []stackedNode, x float64) float64 {
 	return top
 }
 
+func familyPanel(family string, snapshots []dynamic.Snapshot) func(func(string) bool, Options) View {
+	var palette DynamicPalette
+	return func(visible func(string) bool, opts Options) View {
+		plot := NewDynamicPlot(family, visible, opts)
+		for _, snapshot := range snapshots {
+			plot.Add(snapshot)
+		}
+		return plot.RenderWithPalette(context.Background(), &palette, "source")
+	}
+}
+
 func TestStackedMembership(t *testing.T) {
 	f := readStackedFixture(t)
-	view := RenderStacked(f.Family, f.Snapshots, nil, f.options())
+	render := familyPanel(f.Family, f.Snapshots)
+	view := render(nil, f.options())
 	if view.Chart == "" || !strings.HasSuffix(view.Chart, "</svg>") || view.Message != "" {
 		t.Fatalf("expected SVG-only chart, got chart length %d and message %q", len(view.Chart), view.Message)
 	}
@@ -173,7 +185,7 @@ func TestStackedMembership(t *testing.T) {
 		stamp := snapshot.Timestamp.Format(time.RFC3339Nano)
 		got := make(map[string]string)
 		for _, hit := range hits {
-			if hit.attrs["data-time"] == stamp {
+			if hit.attrs["data-time"] == stamp && hit.attrs["data-series"] != "" {
 				got[hit.attrs["data-series"]] = hit.attrs["data-value"]
 				if stackedNumber(t, hit.attrs["height"]) <= 0 || hit.attrs["aria-label"] == "" {
 					t.Fatalf("uninspectable hit at T%d: %v", i+1, hit)
@@ -206,16 +218,16 @@ func TestStackedMembership(t *testing.T) {
 			ioBands++
 		}
 	}
-	if lockBands != 2 || ioBands != 1 || len(zeros) != 1 || zeros[0].attrs["data-series"] != "CPU" {
-		t.Fatalf("expected two Lock bands, one IO band, and one CPU zero: %d, %d, %v", lockBands, ioBands, zeros)
+	if lockBands != 2 || ioBands != 1 || len(zeros) != 0 {
+		t.Fatalf("expected two Lock bands, one IO band, and no zero markers: %d, %d, %v", lockBands, ioBands, zeros)
 	}
 	left, right := stackedNumber(t, chart[0].attrs["data-plot-left"]), stackedNumber(t, chart[0].attrs["data-plot-right"])
 	for i, total := range f.Totals {
 		x := left + (right-left)*float64(f.Snapshots[i].Timestamp.Sub(f.From))/float64(f.To.Sub(f.From))
 		y := stackTopAt(t, layers, x)
-		if total == nil {
-			if !math.IsInf(y, 1) {
-				t.Errorf("T%d empty snapshot has a filled layer", i+1)
+		if total == nil || *total == 0 {
+			if !math.IsInf(y, 1) && y != baseline {
+				t.Errorf("T%d layer did not taper to zero", i+1)
 			}
 		} else if math.Abs((baseline-y)/unit-*total) > 0.2 {
 			t.Errorf("T%d top does not represent stack total %g (y=%g)", i+1, *total, y)
@@ -227,24 +239,136 @@ func TestStackedMembership(t *testing.T) {
 			t.Errorf("%s color = %q, want %q", expected.Key, chips[i].attrs["style"], f.Colors[i])
 		}
 	}
-	selected := RenderStacked(f.Family, f.Snapshots, func(key string) bool { return key == "Lock" }, f.options())
+	selected := render(func(key string) bool { return key == "Lock" }, f.options())
 	filtered := stackedNodes(t, selected.Legend)
 	if lock := stackedClass(filtered, "legend-chip")[2]; lock.attrs["style"] != chips[2].attrs["style"] {
 		t.Fatal("filtering reassigned the Lock color")
 	}
-	if count := len(stackedClass(stackedNodes(t, selected.Chart), "hit")); count != 2 {
-		t.Errorf("filter retained fields other than Lock: %d hits", count)
+	selectedHits := stackedClass(stackedNodes(t, selected.Chart), "hit")
+	if len(selectedHits) != 3 || len(stackedClass(selectedHits, "empty-hit")) != 1 {
+		t.Errorf("expected two Lock readings and one successful empty snapshot, got %v", selectedHits)
 	}
 	trimmed := f.options()
 	trimmed.From = f.Snapshots[1].Timestamp
 	trimmed.To = f.Snapshots[1].Timestamp.Add(time.Nanosecond)
-	trimmedView := RenderStacked(f.Family, f.Snapshots, nil, trimmed)
-	if marks := stackedClass(stackedNodes(t, trimmedView.Chart), "stack-mark"); len(marks) != 2 {
-		t.Fatalf("standalone snapshot should show two observation marks, got %d", len(marks))
+	trimmedView := render(nil, trimmed)
+	trimmedNodes := stackedNodes(t, trimmedView.Chart)
+	if len(stackedClass(trimmedNodes, "stack-mark")) != 0 || len(stackedClass(trimmedNodes, "stack-layer")) != 0 ||
+		len(stackedClass(trimmedNodes, "hit")) != 2 {
+		t.Fatal("a standalone snapshot should only supply inspection")
 	}
 	for i, chip := range stackedClass(stackedNodes(t, trimmedView.Legend), "legend-chip") {
 		if chip.attrs["style"] != chips[i].attrs["style"] {
 			t.Fatal("clipping reassigned a color after Lock left the interval")
+		}
+	}
+}
+
+func TestStackedAreaTransientLayer(t *testing.T) {
+	// The axis spans 0..20. IO has exactly one reading, between
+	// the constant eight units of CPU and two units of Lock.
+	opts := Options{From: winFrom, To: winFrom.Add(20 * time.Second)}
+	var rows []dynamic.Snapshot
+	for _, second := range []int{5, 10, 15} {
+		obs := []dynamic.Observation{{Key: "Lock", Value: 2}, {Key: "CPU", Value: 8}}
+		if second == 10 {
+			obs = append(obs, dynamic.Observation{Key: "IO", Value: 5})
+		}
+		rows = append(rows, dynamic.Snapshot{
+			Timestamp: winFrom.Add(time.Duration(second) * time.Second), ValueType: dynamic.Gauge, Observations: obs,
+		})
+	}
+	view := RenderStacked("wait", rows, nil, opts)
+	nodes := stackedNodes(t, view.Chart)
+	layers := stackedClass(nodes, "stack-layer")
+	if len(layers) != 3 || len(stackedClass(nodes, "hit")) != 7 {
+		t.Fatal("expected one continuous band per category and only seven observations")
+	}
+	for i, want := range []struct{ name, path string }{
+		{"CPU", "M 233 143.6 L 418 143.6 L 603 143.6 L 603 230 L 418 230 L 233 230 Z"},
+		{"IO", "M 233 143.6 L 418 89.6 L 603 143.6 L 603 143.6 L 418 143.6 L 233 143.6 Z"},
+		{"Lock", "M 233 122 L 418 68 L 603 122 L 603 143.6 L 418 89.6 L 233 143.6 Z"},
+	} {
+		layer := layers[i].attrs
+		if layer["data-series"] != want.name || layer["d"] != want.path || layer["fill-opacity"] != "1" {
+			t.Errorf("expected opaque %s band %q, got %v", want.name, want.path, layer)
+		}
+	}
+	if !strings.Contains(view.Legend, "mean 5.00") {
+		t.Fatal("taper endpoints changed the IO mean")
+	}
+}
+
+func TestStackedAreaEmptySnapshots(t *testing.T) {
+	opts := Options{From: winFrom, To: winFrom.Add(40 * time.Second)}
+	var rows []dynamic.Snapshot
+	for _, second := range []int{5, 10, 15, 20, 25, 30, 35} {
+		row := dynamic.Snapshot{Timestamp: winFrom.Add(time.Duration(second) * time.Second), ValueType: dynamic.Gauge}
+		switch second {
+		case 5, 25:
+			row.Observations = []dynamic.Observation{{Key: "A", Value: 4}}
+		case 30:
+			row.Observations = []dynamic.Observation{{Key: "hidden", Value: 1}}
+		case 35:
+			row.Observations = []dynamic.Observation{{Key: "A", Value: 0}}
+		}
+		rows = append(rows, row)
+	}
+	view := RenderStacked("wait", rows, func(key string) bool { return key == "A" }, opts)
+	nodes := stackedNodes(t, view.Chart)
+	hits := stackedClass(nodes, "hit")
+	empty := stackedClass(nodes, "empty-hit")
+	if len(hits) != 6 || len(empty) != 3 {
+		t.Fatalf("expected three measured and three empty targets, got %d total and %d empty", len(hits), len(empty))
+	}
+	for i, hit := range empty {
+		stamp := utcTimestamp(rows[i+1].Timestamp)
+		if hit.attrs["data-time"] != stamp || hit.attrs["data-x"] == "" ||
+			!strings.Contains(hit.attrs["aria-label"], "No observations") ||
+			hit.attrs["data-series"] != "" || hit.attrs["data-value"] != "" {
+			t.Errorf("expected an empty time target at %s, got %v", stamp, hit.attrs)
+		}
+	}
+	if hits[5].attrs["data-value"] != "0" || len(stackedClass(nodes, "stack-zero")) != 0 {
+		t.Fatal("measured zero must remain inspectable without a marker")
+	}
+	layers := stackedClass(nodes, "stack-layer")
+	if len(layers) != 2 || stackTopAt(t, layers, 233) != plotBottom || stackTopAt(t, layers, 418) != plotBottom ||
+		!math.IsInf(stackTopAt(t, layers, 325.5), 1) {
+		t.Fatalf("expected a taper to zero at 10, a gap at 15 and a rise from 20, got %v", layers)
+	}
+}
+
+func TestStackedAreaOrderIgnoresRankAndHiddenPriorities(t *testing.T) {
+	opts := Options{From: winFrom, To: winTo, StackOrder: []string{"absent", "Z", " Y"}}
+	rows := []dynamic.Snapshot{
+		{Timestamp: winFrom, ValueType: dynamic.Gauge, Observations: []dynamic.Observation{
+			{Key: "Z", Value: 1}, {Key: " Y", Value: 3}, {Key: "Y", Value: 5}, {Key: "A", Value: 9},
+		}},
+		{Timestamp: winTo, ValueType: dynamic.Gauge, Observations: []dynamic.Observation{
+			{Key: "A", Value: 2}, {Key: " Y", Value: 9}, {Key: "Y", Value: 1}, {Key: "Z", Value: 5},
+		}},
+	}
+	for _, tc := range []struct {
+		visible func(string) bool
+		want    []string
+	}{
+		{nil, []string{"Z", " Y", "A", "Y"}},
+		{func(key string) bool { return key != " Y" }, []string{"Z", "A", "Y"}},
+	} {
+		nodes := stackedNodes(t, RenderStacked("wait", rows, tc.visible, opts).Chart)
+		var order []string
+		for _, layer := range stackedClass(nodes, "stack-layer") {
+			order = append(order, layer.attrs["data-series"])
+		}
+		if !slices.Equal(order, tc.want) {
+			t.Errorf("bottom-to-top layers = %q, want %q", order, tc.want)
+		}
+		for i, hit := range stackedClass(nodes, "hit") {
+			if hit.attrs["data-series"] != tc.want[len(tc.want)-1-i%len(tc.want)] {
+				t.Errorf("hit ordering changed with rank: %v", hit.attrs)
+				break
+			}
 		}
 	}
 }
@@ -378,21 +502,33 @@ func TestStackedRankedTotalStaysFinite(t *testing.T) {
 		{Key: "C", Value: math.MaxFloat64 - 2*unit},
 		{Key: "D", Value: 0.625 * unit}, {Key: "E", Value: 0.625 * unit},
 	}
-	view := RenderStacked(f.Family, []dynamic.Snapshot{snapshot}, nil, f.options())
+	opts := f.options()
+	opts.Columns = true
+	view := RenderStacked(f.Family, []dynamic.Snapshot{snapshot}, nil, opts)
 	if view.Chart == "" || view.Message != "" {
 		t.Fatalf("the ranked stack total fits, got %q", view.Message)
 	}
 }
 
-func TestStackedMarkSurvivesCollapsedInterval(t *testing.T) {
+func TestStackedAreaKeepsSubpixelSpanWithoutMarks(t *testing.T) {
 	f := readStackedFixture(t)
+	near := f.Snapshots[0]
+	near.Timestamp = f.From.Add(999 * time.Millisecond)
 	empty := f.Snapshots[3]
-	empty.Timestamp = f.From.Add(time.Millisecond)
+	empty.Timestamp = f.From.Add(time.Second)
 	opts := f.options()
 	opts.To = f.From.Add(time.Hour)
-	view := RenderStacked(f.Family, []dynamic.Snapshot{f.Snapshots[0], empty}, nil, opts)
-	if marks := stackedClass(stackedNodes(t, view.Chart), "stack-mark"); len(marks) != 3 {
-		t.Fatalf("three observed categories need marks in a subpixel interval, got %d", len(marks))
+	view := RenderStacked(f.Family, []dynamic.Snapshot{f.Snapshots[0], near, empty}, nil, opts)
+	nodes := stackedNodes(t, view.Chart)
+	layers := stackedClass(nodes, "stack-layer")
+	if len(stackedClass(nodes, "stack-mark")) != 0 || len(layers) != 3 {
+		t.Fatal("expected three narrow tapers without point decorations")
+	}
+	for _, layer := range layers {
+		points := strings.Fields(layer.attrs["d"])
+		if stackedNumber(t, points[7]) <= stackedNumber(t, points[4]) {
+			t.Fatalf("subpixel span collapsed or reversed: %v", layer.attrs)
+		}
 	}
 }
 
@@ -504,6 +640,41 @@ func TestStackedStates(t *testing.T) {
 				if !found || strings.Contains(view.Chart+view.Legend, "<\"&") {
 					t.Error("literal key or exact small reading was altered or unescaped")
 				}
+			}
+		})
+	}
+}
+
+func TestStackedCoverageOrder(t *testing.T) {
+	f := readStackedFixture(t)
+	for _, tc := range []struct {
+		name           string
+		columns, lines bool
+		priorities     []string
+		want           []string
+	}{
+		{"implicit area", false, false, nil, []string{"CPU", "IO", "Lock"}},
+		{"priority area", false, false, []string{"unseen", "Lock", "IO"}, []string{"Lock", "IO", "CPU"}},
+		{"columns", true, false, nil, nil},
+		{"lines", false, true, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := f.options()
+			opts.Columns, opts.FamilyLines, opts.StackOrder = tc.columns, tc.lines, tc.priorities
+			plot := NewDynamicPlot(f.Family, func(key string) bool { return key != "IO" }, opts)
+			for _, snapshot := range f.Snapshots {
+				plot.Add(snapshot)
+			}
+			payload, err := plot.ZoomSnapshot(context.Background(), strings.Repeat("a", 64))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct{ StackOrder []string }
+			if err := json.Unmarshal(payload, &got); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got.StackOrder, tc.want) || (tc.want == nil) != (got.StackOrder == nil) {
+				t.Errorf("order of observed categories including hidden = %v, want %v", got.StackOrder, tc.want)
 			}
 		})
 	}

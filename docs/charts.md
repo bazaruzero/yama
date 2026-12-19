@@ -126,6 +126,96 @@ Three hours of ten-second samples across three synchronized series fit as
 samples across the same series use 2,160 ten-second intervals showing 6,480
 means. Visibility changes recalculate both budgets for the selected series.
 
+## Read stacked areas
+
+Read a band's thickness as that series' plotted value and the top of the
+stack as the sum of the plotted values. [Named areas](graphs.md#series-names-and-chart-types) follow
+the configured list from the bottom. [Family areas](graphs.md#dynamic-families)
+keep priority keys at the bottom followed by the other keys in UTF-8
+order. A [grouped area](graphs.md#inherit-group-colors) keeps related
+events together in shades of the source color. Read the grouped legend
+and tooltip from top to bottom to follow the stack from bottom to top.
+Changing values never reorders the bands. On a family stack,
+a thin divider appears where similarly colored bands touch.
+The plot, legend and tooltip keep the same colors through filtering
+and zoom.
+
+Straight edges join neighboring timestamps. For named series, each time
+with a visible reading contributes a position. For families, each stored
+snapshot contributes one. By default, if IO appears only at second 10 between
+snapshots at 5 and 15, its band forms a triangle. Only the reading at 10
+enters the tooltip and statistics. A lone timestamp remains inspectable
+without extending the band outside the observed period.
+
+Hover over a measured zero to read its value. An absent category has
+no reading. A successful empty family snapshot shows **No observations**
+when the range also contains categories. With empty results at seconds
+10, 15 and 20, the stack reaches zero at 10 and can rise again from 20.
+If every snapshot is empty, the panel shows **No categories observed**.
+With no snapshots at all, it shows **No data in the selected period**.
+A long delay between stored samples alone cannot tell you whether
+collection failed or [unchanged readings were suppressed](graphs.md#plot-sparse-history).
+
+In a dense view, each layer uses its own observed interval mean. For
+[counter rates](graphs.md#counter-rates), each counter's rate is calculated
+first. Edges join adjacent occupied interval centers and extend to the
+edges of the first and last intervals in each run. An interval without
+readings leaves a gap. Zoom in for the original timestamps.
+
+### Inspect smoothed values
+
+With [area smoothing](graphs.md#area-smoothing) active, a tooltip such as
+**CPU · 12 (8)** shows a recorded 12 and a plotted 8 at the same instant.
+For a dense chart, **mean** identifies the original interval mean. A
+rate such as **20.00/s (17.50/s)** gives both values per second. The
+accessible reading includes the same pair. The legend keeps its original
+statistics. Smoothing leaves collection, storage and the HTTP API unchanged.
+
+The browser takes one centered weighted average per series after rate
+calculation and any interval averaging. For five-second readings and a
+30-second window, the weights are **1, 3, 5, 7, 5, 3, 1**. On the readings
+4, 6, 8, 12, 7, 5, 4 this gives 8 at the center. Only available readings
+contribute at an edge. As new data arrives, the most recent half-window
+can change. Resizing recalculates from the original values without a
+request. Zoom, changing the selection or opening a wider chart can all
+change the window.
+
+By default a missing series breaks its own average. A short-lived key may
+still show a sharp spike. When membership changes, independently smoothed
+bands can add up to more than any recorded total.
+
+With [`smoothing_missing: zero`](graphs.md#smooth-a-changing-family), each
+family band uses the same window. Suppose CPU records 5 in nine snapshots
+five seconds apart. Only the middle snapshot also records Lock at 5. In
+a 30-second window CPU stays at 5, and Lock contributes 1.4 in the middle
+and 1 at the next snapshot.
+
+| Reading | What happened |
+| --- | --- |
+| **Lock · 5 (1.4)** | The middle snapshot recorded 5. The plotted estimate is 1.4. |
+| **Lock · — (1)** | The next snapshot had no Lock reading. The band shows an estimate of 1. |
+| **Lock · 0 (1)** | If the next snapshot explicitly records zero, the estimate stays at 1 and the zero counts in the legend. |
+
+With just one Lock reading, its minimum, maximum and mean all equal 5.
+The legend shows a dash for **Current** when the latest snapshot omits
+the key. Dense charts show a dash before an estimate when the key has no
+interval mean. Accessible readings include the dash and estimate too.
+
+In both modes, counter resets, empty snapshots, snapshots with every key
+hidden, missing intervals and visible stacks of all zeros cut the window.
+An all-zero stack stays at zero. A measured zero alongside a positive band
+participates in the average. To investigate a threshold crossing, inspect
+the original readings and narrow the period or set `smoothing_px: 0`.
+
+Single values appear when smoothing is disabled, the plot cannot be
+measured, or the window is no wider than the displayed cadence. The
+cadence is the median positive spacing of raw positions or the full
+interval width. Without enough positions to estimate it, the browser
+keeps the base chart. Smoothing adds no timestamps. If estimates would
+push a panel over 48,000 visible values or the result cannot be plotted
+safely, the whole panel returns to its original readings or interval means.
+The server SVG also keeps those values when JavaScript is unavailable.
+
 ## Open a chart in its own tab
 
 Select the new-tab icon beside the range controls in a panel header to open
@@ -152,7 +242,13 @@ panel header to shorten its Y-axis captions with suffixes such as **K**
 for thousands and **M** for millions. An orange border shows when compact
 labels are active. The control defaults to off and changes the captions
 immediately without fetching metric data. Tooltips and legends keep full
-decimal values, and the chart keeps its current scale and range.
+decimal values. The selected time range, original readings and legend
+summaries stay the same.
+
+In a standalone stacked area chart, shorter labels can give the plot
+more width. If that changes the [smoothing window](#inspect-smoothed-values),
+the browser redraws the area from the original values and adjusts the
+Y-axis scale if needed to fit the new profile.
 
 The setting belongs to the panel and is saved in the URL as
 `p.<graph name>.compact=1`. Switching it off removes that field. Reload,

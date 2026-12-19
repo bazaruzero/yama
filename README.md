@@ -98,6 +98,20 @@ Open [the dashboard](http://127.0.0.1:19269), expand **Default** and select
 Select **Refresh** to load the latest readings. Arrows replace the label
 until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
 
+With `yama-web` 0.10.0 or later, use `chart: stacked_area` to compare
+[commit and rollback rates](docs/graphs.md#counter-rates) in one stack.
+For [dynamic waits](docs/graphs.md#dynamic-families), set
+`stack_order: [CPU, IO]` to keep CPU and IO at the bottom or
+[group events by wait type](docs/graphs.md#inherit-group-colors) to
+inherit colors and order from another chart. Areas use
+[adaptive smoothing](docs/graphs.md#area-smoothing) by default. Hover to
+compare a reading with the plotted value in parentheses. On a family
+area, `smoothing_missing: zero` shares one window across changing keys.
+A dash before the estimate means the key had no reading. Set
+`smoothing_px: 0` to turn smoothing off. See
+[how to read the bands](docs/charts.md#read-stacked-areas) and
+[upgrade an existing dashboard](docs/graphs.md#upgrade-stacked-areas).
+
 With `yama-web` 0.9.0 or later, [drag across a chart](docs/charts.md#drag-to-zoom)
 to inspect the same period on all charts and tables. Open another category
 to compare its readings. Select **Reset** in the header or on any chart

@@ -9,9 +9,14 @@
     }));
   }
 
+  function valueLabels(chart) {
+    const grids = chart.querySelectorAll(".grid");
+    return labels(chart, ".label-y").map((label, i) => ({...label, grid: grids[i], value: label.node.dataset.value}));
+  }
+
   function prepare(chart) {
     const plot = document.createElementNS(chart.namespaceURI, "g");
-    const vertical = labels(chart, ".label-y").map(label => ({...label, value: label.node.dataset.value}));
+    const vertical = valueLabels(chart);
     const time = labels(chart, ".label-x");
     const notes = labels(chart, ".coverage-note");
     // Keep definitions and labels in the SVG's pixel coordinate system.
@@ -38,17 +43,22 @@
     }
   }
 
-  function valueAxisGutter(ticks, right, compact) {
+  function valueAxisGutter(ticks, right, compact, fixed) {
     const padding = 10;
     const gutterLimit = Math.max(16, right - Math.min(96, right / 2));
     const captionLimit = gutterLimit - padding;
     const values = ticks.map(({value}) => Number(value));
     const preferred = axis.labels(values, compact);
-    ticks.forEach(({node, value}, index) => {
+    ticks.forEach(({node, value}, index) => axis.setCaption(node, preferred[index], value));
+    if (fixed !== undefined) {
+      const left = Math.min(fixed, gutterLimit);
+      axis.fitProjectedTicks(ticks.map(tick => tick.node), left - padding);
+      return left;
+    }
+    for (const {node} of ticks) {
       node.removeAttribute("textLength");
       node.removeAttribute("lengthAdjust");
-      axis.setCaption(node, preferred[index], value);
-    });
+    }
     const widest = Math.max(0, ...ticks.map(({node}) => node.getComputedTextLength()));
     if (widest <= captionLimit) return Math.max(16, widest + padding);
 
@@ -65,6 +75,19 @@
       width = Math.max(width, Math.min(advance, captionLimit));
     });
     return Math.max(16, width + padding);
+  }
+
+  // A projected axis can need different ticks. Measure the base captions
+  // for the current viewport and compact mode so the chosen window remains
+  // independent of the projected labels, including after a preference edit.
+  function baseGutter(chart, layout, right, compact) {
+    if (!layout.baseValues) return undefined;
+    if (layout.right === right && layout.compact === compact) return layout.left;
+    const rulers = layout.baseValues.map(value => ({node: layout.vertical[0].node.cloneNode(false), value}));
+    chart.append(...rulers.map(tick => tick.node));
+    const left = valueAxisGutter(rulers, right, compact);
+    for (const {node} of rulers) node.remove();
+    return left;
   }
 
   function positionTimeLabels(labels, projectX, left, right, baseline) {
@@ -96,8 +119,11 @@
     const originalBottom = Number(chart.dataset.plotBottom);
     const top = 14, right = width - 12, bottom = height - 26;
     if (right <= 16 || bottom <= top || originalRight <= originalLeft || originalBottom <= originalTop) return;
-    const {plot, vertical, time, notes} = layouts.get(chart) ?? prepare(chart);
-    const left = vertical.length ? valueAxisGutter(vertical, right, chart.dataset.compact === "true") : 16;
+    const layout = layouts.get(chart) ?? prepare(chart);
+    const {plot, vertical, time, notes} = layout;
+    const compact = chart.dataset.compact === "true";
+    const left = vertical.length ? valueAxisGutter(vertical, right, compact, baseGutter(chart, layout, right, compact)) : 16;
+    Object.assign(layout, {left, right, compact});
 
     const sx = (right - left) / (originalRight - originalLeft);
     const sy = (bottom - top) / (originalBottom - originalTop);
@@ -107,9 +133,9 @@
     const projectY = y => y * sy + ty;
     chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
     plot.setAttribute("transform", `matrix(${sx} 0 0 ${sy} ${tx} ${ty})`);
-    for (const {node, y} of vertical) {
-      // The renderer places these baselines four units below their gridlines.
-      position(node, left - 6, projectY(y - 4) + 4);
+    for (const {node, grid} of vertical) {
+      // A projected stack can extend its axis after initial layout.
+      position(node, left - 6, projectY(grid.y1.baseVal.value) + 4);
     }
     positionTimeLabels(time, projectX, left, right, bottom + 18);
     for (const {node, x, y} of notes) {
@@ -122,6 +148,15 @@
     for (const chart of root.querySelectorAll("svg.chart, svg.empty-chart")) reflow(chart);
   }
 
+  function refreshTicks(chart, expanded) {
+    const layout = layouts.get(chart);
+    if (!layout) return;
+    if (expanded) layout.baseValues ??= layout.vertical.map(tick => tick.value);
+    else delete layout.baseValues;
+    layout.vertical = valueLabels(chart);
+    reflow(chart);
+  }
+
   function surface(chart) {
     return layouts.get(chart)?.plot ?? chart;
   }
@@ -131,5 +166,5 @@
     if (body) new ResizeObserver(() => onResize(body)).observe(body);
   }
 
-  window.YamaChartLayout = {surface, refresh, observe};
+  window.YamaChartLayout = {surface, refresh, refreshTicks, observe};
 })();

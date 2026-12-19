@@ -44,13 +44,21 @@ type Options struct {
 	FamilyLines bool
 	// StackColumns records the shared column mode for a named multi graph.
 	StackColumns bool
+	// StackedArea selects an area stack for named series.
+	StackedArea bool
+	// AreaSmoothing retains the displayed stack for projection after layout.
+	AreaSmoothing bool
+	// StackOrder prioritizes exact family area keys or, with StackGroups, group names.
+	StackOrder []string
+	// StackGroups supplies inherited category order and colors for a family area.
+	StackGroups *config.StackGroups
 	// Rate interprets each named series as a cumulative counter.
 	Rate bool
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold
 }
 
-// Series is one named metric series rendered as a line or as columns.
+// Series is one named metric series.
 type Series struct {
 	// Hidden retains the configured palette position while excluding this series from the plot.
 	Hidden bool

@@ -15,7 +15,7 @@ import (
 func TestDenseChartDrawsIntervalMeans(t *testing.T) {
 	// With a 40-second selection, the first fitting width is 20 ms.
 	// The empty second interval leaves a gap between the two runs.
-	opts := Options{From: winFrom, To: winFrom.Add(40 * time.Second), Panel: "activity"}
+	base := Options{From: winFrom, To: winFrom.Add(40 * time.Second), Panel: "activity"}
 	cpu := Series{Name: "we.CPU"}
 	io := Series{Name: "we.IO"}
 	var snapshots []dynamic.Snapshot
@@ -46,10 +46,12 @@ func TestDenseChartDrawsIntervalMeans(t *testing.T) {
 		{"single columns", "named", []Series{cpu}, true},
 		{"adjacent columns", "named", []Series{cpu, io}, true},
 		{"named stack", "stack", []Series{cpu, io}, true},
+		{"named area", "stack", []Series{cpu, io}, false},
 		{"dynamic area", "family", []Series{cpu, io}, false},
 		{"dynamic columns", "family", []Series{cpu, io}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			opts := base
 			opts.Columns = tc.cols
 			var chart, legend string
 			switch tc.mode {
@@ -57,6 +59,7 @@ func TestDenseChartDrawsIntervalMeans(t *testing.T) {
 				view := Render(tc.series, opts)
 				chart, legend = view.Chart, view.Legend
 			case "stack":
+				opts.StackedArea = !tc.cols
 				view := RenderMetricStack(tc.series, opts)
 				chart, legend = view.Chart, view.Legend
 			case "family":
@@ -269,5 +272,42 @@ func TestAveragedStackDrawsNarrowFinalInterval(t *testing.T) {
 				t.Errorf("final averaged area left its interval: %s", last.attrs["d"])
 			}
 		}
+	}
+}
+
+func TestAveragedAreaJoinsOccupiedCentersAndClipsEnds(t *testing.T) {
+	// Two-second intervals. A and B start at 2 and 4, and the
+	// second interval contains only A at 6. The final second stands alone.
+	opts := Options{From: winFrom, To: winFrom.Add(3001 * time.Second)}
+	rows := make([]dynamic.Snapshot, 3002)
+	for i := range rows {
+		rows[i] = dynamic.Snapshot{Timestamp: winFrom.Add(time.Duration(i) * time.Second), ValueType: dynamic.Gauge}
+	}
+	rows[0].Observations = []dynamic.Observation{{Key: "A", Value: 1}, {Key: "B", Value: 4}}
+	rows[1].Observations = []dynamic.Observation{{Key: "A", Value: 3}}
+	rows[2].Observations = []dynamic.Observation{{Key: "A", Value: 6}}
+	rows[3001].Observations = []dynamic.Observation{{Key: "A", Value: 5}}
+	view := RenderStacked("wait", rows, nil, opts)
+	nodes := stackedNodes(t, view.Chart)
+	layers := stackedClass(nodes, "stack-layer")
+	if len(layers) != 3 || len(stackedClass(nodes, "hit")) != 4 {
+		t.Fatal("expected three runs, four observed means and no empty interval targets")
+	}
+	if top := stackTopAt(t, layers, 48.5); top != 68 {
+		t.Errorf("stack top changed between equal interval totals: %g", top)
+	}
+	if top := stackTopAt(t, layers, 49); !math.IsInf(top, 1) {
+		t.Error("area crosses a wholly unobserved interval")
+	}
+	for _, layer := range layers {
+		if layer.attrs["data-series"] == "B" {
+			path := layer.attrs["d"]
+			if !strings.HasPrefix(path, "M 48 68 L 48.25 68 L 48.74 68") || !strings.Contains(path, "L 48.25 176") {
+				t.Errorf("B should extend to the left edge and taper between interval centers: %s", path)
+			}
+		}
+	}
+	if top := stackTopAt(t, layers, 788); top != 95 {
+		t.Errorf("last clipped interval does not reach the selection end: %g", top)
 	}
 }

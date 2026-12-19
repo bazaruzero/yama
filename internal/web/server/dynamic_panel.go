@@ -108,7 +108,7 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	var snapshot []byte
 	var zoomErr error
 	if err == nil {
-		rendered = plot.Render(ctx)
+		rendered = plot.RenderWithPalette(ctx, s.palettes[view.Graph.Name], sourceID)
 		if err = ctx.Err(); err == nil {
 			snapshot, zoomErr = plot.ZoomSnapshot(ctx, sourceID)
 			err = ctx.Err()

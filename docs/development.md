@@ -107,6 +107,8 @@ node --test internal/web/server/testdata/graph_categories.cjs
 node --test internal/web/server/testdata/metric_table.cjs
 node --test internal/web/server/testdata/agent_directory.cjs
 node --test internal/web/server/testdata/empty_chart_panels.cjs
+node --test internal/web/server/testdata/area_smoothing.cjs
+node --test internal/web/server/testdata/area_smoothing_browser.cjs
 node --test internal/web/server/testdata/dynamic_history.cjs
 node --test internal/web/server/testdata/graph_rate.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
@@ -121,6 +123,17 @@ to use Playwright from another location, or `CHROME_PATH` to use an installed
 Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
+
+To check the shared smoothing window on family areas, run the numerical
+and browser cases together. They cover recorded zeros, missing values,
+group colors, interval gaps and the limit on estimated layers.
+
+```sh
+node --test --test-name-pattern='zero mode' \
+  internal/web/server/testdata/area_smoothing.cjs \
+  internal/web/server/testdata/area_smoothing_browser.cjs \
+  internal/web/server/testdata/dynamic_history.cjs
+```
 
 To repeat just the dashboard zoom checks, run the category and table tests
 below. They cover shared intervals, delayed responses, table history and
@@ -146,10 +159,12 @@ the tokens shared by panels, legends, tooltips and dashboard controls.
 | Spacing scale | `--space-1`, `--space-2`, `--space-3`, `--space-4`, `--space-6` |
 | Corner radii and floating tooltip shadow | `--radius-sm`, `--radius-panel`, `--shadow-float` |
 
-The chart renderer uses the configured `color_hex` when present and falls
+For named series the chart renderer uses `color_hex` when present and falls
 back to the palette at the series' position in the graph's metric list.
-The matching legend row receives `--series-color`, which also colors its
-tooltip marker.
+Family charts retain server assignments, including
+[inherited shades](graphs.md#inherit-group-colors), during local redraws.
+The matching legend row supplies `--series-color` for its tooltip marker,
+including when the chart shows a display estimate.
 
 ## After cloning to a new computer
 

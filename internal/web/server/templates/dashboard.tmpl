@@ -5,16 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.PageTitle}}</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
-  <link rel="stylesheet" href="/static/app.css?v=dashboard-zoom-1">
+  <link rel="stylesheet" href="/static/app.css?v=stacked-area-1">
   <script src="/static/htmx.min.js" defer></script>
-  <script src="/static/axis-labels.js?v=graph-thresholds-1" defer></script>
-  <script src="/static/zoom.js?v=empty-chart-1" defer></script>
-  <script src="/static/stacked.js?v=empty-chart-1" defer></script>
-  {{if .SingleChart}}<script src="/static/chart-layout.js?v=empty-chart-1" defer></script>{{end}}
+  <script src="/static/axis-labels.js?v=stacked-area-3" defer></script>
+  <script src="/static/zoom.js?v=stacked-area-2" defer></script>
+  <script src="/static/area-smoothing.js?v=stacked-area-4" defer></script>
+  <script src="/static/stacked.js?v=stacked-area-5" defer></script>
+  {{if .SingleChart}}<script src="/static/chart-layout.js?v=stacked-area-3" defer></script>{{end}}
   <script src="/static/column-paint.js?v=1" defer></script>
   <script src="/static/panel-description.js?v=1" defer></script>
   <script src="/static/table.js?v=1" defer></script>
-  <script src="/static/app.js?v=dashboard-zoom-1" defer></script>
+  <script src="/static/app.js?v=stacked-area-4" defer></script>
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
@@ -161,7 +162,7 @@
 </html>
 
 {{define "panel"}}
-    <section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Table}} data-table{{end}}{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.FamilyLines}} data-family-lines{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}{{with .Graph.Transparency}} data-plot-opacity="{{.}}" style="--plot-opacity:calc({{.}} / 100)"{{end}}>
+    <section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Table}} data-table{{end}}{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.FamilyLines}} data-family-lines{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}{{with .Graph.Transparency}} data-plot-opacity="{{.}}" style="--plot-opacity:calc({{.}} / 100)"{{end}}{{if .Graph.StackedArea}} data-stacked-area{{end}}{{with .Graph.SmoothingPx}} data-smoothing-px="{{.}}"{{end}}{{if eq .Graph.SmoothingMissing "zero"}} data-smoothing-missing="zero"{{end}}>
       <header class="panel-header">
         <div class="panel-title">
           <h2>{{.Graph.Name}}</h2>

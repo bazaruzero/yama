@@ -11,7 +11,7 @@
     {"timestamp": "2026-12-07T09:00:40.123456789Z", "value_type": "gauge", "observations": [{"key": "CPU", "value": 0}]}
   ],
   "totals": [10, 3, 6, null, 0],
-  "colors": ["hsl(212 62% 52%)", "hsl(165 66% 53%)", "hsl(246 63% 41%)"],
+  "colors": ["#205bd7", "#ffbf0d", "#0aa45a"],
   "legend": [
     {"key": "CPU", "latest": "0", "min": "min 0", "max": "max 2", "mean": "mean 1.00"},
     {"key": "IO", "latest": null, "min": "min 1", "max": "max 1", "mean": "mean 1.00"},

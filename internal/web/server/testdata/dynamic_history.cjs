@@ -88,7 +88,7 @@ function drag(page, start, end, target = chart(page)) {
   return dragChart(page, target, start, end);
 }
 
-const observations = page => chart(page).locator('.hit').evaluateAll(nodes => nodes.map(({dataset}) =>
+const observations = page => chart(page).locator('.hit[data-series]').evaluateAll(nodes => nodes.map(({dataset}) =>
   [dataset.time.replace('.000Z', 'Z'), dataset.series, Number(dataset.value)]).sort());
 
 const expectedObservations = rows => rows.flatMap(({timestamp, observations}) => observations.map(({key, value}) =>
@@ -521,6 +521,362 @@ test('a scrollable shared tooltip can be reached from the chart', async t => {
   assert.equal(await tooltip.locator('time').getAttribute('datetime'), format(times[0]));
 });
 
+const areaGeometry = plot => plot.locator('path.stack-layer').evaluateAll(layers =>
+  layers.map(layer => [layer.dataset.series, layer.getAttribute('d'), layer.getAttribute('fill'), getComputedStyle(layer).fillOpacity]));
+
+test('family priorities and named configuration keep linear layers in the same order after zoom and fetch', async t => {
+  const engine = await launch(t, family, {namedStack: true, graphsYAML: `graphs:
+  - name: Wait activity
+    family: wait_activity
+    chart: stacked_bar
+    column_chart: false
+    stack_order: [absent, Lock, IO]
+  - name: Mixed
+    chart: stacked_area
+    metric: [{name: we.Lock, color_hex: "#264CC7"}, we.CPU, total, we.IO]
+    thresholds: [{value: 30, label: Limit}]
+`});
+  const rows = [
+    snapshot(times[0], [['CPU', 8], ['Lock', 2]]),
+    snapshot(times[1], [['CPU', 1], ['IO', 5], ['Lock', 9]]),
+    snapshot(times[2], [['CPU', 8], ['Lock', 2]]),
+  ];
+  engine.useSnapshots(rows);
+  const page = await open(t, view, {}, engine);
+  const named = page.locator('[data-panel="Mixed"]');
+  const check = async () => {
+    const familyLayers = await areaGeometry(chart(page)), namedLayers = await areaGeometry(named);
+    assert.deepEqual(familyLayers.map(([key]) => key), ['Lock', 'IO', 'CPU']);
+    assert.deepEqual(namedLayers.map(([key]) => key), ['we.Lock', 'we.CPU', 'total', 'we.IO']);
+    assert.equal(namedLayers[0][2], '#264CC7');
+    assert.ok([...familyLayers, ...namedLayers].every(([, , , opacity]) => opacity === '1'));
+    const x = await chart(page).locator('.hit[data-series="Lock"]').evaluateAll(nodes => nodes.map(n => n.dataset.x));
+    const [lower, triangle, upper] = familyLayers.map(([, path]) =>
+      path.slice(2, -2).split(' L ').map(pair => pair.split(' ')));
+    assert.deepEqual(triangle.map(([at]) => at), x.concat(x.slice().reverse()));
+    assert.deepEqual(triangle.slice(3).reverse(), lower.slice(0, 3));
+    assert.deepEqual(triangle.slice(0, 3), upper.slice(3).reverse());
+    assert.deepEqual(triangle[0], triangle[5]);
+    assert.deepEqual(triangle[2], triangle[3]);
+    assert.ok(Number(triangle[1][1]) < Number(triangle[4][1]));
+    assert.deepEqual(await observations(page), expectedObservations(rows));
+    assert.equal(await named.locator('.stack-plot ~ .threshold-lines .threshold-line').getAttribute('data-threshold-caption'), 'Limit · 30');
+    await named.locator('.hit[data-series="we.IO"]').hover();
+    assert.deepEqual(await named.locator('.reading-row').allTextContents(), ['we.Lock · 9.00', 'we.CPU · 1.00', 'total · 15.00', 'we.IO · 5.00']);
+    return [familyLayers, namedLayers];
+  };
+  await check();
+  const requests = engine.requests.length;
+  await drag(page, 0.08, 0.86);
+  const local = await check();
+  assert.equal(engine.requests.length, requests, 'both raw panels should zoom locally');
+  await page.reload();
+  await showGraphs(page);
+  assert.deepEqual(await check(), local, 'the same fixed period has identical fetched geometry');
+
+  await divider(page).click();
+  const before = engine.requests.length;
+  await chip(page, 'IO').click({modifiers: ['Control']});
+  assert.deepEqual((await areaGeometry(chart(page))).map(([key]) => key), ['Lock', 'CPU']);
+  await chip(page, 'IO').click({modifiers: ['Control']});
+  assert.deepEqual(await areaGeometry(chart(page)), local[0]);
+  assert.equal(engine.requests.length, before, 'restoring a hidden priority is local');
+});
+
+const groupedGraphs = `graphs:
+  - name: Wait activity
+    family: wait_activity
+    stack_groups: {inherit_from: Types, metric_prefix: we.}
+  - name: Types
+    metric: [{name: we.CPU, color_hex: "#3EA31C"}, {name: we.IO, color_hex: "#264CC7"}, we.Lock, we.LWLock]
+`;
+
+test('zero mode uses exact grouped identities for temporary layers through keyboard filtering, zoom and fetch', async t => {
+  const graphsYAML = groupedGraphs.replace('    stack_groups:', '    smoothing_missing: zero\n    stack_groups:');
+  const engine = await launch(t, family, {graphsYAML, namedStack: true});
+  const event = 'IO:待機<&>';
+  const stamps = Array.from({length: 9}, (_, i) => format(new Date(Date.parse(times[2]) + (i - 4) * 5000).toISOString()));
+  engine.useSnapshots(stamps.map((time, i) => snapshot(time,
+    [['CPU', 5], ['Lock:relation', 2], ...(i === 4 ? [[event, 5]] : [])])));
+  const page = await open(t, '/agents/default/chart?' + new URLSearchParams({panel: 'Wait activity', from, to, refresh: 'off'}), {}, engine);
+  const samples = chart(page).locator(`.hit[data-time="${stamps[5]}"]`);
+  const check = async () => {
+    assert.deepEqual(await samples.evaluateAll(nodes => nodes.map(n => [n.dataset.series, n.dataset.value ?? null])),
+      [['Lock:relation', '2'], [event, null], ['CPU', '5']]);
+    const estimate = samples.nth(1);
+    await estimate.hover();
+    const reading = panel(page).locator('.reading-row[data-hovered]');
+    assert.match(await reading.textContent(), /^IO:待機<&> · — \(/);
+    assert.equal(await reading.evaluate(node => node.style.getPropertyValue('--series-color')), '#264CC7');
+    const layers = await areaGeometry(chart(page));
+    assert.equal(layers[1][2], '#264CC7');
+    return layers;
+  };
+  await check();
+  const before = engine.requests.length;
+  await chip(page, event).press('Enter');
+  assert.equal(params(page).get(field), filter('include', [event]));
+  assert.equal(await chip(page, event).evaluate(button => button === document.activeElement), true);
+  assert.equal(await chart(page).locator('.hit:not([data-value])').count(), 0);
+  assert.equal(await chart(page).locator('.hit[data-value]').count(), 1);
+  await chip(page, event).press('Space');
+  await drag(page, 0.12, 0.88);
+  assert.notEqual(await chart(page).getAttribute('data-from'), from);
+  const local = await check();
+  assert.equal(engine.requests.length, before);
+  await fetchPanel(page, () => refresh(page));
+  assert.deepEqual(await check(), local);
+});
+
+test('grouped events share parent colors and exact legend, hover and filter identities on zoom', async t => {
+  const engine = await launch(t, family, {namedStack: true, graphsYAML: groupedGraphs});
+  const keys = ['CPU', 'IO:DataFileRead', 'IO:DataFileWrite', 'IO:WALSync', 'Lock:relation', 'LWLock:buffer', 'IOOther', '待機:<&>'];
+  const rows = keys => times.map(time => snapshot(time, keys.map((key, i) => [key, i + 1])));
+  engine.useSnapshots(rows(keys));
+  const page = await open(t, view, {}, engine);
+  const legend = graph => graph.locator('.legend-chip').evaluateAll(nodes => nodes.map(node =>
+    [node.dataset.series, node.style.getPropertyValue('--series-color'), +node.dataset.seriesIndex]));
+  const parent = page.locator('[data-panel="Types"]');
+  const bases = await legend(parent);
+  const check = async (order, hidden) => {
+    const chips = await legend(panel(page));
+    assert.deepEqual(chips.map(([key, , i]) => [key, i]), order.map((key, i) => [key, i]));
+    const visible = chips.filter(([key]) => key !== hidden);
+    assert.deepEqual(await selected(page), visible.map(([key]) => key));
+    const geometry = await areaGeometry(chart(page));
+    assert.deepEqual(geometry.map(([key, , color]) => [key, color]), visible.map(([key, color]) => [key, color]));
+    await chart(page).locator('.hit[data-series="CPU"]').first().hover();
+    const tip = await panel(page).locator('.reading-row').evaluateAll(nodes => nodes.map(n =>
+      [n.textContent.split(' · ')[0], n.style.getPropertyValue('--series-color')]));
+    assert.deepEqual(tip, visible.map(([key, color]) => [key, color]));
+    return chips;
+  };
+  const initial = await check(keys);
+  assert.deepEqual([0, 1, 4, 5].map(i => initial[i][1]), bases.map(([, color]) => color));
+  const blues = initial.slice(1, 4).map(([, color]) => color.slice(1).match(/../g).map(hex => parseInt(hex, 16)));
+  assert.ok(blues.every(([r, g, b]) => b - g > 60 && g > r), JSON.stringify(blues));
+  const [base, light, dark] = blues.map(([r, g, b]) => (r + b) / 2);
+  assert.ok(light - base > 35 && base - dark > 35, 'light and dark IO shades must stand apart from the base');
+
+  await parent.locator('.legend-toggle').click();
+  await parent.locator('button[data-series="we.CPU"]').click();
+  await divider(page).click();
+  const before = engine.requests.filter(r => r.kind === 'dynamic').length;
+  await drag(page, 0.08, 0.9);
+  assert.deepEqual(await check(keys), initial);
+  const hidden = 'Lock:relation';
+  await chip(page, hidden).click({modifiers: ['Control']});
+  assert.equal(params(page).get(field), filter('exclude', [hidden]));
+  assert.deepEqual(await check(keys, hidden), initial);
+  assert.equal(engine.requests.filter(r => r.kind === 'dynamic').length, before);
+  const local = await areaGeometry(chart(page));
+  await fetchPanel(page, () => refresh(page));
+  assert.deepEqual(await check(keys, hidden), initial);
+  assert.deepEqual(await areaGeometry(chart(page)), local);
+
+  const expanded = ['CPU', 'IO:Added', ...keys.slice(1)];
+  engine.useSnapshots(rows(expanded));
+  await fetchPanel(page, () => refresh(page));
+  const next = await check(expanded, hidden);
+  assert.deepEqual(next.filter(([key]) => key !== 'IO:Added').map(([, color]) => color), initial.map(([, color]) => color));
+  await chip(page, hidden).click({modifiers: ['Control']});
+  assert.deepEqual(await check(expanded), next);
+});
+
+test('inherited white and blue neighbors keep contrasting dividers on local and fetched areas', async t => {
+  const engine = await launch(t, family, {graphsYAML: `graphs:
+  - name: Wait activity
+    family: wait_activity
+    stack_groups: {inherit_from: Types, metric_prefix: we.}
+    smoothing_px: 0
+    transparency: 50
+  - name: Types
+    metric:
+      - {name: we.Lock, color_hex: "#FFFFFF"}
+      - {name: we.LWLock, color_hex: "#ffffff"}
+      - {name: we.Client, color_hex: "#fcfcfc"}
+      - {name: we.CPU, color_hex: "#205bd6"}
+      - {name: we.IO, color_hex: "#205bd7"}
+`});
+  const keys = ['Lock', 'LWLock', 'Client', 'CPU', 'IO:Read'];
+  engine.useSnapshots([times[1], times[3]].map(time => snapshot(time, keys.map(key => [key, 1]))));
+  const page = await open(t, '/agents/default/chart?' + new URLSearchParams({panel: 'Wait activity', from, to, refresh: 'off'}), {}, engine);
+  const dividers = () => chart(page).locator('.stack-divider').evaluateAll(nodes => nodes.flatMap(node => {
+    const style = getComputedStyle(node);
+    return node.getAttribute('d').split('M ').slice(1).map(path =>
+      [Number(path.split(' ')[1]), style.stroke, Number(style.strokeOpacity), parseFloat(style.strokeWidth)]);
+  }).sort((a, b) => b[0] - a[0]));
+  const before = engine.requests.length;
+  await drag(page, 0.12, 0.88);
+  assert.notEqual(await chart(page).getAttribute('data-from'), from);
+  assert.equal(engine.requests.length, before);
+  const local = await dividers();
+  await fetchPanel(page, () => refresh(page));
+  const fetched = await dividers();
+  const dark = ['rgb(85, 85, 85)', 0.5, 0.9], white = ['rgb(255, 255, 255)', 0.5, 0.9];
+  assert.deepEqual([local, fetched].map(edges => edges.map(([, ...paint]) => paint)),
+    [[dark, dark, white], [dark, dark, white]]);
+  assert.deepEqual(local, fetched);
+});
+
+test('grouped events retain unknown group boundaries on dense, fetched and local standalone redraws', async t => {
+  const engine = await launch(t, family, {graphsYAML: groupedGraphs});
+  const keys = ['CPU', 'IO:Read', 'Lock:extend', 'LWLock:buffer', 'A', 'A:key', 'A-:key', 'IOOther'];
+  engine.useSnapshots(Array.from({length: 3001}, (_, i) => snapshot(new Date(Date.parse(from) + i * 1000).toISOString(),
+    i >= 800 && i <= 900 ? keys.map(key => [key, 2]) : [])));
+  const page = await open(t, '/agents/default/chart?' + new URLSearchParams({panel: 'Wait activity', from, to, refresh: 'off'}), {}, engine);
+  const check = async () => {
+    assert.deepEqual(await selected(page), keys);
+    const layers = await areaGeometry(chart(page));
+    assert.deepEqual(layers.map(([key]) => key), keys);
+    return layers.map(([, , color]) => color);
+  };
+  assert.equal(await chart(page).getAttribute('data-resolution'), 'interval');
+  assert.ok(await chart(page).locator('.hit[data-smoothed]').count() > 0);
+  const colors = await check();
+  assert.equal(colors[1], '#264CC7');
+  await fetchPanel(page, () => drag(page, 0.182, 0.342));
+  const request = engine.requests.at(-1);
+  assert.deepEqual([request.from, request.to], bounds(page));
+  assert.equal(await chart(page).getAttribute('data-resolution'), null);
+  assert.deepEqual(await check(), colors);
+  const before = engine.requests.length;
+  await drag(page, 0.12, 0.88);
+  assert.deepEqual(await check(), colors);
+  assert.equal(engine.requests.length, before);
+});
+
+test('a focused named area keeps configured colors and full identities when isolating a short label', async t => {
+  const engine = await launch(t, family, {namedStack: true, graphsYAML: `graphs:
+  - name: Waits
+    metric: [we.IO, {name: we.CPU, color_hex: "#264CC7"}]
+    chart: stacked_area
+`});
+  const page = await open(t, '/agents/default/chart?' + new URLSearchParams({panel: 'Waits', from, to, refresh: 'off'}), {}, engine);
+  const plot = page.locator('svg.chart');
+  const selected = nextPanel(page, true);
+  await page.locator('button[data-series="we.CPU"]').click();
+  assert.ok((await selected).ok());
+  await page.waitForFunction(() => !document.querySelector('.panel-body.htmx-request'));
+  assert.deepEqual(params(page).getAll('p.Waits.series'), ['we.CPU']);
+  const check = async () => {
+    assert.deepEqual(await page.locator('.legend-name').allTextContents(), ['IO', 'CPU']);
+    assert.deepEqual((await areaGeometry(plot)).map(([key, , color]) => [key, color]), [['we.CPU', '#264CC7']]);
+    const zero = plot.locator('.hit[data-value="0.00"]');
+    assert.equal(await zero.getAttribute('aria-label'), 'CPU ' + format(times[4]) + ' 0.00');
+    await zero.hover();
+    assert.equal(await page.locator('.reading').innerText(), 'CPU · 0.00');
+  };
+  await check();
+  const before = engine.requests.length;
+  await drag(page, 0.08, 0.92, plot);
+  await check();
+  assert.equal(engine.requests.length, before);
+});
+
+test('empty area snapshots show time without a reading, while measured zero remains inspectable', async t => {
+  const engine = await launch(t);
+  engine.useSnapshots([snapshot(times[0], [['CPU', 2]]), ...times.slice(1, 4).map(time => snapshot(time, [])),
+    snapshot(times[4], [['CPU', 0], ['Lock', 3]])]);
+  const page = await open(t, view, {}, engine);
+  const check = async () => {
+    const empties = chart(page).locator('.hit:not([data-series])');
+    assert.deepEqual(await empties.evaluateAll(nodes => nodes.map(n => n.dataset.time)), times.slice(1, 4).map(format));
+    assert.equal(await chart(page).locator('.empty-hit[data-value], .stack-mark, .stack-zero').count(), 0);
+    await chart(page).locator('.hit[data-value="0"]').hover();
+    assert.deepEqual(await panel(page).locator('.reading-row').allTextContents(), ['CPU · 0', 'Lock · 3']);
+    const middle = empties.nth(1);
+    await middle.hover();
+    assert.equal(await middle.getAttribute('aria-label'), format(times[2]) + ' No observations');
+    assert.equal(await panel(page).locator('.chart-tooltip time').getAttribute('datetime'), format(times[2]));
+    assert.equal(await panel(page).locator('.chart-tooltip .reading').innerText(), 'No observations');
+    assert.equal(await panel(page).locator('.reading-row, [data-inspected]').count(), 0);
+    assert.equal(await chart(page).locator('.crosshair').getAttribute('x1'), await middle.getAttribute('data-x'));
+  };
+  await check();
+  const requests = engine.requests.length;
+  await drag(page, 0.08, 0.92);
+  await check();
+  await divider(page).click();
+  await chip(page, 'Lock').click();
+  assert.equal(await chart(page).locator(`.hit[data-time="${format(times[0])}"]`).count(), 0, 'hidden is not empty');
+  assert.equal(await chart(page).locator('.empty-hit').count(), 3);
+  assert.equal(engine.requests.length, requests);
+});
+
+test('dense areas fetch raw readings before local selection and preserve interval gaps', async t => {
+  const engine = await launch(t, family, {graphsYAML: `graphs:
+  - name: Wait activity
+    family: wait_activity
+    stack_order: [Lock]
+`});
+  const stamp = second => format(new Date(Date.parse(from) + second * 1000).toISOString());
+  engine.useSnapshots(Array.from({length: 3001}, (_, i) =>
+    snapshot(stamp(i), i === 1000 || i === 1001 ? [] : [['CPU', i % 2 ? 6 : 2], ['Lock', 1]])));
+  const page = await open(t, view, {}, engine);
+  assert.equal(await chart(page).getAttribute('data-resolution'), 'interval');
+  assert.equal(await body(page).locator('.dynamic-zoom-data, .empty-hit').count(), 0);
+  assert.deepEqual((await areaGeometry(chart(page))).map(([key]) => key), ['Lock', 'Lock', 'CPU', 'CPU']);
+  const interval = at => chart(page).locator(`.hit[data-interval-start="${stamp(at)}"]`);
+  assert.equal(await interval(1000).count(), 0);
+  assert.deepEqual(await interval(998).evaluateAll(hits => hits.map(h => [h.dataset.series, h.dataset.value])), [['CPU', '4'], ['Lock', '1']]);
+  await fetchPanel(page, () => drag(page, 0.18, 0.34));
+  const reads = engine.requests.filter(req => req.kind === 'dynamic');
+  assert.deepEqual([reads.at(-1).from, reads.at(-1).to], bounds(page));
+  assert.equal(await chart(page).getAttribute('data-resolution'), null);
+  assert.equal(await chart(page).locator('.empty-hit').count(), 2);
+  const requests = engine.requests.length;
+  await drag(page, 0.12, 0.88);
+  const local = await areaGeometry(chart(page));
+  assert.deepEqual(local.map(([key]) => key), ['Lock', 'Lock', 'CPU', 'CPU']);
+  assert.equal(engine.requests.length, requests);
+  await fetchPanel(page, () => refresh(page));
+  assert.deepEqual(await areaGeometry(chart(page)), local);
+});
+
+test('a named scalar area keeps wide ticks fitted after a compact toggle', async t => {
+  const engine = await launch(t, family, {graphsYAML: 'graphs:\n  - name: Total\n    metric: total\n    chart: stacked_area\n'});
+  engine.useSnapshots([snapshot(times[0], [['CPU', 1e50]]), snapshot(times[1], [['CPU', 2e50]])]);
+  const page = await open(t, view, {}, engine);
+  const graph = page.locator('[data-panel="Total"]');
+  const ticks = graph.locator('.label-y');
+  const initial = await ticks.allTextContents();
+  assert.equal(await graph.locator('path.stack-layer').count(), 1);
+  await graph.locator('.compact-toggle').click();
+  await graph.locator('.compact-toggle').click();
+  assert.deepEqual(await ticks.allTextContents(), initial);
+});
+
+test('invalid named areas keep visibility controls and recover on a covered zoom', async t => {
+  const engine = await launch(t, family, {namedStack: true, graphsYAML: `graphs:
+  - name: Wait activity
+    family: wait_activity
+    chart: line
+  - name: Signed
+    chart: stacked_area
+    metric: [we.CPU, we.Lock]
+  - name: Overflow
+    chart: stacked_area
+    metric: [we.IO, we.Lock]
+`});
+  engine.useSnapshots([snapshot(times[0], [['CPU', -1], ['IO', Number.MAX_VALUE], ['Lock', Number.MAX_VALUE]]),
+    sample[1], sample[2]]);
+  const page = await open(t, view, {}, engine);
+  const signed = page.locator('[data-panel="Signed"]'), overflow = page.locator('[data-panel="Overflow"]');
+  const invalid = async () => {
+    assert.match(await signed.locator('.state').innerText(), /Cannot stack negative values/);
+    assert.match(await overflow.locator('.state').innerText(), /Cannot stack a non-finite total/);
+    for (const graph of [signed, overflow]) assert.equal(await graph.locator('.legend-chip button').count(), 2);
+  };
+  await invalid();
+  const requests = engine.requests.length;
+  await drag(page, 0.08, 0.92);
+  await invalid();
+  await drag(page, 0.24, 0.92);
+  for (const graph of [signed, overflow]) assert.equal(await graph.locator('path.stack-layer').count(), 2);
+  assert.equal(engine.requests.length, requests, 'the shared zoom reuses complete invalid window inputs');
+});
+
 test('a disappearing lower layer leaves a solid stack and an empty snapshot leaves a gap', async t => {
   const engine = await launch(t, family, {columns: false});
   const rows = [
@@ -560,6 +916,138 @@ test('a disappearing lower layer leaves a solid stack and an empty snapshot leav
   assert.deepEqual(await painted(), expected, 'local zoom should align the same filled areas');
   assert.deepEqual(await observations(page), expectedObservations(rows));
   assert.equal(localRequests(), requests, 'local coverage should preserve the original readings');
+});
+
+test('wait colors match plotted data, legend and hover across refresh and local zoom in all family modes', async t => {
+  const engine = await launch(t, 'we', {graphsYAML: `graphs:
+  - name: Wait activity
+    family: we
+  - name: Columns
+    family: we
+    column_chart: true
+  - name: Lines
+    family: we
+    chart: line
+`});
+  const rows = times.map(time => snapshot(time, [['IO:WALSync', 9], ['Lock:extend', 2], ['__proto__', 1], ['constructor', 5]]));
+  engine.useSnapshots(rows);
+  const page = await open(t, view, {}, engine);
+  const check = async () => {
+    const palettes = [];
+    for (const name of ['Wait activity', 'Columns', 'Lines']) {
+      const graph = page.locator(`[data-panel="${name}"]`);
+      await graph.locator('.hit[data-series="Lock:extend"]').first().hover();
+      const {legend, marks, tip} = await graph.evaluate(panel => {
+        const colors = selector => Array.from(panel.querySelectorAll(selector), n => n.style.getPropertyValue('--series-color'));
+        const legend = Array.from(panel.querySelectorAll('.legend-chip'), n => [n.dataset.series, n.style.getPropertyValue('--series-color')]);
+        const marks = Array.from(panel.querySelectorAll('.stack-layer, path.line'), n =>
+          [n.dataset.series, getComputedStyle(n)[n.classList.contains('line') ? 'stroke' : 'fill']]);
+        return {legend, marks, tip: colors('.reading-row')};
+      });
+      assert.deepEqual(legend.map(([key]) => key), ['IO:WALSync', 'Lock:extend', '__proto__', 'constructor']);
+      assert.deepEqual(tip, legend.map(([, color]) => color));
+      const rgb = key => marks.find(([series]) => series === key)[1].match(/\d+/g).map(Number);
+      const a = rgb('IO:WALSync'), b = rgb('Lock:extend');
+      assert.ok(a.reduce((sum, c, i) => sum + Math.abs(c - b[i]), 0) > 250, name + ' waits look alike ' + [a, b]);
+      for (const [key, color] of legend) {
+        const base = color.slice(1).match(/../g).map(pair => parseInt(pair, 16));
+        assert.deepEqual(rgb(key), base);
+      }
+      assert.equal(await graph.locator('.stack-divider').count(), 0);
+      palettes.push(legend);
+    }
+    return palettes;
+  };
+  const initial = await check();
+  const before = engine.requests.length;
+  await drag(page, 0.08, 0.9);
+  assert.deepEqual(await check(), initial);
+  assert.equal(engine.requests.length, before);
+  engine.useSnapshots(times.map(time => snapshot(time, [['__proto__', 2], ['Earlier', 7]])));
+  await page.reload();
+  await showGraphs(page);
+  assert.equal(await page.locator('.legend-chip[data-series="Lock:extend"]').count(), 0);
+  engine.useSnapshots(rows);
+  await page.reload();
+  await showGraphs(page);
+  assert.deepEqual(await check(), initial, 'temporary absence preserved all previous choices');
+});
+
+test('dynamic dividers follow conflicting contacts and respect column opacity during inspection', async t => {
+  const engine = await launch(t, family, {graphsYAML: `graphs:
+  - name: Wait activity
+    family: wait_activity
+    transparency: 0
+    smoothing_px: 250
+  - name: Columns
+    family: wait_activity
+    column_chart: true
+    transparency: 50
+  - name: Transparent columns
+    family: wait_activity
+    column_chart: true
+    transparency: 0
+  - name: Default columns
+    family: wait_activity
+    column_chart: true
+`});
+  const names = Array.from({length: 40}, (_, i) => 'c' + String(i).padStart(2, '0'));
+  engine.useSnapshots(times.map(stamp => snapshot(stamp, names.map(name => [name, 1]))));
+  const page = await open(t, view, {}, engine);
+  const chips = await panel(page).locator('.legend-chip').evaluateAll(nodes => nodes.map(n =>
+    [n.dataset.series, n.style.getPropertyValue('--series-color')]));
+  const index = chips.findIndex(([, color], i) => chips.slice(0, i).some(([, other]) => color === other));
+  assert.ok(index > 1, 'the bounded palette eventually reuses a base color');
+  const [last, shared] = chips[index];
+  const [first] = chips.find(([, color]) => color === shared);
+  const between = names[names.indexOf(first) + 1];
+  assert.notEqual(between, last);
+  engine.useSnapshots(times.map(stamp => snapshot(stamp, [[first, 3], [between, 2], [last, 1]])));
+  await page.reload();
+  await showGraphs(page);
+  const area = panel(page);
+  const columns = page.locator('[data-panel="Columns"]');
+  const transparent = page.locator('[data-panel="Transparent columns"]');
+  const defaults = page.locator('[data-panel="Default columns"]');
+  const toggle = async graph => graph.locator(`button[data-series="${between}"]`).click({modifiers: ['Control']});
+  const before = engine.requests.length;
+  for (const [graph, idle, active = idle] of [[area, 0], [columns, 0.5], [transparent, 0], [defaults, 0.7, 1]]) {
+    const edges = graph.locator('.stack-divider');
+    assert.equal(await edges.count(), 0);
+    await graph.locator('.legend-toggle').click();
+    await toggle(graph);
+    assert.ok(await edges.count(), 'hiding the middle reveals the shared edge');
+    await graph.locator('.hit[data-series]').first().hover();
+    assert.equal(await graph.locator('.reading-row').count(), 2);
+    if (graph !== area) {
+      const inspected = graph.locator('.stack-column[data-inspected]');
+      assert.equal(await inspected.locator('.stack-divider').count(), 1);
+      assert.equal(await inspected.locator('.stack-bar').first().evaluate(node => Number(getComputedStyle(node).fillOpacity)), active);
+    }
+    assert.ok(await edges.evaluateAll((nodes, [idle, active]) => nodes.every(node => {
+      const style = getComputedStyle(node);
+      const expected = node.closest('.stack-column[data-inspected]') ? active : idle;
+      return style.pointerEvents === 'none' && Number(style.strokeOpacity) * Number(style.opacity) === expected &&
+        !node.hasAttribute('data-series') && style.fill === 'none' && parseFloat(style.strokeWidth) <= 1;
+    }), [idle, active]));
+    await toggle(graph);
+    assert.equal(await edges.count(), 0);
+  }
+  assert.equal(engine.requests.length, before);
+
+  // These two zero observations leave a shared edge in the base stack.
+  // Filtering raises the middle band and separates its neighbors again.
+  engine.useSnapshots(times.map((stamp, i) =>
+    snapshot(stamp, [[first, 3], [between, i === 1 || i === 2 ? 0 : 2], [last, 1]])));
+  await fetchPanel(page, () => refresh(page));
+  const zero = area.locator(`.hit[data-series="${between}"][data-value="0"]`).first();
+  assert.match(await zero.getAttribute('aria-label'), / 0 \(0\.5\)$/);
+  assert.equal(await area.locator('.stack-divider').count(), 0);
+  await body(page).evaluate(node => { node.style.width = '1800px'; });
+  await area.locator('.stack-divider').waitFor({state: 'attached'});
+  assert.match(await zero.getAttribute('aria-label'), / 0$/);
+  await body(page).evaluate(node => { node.style.width = ''; });
+  await area.locator('.stack-divider').waitFor({state: 'detached'});
 });
 
 test('Client and Lock are distinguishable when LWLock sits between them', async t => {

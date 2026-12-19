@@ -47,7 +47,7 @@ async function launch(t, owner = family, {columns, namedColumns = false, namedSt
     }
     const dynamic = url.pathname === '/api/v1/dynamic/snapshots';
     const balance = url.pathname === '/api/v1/metrics/balance/data';
-    const waitKey = namedStack && /^\/api\/v1\/metrics\/we\.(CPU|IO|Lock)\/data$/.exec(url.pathname)?.[1];
+    const waitKey = namedStack && /^\/api\/v1\/metrics\/we\.(CPU|IO|Lock|LWLock)\/data$/.exec(url.pathname)?.[1];
     if (!dynamic && !balance && !waitKey && url.pathname !== '/api/v1/metrics/total/data') return res.writeHead(404).end();
     const source = url.searchParams.get('source');
     const from = url.searchParams.get('from'), to = url.searchParams.get('to');

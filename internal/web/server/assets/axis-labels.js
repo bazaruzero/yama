@@ -74,12 +74,39 @@
     node.setAttribute("aria-label", fullValue);
   }
 
+  // A projected scale keeps the base gutter. Shorten long decimal tails
+  // such as 3 * 0.05 only if the captions still distinguish every tick.
+  function fitProjectedTicks(ticks, room) {
+    for (const tick of ticks) {
+      tick.removeAttribute("textLength");
+      tick.removeAttribute("lengthAdjust");
+    }
+    const captions = ticks.map(tick => {
+      const text = tick.textContent;
+      if (tick.getComputedTextLength() <= room) return text;
+      const value = Number(tick.dataset.value);
+      const rounded = Number(value.toPrecision(15));
+      const short = String(Number.isFinite(rounded) ? rounded : value);
+      return short.length < text.length ? short : text;
+    });
+    if (new Set(captions).size === ticks.length) {
+      ticks.forEach((tick, i) => {
+        if (tick.textContent !== captions[i]) setCaption(tick, captions[i], tick.dataset.value);
+      });
+    }
+    for (const tick of ticks) {
+      if (tick.getComputedTextLength() <= room) continue;
+      tick.setAttribute("textLength", room);
+      tick.setAttribute("lengthAdjust", "spacingAndGlyphs");
+    }
+  }
+
   function apply(root, compact) {
     const mode = String(compact);
     for (const chart of root.querySelectorAll("svg.chart")) {
       if (chart.dataset.compact === mode) continue;
       const ticks = Array.from(chart.querySelectorAll(".label-y[data-value]"));
-      const fit = chart.hasAttribute("data-family") || !!chart.closest(".panel[data-column-chart]") ||
+      const fit = chart.hasAttribute("data-family") || !!chart.closest(".panel[data-column-chart], .panel[data-stacked-area]") ||
         !!chart.querySelector(".threshold-lines");
       const captions = labels(ticks.map(tick => Number(tick.dataset.value)), compact, fit);
       ticks.forEach((tick, index) => setCaption(tick, captions[index], tick.dataset.value));
@@ -87,5 +114,5 @@
     }
   }
 
-  window.YamaAxis = {labels, setCaption, decimal, apply};
+  window.YamaAxis = {labels, setCaption, fitProjectedTicks, decimal, apply};
 })();

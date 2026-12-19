@@ -25,8 +25,15 @@ function browserVectors(fixture, source) {
     try { results[name] = run(); } catch (error) { results[name] = {error: String(error)}; }
   }
   const model = {family, panel, from, to, snapshots, parseInstant, updatedAt, compact: false};
-  const render = (overrides = {}) => helpers?.render({...model, ...overrides});
-  const coverage = {version: 1, sourceId: source, panel, family, from, to, snapshots};
+  const categoryColors = fixture.legend.map(({key}, index) => [key, fixture.colors[index]]);
+  const render = (overrides = {}) => {
+    const colors = new Map(categoryColors);
+    for (const row of overrides.snapshots ?? []) {
+      for (const {key} of row.observations) if (!colors.has(key)) colors.set(key, '#1780c8');
+    }
+    return helpers?.render({...model, colors, ...overrides});
+  };
+  const coverage = {version: 1, sourceId: source, panel, family, from, to, snapshots, categoryColors, stackOrder: ['CPU', 'IO', 'Lock']};
 
   function read(changes = {}, prepare = () => {}, expect = {}) {
     const body = document.createElement('div');
@@ -42,13 +49,12 @@ function browserVectors(fixture, source) {
     const root = render();
     if (!root) return null;
     const svg = root.querySelector('svg.chart');
-    const hits = Array.from(svg.querySelectorAll('.hit'), hit => ({...hit.dataset, height: +hit.getAttribute('height')}));
+    const hits = Array.from(svg.querySelectorAll('.hit[data-series]'), hit => ({...hit.dataset, height: +hit.getAttribute('height')}));
     const ticks = Array.from(svg.querySelectorAll('.label-y'));
     const baseline = +ticks[0].getAttribute('y') - 4;
     const unit = (baseline - (+ticks[1].getAttribute('y') - 4)) / Number(ticks[1].dataset.value);
     const layers = Array.from(svg.querySelectorAll('.stack-layer'));
     const lockBreaks = layers.filter(layer => layer.dataset.series === 'Lock').length;
-    const zero = svg.querySelector('.stack-zero[data-series="CPU"]');
     const detached = !root.isConnected;
     document.body.append(root);
     const left = Number(svg.dataset.plotLeft), right = Number(svg.dataset.plotRight);
@@ -58,7 +64,7 @@ function browserVectors(fixture, source) {
       const x = Math.max(left + 0.01, left + (right - left) * Number(time - start) / span);
       const filled = value => layers.some(layer => layer.isPointInFill(new DOMPoint(x, baseline - value * unit)));
       if (total === null) return filled(0.5) ? 'filled empty snapshot' : null;
-      if (total === 0) return Math.round((baseline - Number(zero.getAttribute('cy'))) / unit);
+      if (total === 0) return filled(0.1) ? 'painted zero' : 0;
       return filled(total - 0.1) && !filled(total + 0.1) ? total : 'incorrect stack total';
     });
     root.remove();
@@ -70,7 +76,10 @@ function browserVectors(fixture, source) {
     return {detached, time: [svg.dataset.from, svg.dataset.to], freshness: root.dataset.updatedAt,
       totals, lockBreaks, lockColorStable: selected.querySelector('li[data-series="Lock"]').style.cssText ===
         root.querySelector('li[data-series="Lock"]').style.cssText,
-      selected: Array.from(selected.querySelectorAll('.hit'), hit => hit.dataset.series),
+      selected: Array.from(selected.querySelectorAll('.hit[data-series]'), hit => hit.dataset.series),
+      empty: Array.from(selected.querySelectorAll('.hit:not([data-series])'), hit => [hit.dataset.time, hit.hasAttribute('data-value')]),
+      decorations: svg.querySelectorAll('.stack-mark, .stack-zero').length,
+      cpu: svg.querySelector('.stack-layer[data-series="CPU"]')?.getAttribute('d'),
       exact: [...new Set(Array.from(exact.querySelectorAll('.hit'), hit => hit.dataset.time))],
       hitGroup: svg.querySelector(':scope > g')?.contains(svg.querySelector('.hit')),
       legend, colors: Array.from(root.querySelectorAll('.legend-chip'), chip => chip.style.getPropertyValue('--series-color')),
@@ -104,9 +113,48 @@ function browserVectors(fixture, source) {
       positivePlot: Number(svg.dataset.plotLeft) < Number(svg.dataset.plotRight),
       fullTickValue: svg.querySelector('.label-y[aria-label]')?.getAttribute('aria-label'),
       exactLegendKey: Array.from(zero.querySelectorAll('button')).some(el => el.dataset.series === zeros.observations[0].key),
-      narrowMark: narrow.querySelector('.stack-mark')?.dataset.series,
+      singleMarks: zero.querySelectorAll('.stack-mark, .stack-zero, .stack-layer').length,
+      narrow: narrow.querySelector('path.stack-layer')?.getAttribute('d'),
+      narrowMarks: narrow.querySelectorAll('.stack-mark, .stack-zero').length,
       finiteRankedStack: Boolean(render({snapshots: [ranked], columns: true}).querySelector('svg.chart')),
       zhits};
+  });
+
+  check('order', () => {
+    const keys = [' A', '__proto__', 'constructor', '\ue000', '😀'];
+    const rows = snapshots.slice(0, 3).map(({timestamp}, index) => ({timestamp, value_type: 'gauge',
+      observations: keys.map((key, i) => ({key, value: index === 1 ? i + 1 : keys.length - i}))}));
+    const order = options => Array.from(render({snapshots: rows, ...options}).querySelectorAll('.hit'),
+      hit => hit.dataset.series);
+    return {fallback: order(), priority: order({stackOrder: ['constructor', '😀', ' A', '__proto__', '\ue000'],
+      visible: key => key !== '😀'})};
+  });
+
+  check('dividers', () => {
+    const keys = ['__proto__', 'constructor', 'toString'];
+    const snapshots = fixture.snapshots.map(({timestamp}, i) => ({timestamp, value_type: 'gauge',
+      observations: keys.map((key, index) => ({key, value: index === 1 && i >= 1 ? 0 : 2}))}));
+    const colors = new Map([['__proto__', '#713dc7'], ['constructor', '#fac212'], ['toString', '#723cc6']]);
+    const valid = read({snapshots, stackOrder: keys, categoryColors: [...colors]});
+    const chart = overrides => render({snapshots, colors: valid?.colors ?? colors, ...overrides});
+    const edges = root => Array.from(root.querySelectorAll('.stack-divider'), node => node.getAttribute('d')).join(' ');
+    const root = chart();
+    return {fills: Array.from(root.querySelectorAll('.stack-layer'), n => [n.dataset.series, n.getAttribute('fill')]),
+      colors: valid && [...valid.colors], edges: edges(root), hidden: edges(chart({visible: key => key !== 'constructor'})),
+      one: edges(chart({visible: key => key === '__proto__'})), lines: edges(chart({familyLines: true})),
+      columns: Array.from(chart({columns: true}).querySelectorAll('.stack-column'), c => c.querySelectorAll('.stack-divider').length)};
+  });
+
+  check('named', () => {
+    const start = parseInstant(from), end = parseInstant(to);
+    const series = ['#1478b8', '#1579b9'].map((color, index) => ({
+      name: 'x.' + index, color, index, points: [{time: start, value: 3}, {time: end, value: 2}],
+    }));
+    return [true, false].map(columns => {
+      const root = document.createElement('div');
+      helpers.drawNamedStack(root, series, from, to, start, end, {columns, thresholds: []});
+      return [root.querySelectorAll('.stack-layer').length, root.querySelectorAll('.stack-divider').length];
+    });
   });
 
   check('coverage', () => {
@@ -119,9 +167,20 @@ function browserVectors(fixture, source) {
       observations: index < 187 ? group : group.slice(0, 129)}));
     const atLimits = manyTimes.slice(0, 3000).map((row, index) => ({...row,
       observations: index < 187 ? group : index === 187 ? group.slice(0, 128) : []}));
+    const groupColors = group.map(({key}) => [key, '#abc123']);
     const changes = {
       source: read({sourceId: 'b'.repeat(64)}), panel: read({panel: 'other'}), family: read({family: 'other'}),
       malformedSource: read({sourceId: 'bad'}, undefined, {source: 'bad'}), version: read({version: 2}),
+      noOrder: read({stackOrder: undefined}), invalidMode: read({stackOrder: null}),
+      malformedOrder: read({stackOrder: 'Lock'}), partialOrder: read({stackOrder: ['Lock']}),
+      repeatedOrder: read({stackOrder: ['CPU', 'IO', 'IO']}), unknownOrder: read({stackOrder: ['CPU', 'IO', 'new']}),
+      wrongType: read({stackOrder: ['CPU', 'IO', ['Lock']]}),
+      missingColors: read({categoryColors: undefined}), truncatedColors: read({categoryColors: categoryColors.slice(1)}),
+      repeatedKey: read({categoryColors: [categoryColors[1], ...categoryColors.slice(1)]}),
+      unknownKey: read({categoryColors: [['constructor', '#123456'], ...categoryColors.slice(1)]}),
+      malformedPair: read({categoryColors: [null, ...categoryColors.slice(1)]}),
+      nonString: read({categoryColors: [['CPU', ['#123456']], ...categoryColors.slice(1)]}),
+      unsafe: read({categoryColors: [['CPU', '#123456;background:red'], ...categoryColors.slice(1)]}),
       backwards: read({to: from}), outOfBounds: read({to: snapshots[3].timestamp}),
       repeatedTime: read({snapshots: [snapshots[0], snapshots[0]]}),
       repeatedCategory: read({snapshots: [{...snapshots[0], observations: [snapshots[0].observations[0], snapshots[0].observations[0]]}]}),
@@ -130,9 +189,12 @@ function browserVectors(fixture, source) {
       missingValue: read({snapshots: [{...snapshots[0], observations: [{key: 'CPU'}]}]}),
       invalidKey: read({snapshots: [{...snapshots[0], observations: [{key: '\ud800', value: 1}]}]}),
       keyTooLong: read({snapshots: [{...snapshots[0], observations: [{key: 'é'.repeat(129), value: 1}]}]}),
-      tooManyTimes: read({snapshots: manyTimes}), tooManyRows: read({snapshots: manyRows}),
-      tooManyCategories: read({snapshots: manyTimes.slice(0, 3).map((row, index) => ({...row,
-        observations: group.map(obs => ({...obs, key: index + obs.key}))}))}),
+      tooManyTimes: read({snapshots: manyTimes, stackOrder: [], categoryColors: []}),
+      tooManyRows: read({snapshots: manyRows, stackOrder: group.map(row => row.key), categoryColors: groupColors}),
+      tooManyCategories: read({stackOrder: [0, 1, 2].flatMap(i => group.map(row => i + row.key)),
+        categoryColors: [0, 1, 2].flatMap(i => group.map(row => [i + row.key, '#abc123'])),
+        snapshots: manyTimes.slice(0, 3).map((row, index) => ({...row,
+          observations: group.map(obs => ({...obs, key: index + obs.key}))}))}),
       chartMismatch: read({}, root => root.insertAdjacentHTML('beforeend', `<svg class="chart" data-family="${family}" data-from="${from}" data-to="${from}"/>`)),
       chartFamilyMismatch: read({}, root => root.insertAdjacentHTML('beforeend', `<svg class="chart" data-family="other" data-from="${from}" data-to="${to}"/>`)),
       noFreshness: read({}, root => delete root.dataset.updatedAt),
@@ -141,7 +203,9 @@ function browserVectors(fixture, source) {
       duplicateWrongType: read({}, root => root.insertAdjacentHTML('beforeend', '<script class="dynamic-zoom-data"><\/script>')),
     };
     return {bounds: [String(good.start), String(good.end)], original: good.snapshots,
-      empty: read({snapshots: []})?.snapshots, atLimits: read({snapshots: atLimits})?.snapshots.length, freshness: good.updatedAt,
+      empty: read({snapshots: [], stackOrder: [], categoryColors: []})?.snapshots,
+      atLimits: read({snapshots: atLimits, stackOrder: group.map(row => row.key), categoryColors: groupColors})?.snapshots.length,
+      freshness: good.updatedAt,
       errors: Object.entries(changes).filter(([, value]) => value !== null).map(([name]) => name)};
   });
   document.querySelector('#results').textContent = encodeURIComponent(JSON.stringify(results));
@@ -151,7 +215,7 @@ let results, directory;
 before(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'yama-stacked-vectors-'));
   const html = path.join(directory, 'vectors.html');
-  const assets = ['axis-labels.js', 'zoom.js', 'stacked.js'].map(name => path.join(__dirname, '../assets', name));
+  const assets = ['axis-labels.js', 'zoom.js', 'area-smoothing.js', 'stacked.js'].map(name => path.join(__dirname, '../assets', name));
   fs.writeFileSync(html, '<!doctype html><meta charset="utf-8"><pre id="results"></pre>' +
     assets.filter(file => fs.existsSync(file)).map(file => `<script>${fs.readFileSync(file, 'utf8')}</script>`).join('\n') +
     `<script>(${browserVectors})(${JSON.stringify(fixture)}, ${JSON.stringify(source)})</script>`);
@@ -171,6 +235,9 @@ test('renders the same raw shared membership, geometry, and legend in a detached
   const model = results.membership;
   assert.ok(model?.detached, JSON.stringify(model) ?? 'Missing stacked renderer');
   assert.deepEqual(model.totals, fixture.totals);
+  assert.equal(model.cpu, 'M 48 215.6 L 233 201.2 L 418 215.6 L 603 230 L 603 230 L 418 230 L 233 230 L 48 230 Z');
+  assert.equal(model.decorations, 0);
+  assert.deepEqual(model.empty, [[fixture.snapshots[3].timestamp, false]], 'filtering leaves only genuine empty times');
   assert.equal(model.lockBreaks, 2);
   assert.equal(model.hitGroup, true);
   assert.deepEqual(model.time, [fixture.from, fixture.to]);
@@ -190,7 +257,10 @@ test('preserves escaped exact keys, coincident zeros, and large finite axis coor
   assert.ok(model?.positivePlot, JSON.stringify(model) ?? 'Missing stacked renderer');
   assert.ok(Number.isFinite(Number(model.fullTickValue)) && Number(model.fullTickValue) > 1e300);
   assert.ok(model.exactLegendKey);
-  assert.equal(model.narrowMark, 'A', 'a positive sample remains visible when its interval collapses to one X coordinate');
+  assert.equal(model.singleMarks, 0, 'a single raw position has no duration');
+  assert.equal(model.narrowMarks, 0);
+  const tip = Number(/^M 48 [\d.]+ L ([\d.]+) 230 /.exec(model.narrow)?.[1]);
+  assert.ok(tip > 48 && tip < 48.005, 'keep the two endpoints of a subpixel taper');
   assert.equal(model.finiteRankedStack, true, 'the ranked total near the numeric limit fits');
   assert.deepEqual(model.zhits.sort(), [['Å <"&\r\n>😀', '0.00001234567', true], ['B', '0', true], ['C', '0', true]].sort());
   for (const [state, pattern] of Object.entries({empty: /No data/, categoryless: /No categories observed/,
@@ -198,6 +268,29 @@ test('preserves escaped exact keys, coincident zeros, and large finite axis coor
     assert.match(model[state], pattern);
     assert.ok(model[state].includes(fixture.from) && model[state].includes(fixture.to));
   }
+});
+
+test('area order is stable across crossings, UTF-8 keys, priorities and filtering', () => {
+  const repeated = keys => [...keys, ...keys, ...keys];
+  // Hit regions are emitted top to bottom.
+  assert.deepEqual(results.order.fallback, repeated(['😀', '\ue000', 'constructor', '__proto__', ' A']));
+  assert.deepEqual(results.order.priority, repeated(['\ue000', '__proto__', ' A', 'constructor']));
+});
+
+test('exact hostile keys retain assigned colors and dividers cover low-contrast contacts only', () => {
+  const model = results.dividers;
+  const assigned = [['__proto__', '#713dc7'], ['constructor', '#fac212'], ['toString', '#723cc6']];
+  assert.deepEqual(model.fills, assigned);
+  assert.deepEqual(model.colors, assigned);
+  assert.equal(model.edges, 'M 233 176 L 418 176 M 418 176 L 603 176 M 603 176 L 788 176');
+  assert.match(model.hidden, /^M 48 [\d.]+ L 233 /);
+  assert.equal(model.one, '');
+  assert.equal(model.lines, '');
+  assert.deepEqual(model.columns, [0, 1, 1, 1, 1]);
+});
+
+test('similar colors chosen for a named stack render without family dividers', () => {
+  assert.deepEqual(results.named, [[4, 0], [2, 0]]);
 });
 
 test('reuses only complete original coverage bound to source, panel, family, and inclusive bounds', () => {

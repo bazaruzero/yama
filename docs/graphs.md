@@ -4,8 +4,8 @@
 
 [Fields](#graph-fields) · [Placement](#panel-placement) · [Tables](#metric-tables) ·
 [Colors](#colors-and-transparency) · [Thresholds](#thresholds) ·
-[Rates](#counter-rates) · [Sparse history](#plot-sparse-history) ·
-[Families](#dynamic-families)
+[Smoothing](#area-smoothing) · [Rates](#counter-rates) · [Sparse history](#plot-sparse-history) ·
+[Families](#dynamic-families) · [Group colors](#inherit-group-colors) · [Upgrade](#upgrade-stacked-areas)
 
 Edit the file selected by [yama-web](dashboard.md#configure-multiple-agents)
 and restart `yama-web`. Invalid graph definitions stop startup. For a
@@ -59,7 +59,11 @@ Charts use the fields below. [Tables](#metric-tables) use only `name`,
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
 | `thresholds` | Optional list of horizontal reference lines for the graph |
 | `column_chart` | YAML boolean, defaults to `false` |
-| `chart` | Family-only display mode. Accepts `line`, `stacked_area`, or `stacked_bar` |
+| `chart` | Named series accept `stacked_area`. Families accept `line`, `stacked_area` and `stacked_bar`. See [chart types](#series-names-and-chart-types). |
+| `stack_order` | Optional priorities for a [family area](#dynamic-families). List exact keys, or group names when using `stack_groups`. |
+| `stack_groups` | Optional mapping for a family area to [inherit order and colors](#inherit-group-colors) from a named chart |
+| `smoothing_px` | Optional nonnegative integer for [stacked areas](#area-smoothing). Defaults to `11` CSS pixels. Use `0` to disable. |
+| `smoothing_missing` | For family areas only. Choose `break` (default) or `zero` for [missing members](#smooth-a-changing-family). |
 
 ## Panel placement
 
@@ -119,7 +123,8 @@ one metric. The dashboard trims surrounding spaces and rejects blank labels.
 This table and its history show the label or, by default, the full name.
 Lookups and duplicate checks always use the original name.
 
-Omit `family`, `chart`, `column_chart`, `rate`, `transparency`, `thresholds`
+Omit `family`, `chart`, `column_chart`, `stack_order`, `stack_groups`,
+`smoothing_px`, `smoothing_missing`, `rate`, `transparency`, `thresholds`
 and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
 stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
 to a dashboard older than 0.7.0, remove table entries and any explicit
@@ -137,8 +142,20 @@ and lowercase hex letters are accepted. A series without an override keeps
 its original position in the six-color palette when others are hidden,
 missing, or colored.
 The same series can have a different color on another graph. Family graphs
-assign category colors automatically. A threshold on either graph type can
+assign category colors automatically unless an area
+[inherits a group color](#inherit-group-colors). A threshold on either graph type can
 set its own `color_hex` within the `thresholds` list.
+
+On family areas, columns and lines, `yama-web` chooses contrasting colors
+for new categories based on their visible neighbors across the period.
+The plot, legend and tooltip share each color. For each configured agent
+and graph, the dashboard keeps the 48,512 most recently used source and
+category pairs in memory. This covers a full plot plus 512 more identities.
+Refresh, hiding a series, zoom and a temporary absence preserve retained
+colors. Eviction or a dashboard restart can change them. A new database
+source gets independent assignments. The palette may repeat on busy
+graphs. A thin neutral line separates similar colors only where two
+positive layers touch in a family area or stacked column.
 
 `transparency` sets the opacity of plotted marks across the panel. It applies
 to named lines, columns, and stacks, as well as dynamic lines, stacked areas,
@@ -150,8 +167,9 @@ including after zoom and at both original and interval-mean resolution. The
 grid remains visible in gaps that the display can resolve. Named and dynamic line
 fills use a light gradient that fades to zero at the baseline. The gradient peaks
 at 18% of the configured opacity with one visible series or 9% with several.
-Hover respects an explicit setting. If omitted, the chart uses its default
-appearance both at rest and during inspection.
+Hover respects an explicit setting. Without one, areas use full opacity,
+columns use 70% at rest and 100% during inspection, and line strokes stay
+opaque. Stack dividers respect the graph's opacity, including `0`.
 
 ## Thresholds
 
@@ -205,6 +223,8 @@ unavailable series. Other named graphs display the configured names. Dynamic
 family graphs display their recorded category names. Data requests, series
 selection, and chart links use the full configured names.
 
+With `chart` omitted, `column_chart` selects the following displays.
+
 | Graph | `column_chart: false` | `column_chart: true` |
 | --- | --- | --- |
 | Single named series | Line | One column per timestamp |
@@ -217,6 +237,16 @@ modes, only positive readings paint a shape. A recorded zero stays available in 
 tooltip and summaries. An absent reading contributes no segment or tooltip
 value. A negative visible value or non-finite total shows a panel message.
 Named lines and adjacent columns support signed readings.
+
+For a named area, set `chart: stacked_area` and omit `column_chart`
+entirely. Even an explicit `false` conflicts. A single numeric metric or
+any ordered list can form an area, including metrics from different
+parents. The first listed series starts at the bottom. Omit `chart` for
+named lines and use `column_chart: true` for named columns. Explicit
+`chart: line` and `chart: stacked_bar` apply only to families.
+Like stacked columns, areas require nonnegative visible values and
+finite totals. If the panel reports a problem, change the selection or
+narrow the time range.
 
 Family graphs default to stacked areas. Set `chart: stacked_bar` for stacked
 columns or `chart: line` for independent category lines. An explicit
@@ -233,6 +263,60 @@ the mean of that category's observed values in each interval. An interval withou
 observations for the category leaves a gap. One value type is required across
 the selected range.
 
+## Area smoothing
+
+Both named and family stacked areas default to `smoothing_px: 11`. This
+sets the target width of a centered moving average in CSS pixels. Use a
+smaller value to show more short-term changes, a larger one to emphasize
+sustained activity, or `0` to draw [readings or interval means](charts.md#display-limits-and-averaging)
+directly. For example, to examine individual changes in wait activity,
+use the following graph.
+
+```yaml
+graphs:
+  - name: "Wait Activity"
+    family: wait_activity
+    smoothing_px: 0
+```
+
+Specify an unquoted nonnegative integer at graph level. A negative value,
+fraction, quoted number or null stops startup. Only the effective area
+mode accepts this field. A family with `chart: stacked_bar` and
+`column_chart: false` accepts it. Lines, columns and tables reject it,
+including `smoothing_px: 0`. Check the file, graph and field named in the
+startup error.
+
+The browser multiplies the selected duration by `smoothing_px` and divides
+by the plot width between the axes, excluding labels and padding. It
+rounds the result to a convenient full window such as 15, 20, 30 or 45
+seconds, choosing the shorter one on a tie. At the default setting, a
+30-minute period on a 770-pixel plot uses 30 seconds. At 1,440 pixels it
+uses 15 seconds. A five-minute period at 770 pixels uses five seconds.
+With readings every five seconds, that last view needs no smoothing.
+See [how to interpret both values](charts.md#inspect-smoothed-values).
+
+### Smooth a changing family
+
+On a family area, choose how to treat a key that disappears from a
+snapshot while other keys remain active.
+
+- `smoothing_missing: break` ends that key's averaging window. This is
+  the default. Use it to keep a one-snapshot spike at its recorded height.
+- `smoothing_missing: zero` gives all visible keys the same times and
+  weights. An absent key contributes zero to this calculation only. Use
+  it to keep the top of the stack equal to the weighted average of the
+  visible totals as membership changes.
+
+Both settings respect gaps and [display limits](charts.md#display-limits-and-averaging).
+In a dense chart, the browser first uses each key's mean of the readings
+actually present in the interval. A key absent from that whole interval
+can then receive a [display estimate](charts.md#inspect-smoothed-values).
+With `smoothing_px: 0` the setting has no effect.
+
+This option and [group colors](#inherit-group-colors) work independently.
+Both require a family area after any `column_chart` override. Named charts,
+lines, columns and tables reject them at startup.
+
 ## Counter rates
 
 Use `rate: true` on a `metric` graph to plot activity per second. Choose
@@ -247,13 +331,16 @@ graphs:
     metric: [db_stats.commits, db_stats.rollbacks]
   - name: "Database Transactions per second"
     metric: [db_stats.commits, db_stats.rollbacks]
+    chart: stacked_area
     rate: true
 ```
 
 Enable `db_stats` from `configs/metrics.yaml.example` to use these panels.
-The first shows cumulative levels. The second uses the same stored readings
-and divides each increase by the actual elapsed seconds. For example, a rise
-from 1000 to 1050 over five seconds gives 10/s at the later reading.
+The first shows cumulative levels. The second divides each counter's
+increase by its own elapsed seconds before stacking. A rise of 40 commits
+and 5 rollbacks in five seconds gives 8/s at the bottom, 1/s above and
+9/s at the top. Adding a total series would count the transactions twice.
+Family charts do not support `rate: true`.
 
 The first reading of each series in the selected range establishes a
 baseline. A decrease creates a gap and establishes a new baseline. A zero
@@ -279,12 +366,39 @@ successful poll.
 
 ## Dynamic families
 
-A stack shows the categories reported at one sample time, with the largest
-reading at the bottom and ties in ascending category order. A category
-keeps its color when its position changes. An empty result leaves a gap.
-A recorded zero stays in hover and summaries. Stacked areas also mark
-recorded zeros on the plot. The legend shows a current value only for
-categories present in the latest successful snapshot. Category names and
+For the optional `wait_activity` query in [metrics.yaml.example](../configs/metrics.yaml.example),
+put CPU at the bottom and IO immediately above it.
+
+```yaml
+graphs:
+  - name: "Wait Activity"
+    family: wait_activity
+    chart: stacked_area
+    stack_order: [CPU, IO]
+```
+
+Family areas keep the same bottom-to-top order at every timestamp and
+interval. Without `stack_groups`, listed keys come first. Others follow in
+ascending UTF-8 byte order. Omitting `stack_order` or using `[]` leaves
+that order unchanged. A missing priority reserves no space. Hiding and
+restoring a category preserves the relative order of the others.
+
+Use distinct, nonblank YAML strings. Case and surrounding spaces inside
+quotes matter. For example, `"IO:WALSync"` and `"io:WALSync"`
+refer to different categories. Quote numeric keys. Nulls, repeated
+entries and non-string values fail startup. The field only applies when
+the effective display is a family area. Even `[]` is invalid elsewhere.
+With `chart: stacked_bar` and `column_chart: false`, the dashboard draws
+an area and accepts `stack_order`. With `column_chart: true`, it draws
+columns and rejects the field.
+
+Family columns rank each timestamp's readings or interval's means from
+largest at the bottom to smallest at the top. Ties use ascending UTF-8
+key order. On a [stacked area](charts.md#read-stacked-areas), a missing
+category tapers to zero thickness by default. A successful empty snapshot closes
+every band. A measured zero stays in hover and summaries without a
+point marker. The legend shows a current value only for categories
+present in the latest successful snapshot. Category names and
 range statistics remain available. Stacked plots require nonnegative
 observations. All family plots require one base type per range. The API
 retains signed values and the recorded type. Narrow the range if it includes
@@ -293,3 +407,77 @@ a type change or exceeds the required plot detail.
 See [dynamic SQL results](metrics.md#dynamic-metric-families) for the
 input format and [series visibility](charts.md#series-visibility) for
 category selection.
+
+### Inherit group colors
+
+To compare a wait breakdown with its totals, name the totals chart in
+`stack_groups.inherit_from`. This example uses the `wet` and `we` queries
+from the [sandbox](../sandbox/metrics.yaml). The two panels keep independent
+filters and periods.
+
+```yaml
+graphs:
+  - name: "Wait Event Types"
+    chart: stacked_area
+    metric:
+      - {name: wet.CPU, color_hex: "#3EA31C"}
+      - {name: wet.IO, color_hex: "#264CC7"}
+      - {name: wet.Lock, color_hex: "#F72107"}
+  - name: "Wait Events"
+    family: we
+    stack_groups:
+      inherit_from: "Wait Event Types"
+      metric_prefix: "wet."
+      separator: ":"
+      shades: contrast
+    smoothing_missing: zero
+```
+
+The dashboard removes the literal `metric_prefix` from each matching
+metric name. Here that gives CPU, IO and Lock in source order. A family
+key belongs to the group before its first literal `separator` (default
+`":"`). A bare key names its own group. Matching is case-sensitive.
+For example, CPU stays at the bottom. `IO:DataFileRead` and `IO:WALSync`
+appear together in blue below `Lock:relation`. `IOOther` and `io:WALSync`
+use separate groups and automatic colors.
+
+With grouping enabled, `stack_order` lists **group names**. For example,
+`stack_order: [Lock]` moves all Lock events to the bottom. Other groups
+follow in source order, then unmatched groups in UTF-8 byte order.
+Within each group the full keys follow UTF-8 byte order. The legend and
+tooltip use the same order and keep every event selectable by its full key.
+
+The first assigned member gets the source color, including the palette
+fallback at that metric's original list position. Other members get
+lighter or darker shades. `contrast` is the default and only supported
+`shades` setting. Shades can repeat when a group uses all nine. Hiding a
+source series or changing its data has no effect on these assignments.
+Inheritance reads only the graph configuration and adds no data requests.
+
+Use nonblank strings for all fields. The required `inherit_from` must name
+a `metric` chart in the same file, before or after the family. The required
+`metric_prefix` must match at least one metric. Each matching name must
+leave a distinct, nonblank group without the separator. Invalid references,
+unknown fields and malformed values stop startup.
+
+In the [configuration templates](../configs/graphs.yaml.example), enable
+`we` and `wait_activity` in [metrics.yaml](../configs/metrics.yaml.example)
+and uncomment **Wait Event Types** and **Wait Activity** together. That
+example uses `we.` as the prefix and the family returns bare keys. Restart
+`yama` for metric changes and `yama-web` for graph changes.
+
+## Upgrade stacked areas
+
+Install `yama-web` 0.10.0 or later and restart it before enabling named
+areas, `stack_order`, `stack_groups`, `smoothing_px` or `smoothing_missing`.
+Existing graph files, agent versions that supply the plotted metrics and
+stored history remain compatible.
+Family areas now use stable ordering, straight transitions, full opacity
+and [adaptive smoothing](#area-smoothing). To keep the previous 70% area
+opacity and unsmoothed values, set `transparency: 70` and `smoothing_px: 0`.
+Family colors also change on lines and columns. To restore independent
+averaging, remove `smoothing_missing`. To restore automatic colors, remove
+`stack_groups` and check that `stack_order` now names full keys. Before
+rolling back to 0.9.0, remove `stack_groups`, `stack_order`,
+`smoothing_missing` and `smoothing_px` everywhere. Remove
+`chart: stacked_area` from named graphs and restart `yama-web`.

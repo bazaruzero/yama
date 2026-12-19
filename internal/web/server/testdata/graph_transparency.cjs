@@ -22,6 +22,10 @@ const graphsYAML = `graphs:
   - name: Half-opacity area
     family: wait_activity
     transparency: 50
+  - name: Named area
+    metric: [we.CPU, we.IO, we.Lock]
+    chart: stacked_area
+    transparency: 50
   - name: Dynamic columns
     family: wait_activity
     column_chart: true
@@ -42,7 +46,7 @@ let browser, fixture;
 
 before(async t => {
   fixture = await launch(t, family, {graphsYAML, namedStack: true});
-  // The short final interval collapses the positive area band to a stroke mark.
+  // The last positive layer tapers over a subpixel span.
   const beforeZero = new Date(Date.parse(times[4]) - 2).toISOString();
   fixture.useSnapshots([...sample.slice(0, 4), snapshot(beforeZero, []),
     snapshot(times[4], [['CPU', 0], ['IO', 1]])]);
@@ -148,8 +152,7 @@ test('dynamic stack paint respects graph opacity and leaves recorded zero inspec
   }
   await inspectZero(area);
   await invisible(chart(area).locator('.stack-layer'), 'fill');
-  await invisible(chart(area).locator('.stack-zero[data-series="CPU"]'), 'fill');
-  await invisible(chart(area).locator('.stack-mark[data-series="IO"]'), 'stroke');
+  assert.equal(await chart(area).locator('.stack-mark, .stack-zero').count(), 0);
   await inspectZero(columns);
   const segments = chart(columns).locator(`.stack-column${at(0)} .stack-bar`);
   await invisible(segments, 'fill');
@@ -166,6 +169,25 @@ test('dynamic stack paint respects graph opacity and leaves recorded zero inspec
   await invisible(segments, 'fill');
   await hit(columns, 4, 'CPU').hover();
   assert.equal(await columns.locator('.chart-tooltip .reading').innerText(), 'CPU · 0');
+});
+
+test('partial and zero opacity on areas survive local zoom without sample decorations', async t => {
+  const page = await open(t);
+  const named = panel(page, 'Named area');
+  const check = async () => {
+    for (const [name, opacity] of [['Area', 0], ['Half-opacity area', 0.5], ['Named area', 0.5]]) {
+      const graph = panel(page, name);
+      await hit(graph, 0, name === 'Named area' ? 'we.IO' : 'IO').hover();
+      const colors = await paint(chart(graph).locator('path.stack-layer'), 'fill');
+      assert.ok(colors.length && colors.every(([, alpha]) => alpha === opacity), name);
+      assert.equal(await chart(graph).locator('.stack-mark, .stack-zero').count(), 0);
+    }
+  };
+  await check();
+  const requests = fixture.requests.length;
+  await drag(page, chart(named), 0.08, 0.92);
+  await check();
+  assert.equal(fixture.requests.length, requests);
 });
 
 function gradientPaint(plot) {

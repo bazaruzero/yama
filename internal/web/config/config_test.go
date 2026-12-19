@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -123,7 +124,7 @@ func TestLoadSystemRejections(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("error = %q, want it to contain %q", err, tt.wantErr)
 			}
-			if !strings.Contains(err.Error(), path) {
+			if !strings.Contains(err.Error(), strconv.Quote(path)) {
 				t.Errorf("error = %q, want it to name the file %q", err, path)
 			}
 		})
@@ -134,6 +135,16 @@ func TestLoadSystemMissingFile(t *testing.T) {
 	_, err := LoadSystem(filepath.Join(t.TempDir(), "nope.yaml"))
 	if err == nil {
 		t.Fatal("want error for missing file")
+	}
+}
+
+func TestLoadGraphsExample(t *testing.T) {
+	cfg, err := LoadGraphs("../../../configs/graphs.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Graphs) == 0 || cfg.Graphs[0].StackedArea || cfg.Graphs[0].ColumnChart {
+		t.Fatalf("expected the default line chart in the example, got %+v", cfg.Graphs)
 	}
 }
 
@@ -413,7 +424,7 @@ func TestLoadGraphsMetricColorRejections(t *testing.T) {
 			if err == nil {
 				t.Fatal("LoadGraphs succeeded, want a configuration error")
 			}
-			for _, want := range []string{path, `graph "Activity"`, tt.want, tt.detail} {
+			for _, want := range []string{strconv.Quote(path), `graph "Activity"`, tt.want, tt.detail} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %q, want it to contain %q", err, want)
 				}
@@ -485,7 +496,7 @@ func TestLoadGraphsTransparencyRejections(t *testing.T) {
 			if err == nil {
 				t.Fatal("LoadGraphs succeeded, want a configuration error")
 			}
-			for _, want := range []string{path, `graph "Activity"`, "transparency"} {
+			for _, want := range []string{strconv.Quote(path), `graph "Activity"`, "transparency"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %q, want it to contain %q", err, want)
 				}
@@ -566,7 +577,7 @@ func TestLoadGraphsRejections(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("error = %q, want it to contain %q", err, tt.wantErr)
 			}
-			if !strings.Contains(err.Error(), path) {
+			if !strings.Contains(err.Error(), strconv.Quote(path)) {
 				t.Errorf("error = %q, want it to name the file %q", err, path)
 			}
 		})
@@ -608,7 +619,9 @@ func TestLoadDynamicGraphs(t *testing.T) {
 		{name: "mixed references", fields: dynamicGraph + "    metric: legacy\n", wantField: "metric"},
 		{name: "mixed empty metric", fields: dynamicGraph + "    metric: []\n", wantField: "metric"},
 		{name: "mixed null metric", fields: dynamicGraph + "    metric: null\n", wantField: "metric"},
-		{name: "chart without family", fields: "    metric: legacy\n    chart: stacked_area\n", wantField: "chart"},
+		{name: "stacked bar without family", fields: "    metric: legacy\n    chart: stacked_bar\n", wantField: "chart"},
+		{name: "named area with explicit false", fields: "    metric: legacy\n    chart: stacked_area\n    column_chart: false\n", wantField: "chart: stacked_area", wantDetail: "column_chart"},
+		{name: "named area with explicit true", fields: "    metric: legacy\n    chart: stacked_area\n    column_chart: true\n", wantField: "chart: stacked_area", wantDetail: "column_chart"},
 		{name: "empty chart on regular graph", fields: "    metric: legacy\n    chart: ''\n", wantField: "chart"},
 		{name: "independent lines", fields: familyRef + "    chart: line\n", wantLines: true},
 		{name: "lines with explicit false", fields: familyRef + "    chart: line\n    column_chart: false\n", wantField: "chart: line", wantDetail: "column_chart"},
@@ -627,7 +640,7 @@ func TestLoadDynamicGraphs(t *testing.T) {
 			path := writeConfig(t, "graphs.yaml", "graphs:\n  - name: Waits\n"+tc.fields+"  - name: Legacy\n    metric: [one, two]\n")
 			cfg, err := LoadGraphs(path)
 			if tc.wantField != "" {
-				if err == nil || !strings.Contains(err.Error(), path) ||
+				if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) ||
 					!strings.Contains(err.Error(), "graph \"Waits\"") || !strings.Contains(err.Error(), tc.wantField) ||
 					!strings.Contains(err.Error(), tc.wantDetail) {
 					t.Fatalf("expected a named error for %q with detail %q in %s, got %v", tc.wantField, tc.wantDetail, path, err)
@@ -646,6 +659,163 @@ func TestLoadDynamicGraphs(t *testing.T) {
 			}
 			if cfg.Graphs[1].FamilyLines {
 				t.Error("metric graph has FamilyLines set")
+			}
+		})
+	}
+}
+
+func TestLoadNamedAreas(t *testing.T) {
+	for _, tc := range []struct {
+		name, fields string
+		metrics      []string
+		rate         bool
+	}{
+		{"scalar", "metric: sessions", []string{"sessions"}, false},
+		{"scalar rate", "metric: commits, rate: true", []string{"commits"}, true},
+		{"mixed rates", "metric: [{name: db.commits, color_hex: '#3EA31C'}, rollbacks, io.reads], rate: true", []string{"db.commits", "rollbacks", "io.reads"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - {name: Activity, chart: stacked_area, "+tc.fields+"}\n")
+			cfg, err := LoadGraphs(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := cfg.Graphs[0]
+			if !g.StackedArea || g.ColumnChart || g.Rate != tc.rate || !slices.Equal(g.Metric, tc.metrics) {
+				t.Errorf("unexpected named area: %+v", g)
+			}
+		})
+	}
+}
+
+func TestLoadFamilyStackOrder(t *testing.T) {
+	path := writeConfig(t, "graphs.yaml", `
+graphs:
+  - name: Default
+    family: waits
+    stack_order: &order [CPU, cpu, ' CPU ', "IO:WALSync", "42", __proto__]
+  - name: Overridden
+    family: waits
+    chart: stacked_bar
+    column_chart: false
+    stack_order: *order
+  - {name: Empty, family: waits, chart: stacked_area, stack_order: []}
+  - {name: Omitted, family: waits}
+`)
+	cfg, err := LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Graphs) != 4 {
+		t.Fatalf("graphs = %d, want 4", len(cfg.Graphs))
+	}
+	for i, g := range cfg.Graphs {
+		if g.Family != "waits" || g.ColumnChart || g.FamilyLines {
+			t.Errorf("unexpected family area: %+v", g)
+		}
+		var want []string
+		if i < 2 {
+			want = []string{"CPU", "cpu", " CPU ", "IO:WALSync", "42", "__proto__"}
+		}
+		if !slices.Equal(g.StackOrder, want) {
+			t.Errorf("%s stack order = %q, want %q", g.Name, g.StackOrder, want)
+		}
+	}
+}
+
+func TestLoadStackOrderRejections(t *testing.T) {
+	for _, tc := range []struct{ name, fields string }{
+		{"table", "format: table, metric: state, stack_order: []"},
+		{"named line", "metric: sessions, stack_order: []"},
+		{"named area", "metric: sessions, chart: stacked_area, stack_order: []"},
+		{"family line", "family: waits, chart: line, stack_order: []"},
+		{"family bar", "family: waits, chart: stacked_bar, stack_order: []"},
+		{"overridden area", "family: waits, chart: stacked_area, column_chart: true, stack_order: [CPU]"},
+		{"null", "family: waits, stack_order: null"},
+		{"scalar", "family: waits, stack_order: CPU"},
+		{"mapping", "family: waits, stack_order: {CPU: 1}"},
+		{"wrong sequence tag", "family: waits, stack_order: !custom [CPU]"},
+		{"null entry", "family: waits, stack_order: [CPU, null]"},
+		{"number", "family: waits, stack_order: [42]"},
+		{"boolean", "family: waits, stack_order: [true]"},
+		{"nested list", "family: waits, stack_order: [[CPU]]"},
+		{"object", "family: waits, stack_order: [{name: CPU}]"},
+		{"empty", "family: waits, stack_order: ['']"},
+		{"blank", "family: waits, stack_order: ['   ']"},
+		{"duplicate", "family: waits, stack_order: [PRIVATE, CPU, PRIVATE]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - {name: Activity, "+tc.fields+"}\n")
+			_, err := LoadGraphs(path)
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) || !strings.Contains(err.Error(), `graph "Activity"`) ||
+				!strings.Contains(err.Error(), "stack_order") || strings.Contains(err.Error(), "PRIVATE") {
+				t.Errorf("expected file, graph and stack_order without private values, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadAreaSmoothing(t *testing.T) {
+	for _, mode := range []struct{ name, fields string }{
+		{"scalar", "metric: sessions, chart: stacked_area"},
+		{"list", "metric: [db.commits, db.rollbacks], chart: stacked_area, rate: true"},
+		{"default family", "family: waits"},
+		{"overridden bar", "family: waits, chart: stacked_bar, column_chart: false, stack_order: [CPU]"},
+	} {
+		for _, width := range []struct {
+			name, setting string
+			want          int
+		}{
+			{"omitted", "", 11},
+			{"zero", ", smoothing_px: 0", 0},
+			{"custom", ", smoothing_px: 7", 7},
+			{"explicit default", ", smoothing_px: 11", 11},
+			{"alias", ", transparency: &width 17, smoothing_px: *width", 17},
+			{"wide", ", smoothing_px: 200", 200},
+		} {
+			t.Run(mode.name+"/"+width.name, func(t *testing.T) {
+				path := writeConfig(t, "graphs.yaml", "graphs:\n  - {name: Activity, "+mode.fields+width.setting+"}\n")
+				cfg, err := LoadGraphs(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := cfg.Graphs[0].SmoothingPx; got == nil {
+					t.Errorf("missing smoothing_px, want %d", width.want)
+				} else if *got != width.want {
+					t.Errorf("smoothing_px = %d, want %d", *got, width.want)
+				}
+			})
+		}
+	}
+}
+
+func TestLoadAreaSmoothingRejections(t *testing.T) {
+	for _, tc := range []struct{ name, fields string }{
+		{"table", "format: table, metric: state, smoothing_px: 0"},
+		{"named line", "metric: sessions, smoothing_px: 0"},
+		{"named columns", "metric: [db.commits, db.rollbacks], column_chart: true, smoothing_px: 0"},
+		{"family line", "family: waits, chart: line, smoothing_px: 0"},
+		{"family bar", "family: waits, chart: stacked_bar, smoothing_px: 0"},
+		{"overridden area", "family: waits, chart: stacked_area, column_chart: true, smoothing_px: 0"},
+		{"metric entry", "metric: [{name: sessions, smoothing_px: 0}], chart: stacked_area"},
+		{"null", "family: waits, smoothing_px: null"},
+		{"quoted integer", "metric: sessions, chart: stacked_area, smoothing_px: '7'"},
+		{"string", "family: waits, smoothing_px: PRIVATE"},
+		{"negative", "family: waits, smoothing_px: -1"},
+		{"boolean", "family: waits, smoothing_px: false"},
+		{"decimal", "family: waits, smoothing_px: 7.0"},
+		{"fraction", "family: waits, smoothing_px: 0.5"},
+		{"list", "family: waits, smoothing_px: [7]"},
+		{"mapping", "family: waits, smoothing_px: {PRIVATE: 7}"},
+		{"tagged string", "family: waits, smoothing_px: !custom 7"},
+		{"overflow", "family: waits, smoothing_px: 184467440737095516160"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs:\n  - {name: Activity, "+tc.fields+"}\n")
+			_, err := LoadGraphs(path)
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) || !strings.Contains(err.Error(), `graph "Activity"`) ||
+				!strings.Contains(err.Error(), "smoothing_px") || strings.Contains(err.Error(), "PRIVATE") {
+				t.Errorf("expected file, graph and smoothing_px without private values, got %v", err)
 			}
 		})
 	}
@@ -685,7 +855,7 @@ func TestGraphRateValidation(t *testing.T) {
 			if err == nil {
 				t.Fatal("expected a configuration error")
 			}
-			for _, want := range []string{path, `graph "Activity"`, "rate"} {
+			for _, want := range []string{strconv.Quote(path), `graph "Activity"`, "rate"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %q, want it to contain %q", err, want)
 				}

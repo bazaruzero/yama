@@ -170,6 +170,28 @@
     if (inspection?.panel === panel) clearInspection();
   }
 
+  function inspectionValue(hit, rate) {
+    const {value, smoothed} = hit.dataset;
+    const base = rate ? window.YamaPlot.formatTwoDecimals(Number(value)) + "/s" : value ?? "—";
+    return smoothed === undefined ? base : base + " (" + smoothed + ")";
+  }
+
+  function describeAreaHit(hit, {value, category}, rate, family) {
+    const {time, intervalStart, intervalEnd} = hit.dataset;
+    const {formatTwoDecimals, reading} = window.YamaPlot;
+    if (rate) hit.dataset.smoothed = formatTwoDecimals(value) + "/s";
+    else if (!family && !intervalStart) hit.dataset.smoothed = reading(value);
+    else {
+      // Keep fractional family values concise without displaying a small
+      // positive layer as a measured zero.
+      hit.dataset.smoothed = value && value < 0.01 ? window.YamaAxis.decimal(Number(value.toPrecision(3)))
+        : formatTwoDecimals(value).replace(/\.?0+$/, "");
+    }
+    const pair = inspectionValue(hit, rate);
+    const description = intervalStart ? "mean " + pair + ", " + intervalTime(intervalStart, intervalEnd) : time + " " + pair;
+    hit.setAttribute("aria-label", (category.label || category.key) + " " + description);
+  }
+
   function showReadings(panel, hit, tip) {
     const chart = hit.ownerSVGElement;
     const {series, time, intervalStart, intervalEnd, x: sampleX} = hit.dataset;
@@ -185,6 +207,12 @@
       stamp.dateTime = intervalStart ?? time;
       stamp.textContent = description;
     }
+    const highlighted = [];
+    inspection = {panel, hit, highlighted, vertical, horizontal: chart.querySelector(".crosshair-horizontal")};
+    if (hit.classList.contains("empty-hit")) {
+      tip.querySelector(".reading").textContent = "No observations";
+      return;
+    }
     const timestamp = intervalStart
       ? `[data-interval-start="${CSS.escape(intervalStart)}"]`
       : `[data-time="${CSS.escape(time)}"]`;
@@ -194,7 +222,6 @@
     }
     // Preserve the pointed reading when an ordinary series has duplicate timestamps.
     readings.set(series, hit);
-    const highlighted = [];
     function highlight(node) {
       node.setAttribute("data-inspected", "");
       highlighted.push(node);
@@ -206,7 +233,7 @@
       row.className = "reading-row";
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
-      const value = rate ? window.YamaPlot.formatTwoDecimals(Number(sample.dataset.value)) + "/s" : sample.dataset.value;
+      const value = inspectionValue(sample, rate);
       row.textContent = label + " · " + (intervalStart ? "mean " : "") + value;
       rows.append(row);
     }
@@ -221,7 +248,6 @@
     const column = chart.querySelector(".chart-column" + timestamp);
     if (column) highlight(column);
     tip.querySelector(".reading").replaceChildren(rows);
-    inspection = {panel, hit, highlighted, vertical, horizontal: chart.querySelector(".crosshair-horizontal")};
   }
 
   function positionHorizontalGuide(chart, plotY) {
@@ -487,6 +513,10 @@
     return selected;
   }
 
+  function graphThresholds(owner) {
+    return JSON.parse(owner.querySelector(":scope > script.graph-thresholds")?.textContent ?? "[]");
+  }
+
   function installSnapshot(body) {
     const owner = body.closest(".panel");
     if (owner.hasAttribute("data-table")) return;
@@ -495,7 +525,7 @@
     const snapshot = family === undefined ? window.YamaZoom?.read(body, panel, epochNanos, sourceId) :
       window.YamaStacked?.read(body, panel, family, epochNanos, sourceId);
     if (snapshot) {
-      snapshot.thresholds = JSON.parse(owner.querySelector(":scope > script.graph-thresholds")?.textContent ?? "[]");
+      snapshot.thresholds = graphThresholds(owner);
       if (family !== undefined) {
         snapshot.viewFrom = window.YamaPlot.timestamp(snapshot.start);
         snapshot.viewTo = window.YamaPlot.timestamp(snapshot.end);
@@ -596,6 +626,14 @@
     legend.before(toggle);
   }
 
+  function refreshPlot(body) {
+    chartLayout?.refresh(body);
+    window.YamaColumnPaint.refresh(body);
+    const owner = body.closest(".panel[data-smoothing-px]");
+    if (owner && window.YamaStacked.refreshArea(body, epochNanos, graphThresholds(owner), describeAreaHit) &&
+        inspection?.panel === owner) clearInspection();
+  }
+
   function restorePanelView(body) {
     if (body.matches(".panel-body")) {
       const panel = body.closest(".panel");
@@ -608,8 +646,7 @@
       prepareLegend(panel, body);
     }
     localizeCharts(body);
-    chartLayout?.refresh(body);
-    window.YamaColumnPaint.refresh(body);
+    refreshPlot(body);
     restorePanelFocus(body);
     restore();
   }
@@ -915,7 +952,8 @@
     if (start === null || end === null || start >= end || start < snapshot.start || end > snapshot.end) return false;
 
     const filter = readDynamicFilter(panel, viewQueryFields());
-    const root = window.YamaStacked.render({family, panel: name, snapshots: snapshot.snapshots, from, to,
+    const root = window.YamaStacked.render({family, panel: name, snapshots: snapshot.snapshots, stackOrder: snapshot.stackOrder,
+      colors: snapshot.colors, from, to,
       visible: key => dynamicVisible(filter, key), parseInstant: epochNanos,
       compact: compactMode(readViewURL(), name), columns: panel.hasAttribute("data-column-chart"),
       familyLines: panel.hasAttribute("data-family-lines"),
@@ -1719,14 +1757,20 @@
     history.replaceState(history.state, "", url);
   }
   updateChartLinks();
+  // Observe persistent panel bodies. The focused layout already observes its
+  // own body and must reflow the label gutter before we measure the plot.
+  const areaResize = chartLayout ? null : new ResizeObserver(entries => {
+    for (const {target} of entries) refreshPlot(target);
+    restore();
+  });
   for (const body of document.querySelectorAll(".panel-body")) {
+    if (Number(body.closest(".panel")?.dataset.smoothingPx) > 0) areaResize?.observe(body);
     restorePanelView(body);
     installSnapshot(body);
   }
   chartLayout?.observe(body => {
     if (drag?.body === body) cancelDrag();
-    chartLayout.refresh(body);
-    window.YamaColumnPaint.refresh(body);
+    refreshPlot(body);
     restore();
   });
   for (const type of ["htmx:responseError", "htmx:sendError", "htmx:timeout"]) {

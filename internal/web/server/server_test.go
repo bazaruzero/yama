@@ -38,7 +38,8 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/app.css", "text/css", ".chart .coverage-note"},
 		{"/static/app.css", "text/css", ".legend-current"},
 		{"/static/axis-labels.js", "text/javascript", "YamaAxis"},
-		{"/static/chart-layout.js?v=empty-chart-1", "text/javascript", "YamaChartLayout"},
+		{"/static/area-smoothing.js", "text/javascript", "YamaAreaSmoothing"},
+		{"/static/chart-layout.js?v=stacked-area-3", "text/javascript", "YamaChartLayout"},
 		{"/static/column-paint.js", "text/javascript", "YamaColumnPaint"},
 		{"/static/panel-description.js", "text/javascript", "aria-expanded"},
 		{"/static/table.js", "text/javascript", "YamaTable"},
@@ -143,19 +144,27 @@ func newRawTestServer(t *testing.T, agentHandler http.HandlerFunc, graphs []conf
 
 func get(t *testing.T, url string) string {
 	t.Helper()
-	resp, err := http.Get(url)
+	body, err := getResponseBody(url)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return body
+}
+
+func getResponseBody(url string) (string, error) {
+	resp, err := http.Get(url)
+	if err != nil {
+		return "", err
+	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET %s: status = %d, want 200", url, resp.StatusCode)
+		return "", fmt.Errorf("GET %s: status = %d, want 200", url, resp.StatusCode)
 	}
 	var sb strings.Builder
 	if _, err := io.Copy(&sb, resp.Body); err != nil {
-		t.Fatal(err)
+		return "", err
 	}
-	return sb.String()
+	return sb.String(), nil
 }
 
 // getPanelBody follows the actual source-bound fragment URL from the shell.
@@ -358,6 +367,62 @@ graphs:
 	}
 }
 
+func TestPanelAreaSmoothing(t *testing.T) {
+	panel := regexp.MustCompile(`<section [^>]*data-panel="Activity"[^>]*>`)
+	for _, tc := range []struct {
+		name, fields, want string
+		zeroMissing        bool
+	}{
+		{"named default", "metric: sessions, chart: stacked_area", "11", false},
+		{"named disabled", "metric: [cpu, io], chart: stacked_area, smoothing_px: 0", "0", false},
+		{"family default", "family: waits", "11", false},
+		{"family break", "family: waits, smoothing_missing: break", "11", false},
+		{"family zero", "family: waits, smoothing_missing: zero", "11", true},
+		{"family custom", "family: waits, chart: stacked_bar, column_chart: false, smoothing_px: 7, smoothing_missing: zero", "7", true},
+		{"line", "metric: sessions", "", false},
+		{"family line", "family: waits, chart: line", "", false},
+		{"columns", "family: waits, chart: stacked_area, column_chart: true", "", false},
+		{"table", "format: table, metric: role", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "graphs.yaml")
+			if err := os.WriteFile(path, []byte("graphs:\n  - {name: Activity, "+tc.fields+"}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.LoadGraphs(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case dynamicTestRoute:
+					writeDynamicHistory(w, r, r.URL.Query().Get("source"), `[{"key":"CPU","value":1}]`)
+				case "/api/v1/metrics/role/latest":
+					io.WriteString(w, tableReading)
+				default:
+					okAgent(w, r)
+				}
+			}, cfg.Graphs)
+			for _, route := range []string{"/", "/chart?panel=Activity"} {
+				tag := panel.FindString(get(t, ts.URL+route))
+				if tag == "" {
+					t.Fatalf("%s missing persistent panel", route)
+				}
+				if strings.Contains(tag, `data-smoothing-missing="zero"`) != tc.zeroMissing {
+					t.Errorf("%s want zero missing policy %t on %s", route, tc.zeroMissing, tag)
+				}
+				if tc.want == "" {
+					if strings.Contains(tag, "data-smoothing-px") {
+						t.Errorf("%s unexpected smoothing on %s", route, tag)
+					}
+				} else if !strings.Contains(tag, `data-smoothing-px="`+tc.want+`"`) {
+					t.Errorf("%s want smoothing of %s pixels on %s", route, tc.want, tag)
+				}
+			}
+		})
+	}
+}
+
 func TestDashboardLegacyCategory(t *testing.T) {
 	graphs := []config.Graph{
 		{Name: "Zeta", Metric: config.MetricList{"m_z"}, Description: "last panel by config"},
@@ -472,7 +537,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=dashboard-zoom-1"`, `href="/static/app.css?v=dashboard-zoom-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=stacked-area-4"`, `href="/static/app.css?v=stacked-area-1"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -482,20 +547,22 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 func TestChartScriptOrder(t *testing.T) {
 	ts := newTestServer(t, okAgent, []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}})
 	for path, scripts := range map[string][]string{
-		"/":              {"axis-labels", "zoom", "stacked", "column-paint", "panel-description", "table", "app"},
-		"/chart?panel=A": {"axis-labels", "zoom", "stacked", "chart-layout", "column-paint", "panel-description", "table", "app"},
+		"/":              {"axis-labels", "zoom", "area-smoothing", "stacked", "column-paint", "panel-description", "table", "app"},
+		"/chart?panel=A": {"axis-labels", "zoom", "area-smoothing", "stacked", "chart-layout", "column-paint", "panel-description", "table", "app"},
 	} {
 		page := get(t, ts.URL+path)
 		last := -1
 		for _, script := range scripts {
 			asset := script + ".js"
 			switch script {
-			case "axis-labels":
-				asset += "?v=graph-thresholds-1"
-			case "app":
-				asset += "?v=dashboard-zoom-1"
-			case "zoom", "stacked", "chart-layout":
-				asset += "?v=empty-chart-1"
+			case "stacked":
+				asset += "?v=stacked-area-5"
+			case "area-smoothing", "app":
+				asset += "?v=stacked-area-4"
+			case "axis-labels", "chart-layout":
+				asset += "?v=stacked-area-3"
+			case "zoom":
+				asset += "?v=stacked-area-2"
 			case "panel-description", "column-paint", "table":
 				asset += "?v=1"
 			}

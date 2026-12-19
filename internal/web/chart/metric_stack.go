@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// RenderMetricStack draws columns for a named metric group in the inclusive window.
+// RenderMetricStack draws stacked columns or areas for named series in the inclusive window.
 // The legend retains every configured series and its original clipped readings.
 func RenderMetricStack(series []Series, opts Options) View {
 	series = namedPlotSeries(series, opts)
@@ -18,7 +18,7 @@ func RenderMetricStack(series []Series, opts Options) View {
 	categories := make([]stackCategory, len(series))
 	for i, s := range series {
 		categories[i] = stackCategory{
-			key: s.Name, color: s.colorAt(i),
+			key: s.Name, order: i, color: s.colorAt(i),
 			escapedName: escapedIdentity(s.Name), escapedLabel: escapedIdentity(s.displayLabel()),
 		}
 	}
@@ -72,7 +72,33 @@ func RenderMetricStack(series []Series, opts Options) View {
 	if math.IsInf(high, 0) || math.IsNaN(high) {
 		return chartState(view, nonFiniteStackMessage, opts)
 	}
-	opts.Columns = true
+	opts.Columns = !opts.StackedArea
+	if opts.StackedArea && opts.Rate {
+		markRateBreaks(stacks, series)
+	}
 	view.Chart = renderStackSVG(ctx, "", stacks, earliest, high, opts, readingFormat(opts.Rate))
 	return view
+}
+
+func markRateBreaks(frames []stackFrame, series []Series) {
+	// Only a series contributing rates to both frames can bridge a reset.
+	// An absent endpoint already tapers to zero without interrupting peers.
+	for i := 1; i < len(frames); i++ {
+		left, right := frames[i-1], frames[i]
+		var previous, next plottedPoint
+		previous.Timestamp, previous.interval = left.time, left.interval
+		next.Timestamp, next.interval = right.time, right.interval
+		for _, sample := range left.samples {
+			if !series[sample.category.order].rateBreakBetween(previous, next) {
+				continue
+			}
+			_, found := slices.BinarySearchFunc(right.samples, sample.category, func(s stackSample, c *stackCategory) int {
+				return compareStackOrder(s.category, c)
+			})
+			if found {
+				frames[i].breakBefore = true
+				break
+			}
+		}
+	}
 }

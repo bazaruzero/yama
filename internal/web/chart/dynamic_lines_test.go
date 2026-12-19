@@ -88,7 +88,8 @@ func TestDynamicLineGradientFollowsEachRun(t *testing.T) {
 func TestDynamicLineMembership(t *testing.T) {
 	opts := Options{From: winFrom, To: winFrom.Add(6 * time.Second), FamilyLines: true}
 	snapshots := sessionLineSnapshots(opts.From.Add(time.Second), time.Second, dynamic.Gauge)
-	view := RenderStacked("su", snapshots, nil, opts)
+	render := familyPanel("su", snapshots)
+	view := render(nil, opts)
 	nodes := stackedNodes(t, view.Chart)
 	lines := stackedClass(nodes, "line")
 	if len(lines) != 6 {
@@ -182,7 +183,7 @@ func TestDynamicLineMembership(t *testing.T) {
 	for _, chip := range chips {
 		colors[chip.attrs["data-series"]] = strings.TrimPrefix(chip.attrs["style"], "--series-color:")
 	}
-	filtered := RenderStacked("su", snapshots, func(key string) bool { return key == "monitoring" }, opts)
+	filtered := render(func(key string) bool { return key == "monitoring" }, opts)
 	filteredPaths := stackedClass(stackedNodes(t, filtered.Chart), "line")
 	if len(filteredPaths) != 3 {
 		t.Fatalf("isolated monitoring has %d paths, want three", len(filteredPaths))

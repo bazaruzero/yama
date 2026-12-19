@@ -158,6 +158,12 @@ func TestDenseRateChartAveragesRatesAndLeavesResetGap(t *testing.T) {
 	if nodes[0].attrs["data-resolution"] != "interval" || len(stackedClass(nodes, "line")) != 2 {
 		t.Fatal("dense view must draw interval means with a break across the reset")
 	}
+	area := RenderMetricStack([]Series{{Name: "commits", Points: points}},
+		Options{From: winFrom, To: winFrom.Add(40 * time.Second), Rate: true, StackedArea: true})
+	areaNodes := stackedNodes(t, area.Chart)
+	if areaNodes[0].attrs["data-resolution"] != "interval" || len(stackedClass(areaNodes, "stack-layer")) != 2 {
+		t.Error("dense rate area must split at the reset between consecutive occupied intervals")
+	}
 	for _, hit := range stackedClass(nodes, "hit") {
 		if hit.attrs["data-interval-start"] == utcTimestamp(winFrom.Add(40*time.Millisecond)) {
 			if hit.attrs["data-value"] != "100" {

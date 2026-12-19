@@ -17,6 +17,9 @@
         !Array.isArray(data.series) || !data.series.length) return null;
     if (data.stackColumns !== undefined && typeof data.stackColumns !== "boolean") return null;
     const stackColumns = data.stackColumns === true;
+    const {stackedArea} = data, owner = body.closest(".panel");
+    if (typeof stackedArea !== "boolean" || (stackedArea && stackColumns) ||
+        (owner && owner.hasAttribute("data-stacked-area") !== stackedArea)) return null;
     if (data.rate !== undefined && typeof data.rate !== "boolean") return null;
     const rate = data.rate === true;
     if (root.hasAttribute("data-rate") !== rate) return null;
@@ -26,7 +29,8 @@
     const chart = root.querySelector("svg.chart");
     if (chart && (chart.dataset.resolution === "interval" ||
         instant(chart.dataset.from) !== start || instant(chart.dataset.to) !== end ||
-        Boolean(chart.querySelector(".stack-plot")) !== stackColumns)) return null;
+        Boolean(chart.querySelector(".stack-plot.column-plot")) !== stackColumns ||
+        Boolean(chart.querySelector(".stack-plot:not(.column-plot)")) !== stackedArea)) return null;
     const chips = root.querySelectorAll(".legend-chip");
     if ((chart || data.series.length > 1) && chips.length !== data.series.length) return null;
     const names = new Set();
@@ -58,7 +62,7 @@
         previous = p.time;
       }
     }
-    return {sourceId, panel: data.panel, series: data.series, stackColumns, rate, start, end, updatedAt: root.dataset.updatedAt};
+    return {sourceId, panel: data.panel, series: data.series, stackColumns, stackedArea, rate, start, end, updatedAt: root.dataset.updatedAt};
   }
 
   function element(parent, tag, attrs = {}, text) {
@@ -178,7 +182,8 @@
     if (hi - lo < 1e-10) { lo -= 0.5; hi += 0.5; }
     let step = niceStep((hi - lo) / 4 * scale) / scale;
     if (!step || !Number.isFinite(step)) step = Math.max((hi - lo) / 4, Number.MIN_VALUE);
-    const first = Math.floor(lo / step), last = Math.ceil((hi + (hi - lo) * 0.08) / step);
+    const topTick = upper => Math.ceil((upper + (upper - lo) * 0.08) / step);
+    const first = Math.floor(lo / step), last = topTick(hi);
     const ymin = first * step, ymax = last * step;
     const y = value => bottom - (value / scale - ymin) / (ymax - ymin) * (bottom - top);
     const ticks = [];
@@ -190,7 +195,7 @@
     }
     const wide = fit ? labels(ticks.map(tick => tick.value), false, true) : ticks.map(tick => tick.full);
     const left = Math.max(48, ...wide.map(label => Math.ceil(12.5 * label.length + 8)));
-    return {ticks, left, y, fit};
+    return {ticks, left, y, fit, fitsPeak: peak => topTick(peak / scale) <= last};
   }
 
   function timestamp(time) {
@@ -200,7 +205,7 @@
     return second + (fraction ? "." + fraction : "") + "Z";
   }
 
-  function axes(svg, axis, start, span, x, earliest, compact) {
+  function valueTicks(svg, axis, compact) {
     const captions = compact || axis.fit ? labels(axis.ticks.map(tick => tick.value), compact, axis.fit) : null;
     axis.ticks.forEach(({y, full}, index) => {
       element(svg, "line", {class: "grid", x1: axis.left, y1: y, x2: right, y2: y});
@@ -208,6 +213,10 @@
         "text-anchor": "end", "data-value": full});
       setCaption(node, captions?.[index] ?? full, full);
     });
+  }
+
+  function axes(svg, axis, start, span, x, earliest, compact) {
+    valueTicks(svg, axis, compact);
     timeLabels(svg, start, span, x);
     if (earliest - start >= span / 2n) {
       const center = (axis.left + x(earliest)) / 2;
@@ -427,9 +436,10 @@
       for (const s of series) deriveRates(s);
     }
     const thresholds = snapshot.thresholds ?? [];
-    if (snapshot.stackColumns) {
+    if (snapshot.stackColumns || snapshot.stackedArea) {
       const format = snapshot.rate ? decimal : reading;
-      if (!window.YamaStacked.drawNamedColumns(root, series, from, to, start, end, compact, thresholds, format)) return null;
+      if (!window.YamaStacked.drawNamedStack(root, series, from, to, start, end,
+        {compact, columns: snapshot.stackColumns, thresholds, format})) return null;
       legend(root, series, visible.size);
       return root;
     }
@@ -483,6 +493,6 @@
 
   window.YamaZoom = {read, render};
   window.YamaPlot = {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading, formatTwoDecimals,
-    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
+    columnBounds, thresholdBounds, valueAxis, valueTicks, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
     linePanelID, addLineGradient, drawLineRun};
 })();

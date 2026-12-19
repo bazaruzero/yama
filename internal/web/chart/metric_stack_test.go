@@ -80,16 +80,107 @@ func TestMetricStackPreservesControlsWhenRangeCannotBeStacked(t *testing.T) {
 		{name: "overflow", first: positive, second: positive, wantText: "non-finite total"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			view := RenderMetricStack([]Series{{Name: "we.CPU", Points: tc.first}, {Name: "we.IO", Points: tc.second}}, opts)
-			if view.Chart != "" || (view.Message == "") != (tc.wantText == "") || !strings.Contains(view.Message, tc.wantText) {
-				t.Fatalf("chart length %d, message %q, want %q", len(view.Chart), view.Message, tc.wantText)
-			}
-			for _, name := range []string{"we.CPU", "we.IO"} {
-				if !strings.Contains(view.Legend, `data-series="`+name+`" aria-pressed="true"`) {
-					t.Errorf("series %s no longer has a control", name)
+			for _, area := range []bool{false, true} {
+				opts.StackedArea = area
+				view := RenderMetricStack([]Series{{Name: "we.CPU", Points: tc.first}, {Name: "we.IO", Points: tc.second}}, opts)
+				if view.Chart != "" || (view.Message == "") != (tc.wantText == "") || !strings.Contains(view.Message, tc.wantText) {
+					t.Fatalf("area=%t: chart length %d, message %q, want %q", area, len(view.Chart), view.Message, tc.wantText)
+				}
+				for _, name := range []string{"we.CPU", "we.IO"} {
+					if !strings.Contains(view.Legend, `data-series="`+name+`" aria-pressed="true"`) {
+						t.Errorf("area=%t: series %s no longer has a control", area, name)
+					}
 				}
 			}
 		})
+	}
+}
+
+func TestMetricAreaUsesConfiguredOrderAcrossExactTimes(t *testing.T) {
+	opts := thresholdOptions()
+	opts.StackedArea = true
+	mid := winFrom.Add(winTo.Sub(winFrom) / 2)
+	series := []Series{
+		{Name: "z.lower", ColorHex: "#107ABC", Points: []agent.Point{
+			{Timestamp: winFrom, Value: 1}, {Timestamp: winFrom, Value: 25}, {Timestamp: winTo, Value: 5},
+		}},
+		{Name: "hidden", Hidden: true, Points: []agent.Point{{Timestamp: mid, Value: -1}}},
+		{Name: "a", Points: []agent.Point{{Timestamp: winFrom, Value: 20}, {Timestamp: mid, Value: 10}}},
+	}
+	view := RenderMetricStack(series, opts)
+	nodes := stackedNodes(t, view.Chart)
+	layers := stackedClass(nodes, "stack-layer")
+	if len(layers) != 3 || layers[0].tag != "path" || layers[0].attrs["data-series"] != "z.lower" ||
+		layers[0].attrs["fill"] != "#107ABC" || layers[1].attrs["data-series"] != "z.lower" || layers[2].attrs["fill"] != "#5aa469" {
+		t.Fatalf("expected two runs of the lower series and one upper band in their own colors: %v", layers)
+	}
+	hits := stackedClass(nodes, "hit")
+	if len(hits) != 4 || hits[0].attrs["data-series"] != "a" || hits[1].attrs["data-value"] != "25.00" ||
+		hits[2].attrs["data-time"] != utcTimestamp(mid) || hits[3].attrs["data-series"] != "z.lower" {
+		t.Fatalf("asynchronous union changed readings: %v", hits)
+	}
+	if !strings.Contains(view.Legend, "mean 10.33") || !strings.Contains(view.Legend, "mean 15.00") {
+		t.Errorf("legend did not retain original readings: %s", view.Legend)
+	}
+	requireThresholdPlot(t, view.Chart)
+	if strings.Index(view.Chart, `class="threshold-lines"`) < strings.LastIndex(view.Chart, `class="stack-layer"`) {
+		t.Error("thresholds should paint above the stack")
+	}
+}
+
+func TestMetricAreaRatesBreakAcrossReset(t *testing.T) {
+	opts := Options{From: winFrom, To: winFrom.Add(30 * time.Second), StackedArea: true, Rate: true}
+	points := func(values ...float64) []agent.Point {
+		var points []agent.Point
+		for i, value := range values {
+			points = append(points, agent.Point{Timestamp: winFrom.Add(time.Duration(i) * 5 * time.Second), Value: value})
+		}
+		return points
+	}
+	series := []Series{
+		{Name: "tx.commits", Points: points(100, 140, 180, 0, 40, 80, 0)},
+		{Name: "tx.rollbacks", Points: points(10, 15, 20, 0, 5, 10, 15)},
+	}
+	view := RenderMetricStack(series, opts)
+	nodes := stackedNodes(t, view.Chart)
+	hits, layers := stackedClass(nodes, "hit"), stackedClass(nodes, "stack-layer")
+	if len(hits) != 9 || hits[0].attrs["data-value"] != "1" || hits[1].attrs["data-value"] != "8" ||
+		hits[8].attrs["data-series"] != "tx.rollbacks" || hits[8].attrs["data-time"] != utcTimestamp(opts.To) {
+		t.Fatalf("invalid rate union or reset value: %v", hits)
+	}
+	if len(layers) != 4 || !math.IsInf(stackTopAt(t, layers, 418), 1) {
+		t.Fatalf("counter areas should break at 15s, got %v", layers)
+	}
+	if first := stackTopAt(t, layers, stackedNumber(t, hits[0].attrs["data-x"])); math.Abs(first-35.6) > 0.01 {
+		t.Errorf("first rate stack should reach 9/s, got y=%g", first)
+	}
+	if !strings.Contains(view.Legend, "mean 8.00/s") || !strings.Contains(view.Legend, "mean 1.00/s") ||
+		!strings.Contains(view.Legend, `class="legend-current">—`) || series[0].Points[1].Value != 140 {
+		t.Error("rate summaries or source observations changed")
+	}
+}
+
+func TestMetricAreaIgnoresUnrelatedAsynchronousReset(t *testing.T) {
+	opts := Options{From: winFrom, To: winFrom.Add(20 * time.Second), StackedArea: true, Rate: true}
+	series := []Series{
+		{Name: "A", Points: []agent.Point{
+			{Timestamp: winFrom.Add(5 * time.Second), Value: 10},
+			{Timestamp: winFrom.Add(15 * time.Second), Value: 0},
+		}},
+		{Name: "B", Points: []agent.Point{
+			{Timestamp: winFrom, Value: 0},
+			{Timestamp: winFrom.Add(10 * time.Second), Value: 10},
+			{Timestamp: opts.To, Value: 20},
+		}},
+	}
+	nodes := stackedNodes(t, RenderMetricStack(series, opts).Chart)
+	hits, layers := stackedClass(nodes, "hit"), stackedClass(nodes, "stack-layer")
+	if len(hits) != 2 || hits[0].attrs["data-series"] != "B" || hits[1].attrs["data-series"] != "B" ||
+		hits[0].attrs["data-value"] != "1" || hits[1].attrs["data-value"] != "1" {
+		t.Fatalf("only B should supply two rates of 1/s, got %v", hits)
+	}
+	if len(layers) != 1 || layers[0].attrs["data-series"] != "B" || stackTopAt(t, layers, 603) >= plotBottom {
+		t.Fatalf("A's reset at 15s interrupted B's band: %v", layers)
 	}
 }
 

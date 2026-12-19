@@ -39,7 +39,9 @@ graphs:
 
   - name: "Wait Event Types"
     category: "Activity"
-    column_chart: true
+    #column_chart: true
+    chart: stacked_area
+    smoothing_px: 11
     transparency: 100
     metric:
       - name: wet.CPU
@@ -66,8 +68,16 @@ graphs:
   - name: "Wait Events"
     category: "Activity"
     family: we
-    column_chart: true
+    #column_chart: true
+    chart: stacked_area
+    smoothing_px: 11
+    smoothing_missing: zero
     transparency: 100
+    stack_groups:
+      inherit_from: "Wait Event Types"
+      metric_prefix: "wet."
+      separator: ":"
+      shades: contrast
 
   - name: "Autovacuum Workers"
     category: "Vacuum"

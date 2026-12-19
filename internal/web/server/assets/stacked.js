@@ -1,9 +1,11 @@
 // Complete source-bound snapshots retain original membership during local zoom.
 (() => {
   const {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading,
-    columnBounds, thresholdBounds, valueAxis, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
+    columnBounds, thresholdBounds, valueAxis, valueTicks, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
     linePanelID, addLineGradient, drawLineRun} = window.YamaPlot;
   const {decimal} = window.YamaAxis;
+  const {compareKeys, compareStackOrder} = window.YamaAreaSmoothing;
+  const areaViews = new WeakMap();
   const maxRows = 256, maxCategories = 512;
   const encoder = new TextEncoder();
   const utc = (text, parseInstant) => typeof text === "string" && text.endsWith("Z") ? parseInstant(text) : null;
@@ -18,19 +20,8 @@
       !/[\u0000\uD800-\uDFFF]/u.test(key) && !/^\p{White_Space}+$/u.test(key);
   }
 
-  // Unicode scalar order is also UTF-8 byte order for valid category keys.
-  function compareKeys(a, b) {
-    for (let i = 0; i < a.length && i < b.length;) {
-      const ac = a.codePointAt(i), bc = b.codePointAt(i);
-      if (ac !== bc) return ac - bc;
-      i += ac > 0xffff ? 2 : 1;
-    }
-    return a.length - b.length;
-  }
-
-  function validSnapshots(snapshots, start, end, parseInstant) {
+  function validSnapshots(snapshots, start, end, parseInstant, categories) {
     if (!Array.isArray(snapshots) || snapshots.length > maxTimes) return false;
-    const categories = new Set();
     let previous = null, count = 0;
     for (const row of snapshots) {
       if (!fields(row, ["timestamp", "value_type", "observations"]) ||
@@ -71,25 +62,57 @@
         utc(root.dataset.updatedAt, parseInstant) === null || root.querySelector(".state.error")) return null;
     let data;
     try { data = JSON.parse(payloads[0].textContent); } catch { return null; }
-    if (!fields(data, ["version", "sourceId", "panel", "family", "from", "to", "snapshots"]) || data.version !== 1 ||
+    if (!fields(data, ["version", "sourceId", "panel", "family", "from", "to", "stackOrder", "categoryColors", "snapshots"]) || data.version !== 1 ||
         typeof sourceId !== "string" || !/^[a-f0-9]{64}$/.test(sourceId) || data.sourceId !== sourceId ||
         typeof panel !== "string" || !panel || data.panel !== panel || typeof family !== "string" || !family || data.family !== family) return null;
     const start = utc(data.from, parseInstant), end = utc(data.to, parseInstant);
-    if (start === null || end === null || start >= end || !validSnapshots(data.snapshots, start, end, parseInstant)) return null;
+    const categories = new Set();
+    if (start === null || end === null || start >= end || !validSnapshots(data.snapshots, start, end, parseInstant, categories)) return null;
+    const {stackOrder, categoryColors} = data;
+    if (!Array.isArray(categoryColors) || categoryColors.length !== categories.size) return null;
+    const colors = new Map();
+    for (const pair of categoryColors) {
+      if (!Array.isArray(pair) || pair.length !== 2) return null;
+      const [key, color] = pair;
+      if (!categories.has(key) || colors.has(key) || typeof color !== "string" ||
+          color.length !== 7 || !/^#[0-9a-fA-F]{6}$/.test(color)) return null;
+      colors.set(key, color);
+    }
+    // An area order must contain every original identity exactly once,
+    // including keys hidden by the current selection.
+    if (body.closest(".panel[data-column-chart], .panel[data-family-lines]")) {
+      if (stackOrder !== null) return null;
+    } else if (!Array.isArray(stackOrder) || stackOrder.length !== categories.size ||
+        stackOrder.some(key => !categories.delete(key))) return null;
     const charts = root.querySelectorAll("svg.chart");
     if (charts.length > 1) return null;
     const chart = charts[0];
     if (chart && (chart.dataset.resolution === "interval" ||
         familyIdentity(chart) !== family || utc(chart.dataset.from, parseInstant) !== start ||
         utc(chart.dataset.to, parseInstant) !== end)) return null;
-    return {sourceId, panel, family, start, end, snapshots: data.snapshots, updatedAt: root.dataset.updatedAt};
+    return {sourceId, panel, family, start, end, stackOrder, colors, snapshots: data.snapshots, updatedAt: root.dataset.updatedAt};
   }
 
-  function stackedColor(family, key) {
-    let hash = 2166136261;
-    for (const byte of encoder.encode(family + "\0" + key)) hash = Math.imul(hash ^ byte, 16777619);
-    const mixed = (hash ^ (hash >>> 16)) >>> 0;
-    return `hsl(${mixed % 360} ${52 + (mixed >>> 16) % 17}% ${40 + (mixed >>> 24) % 15}%)`;
+  // Mirror Go's contact and divider checks. The server supplies every base color.
+  function lowContrast(a, b) {
+    const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+    const r = (x >> 16) - (y >> 16), g = (x >> 8 & 255) - (y >> 8 & 255), blue = (x & 255) - (y & 255);
+    const light = r + 2 * g + blue;
+    return r * r + g * g + blue * blue + light * light / 4 < 100 * 100;
+  }
+
+  function dividerPath(edges, below, above) {
+    if (!edges || !below || !lowContrast(below.color, above.color)) return;
+    return lowContrast(below.color, "#ffffff") || lowContrast(above.color, "#ffffff") ? edges.dark : edges.white;
+  }
+
+  function drawDividers(plot, edges, opacity) {
+    if (!edges) return;
+    for (const [path, stroke] of [[edges.white, "#fff"], [edges.dark, "#555"]]) {
+      if (path.length) element(plot, "path", {class: "stack-divider", "pointer-events": "none", "aria-hidden": "true",
+        fill: "none", stroke, "stroke-width": 0.9, "vector-effect": "non-scaling-stroke",
+        style: `stroke-opacity:var(--plot-opacity,${opacity})`, d: path.join(" ")});
+    }
   }
 
   function legend(root, categories) {
@@ -115,27 +138,11 @@
     });
   }
 
-  function drawSegment(plot, category, points) {
-    const {key, color} = category, first = points[0];
-    // A single observation needs a mark if its band rounds to one SVG coordinate.
-    if (points.length > 1 || coord(first.left) !== coord(first.right)) {
-      const upper = [], lower = [];
-      for (const {left, right, hi, low} of points) {
-        upper.push(coord(left) + " " + coord(hi));
-        lower.push(coord(left) + " " + coord(low));
-        if (right > left) {
-          upper.push(coord(right) + " " + coord(hi));
-          lower.push(coord(right) + " " + coord(low));
-        }
-      }
-      element(plot, "path", {class: "stack-layer", "data-series": key, fill: color, "fill-opacity": 0.7,
-        d: "M " + [...upper, ...lower.reverse()].join(" L ") + " Z"});
-    } else if (first.low !== first.hi) drawMark(plot, category, first.x, first.low, first.hi);
-    for (const point of points) {
-      if (point.zero || point.low === point.hi) {
-        drawZero(plot, category, point.x, point.hi);
-      }
-    }
+  function drawSegment(plot, {key, color}, points, axis) {
+    const upper = points.map(p => p.x + " " + coord(axis.y(p.hi)));
+    const lower = points.map(p => p.x + " " + coord(axis.y(p.low)));
+    element(plot, "path", {class: "stack-layer", "data-series": key, fill: color, "fill-opacity": 1,
+      d: "M " + [...upper, ...lower.reverse()].join(" L ") + " Z"});
   }
 
   function drawMark(plot, {key, color}, at, low, hi) {
@@ -148,7 +155,7 @@
     element(plot, "circle", {class: "stack-zero", "data-series": key, cx: coord(at), cy: coord(y), r: 2.5, fill: color});
   }
 
-  function drawBars(plot, frames, axis, x) {
+  function drawBars(plot, frames, axis, x, family) {
     frames.forEach((frame, i) => {
       if (!frame.samples.length) return;
       const at = x(frame.time), previous = frames[i - 1], next = frames[i + 1];
@@ -156,14 +163,21 @@
         next ? x(next.time) : Infinity, axis.left);
       const collapsed = coord(left) === coord(edge);
       const column = element(plot, "g", {class: "chart-column stack-column", "data-time": frame.stamp});
+      const edges = family ? {white: [], dark: []} : null;
+      let below;
       for (const sample of frame.samples) {
         if (sample.value === 0) continue;
         const low = axis.y(sample.low), hi = axis.y(sample.hi), category = sample.category;
         if (low === hi) drawZero(column, category, at, hi);
         else if (collapsed) drawMark(column, category, at, low, hi);
-        else element(column, "rect", {class: "stack-layer stack-bar", "data-series": category.key,
-          x: left, y: hi, width: edge - left, height: low - hi, fill: category.color, "fill-opacity": 0.7});
+        else {
+          element(column, "rect", {class: "stack-layer stack-bar", "data-series": category.key,
+            x: left, y: hi, width: edge - left, height: low - hi, fill: category.color, "fill-opacity": 0.7});
+          dividerPath(edges, below, category)?.push(`M ${left} ${low} L ${edge} ${low}`);
+          below = category;
+        }
       }
+      drawDividers(column, edges, 0.7);
     });
   }
 
@@ -183,6 +197,10 @@
       writeBarHitRegions(records, axis, writeHit);
       return;
     }
+    writeAreaHitRegions(records, axis, writeHit);
+  }
+
+  function writeAreaHitRegions(records, axis, writeHit) {
     let upper = top;
     const minHeight = Math.min(2, (bottom - top) / records.length);
     const center = sample => (axis.y(sample.low) + axis.y(sample.hi)) / 2;
@@ -226,38 +244,78 @@
       top + headroom * i / marks.length, top + headroom * (i + 1) / marks.length));
   }
 
-  function drawArea(plot, frames, categories, axis, x) {
-    const vertices = new Map();
-    let entry = x(frames[0].time);
-    frames.forEach((frame, index) => {
-      const at = x(frame.time), next = frames[index + 1];
-      let exit = at, nextEntry = at;
+  // Merge adjacent frames in layer order. An absent endpoint has zero
+  // thickness at the current base, without contributing a reading.
+  function appendAreaSpan(vertices, left, right, x1, x2, joined, edges, axis) {
+    let i = 0, j = 0, low1 = 0, low2 = 0, below;
+    while (i < left.length || j < right.length) {
+      const a = left[i], b = right[j];
+      const category = !b || (a && compareStackOrder(a.category, b.category) <= 0) ? a.category : b.category;
+      let hi1 = low1, hi2 = low2;
+      if (a?.category === category) { hi1 = a.hi; i++; }
+      if (b?.category === category) { hi2 = b.hi; j++; }
+      if (hi1 === low1 && hi2 === low2) continue;
+      dividerPath(edges, below, category)?.push(`M ${x1} ${coord(axis.y(low1))} L ${x2} ${coord(axis.y(low2))}`);
+      below = category;
+      if (!vertices.has(category)) vertices.set(category, []);
+      const runs = vertices.get(category);
+      if (!joined || hi1 === low1) runs.push([{x: x1, low: low1, hi: hi1}]);
+      runs.at(-1).push({x: x2, low: low2, hi: hi2});
+      low1 = hi1;
+      low2 = hi2;
+    }
+  }
+
+  function areaPositions(frames, x) {
+    // Keep one shared coordinate per frame. Neighboring instants which
+    // round together need both positions at full precision.
+    const positions = [];
+    let previous;
+    for (const frame of frames) {
+      if (frame.interval) {
+        let left = x(frame.interval.from);
+        const edge = x(frame.interval.to);
+        if (left === edge) left = edge - 1e-6;
+        const at = (left + edge) / 2;
+        const format = coord(left) === coord(at) || coord(at) === coord(edge) ? decimal : coord;
+        positions.push({left: format(left), at: format(at), right: format(edge)});
+        continue;
+      }
+      const at = x(frame.time), rounded = coord(at);
+      if (previous !== undefined && coord(previous) === rounded) {
+        positions.at(-1).at = decimal(previous);
+        positions.push({at: decimal(at)});
+      } else positions.push({at: rounded});
+      previous = at;
+    }
+    return positions;
+  }
+
+  function drawArea(plot, frames, axis, x, family) {
+    const positions = areaPositions(frames, x);
+    const vertices = new Map(), edges = family ? {white: [], dark: []} : null;
+    // Mirror walkAreaSpans. Raw empties taper to zero. An unobserved
+    // interval leaves a gap, including at the clipped end of the chart.
+    const occupied = frame => frame && (!frame.interval || frame.samples.length);
+    for (const [i, frame] of frames.entries()) {
+      if (!occupied(frame)) continue;
+      const prior = occupied(frames[i - 1]) && !frame.breakBefore;
+      const next = occupied(frames[i + 1]) && !frames[i + 1].breakBefore;
+      const {left, at, right} = positions[i];
+      if (frame.interval && !prior) {
+        appendAreaSpan(vertices, frame.samples, frame.samples, left, at, false, edges, axis);
+      }
       if (next) {
-        nextEntry = x(next.time);
-        const sameOrder = frame.samples.length === next.samples.length &&
-          frame.samples.every((sample, i) => sample.category === next.samples[i].category);
-        if (!sameOrder) {
-          // Move every layer at one boundary when membership or rank changes.
-          exit = (at + nextEntry) / 2;
-          nextEntry = exit;
-        }
-      }
-      for (const sample of frame.samples) {
-        if (!vertices.has(sample.category)) vertices.set(sample.category, []);
-        vertices.get(sample.category).push({index, x: at, left: entry, right: exit,
-          low: axis.y(sample.low), hi: axis.y(sample.hi), zero: sample.value === 0});
-      }
-      entry = nextEntry;
-    });
-    for (const category of categories) {
-      const points = vertices.get(category) ?? [];
-      for (let start = 0, i = 1; i <= points.length; i++) {
-        if (i === points.length || points[i].index !== points[i - 1].index + 1) {
-          drawSegment(plot, category, points.slice(start, i));
-          start = i;
-        }
+        appendAreaSpan(vertices, frame.samples, frames[i + 1].samples, at, positions[i + 1].at,
+          prior || frame.interval, edges, axis);
+      } else if (frame.interval) {
+        appendAreaSpan(vertices, frame.samples, frame.samples, at, right, true, edges, axis);
       }
     }
+    for (const category of Array.from(vertices.keys()).sort(compareStackOrder)) {
+      for (const points of vertices.get(category)) drawSegment(plot, category, points, axis);
+    }
+    drawDividers(plot, edges, 1);
   }
 
   function drawLines(svg, panel, frames, categories, axis, x) {
@@ -285,7 +343,7 @@
     }
   }
 
-  function familyLineElapsed(start) {
+  function frameElapsed(start) {
     const second = 1000000000n;
     const split = time => {
       const nanos = (time % second + second) % second;
@@ -300,59 +358,219 @@
     };
   }
 
-  function draw(root, family, frames, categories, from, to, start, end,
-    {panel, low = 0, high, compact, columns, familyLines = false, thresholds, format = decimal}) {
+  function stackAxis(low, high, thresholds, familyLines) {
     const [axisLow, axisHigh] = thresholdBounds(low, high, thresholds);
     const peak = !familyLines && axisLow === 0 && axisHigh === 0 ? 1 : axisHigh;
-    const axis = valueAxis(axisLow, peak, true), span = end - start;
-    const elapsed = familyLines ? familyLineElapsed(start) : time => Number(time - start);
+    return valueAxis(axisLow, peak, true);
+  }
+
+  function timeScale(start, end, left) {
+    const elapsed = frameElapsed(start);
     const plotSpan = elapsed(end);
-    const x = time => axis.left + elapsed(time) / plotSpan * (right - axis.left);
+    return time => left + elapsed(time) / plotSpan * (right - left);
+  }
+
+  // These are bounded display values only. The separate, source-bound
+  // history payload remains the sole proof of coverage for a local zoom.
+  function readArea(body, chart, plot, hits, parseInstant, thresholds) {
+    const metadata = plot.querySelector("metadata.area-base");
+    if (!metadata || hits.length > maxObservations) return null;
+    let rows;
+    try { rows = JSON.parse(metadata.textContent); } catch { return null; }
+    if (!Array.isArray(rows) || !rows.length || rows.length > maxTimes) return null;
+    const start = parseInstant(chart.dataset.from), end = parseInstant(chart.dataset.to);
+    const times = rows.map(row => parseInstant(row?.time));
+    if (start === null || end === null || start >= end || times.some((at, i) =>
+      at === null || at < start || at > end || (i && at <= times[i - 1]))) return null;
+    const dense = chart.dataset.resolution === "interval";
+    const categories = new Map();
+    for (const chip of body.querySelectorAll(".legend-chip[data-series]")) {
+      const key = chip.dataset.series, color = chip.style.getPropertyValue("--series-color").trim();
+      categories.set(key, {key, color, label: chip.querySelector(".legend-name").textContent});
+    }
+    const frames = [];
+    let count = 0, high = 0;
+    for (const [i, row] of rows.entries()) {
+      const from = times[i], to = times[i + 1] ?? end;
+      const frame = {time: from, samples: [], breakBefore: row.breakBefore};
+      if (dense) {
+        frame.interval = {from, to};
+        frame.time += (to - from) / 2n;
+      }
+      const pairs = row.samples ?? [];
+      if (!Array.isArray(pairs) || count + pairs.length > hits.length) return null;
+      let total = 0;
+      // Go emits hits from the top down, in reverse layer order.
+      count += pairs.length;
+      for (const [j, pair] of pairs.entries()) {
+        const hit = hits[count - j - 1];
+        const category = categories.get(hit.dataset.series);
+        if (!category || (hit.dataset.intervalStart ?? hit.dataset.time) !== row.time ||
+            !Array.isArray(pair) || !Number.isSafeInteger(pair[0]) || !Number.isFinite(pair[1]) || pair[1] < 0) return null;
+        const [order, value] = pair, low = total;
+        category.order = order;
+        total += value;
+        frame.samples.push({category, value, low, hi: total});
+      }
+      high = Math.max(high, total);
+      frames.push(frame);
+    }
+    if (count !== hits.length || !Number.isFinite(high)) return null;
+    const axis = stackAxis(0, high, thresholds, false);
+    return {frames, axis, x: timeScale(start, end, Number(chart.dataset.plotLeft)),
+      spanSeconds: Number(end - start) / 1e9, intervalSeconds: dense ? Number((times[1] ?? end) - start) / 1e9 : undefined};
+  }
+
+  // Changing membership can push a projected sum above every base total.
+  // Keep the base scale while it has the normal headroom. If it runs out,
+  // choose fresh rounded ticks without changing the measured plot width.
+  function fitAreaHeight(chart, view, peak, thresholds) {
+    const {axis} = view;
+    const fitted = axis.fitsPeak(peak) ? axis : stackAxis(0, peak, thresholds, false);
+    if (fitted === (view.fitted ?? axis)) return fitted;
+    view.fitted = fitted;
+    const ticks = document.createElementNS(chart.namespaceURI, "g");
+    valueTicks(ticks, {...fitted, left: Number(chart.dataset.plotLeft)}, chart.dataset.compact === "true");
+    for (const node of chart.querySelectorAll(".grid, .label-y")) node.remove();
+    const layout = window.YamaChartLayout;
+    (layout?.surface(chart) ?? chart).prepend(...ticks.querySelectorAll(".grid"));
+    chart.append(...ticks.children);
+    chart.querySelectorAll(".threshold-line").forEach((line, i) => {
+      const pos = coord(fitted.y(thresholds[i].value));
+      line.setAttribute("y1", pos);
+      line.setAttribute("y2", pos);
+    });
+    layout?.refreshTicks(chart, fitted !== axis);
+    return fitted;
+  }
+
+  function fitDashboardTicks(chart, view) {
+    if (window.YamaChartLayout || !view.fitted || view.fitted === view.axis) return;
+    const ticks = Array.from(chart.querySelectorAll(".label-y"));
+    window.YamaAxis.fitProjectedTicks(ticks, Number(chart.dataset.plotLeft) - 8);
+  }
+
+  function refreshArea(body, parseInstant, thresholds, describe) {
+    const smoothing = window.YamaAreaSmoothing;
+    const panel = body.closest(".panel");
+    const smoothingPx = Number(panel?.dataset.smoothingPx);
+    if (!(smoothingPx > 0)) return false;
+    const plot = body.querySelector("svg.chart .stack-plot:not(.column-plot)");
+    if (!plot) return false;
+    const chart = plot.ownerSVGElement;
+    let view = areaViews.get(plot);
+    if (!view?.hits) {
+      const hits = plot.querySelectorAll("rect.hit[data-series]");
+      view ??= readArea(body, chart, plot, hits, parseInstant, thresholds);
+      if (!view) return false;
+      view.hits = hits;
+      view.labels = Array.from(hits, hit => hit.getAttribute("aria-label"));
+      areaViews.set(plot, view);
+    }
+    const matrix = plot.getScreenCTM();
+    const widthPx = matrix ? Math.hypot(matrix.a, matrix.b) * (chart.dataset.plotRight - chart.dataset.plotLeft) : 0;
+    const {spanSeconds, intervalSeconds, x} = view;
+    const seconds = smoothing.windowSeconds(spanSeconds, widthPx, smoothingPx);
+    if (view.seconds === seconds) {
+      // Compact changes can replace the captions without changing the window.
+      fitDashboardTicks(chart, view);
+      return false;
+    }
+    view.seconds = seconds;
+    const display = smoothing.project(view.frames, {spanSeconds, intervalSeconds, widthPx, smoothingPx,
+      missing: panel.dataset.smoothingMissing});
+    if (!display && !view.active) return false;
+    view.active = Boolean(display);
+    const frames = display?.frames ?? view.frames;
+    const axis = fitAreaHeight(chart, view, display?.high ?? 0, thresholds);
+    fitDashboardTicks(chart, view);
+    const family = chart.hasAttribute("data-family");
+    const layer = document.createElementNS(plot.namespaceURI, "g");
+    drawArea(layer, frames, axis, x, family);
+    for (const node of plot.querySelectorAll(":scope > path, :scope > g, rect.hit[data-series]:not([data-value])")) node.remove();
+    plot.prepend(layer);
+    let index = 0;
+    const rate = chart.closest("[data-rate]") !== null;
+    for (const frame of frames) {
+      // Every estimate shares a time and horizontal bounds with a real
+      // reading. Insert in top-down order without consuming its hit.
+      const source = view.hits[index];
+      let before = source;
+      writeAreaHitRegions(frame.samples, axis, (sample, upper, lower) => {
+        const hit = sample.estimated ? source.cloneNode(false) : view.hits[index];
+        if (sample.estimated) {
+          hit.dataset.series = sample.category.key;
+          delete hit.dataset.value;
+          plot.insertBefore(hit, before);
+        } else {
+          before = hit.nextSibling;
+        }
+        hit.setAttribute("y", upper);
+        hit.setAttribute("height", lower - upper);
+        if (display) describe(hit, sample, rate, family);
+        else {
+          delete hit.dataset.smoothed;
+          hit.setAttribute("aria-label", view.labels[index]);
+        }
+        if (!sample.estimated) index++;
+      });
+    }
+    return true;
+  }
+
+  function draw(root, family, frames, categories, from, to, start, end,
+    {panel, low = 0, high, compact, columns, familyLines = false, thresholds, format = decimal}) {
+    const axis = stackAxis(low, high, thresholds, familyLines), span = end - start;
+    const x = timeScale(start, end, axis.left);
     const svg = chartElement(root, from, to, axis.left, compact, family.replaceAll("\0", "\uFFFD"));
     if (family.includes("\0")) svg.dataset.familyIdentity = JSON.stringify(family);
     axes(svg, axis, start, span, x, frames.find(frame => frame.samples.length).time, compact);
     if (familyLines) drawLines(svg, panel, frames, categories, axis, x);
     const plot = element(svg, "g", familyLines ? {} : {class: columns ? "stack-plot column-plot" : "stack-plot"});
     if (!familyLines) {
-      if (columns) drawBars(plot, frames, axis, x);
-      else drawArea(plot, frames, categories, axis, x);
+      if (columns) drawBars(plot, frames, axis, x, family);
+      else {
+        drawArea(plot, frames, axis, x, family);
+        areaViews.set(plot, {frames, axis, x, spanSeconds: Number(span) / 1e9});
+      }
     }
     let left = axis.left;
     frames.forEach((frame, index) => {
       const at = x(frame.time), next = frames[index + 1];
       const edge = next ? Math.max(left + 1e-6, Math.min(right - (frames.length - index - 1) * 1e-6, (at + x(next.time)) / 2)) : right;
       if (frame.samples.length) hitColumn(plot, frame, axis, left, edge, at, columns, familyLines, format);
+      else if (frame.emptySnapshot) {
+        element(plot, "rect", {class: "hit empty-hit", fill: "transparent", x: left, y: top, width: edge - left,
+          height: bottom - top, "data-x": coord(at), "data-time": frame.stamp,
+          role: "img", "aria-label": frame.stamp + " No observations"});
+      }
       left = edge;
     });
     drawThresholds(svg, axis, thresholds);
     crosshair(svg);
   }
 
-  function drawNamedColumns(root, series, from, to, start, end, compact, thresholds, format = reading) {
+  function drawNamedStack(root, series, from, to, start, end, {columns, compact, thresholds, format = reading}) {
     const byTime = new Map();
     const state = message => emptyPlot(root, start, end, message);
     const invalid = reason => state(`Cannot stack ${reason}. Change the series selection or time range (${timestamp(start)} – ${timestamp(end)})`);
-    let observations = 0, negative = false;
-    for (const {name, label, color, points} of series) {
-      const category = {key: name, label, color};
+    let observations = 0;
+    for (const {name, label, color, points, index} of series) {
+      const category = {key: name, label, color, order: index};
       observations += points.length;
       if (observations > maxObservations) return false;
-      for (const {time, value} of points) {
-        negative ||= value < 0;
+      for (const {time, value, breakBefore} of points) {
         if (!byTime.has(time)) {
           if (byTime.size === maxTimes) return false;
           byTime.set(time, {time, stamp: timestamp(time), samples: []});
         }
-        const {samples} = byTime.get(time);
+        const frame = byTime.get(time), {samples} = frame;
+        frame.negative ||= value < 0;
         const previous = samples.at(-1);
         // Replace the last segment for this series while the legend keeps every reading.
         if (previous?.category === category) previous.value = value;
-        else samples.push({category, value});
+        else samples.push({category, value, breakBefore});
       }
-    }
-    if (negative) {
-      invalid("negative values");
-      return true;
     }
     if (!byTime.size) {
       state("No data in the selected period");
@@ -360,9 +578,17 @@
     }
     const frames = Array.from(byTime.values()).sort((a, b) => Number(a.time - b.time));
     let high = 0;
-    for (const frame of frames) {
+    for (const [i, frame] of frames.entries()) {
+      if (frame.negative) {
+        invalid("negative values");
+        return true;
+      }
       let total = 0;
       for (const sample of frame.samples) {
+        // A reset only interrupts a span if this same series contributed
+        // a rate at the preceding frame. Otherwise the layer already tapers.
+        if (sample.breakBefore && sample.category.lastFrame === i - 1) frame.breakBefore = true;
+        sample.category.lastFrame = i;
         sample.low = total;
         total += sample.value;
         sample.hi = total;
@@ -373,12 +599,12 @@
       }
       high = Math.max(high, total);
     }
-    draw(root, "", frames, [], from, to, start, end, {high, compact, columns: true, thresholds, format});
+    draw(root, "", frames, [], from, to, start, end, {high, compact, columns, thresholds, format});
     return true;
   }
 
   function render({family, panel, snapshots, from, to, visible = () => true, parseInstant, compact = false,
-    columns = false, familyLines = false, updatedAt, thresholds = []}) {
+    columns = false, familyLines = false, stackOrder, colors, updatedAt, thresholds = []}) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || !family || !panel || !Array.isArray(snapshots)) return null;
     const root = document.createElement("div");
@@ -387,6 +613,8 @@
     to = timestamp(end);
     const state = message => emptyPlot(root, start, end, `${message} (${from} – ${to})`);
     const frames = [], categories = new Map();
+    const order = new Map(stackOrder?.map((key, i) => [key, i]));
+    const area = !columns && !familyLines;
     let low = familyLines ? Infinity : 0, high = familyLines ? -Infinity : 0;
     let selected = false, negative = false, overflow = false, baseType, mixed = false, count = 0, latest = [];
     for (const snapshot of snapshots) {
@@ -400,16 +628,18 @@
         mixed ||= baseType !== undefined && baseType !== snapshot.value_type;
         baseType = snapshot.value_type;
       }
-      const frame = {time, stamp: snapshot.timestamp, samples: []};
-      for (const {key, value} of snapshot.observations.toSorted((a, b) => compareKeys(a.key, b.key))) {
-        if (!categories.has(key)) categories.set(key, {key, color: stackedColor(family, key), visible: visible(key), values: []});
+      const frame = {time, stamp: snapshot.timestamp, samples: [], emptySnapshot: area && !snapshot.observations.length};
+      for (const {key, value} of snapshot.observations) {
+        if (!colors?.has(key)) return null;
+        if (!categories.has(key)) categories.set(key, {key, color: colors.get(key), visible: visible(key),
+          order: order.get(key) ?? order.size, values: []});
         const category = categories.get(key);
         category.values.push(value);
         if (!category.visible) continue;
         frame.samples.push({category, value});
       }
-      // Stable sorting keeps the exact key order for equal values.
-      frame.samples.sort((a, b) => b.value - a.value);
+      frame.samples.sort((a, b) => area ? compareStackOrder(a.category, b.category) :
+        b.value - a.value || compareKeys(a.category.key, b.category.key));
       if (familyLines) {
         if (frame.samples.length) {
           low = Math.min(low, frame.samples.at(-1).value);
@@ -430,18 +660,20 @@
       frames.push(frame);
     }
     for (const {key, value} of latest) categories.get(key).latest = value;
-    const sorted = Array.from(categories.values()).sort((a, b) => compareKeys(a.key, b.key));
+    // Color pairs come in server legend order. Narrowing the window can
+    // remove keys, while the remaining entries keep their relative order.
+    const sorted = Array.from(colors.keys(), key => categories.get(key)).filter(Boolean);
     if (!frames.length) state("No data in the selected period");
     else if (!sorted.length) state("No categories observed");
     else if (familyLines && mixed) state("Cannot plot mixed value types. Select a shorter range");
     else if (!selected) state("No selected categories");
     else if (mixed) state("Cannot stack mixed value types. Select a shorter range");
     else if (negative) state("Cannot stack negative values. Change the category selection or time range");
-    else if (overflow) state("Cannot stack a non-finite total. Change the category selection or time range");
+    else if (overflow) state("Cannot stack a non-finite total. Change the series selection or time range");
     else draw(root, family, frames, sorted, from, to, start, end, {panel, low, high, compact, columns, familyLines, thresholds});
     if (sorted.length) legend(root, sorted);
     return root;
   }
 
-  window.YamaStacked = {familyIdentity, read, render, drawNamedColumns};
+  window.YamaStacked = {familyIdentity, read, render, drawNamedStack, refreshArea};
 })();

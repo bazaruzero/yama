@@ -18,19 +18,19 @@ const sample = [
 const commits = 'we.CPU';
 const rollbacks = 'we.IO';
 
-async function open(t, {columns = false, multiple = columns, end = 40, dense = false, samples = sample} = {}) {
+async function open(t, {columns = false, area = false, multiple = columns, end = 40, dense = false, samples = sample} = {}) {
   const graphsYAML = [
     'graphs:',
     '  - name: Rate',
     '    metric: ' + (multiple ? '[we.CPU, we.IO]' : commits),
     '    rate: true',
-    '    column_chart: ' + columns,
+    area ? '    chart: stacked_area' : '    column_chart: ' + columns,
     '    thresholds: [{value: 15, label: Limit}]',
   ].join('\n');
   const fixture = await launch(t, family, {namedStack: true, graphsYAML});
   fixture.useSnapshots(dense
     ? Array.from({length: 3005}, (_, i) => snapshot(stamp(i), [['CPU', 2 * Math.floor(i / 2)]]))
-    : samples.map(([at, c, r]) => snapshot(stamp(at), [['CPU', c], ['IO', r]])));
+    : samples.map(([at, c, r]) => snapshot(stamp(at), [['CPU', c], ['IO', r]].filter(([, value]) => value != null))));
   const context = await browser.newContext({timezoneId: 'Europe/Moscow', viewport: {width: 960, height: 860}});
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
@@ -157,6 +157,60 @@ test('a local stacked rate zoom omits only the reset series at the ending sample
   assert.deepEqual(await rateRows(panel), rows);
 });
 
+test('a named rate area breaks only when the reset series contributes at both ends', async t => {
+  const samples = [[2, 100, 0], [5, 124, 3], [10, 164, 8], [15, 4, null],
+    [20, 44, 18], [25, 84, 23], [30, 5, null], [35, null, 33]];
+  const {fixture, page, panel, svg} = await open(t, {area: true, multiple: true, samples});
+  const check = async () => {
+    const paths = await svg.locator('path.stack-layer').evaluateAll(layers =>
+      layers.map(layer => [layer.dataset.series, layer.getAttribute('d')]));
+    assert.deepEqual(paths.map(([key]) => key), [commits, commits, rollbacks, rollbacks]);
+    assert.deepEqual(await plotted(panel), [
+      ...[5, 10, 20, 25].flatMap(i => [[stamp(i), commits, 8], [stamp(i), rollbacks, 1]]),
+      [stamp(35), rollbacks, 1],
+    ]);
+    const xs = await svg.locator('.hit[data-series="we.IO"]').evaluateAll(nodes => nodes.map(n => n.dataset.x));
+    const edges = path => path.slice(2, -2).split(' L ').map(pair => pair.split(' ')[0]);
+    assert.deepEqual(edges(paths[2][1]), [xs[0], xs[1], xs[1], xs[0]]);
+    assert.deepEqual(edges(paths[3][1]), [xs[2], xs[3], xs[4], xs[4], xs[3], xs[2]]);
+    assert.equal(await svg.locator('.threshold-line').getAttribute('data-threshold-caption'), 'Limit · 15/s');
+    await svg.locator(`.hit[data-time="${stamp(20)}"][data-series="we.CPU"]`).hover();
+    assert.deepEqual(await panel.locator('.reading-row').allTextContents(), ['CPU · 8.00/s', 'IO · 1.00/s']);
+    assert.deepEqual(await rateRows(panel), [
+      ['CPU', '—', '8.00/s', '8.00/s', '8.00/s'],
+      ['IO', '1.00/s', '1.00/s', '1.00/s', '1.00/s'],
+    ]);
+    return paths;
+  };
+  await check();
+  await zoomWithoutRequest(page, svg, fixture, 0.03, 0.94);
+  const local = await check();
+  await page.reload();
+  await showGraphs(page);
+  assert.deepEqual(await check(), local);
+});
+
+test('area smoothing uses valid rates and respects a reset through local and fetched redraws', async t => {
+  const samples = [[880, 10], [885, 30], [890, 70], [895, 5], [900, 105], [905, 205]];
+  const {fixture, page, panel, svg} = await open(t, {area: true, end: 1800, samples});
+  const check = async () => {
+    const after = svg.locator(`.hit[data-time="${stamp(900)}"]`);
+    await after.hover();
+    assert.equal(await panel.locator('.reading-row').textContent(), 'we.CPU · 20.00/s (20.00/s)');
+    assert.equal(await after.getAttribute('aria-label'), 'we.CPU ' + stamp(900) + ' 20.00/s (20.00/s)');
+    assert.equal(await svg.locator('path.stack-layer').count(), 2);
+    assert.equal(await panel.locator('.legend-min').textContent(), '4.00/s');
+    assert.equal(await panel.locator('.threshold-line').getAttribute('data-threshold-caption'), 'Limit · 15/s');
+    return svg.locator('path.stack-layer').evaluateAll(nodes => nodes.map(node => node.getAttribute('d')));
+  };
+  await check();
+  await zoomWithoutRequest(page, svg, fixture, 0.2, 0.8);
+  const local = await check();
+  await page.reload();
+  await showGraphs(page);
+  assert.deepEqual(await check(), local);
+});
+
 test('fractional rates display two decimals on initial render, local zoom and refresh', async t => {
   const samples = [[0, 0, 0], [5, 0, 0], [10, 5.025, 0], [20, 35.01898685050719, 0]];
   const {fixture, page, panel, svg} = await open(t, {samples});
@@ -183,16 +237,24 @@ test('fractional rates display two decimals on initial render, local zoom and re
   await assertLatest();
 });
 
-test('a dense rate view fetches exact bounds on zoom and starts calculation at the new baseline', async t => {
-  const {fixture, page, panel, svg} = await open(t, {end: 3600, dense: true, multiple: true});
+for (const mode of ['line', 'area']) {
+  test(`a dense rate ${mode} fetches exact bounds and starts at the zoomed baseline`, t => checkDenseRate(t, mode === 'area'));
+}
+
+async function checkDenseRate(t, area) {
+  const {fixture, page, panel, svg} = await open(t, {end: 3600, dense: true, multiple: true, area});
   assert.equal(await svg.getAttribute('data-resolution'), 'interval');
+  if (area) assert.equal(await svg.locator('path.stack-layer').count(), 1);
   const interval = svg.locator(`rect.hit[data-series="we.CPU"][data-interval-start="${stamp(2)}"]`);
   assert.equal(await interval.getAttribute('data-value'), '1');
   assert.equal(await svg.locator('rect.hit[data-series="we.IO"]').count(), 0);
   // Neighboring subpixel intervals also have a mean of 1/s.
   await interval.hover({force: true});
-  assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(), 'CPU · mean 1.00/s');
-  assert.match(await interval.getAttribute('aria-label'), /^CPU mean 1, .* UTC\+03:00 – .* UTC\+03:00$/);
+  assert.equal(await panel.locator('.chart-tooltip .reading-row').textContent(),
+    area ? 'CPU · mean 1.00/s (1.00/s)' : 'CPU · mean 1.00/s');
+  assert.match(await interval.getAttribute('aria-label'), area
+    ? /^CPU mean 1\.00\/s \(1\.00\/s\), .* UTC\+03:00 – .* UTC\+03:00$/
+    : /^CPU mean 1, .* UTC\+03:00 – .* UTC\+03:00$/);
   const mark = fixture.requests.length;
   const response = page.waitForResponse(reply => new URL(reply.url()).pathname === '/agents/default/panels/Rate');
   await drag(page, svg, 0.1668, 0.2012);
@@ -210,9 +272,15 @@ test('a dense rate view fetches exact bounds on zoom and starts calculation at t
     [firstRate, firstRate + 1].map(i => [stamp(i), commits, i % 2 === 0 ? 2 : 0]));
   const sample = svg.locator(`rect.hit[data-series="we.CPU"][data-time="${stamp(firstRate)}"]`);
   await sample.hover();
-  assert.match(await panel.locator('.chart-tooltip .reading-row').textContent(), /^CPU · [02]\.00\/s$/);
+  assert.match(await panel.locator('.chart-tooltip .reading-row').textContent(),
+    area ? /^CPU · ([02]\.00\/s) \(\1\)$/ : /^CPU · [02]\.00\/s$/);
   assert.match(await sample.getAttribute('aria-label'), /^CPU /);
-});
+  if (area) {
+    await zoomWithoutRequest(page, svg, fixture, 0.1, 0.9);
+    assert.ok(await svg.locator('path.stack-layer').count());
+    assert.equal(await svg.locator('.stack-zero, .stack-mark').count(), 0);
+  }
+}
 
 test('a rate panel starts from a fresh baseline when the PostgreSQL source changes', async t => {
   const {fixture, page, panel, svg} = await open(t);

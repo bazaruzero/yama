@@ -70,6 +70,7 @@ type Server struct {
 	id, prefix string
 	cfg        config.SystemConfig
 	graphs     []config.Graph
+	palettes   map[string]*chart.DynamicPalette
 	client     *agent.Client
 	now        func() time.Time
 	conn       connectivity
@@ -132,11 +133,19 @@ func localHref(target string) template.HTMLAttr {
 // Scope only the logger. Copies share the same templates and admission channel.
 func (f frontend) dashboard(id string, cfg config.SystemConfig, graphs []config.Graph, client *agent.Client) *Server {
 	f.log = f.log.With("agent_id", cmp.Or(id, "default"))
+	// Allocate per configured graph only. No request can create a partition.
+	palettes := make(map[string]*chart.DynamicPalette)
+	for _, graph := range graphs {
+		if graph.Family != "" {
+			palettes[graph.Name] = &chart.DynamicPalette{}
+		}
+	}
 	return &Server{
 		frontend:  &f,
 		id:        id,
 		cfg:       cfg,
 		graphs:    graphs,
+		palettes:  palettes,
 		client:    client,
 		now:       time.Now,
 		agentHost: agent.FormatEndpoint(cfg.Agent.Host, cfg.Agent.Port),
@@ -420,7 +429,9 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 	window := chart.Options{
 		From: view.from, To: view.to, Panel: g.Name, CompactYAxis: view.Compact,
 		Columns: g.ColumnChart, StackColumns: g.ColumnChart && prefix != "",
-		FamilyLines: g.FamilyLines, Rate: g.Rate, Thresholds: g.Thresholds,
+		StackedArea: g.StackedArea, StackOrder: g.StackOrder, StackGroups: g.StackGroups,
+		AreaSmoothing: g.SmoothingPx != nil && *g.SmoothingPx > 0,
+		FamilyLines:   g.FamilyLines, Rate: g.Rate, Thresholds: g.Thresholds,
 	}
 	if g.Family != "" {
 		return s.fetchDynamicPanel(ctx, cancel, view, view.filter, window, sourceID)
@@ -474,7 +485,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		view.ZoomData = template.JS(snapshot)
 	}
 	var rendered chart.View
-	if window.StackColumns {
+	if window.StackColumns || window.StackedArea {
 		rendered = chart.RenderMetricStack(series, window)
 	} else {
 		rendered = chart.Render(series, window)

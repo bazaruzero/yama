@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -48,6 +49,156 @@ func writeDynamicSnapshots(w http.ResponseWriter, snapshots []dynamic.Snapshot) 
 		Family    string             `json:"family"`
 		Snapshots []dynamic.Snapshot `json:"snapshots"`
 	}{dynamicTestFamily, snapshots})
+}
+
+func TestDynamicColorsScopedToAgentSourceAndGraph(t *testing.T) {
+	one, two := fixtureSource(t).ID, testSource(t, "second-db", "second-metrics").ID
+	var subset atomic.Bool
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		keys := `[{"key":"IO:WALSync","value":9},{"key":"Lock:extend","value":2}]`
+		if subset.Load() {
+			keys = `[{"key":"Lock:extend","value":2}]`
+		}
+		writeDynamicHistory(w, r, r.URL.Query().Get("source"), keys)
+	}
+	graphs := []config.Graph{testDynamicGraph("First"), testDynamicGraph("Other")}
+	agentA, agentB := newRawTestServer(t, serve, graphs), newRawTestServer(t, serve, graphs)
+	colorRE := regexp.MustCompile(`data-series="Lock:extend" data-series-index="\d+" style="--series-color:([^"]+)"`)
+	color := func(server *httptest.Server, panel, id string) string {
+		t.Helper()
+		body, err := getResponseBody(server.URL + "/panels/" + panel + "?source=" + id)
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		found := colorRE.FindStringSubmatch(body)
+		if len(found) != 2 {
+			t.Errorf("missing Lock color for %s", panel)
+			return ""
+		}
+		return found[1]
+	}
+	initial := color(agentA, "First", one)
+	subset.Store(true)
+	fresh := color(agentA, "Other", one)
+	if fresh == initial {
+		t.Error("an independent panel with only Lock should have a fresh first choice")
+	}
+	for _, scope := range []struct {
+		server *httptest.Server
+		id     string
+	}{{agentA, two}, {agentB, one}} {
+		if got := color(scope.server, "First", scope.id); got != fresh {
+			t.Errorf("fresh agent/source inherited an earlier panel color %q, want %q", got, fresh)
+		}
+	}
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			if got := color(agentA, "First", one); got != "" && got != initial {
+				t.Errorf("Lock changed color on overlapping refresh from %q to %q", initial, got)
+			}
+		})
+	}
+	group.Wait()
+}
+
+func TestDynamicAreaPanelUsesGraphPriorities(t *testing.T) {
+	graph := testDynamicGraph("Waits")
+	graph.StackOrder = []string{"absent", "B", "C"}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		writeDynamicSnapshots(w, []dynamic.Snapshot{
+			{Timestamp: start, ValueType: dynamic.Gauge, Observations: []dynamic.Observation{
+				{Key: "A", Value: 20}, {Key: "B", Value: 2}, {Key: "C", Value: 30},
+			}},
+			{Timestamp: end, ValueType: dynamic.Gauge, Observations: []dynamic.Observation{
+				{Key: "A", Value: 10}, {Key: "B", Value: 34}, {Key: "C", Value: 1},
+			}},
+		})
+	}, []config.Graph{graph})
+	query := url.Values{"from": {start.Format(time.RFC3339)}, "to": {end.Format(time.RFC3339)}}
+	body := getBound(t, ts.URL+"/panels/Waits?"+query.Encode())
+	matches := regexp.MustCompile(`<rect class="hit"[^>]*data-series="([^"]+)"`).FindAllStringSubmatch(body, -1)
+	var keys []string
+	for _, match := range matches {
+		keys = append(keys, match[1])
+	}
+	if strings.Join(keys, ",") != "A,C,B,A,C,B" {
+		t.Errorf("area hits from top to bottom = %v, want A C B in both frames", keys)
+	}
+}
+
+func TestDynamicGroupedAreaUsesSourcePositionsAndExactPriorities(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "graphs.yaml")
+	const graphs = `graphs:
+  - name: Waits
+    family: ` + dynamicTestFamily + `
+    stack_groups: {inherit_from: Types, metric_prefix: wet., separator: "::"}
+    stack_order: [missing, IOOther, Lock]
+  - name: Types
+    metric: [total, wet.CPU, {name: wet.IO, color_hex: "#264CC7"}, wet.Lock, wet.LWLock]
+`
+	if err := os.WriteFile(path, []byte(graphs), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const hidden = "Lock::待機::😀"
+	raw := []string{"A", "A-::x", "A::z", "CPU", "IO::Read", "IOOther::X", "LWLock::Y", "Lock::X", hidden, "io::later"}
+	want := []string{"IOOther::X", "Lock::X", hidden, "CPU", "IO::Read", "LWLock::Y", "A", "A::z", "A-::x", "io::later"}
+	var observations []dynamic.Observation
+	for i, key := range raw {
+		observations = append(observations, dynamic.Observation{Key: key, Value: float64(i + 1)})
+	}
+	var calls atomic.Int32
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != dynamicTestRoute || calls.Add(1) != 1 {
+			t.Errorf("unexpected request for %s", r.URL.Path)
+		}
+		writeDynamicSnapshots(w, []dynamic.Snapshot{
+			{Timestamp: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ValueType: dynamic.Gauge, Observations: observations},
+			{Timestamp: time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC), ValueType: dynamic.Gauge, Observations: observations},
+		})
+	}, cfg.Graphs)
+	token := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	q := url.Values{"from": {"2026-01-01T00:00:00Z"}, "to": {"2026-01-01T00:01:00Z"},
+		"p.Waits.dynamic_series": {"exclude." + token(dynamicTestFamily) + "." + token(hidden)}}
+	body := getBound(t, ts.URL+"/panels/Waits?"+q.Encode())
+	payload := regexp.MustCompile(`<script class="dynamic-zoom-data" type="application/json">([^<]+)</script>`).FindStringSubmatch(body)
+	var coverage struct {
+		StackOrder     []string
+		CategoryColors [][2]string
+		Snapshots      []dynamic.Snapshot
+	}
+	if len(payload) != 2 || json.Unmarshal([]byte(payload[1]), &coverage) != nil || len(coverage.Snapshots) != 2 {
+		t.Fatal("missing grouped coverage")
+	}
+	if !reflect.DeepEqual(coverage.Snapshots[0].Observations, observations) {
+		t.Error("grouping changed original observations")
+	}
+	if len(coverage.CategoryColors) != len(want) {
+		t.Fatalf("got %d category colors, want %d", len(coverage.CategoryColors), len(want))
+	}
+	if !reflect.DeepEqual(coverage.StackOrder, want) {
+		t.Errorf("order with hidden identities = %q, want %q", coverage.StackOrder, want)
+	}
+	bases := map[string]string{"CPU": "#3f72af", "IO::Read": "#264CC7", "Lock::X": "#8e6bbf", "LWLock::Y": "#c44e52"}
+	for i, pair := range coverage.CategoryColors {
+		if base := bases[pair[0]]; base != "" && pair[1] != base {
+			t.Errorf("color for %q = %s, want %s", pair[0], pair[1], base)
+		}
+		if pair[0] != want[i] || !strings.Contains(body, fmt.Sprintf(`data-series="%s" data-series-index="%d" style="--series-color:%s"`, want[i], i, pair[1])) {
+			t.Errorf("legend entry %d = %q, want %q", i, pair, want[i])
+		}
+		inPlot := strings.Contains(body, `class="stack-layer" data-series="`+pair[0]+`" fill="`+pair[1]+`"`)
+		if inPlot != (pair[0] != hidden) {
+			t.Errorf("wrong layer for %q after filtering %q", pair[0], hidden)
+		}
+	}
 }
 
 func TestDynamicPanelSplitHistory(t *testing.T) {

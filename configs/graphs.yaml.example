@@ -23,12 +23,13 @@
 # count. Data requests, series selection, and chart links use the full names.
 # Quote colors in "#RRGGBB" format. Top-level color_hex requires a scalar
 # metric. List overrides belong in the entries. Uncolored series use the
-# palette at their list position. family colors are assigned automatically.
+# palette at their list position. Family colors are automatic unless inherited.
 # Set transparency for a metric or family chart as an integer from 0 to 100.
 # At 0, marks are invisible and values stay inspectable. At 100, marks use
 # their full base color, including dense columns drawn over the chart grid.
 # Named and dynamic line fills keep a light, scaled gradient.
-# Hover honors the setting. Omit it for the default appearance.
+# Hover honors the setting. Areas default to 100% in yama-web 0.10.0+.
+# Use transparency: 70 to keep the previous area opacity.
 # Add optional thresholds at graph level. Each entry needs a finite numeric
 # value in Y-axis units. Use 80 for percentages or 0.8 for ratios from 0 to 1.
 # The default is a gray dashed line. Choose a quoted "#RRGGBB" color and
@@ -41,6 +42,11 @@
 # counters. Its values and thresholds are then in units per second.
 # Every chart shows individual readings or rates through 3,000 time positions
 # and 48,000 visible values. Denser ranges show interval means.
+# In yama-web 0.10.0+, named and family stacked areas use smoothing_px: 11
+# by default. This nonnegative integer sets the full smoothing width in CSS
+# pixels. Use 0 for the original readings or interval means. Omit the field
+# on lines, columns and tables. Hover shows the plotted value in parentheses
+# after the original when smoothing is active.
 # graphs: [] is valid when the dashboard should have no panels.
 graphs:
   # With the copied metrics example this panel works immediately after collection.
@@ -83,10 +89,15 @@ graphs:
   #   metric: [db_stats.commits, db_stats.rollbacks]
   #   description: "Cumulative transaction counts for the monitored database"
 
-  # Optional companion panel using the same counters and history.
+  # Optional named area in yama-web 0.10.0+. Omit column_chart entirely.
+  # Each counter becomes a rate before stacking, with commits at the bottom.
+  # Leave out any total series to avoid counting each transaction twice.
+  # Named areas also accept a single metric or a list from different groups.
   # - name: "Database Transactions per second"
   #   metric: [db_stats.commits, db_stats.rollbacks]
+  #   chart: stacked_area
   #   rate: true
+  #   smoothing_px: 0
 
   # Optional adjacent columns using metrics from different groups.
   # Enable active_sessions and we in metrics.yaml.
@@ -95,7 +106,8 @@ graphs:
   #   column_chart: true
   #   description: "Active client sessions and the subset with no reported wait"
 
-  # Optional named stack. All series share the parent before their last dot.
+  # Optional named stack. Enable we in metrics.yaml.
+  # All series share the parent before their last dot.
   # The first listed series starts at the bottom. The palette supplies we.IO's color.
   # Recorded zeros stay in hover and statistics. Only positive segments are drawn.
   # - name: "Wait Event Types"
@@ -109,16 +121,39 @@ graphs:
   #       color_hex: "#F72107"
   #   description: "Fixed wait categories from one multi query"
 
-  # Optional dynamic stacked area. Enable wait_activity in metrics.yaml.
-  # Dynamic stacks order the reported categories by descending value at each
-  # timestamp. Equal values use ascending category order.
+  # Optional family area for yama-web 0.10.0+. Enable we and wait_activity
+  # in metrics.yaml, then uncomment both Wait Event Types and Wait Activity.
+  # Removing "we." gives CPU, IO and Lock in source order. The wait_activity
+  # query returns bare keys, so each match inherits its source color.
+  # In sandbox/graphs.yaml the source uses "wet." and the family is we.
+  # Its keys include CPU and IO:WALSync. The first colon separates the group
+  # from the event, so IO events share contrasting shades of the wet.IO color.
+  # Only family areas accept stack_groups and smoothing_missing. The default
+  # break ends a run at a missing member. With zero the member contributes
+  # zero to the shared smoothing window without adding a recorded reading.
   # - name: "Wait Activity"
   #   category: Waits
   #   family: wait_activity
+  #   chart: stacked_area
+  #   stack_groups:
+  #     inherit_from: "Wait Event Types"
+  #     metric_prefix: "we."
+  #     separator: ":"
+  #     shades: contrast
+  #   smoothing_px: 11
+  #   smoothing_missing: zero
   #   transparency: 50
   #   description: "Sampled active client sessions by observed wait category"
 
+  # For exact key priorities without inheritance, remove the stack_groups
+  # block and add this line to Wait Activity. Only family areas accept it.
+  # Use unique nonblank strings with exact spelling and case. Other keys
+  # follow in UTF-8 order. With inheritance, the priorities name groups.
+  #   stack_order: [CPU, IO]
+
   # Optional dynamic stacked columns. Several panels can share one family.
+  # Columns rank each time's values or interval means from largest at the
+  # bottom to smallest at the top. Equal values use ascending UTF-8 key order.
   # Stacks require nonnegative readings. A dynamic range requires one value type.
   # - name: "Wait Activity Columns"
   #   category: Waits

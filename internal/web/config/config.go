@@ -193,24 +193,34 @@ func SafeLogName(name string) bool {
 // Table selects scalar snapshots with optional MetricLabels by full name.
 // A dynamic graph refers to a Family instead.
 // FamilyLines displays a dynamic family as independent lines.
+// StackedArea selects an area stack for named metrics.
+// StackOrder prioritizes exact family keys, or group names when StackGroups is set.
+// StackGroups holds the resolved category order and colors for a family area.
+// SmoothingPx is the effective area smoothing width in CSS pixels, nil on other panels.
+// SmoothingMissing is "break" or "zero" for family areas and empty otherwise.
 // Rate displays the per-second increase of each named counter.
 // A nil Transparency uses the chart type's default appearance.
 // Thresholds define reference levels on the shared Y axis.
 type Graph struct {
-	Name         string            `yaml:"name"`
-	Category     string            `yaml:"category,omitempty"`
-	Ungrouped    bool              `yaml:"-"`
-	Metric       MetricList        `yaml:"metric"`
-	MetricColors map[string]string `yaml:"-"`
-	Table        bool              `yaml:"-"`
-	MetricLabels map[string]string `yaml:"-"`
-	Description  string            `yaml:"description"`
-	Family       string            `yaml:"family"`
-	FamilyLines  bool              `yaml:"-"`
-	ColumnChart  bool              `yaml:"column_chart"`
-	Rate         bool              `yaml:"rate"`
-	Transparency *int              `yaml:"transparency,omitempty"`
-	Thresholds   []Threshold       `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
+	Name             string            `yaml:"name"`
+	Category         string            `yaml:"category,omitempty"`
+	Ungrouped        bool              `yaml:"-"`
+	Metric           MetricList        `yaml:"metric"`
+	MetricColors     map[string]string `yaml:"-"`
+	Table            bool              `yaml:"-"`
+	MetricLabels     map[string]string `yaml:"-"`
+	Description      string            `yaml:"description"`
+	Family           string            `yaml:"family"`
+	FamilyLines      bool              `yaml:"-"`
+	StackedArea      bool              `yaml:"-"`
+	StackOrder       []string          `yaml:"stack_order,omitempty"`
+	StackGroups      *StackGroups      `yaml:"-"`
+	SmoothingPx      *int              `yaml:"smoothing_px,omitempty"`
+	SmoothingMissing string            `yaml:"smoothing_missing,omitempty"`
+	ColumnChart      bool              `yaml:"column_chart"`
+	Rate             bool              `yaml:"rate"`
+	Transparency     *int              `yaml:"transparency,omitempty"`
+	Thresholds       []Threshold       `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
 }
 
 // SharedMetricPrefix returns the common parent and trailing dot for a group of named series.
@@ -267,18 +277,22 @@ type GraphsConfig struct {
 
 // Nodes distinguish omissions from explicit null and prevent YAML coercion.
 type graphDefinition struct {
-	Name         string    `yaml:"name"`
-	Format       yaml.Node `yaml:"format"`
-	Category     yaml.Node `yaml:"category"`
-	Description  string    `yaml:"description"`
-	Metric       yaml.Node `yaml:"metric"`
-	ColorHex     yaml.Node `yaml:"color_hex"`
-	Family       yaml.Node `yaml:"family"`
-	ColumnChart  yaml.Node `yaml:"column_chart"`
-	Rate         yaml.Node `yaml:"rate"`
-	Transparency yaml.Node `yaml:"transparency"`
-	Thresholds   yaml.Node `yaml:"thresholds"`
-	Chart        yaml.Node `yaml:"chart"`
+	Name             string    `yaml:"name"`
+	Format           yaml.Node `yaml:"format"`
+	Category         yaml.Node `yaml:"category"`
+	Description      string    `yaml:"description"`
+	Metric           yaml.Node `yaml:"metric"`
+	ColorHex         yaml.Node `yaml:"color_hex"`
+	Family           yaml.Node `yaml:"family"`
+	ColumnChart      yaml.Node `yaml:"column_chart"`
+	Rate             yaml.Node `yaml:"rate"`
+	Transparency     yaml.Node `yaml:"transparency"`
+	Thresholds       yaml.Node `yaml:"thresholds"`
+	Chart            yaml.Node `yaml:"chart"`
+	StackOrder       yaml.Node `yaml:"stack_order"`
+	StackGroups      yaml.Node `yaml:"stack_groups"`
+	SmoothingPx      yaml.Node `yaml:"smoothing_px"`
+	SmoothingMissing yaml.Node `yaml:"smoothing_missing"`
 }
 
 // LoadGraphs reads and validates the graphs configuration file. An empty
@@ -299,30 +313,46 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 	}
 	var cfg GraphsConfig
 	if definitions.Graphs != nil {
-		cfg.Graphs = make([]Graph, 0, len(definitions.Graphs))
+		cfg.Graphs = make([]Graph, len(definitions.Graphs))
 	}
-	seen := make(map[string]bool, len(definitions.Graphs))
+	byName := make(map[string]*Graph, len(definitions.Graphs))
 	for i, definition := range definitions.Graphs {
 		if definition.Name == "" {
 			return nil, fmt.Errorf("graphs config %q: graph #%d is missing a name", path, i+1)
 		}
-		if seen[definition.Name] {
+		if byName[definition.Name] != nil {
 			if !SafeLogName(definition.Name) {
 				return nil, fmt.Errorf("graphs config %q: graph #%d has a duplicate name", path, i+1)
 			}
 			return nil, fmt.Errorf("graphs config %q: duplicate graph name %q", path, definition.Name)
 		}
-		seen[definition.Name] = true
 		graph, err := definition.graph()
 		if err != nil {
-			if !SafeLogName(definition.Name) {
-				return nil, fmt.Errorf("graphs config %q: graph #%d %w", path, i+1, err)
-			}
-			return nil, fmt.Errorf("graphs config %q: graph %q %w", path, definition.Name, err)
+			return nil, graphConfigError(path, definition.Name, i, err)
 		}
-		cfg.Graphs = append(cfg.Graphs, graph)
+		cfg.Graphs[i] = graph
+		byName[definition.Name] = &cfg.Graphs[i]
+	}
+	// Inheritance can refer to any named chart in this file, including later ones.
+	for i := range definitions.Graphs {
+		node := &definitions.Graphs[i].StackGroups
+		if node.Kind == 0 {
+			continue
+		}
+		groups, err := resolveStackGroups(node, byName)
+		if err != nil {
+			return nil, graphConfigError(path, cfg.Graphs[i].Name, i, err)
+		}
+		cfg.Graphs[i].StackGroups = groups
 	}
 	return &cfg, nil
+}
+
+func graphConfigError(path, name string, index int, err error) error {
+	if !SafeLogName(name) {
+		return fmt.Errorf("graphs config %q: graph #%d %w", path, index+1, err)
+	}
+	return fmt.Errorf("graphs config %q: graph %q %w", path, name, err)
 }
 
 // Duplicate and unknown graph keys fail strict decoding before
@@ -363,7 +393,8 @@ func (d graphDefinition) graph() (Graph, error) {
 		}{
 			{"family", &d.Family}, {"chart", &d.Chart}, {"column_chart", &d.ColumnChart},
 			{"rate", &d.Rate}, {"transparency", &d.Transparency}, {"thresholds", &d.Thresholds},
-			{"color_hex", &d.ColorHex},
+			{"color_hex", &d.ColorHex}, {"stack_order", &d.StackOrder}, {"smoothing_px", &d.SmoothingPx},
+			{"stack_groups", &d.StackGroups}, {"smoothing_missing", &d.SmoothingMissing},
 		} {
 			if field.node.Kind != 0 {
 				return Graph{}, fmt.Errorf("format table cannot use %s", field.name)
@@ -445,10 +476,58 @@ func (d graphDefinition) graph() (Graph, error) {
 				graph.ColumnChart = mode == previewStackedBar
 			}
 		}
-		return graph, nil
+	} else if d.Chart.Kind != 0 {
+		mode, ok := graphString(&d.Chart)
+		if !ok || mode != previewStackedArea {
+			return Graph{}, fmt.Errorf("chart must be stacked_area for a metric graph")
+		}
+		if d.ColumnChart.Kind != 0 {
+			return Graph{}, fmt.Errorf("chart: stacked_area cannot be combined with column_chart for a metric graph")
+		}
+		graph.StackedArea = true
 	}
-	if d.Chart.Kind != 0 {
-		return Graph{}, fmt.Errorf("chart requires a family")
+	familyArea := graph.Family != "" && !graph.FamilyLines && !graph.ColumnChart
+	if d.StackGroups.Kind != 0 && !familyArea {
+		return Graph{}, fmt.Errorf("stack_groups requires a stacked area family graph")
+	}
+	if familyArea {
+		graph.SmoothingMissing = "break"
+	}
+	if d.SmoothingMissing.Kind != 0 {
+		if !familyArea {
+			return Graph{}, fmt.Errorf("smoothing_missing requires a stacked area family graph")
+		}
+		policy, ok := graphString(&d.SmoothingMissing)
+		if !ok || (policy != "break" && policy != "zero") {
+			return Graph{}, fmt.Errorf("smoothing_missing must be break or zero")
+		}
+		graph.SmoothingMissing = policy
+	}
+	if d.StackOrder.Kind != 0 {
+		if !familyArea {
+			return Graph{}, fmt.Errorf("stack_order requires a stacked area family graph")
+		}
+		graph.StackOrder, err = graphStackOrder(&d.StackOrder)
+		if err != nil {
+			return Graph{}, err
+		}
+	}
+	if graph.StackedArea || familyArea {
+		px := 11
+		if width := &d.SmoothingPx; width.Kind != 0 {
+			if width.Kind == yaml.AliasNode {
+				width = width.Alias
+			}
+			if width.Kind != yaml.ScalarNode || width.Tag != "!!int" || width.Decode(&px) != nil || px < 0 {
+				return Graph{}, fmt.Errorf("smoothing_px must be a nonnegative integer")
+			}
+		}
+		graph.SmoothingPx = &px
+	} else if d.SmoothingPx.Kind != 0 {
+		return Graph{}, fmt.Errorf("smoothing_px requires a stacked area graph")
+	}
+	if graph.Family != "" {
+		return graph, nil
 	}
 	if metric.Kind == yaml.SequenceNode {
 		if err := graph.loadMetricList(metric); err != nil {
@@ -476,6 +555,29 @@ func (d graphDefinition) graph() (Graph, error) {
 		seriesSeen[series] = true
 	}
 	return graph, nil
+}
+
+func graphStackOrder(list *yaml.Node) ([]string, error) {
+	if list.Kind == yaml.AliasNode {
+		list = list.Alias
+	}
+	if list.Kind != yaml.SequenceNode || list.Tag != "!!seq" {
+		return nil, fmt.Errorf("stack_order must be a sequence")
+	}
+	order := make([]string, 0, len(list.Content))
+	seen := make(map[string]bool, len(list.Content))
+	for i, entry := range list.Content {
+		key, ok := graphString(entry)
+		if !ok || strings.TrimSpace(key) == "" {
+			return nil, fmt.Errorf("stack_order entry %d must be a nonblank string", i+1)
+		}
+		if seen[key] {
+			return nil, fmt.Errorf("stack_order entry %d duplicates an earlier key", i+1)
+		}
+		seen[key] = true
+		order = append(order, key)
+	}
+	return order, nil
 }
 
 func graphBool(node *yaml.Node, field string, value *bool) error {
