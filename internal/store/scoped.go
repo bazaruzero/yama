@@ -119,6 +119,19 @@ func (s *ScopedStore) WriteIfChanged(p Point) error {
 }
 
 func (s *ScopedStore) writePoint(p Point, changesOnly bool) error {
+	write := func(txn *badger.Txn) error {
+		return s.stagePoint(txn, p, changesOnly)
+	}
+	err := s.store.db.Update(write)
+	if errors.Is(err, badger.ErrConflict) {
+		// A concurrent first write can register the mapping before this commit.
+		// Verify that mapping in a fresh transaction and write the point again.
+		err = s.store.db.Update(write)
+	}
+	return err
+}
+
+func (s *ScopedStore) stagePoint(txn *badger.Txn, p Point, changesOnly bool) error {
 	if p.Timestamp.Before(minPointTime) || p.Timestamp.After(maxPointTime) {
 		return fmt.Errorf("point timestamp %s is outside the Unix-nanosecond range", p.Timestamp)
 	}
@@ -140,35 +153,26 @@ func (s *ScopedStore) writePoint(p Point, changesOnly bool) error {
 	prefix := s.metricPrefix(p.Name)
 	nameKey := scopedRecordKey(prefix, metricNameKind)
 	key := pointKey(append(prefix, kind), p.Timestamp, signedTimeMask)
-	write := func(txn *badger.Txn) error {
-		err := verifyMetricName(txn, nameKey, p.Name)
-		missing := errors.Is(err, badger.ErrKeyNotFound)
-		if err != nil && !missing {
+	err := verifyMetricName(txn, nameKey, p.Name)
+	missing := errors.Is(err, badger.ErrKeyNotFound)
+	if err != nil && !missing {
+		return err
+	}
+	if changesOnly {
+		last, found, err := latestPoint(txn, prefix, p.Name, missing, maxPointTime)
+		if err != nil {
 			return err
 		}
-		if changesOnly {
-			last, found, err := latestPoint(txn, prefix, p.Name, missing, maxPointTime)
-			if err != nil {
-				return err
-			}
-			if found && sameReading(last, p) {
-				return nil
-			}
+		if found && sameReading(last, p) {
+			return nil
 		}
-		if missing {
-			if err := txn.Set(nameKey, []byte(p.Name)); err != nil {
-				return err
-			}
+	}
+	if missing {
+		if err := txn.Set(nameKey, []byte(p.Name)); err != nil {
+			return err
 		}
-		return txn.Set(key, value)
 	}
-	err := s.store.db.Update(write)
-	if errors.Is(err, badger.ErrConflict) {
-		// A concurrent first write can register the mapping before this commit.
-		// Verify that mapping in a fresh transaction and write the point again.
-		err = s.store.db.Update(write)
-	}
-	return err
+	return txn.Set(key, value)
 }
 
 func sameReading(a, b Point) bool {

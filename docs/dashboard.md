@@ -304,6 +304,11 @@ verify source discovery at `GET /api/v1/source` and the metric history routes
 on every configured agent. Upgrade an agent first if it lacks a required
 capability. See the [HTTP API guide](api.md).
 
+For [grouped queries](metrics.md#grouped-queries), only the collecting
+agent needs 0.11.0 or later. When adopting the [new sandbox names](metrics.md#keep-or-rename-existing-series),
+update the shared graph file and each relevant agent override. Keep the
+previous files for rollback and restart `yama-web` after any graph changes.
+
 ### Migrate network ports
 
 **0.8.0 changes the defaults.** With mixed versions, an omitted port

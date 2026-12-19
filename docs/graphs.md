@@ -29,10 +29,10 @@ graphs:
     category: Waits
     column_chart: true
     metric:
-      - name: we.CPU
+      - name: wait_event_types.CPU
         color_hex: "#3EA31C"
-      - "we.IO"
-      - name: we.Lock
+      - "wait_event_types.IO"
+      - name: wait_event_types.Lock
         color_hex: "#F72107"
   - name: "Wait Activity"
     category: Waits
@@ -117,7 +117,7 @@ Select **Role** or **Version** to
 [inspect its history](charts.md#inspect-metric-history).
 
 Use a single name or mix names and objects in a list. Tables accept text,
-gauges, raw counters and named multi children such as `db_stats.commits`.
+gauges, raw counters and named multi children such as `database_stats.commits`.
 Set `display_name` only beside `name` in a table's metric list, even for
 one metric. The dashboard trims surrounding spaces and rejects blank labels.
 This table and its history show the label or, by default, the full name.
@@ -136,7 +136,7 @@ For a chart with a scalar `metric`, the optional `color_hex` goes at graph level
 In a metric list, each entry is a plain name or an object with `name` and
 optional `color_hex`.
 This includes lists with just one entry. The plain form
-`metric: [db_stats.commits, db_stats.rollbacks]` uses the default palette.
+`metric: [database_stats.commits, database_stats.rollbacks]` uses the default palette.
 Quote every color string so YAML parses the leading `#`. Both uppercase
 and lowercase hex letters are accepted. A series without an override keeps
 its original position in the six-color palette when others are hidden,
@@ -206,9 +206,13 @@ lines keep their own colors at any `transparency` setting. Omit
 
 ## Series names and chart types
 
-Metric names and SQL aliases match exactly. For `AS "CPU"` in the `we`
-query, use `we.CPU` or `"we.CPU"` in the graph. The value `we."CPU"`
-contains literal quotes and queries a different series. The frontend validates
+Metric names and SQL aliases match exactly. For [grouped queries](metrics.md#grouped-queries),
+refer to the output directly. Use `metric: connection_utilization` for a
+scalar, `metric: wait_event_types.CPU` for a fixed child and
+`family: wait_events` for a dynamic output. Leave the job name
+`postgres_activity` out of the graph. Quote the entire name if needed.
+The value `wait_event_types."CPU"` contains literal quotes and queries a
+different series. The frontend validates
 graph structure on startup and can start while the agent is down. It does
 not check whether a named series or family exists on the agent at startup.
 Enable the matching agent metric and allow it to collect before expecting data.
@@ -216,8 +220,9 @@ Enable the matching agent metric and allow it to collect before expecting data.
 A named chart with at least two configured series uses the text after the
 last dot in legends and readings when every name has a nonempty suffix and
 the same nonempty parent. Parents match case-sensitively.
-For example, `[tx.total, tx.commits]` displays
-`total` and `commits`, and `[we.CPU, we.IO]` displays `CPU` and `IO`. The full
+For example, `[transactions.total, transactions.commits]` displays
+`total` and `commits`, and `[wait_event_types.CPU, wait_event_types.IO]`
+displays `CPU` and `IO`. The full
 configured list determines eligibility, including hidden, empty, and
 unavailable series. Other named graphs display the configured names. Dynamic
 family graphs display their recorded category names. Data requests, series
@@ -229,7 +234,7 @@ With `chart` omitted, `column_chart` selects the following displays.
 | --- | --- | --- |
 | Single named series | Line | One column per timestamp |
 | Independent or mixed named series | Lines | Adjacent columns on a shared zero baseline |
-| Named multi group such as `[we.CPU, we.IO, we.Lock]` | Lines | One stack per timestamp. The YAML order goes from bottom to top |
+| Named multi group such as `[wait_event_types.CPU, wait_event_types.IO]` | Lines | One stack per timestamp. The YAML order goes from bottom to top |
 | Dynamic `family` | Stacked area | One stack per timestamp. Larger reported values start at the bottom |
 
 Named column groups use the same rule as short labels. In both stacked column
@@ -328,14 +333,14 @@ of them. The setting works with individual counters and children of a
 ```yaml
 graphs:
   - name: "Database Transactions"
-    metric: [db_stats.commits, db_stats.rollbacks]
+    metric: [database_stats.commits, database_stats.rollbacks]
   - name: "Database Transactions per second"
-    metric: [db_stats.commits, db_stats.rollbacks]
+    metric: [database_stats.commits, database_stats.rollbacks]
     chart: stacked_area
     rate: true
 ```
 
-Enable `db_stats` from `configs/metrics.yaml.example` to use these panels.
+Enable `database_stats` from `configs/metrics.yaml.example` to use these panels.
 The first shows cumulative levels. The second divides each counter's
 increase by its own elapsed seconds before stacking. A rise of 40 commits
 and 5 rollbacks in five seconds gives 8/s at the bottom, 1/s above and
@@ -411,23 +416,23 @@ category selection.
 ### Inherit group colors
 
 To compare a wait breakdown with its totals, name the totals chart in
-`stack_groups.inherit_from`. This example uses the `wet` and `we` queries
-from the [sandbox](../sandbox/metrics.yaml). The two panels keep independent
-filters and periods.
+`stack_groups.inherit_from`. Here `wait_event_types` and `wait_events` come
+from one [sandbox query](metrics.md#sandbox-activity-query). The two panels
+keep independent filters and periods.
 
 ```yaml
 graphs:
   - name: "Wait Event Types"
     chart: stacked_area
     metric:
-      - {name: wet.CPU, color_hex: "#3EA31C"}
-      - {name: wet.IO, color_hex: "#264CC7"}
-      - {name: wet.Lock, color_hex: "#F72107"}
+      - {name: wait_event_types.CPU, color_hex: "#3EA31C"}
+      - {name: wait_event_types.IO, color_hex: "#264CC7"}
+      - {name: wait_event_types.Lock, color_hex: "#F72107"}
   - name: "Wait Events"
-    family: we
+    family: wait_events
     stack_groups:
       inherit_from: "Wait Event Types"
-      metric_prefix: "wet."
+      metric_prefix: "wait_event_types."
       separator: ":"
       shades: contrast
     smoothing_missing: zero
@@ -460,11 +465,14 @@ a `metric` chart in the same file, before or after the family. The required
 leave a distinct, nonblank group without the separator. Invalid references,
 unknown fields and malformed values stop startup.
 
-In the [configuration templates](../configs/graphs.yaml.example), enable
-`we` and `wait_activity` in [metrics.yaml](../configs/metrics.yaml.example)
-and uncomment **Wait Event Types** and **Wait Activity** together. That
-example uses `we.` as the prefix and the family returns bare keys. Restart
-`yama` for metric changes and `yama-web` for graph changes.
+To try the [configuration templates](../configs/graphs.yaml.example),
+[enable the inline group](metrics.md#compare-wait-totals-and-events)
+and uncomment **Wait Event Types** and **Wait Events** together. Restart
+`yama` for metric changes and `yama-web` for graph changes. For an exact
+comparison, leave `changes_only` off and match raw readings by timestamp.
+An event may be absent when a fixed series records zero. Interval averages,
+different visible series and [smoothing](#area-smoothing) can therefore
+produce different plotted heights.
 
 ## Upgrade stacked areas
 

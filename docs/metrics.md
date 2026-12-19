@@ -2,7 +2,8 @@
 
 [Documentation](README.md)
 
-[SQL files](#queries-in-sql-files) · [Types](#metric-types) ·
+[SQL files](#queries-in-sql-files) · [Types](#metric-types) · [Grouped queries](#grouped-queries) ·
+[Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
 [Changes only](#save-only-changes) · [Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
 
 Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
@@ -108,6 +109,7 @@ Each metric declares one of these types via the `type` field.
 | `text` | One string returned exactly as read | server role or PostgreSQL version |
 | `multi` | One query producing several named series | several `pg_stat_*` values from a single scan |
 | `dynamic` | One query producing a snapshot of category and value rows | sampled session counts grouped by wait category |
+| `group` | One row with several typed outputs | wait totals and individual wait events from the same sessions |
 
 - A `gauge` or `counter` query MUST return exactly **one row with one
   numeric column**. Return a non-NULL value of type `integer`, `bigint`,
@@ -122,10 +124,197 @@ Each metric declares one of these types via the `type` field.
   [How collection is scheduled](agent.md#how-collection-is-scheduled)), regardless
   of metric type.
 
+## Grouped queries
+
+Use **agent 0.11.0 or later** when several readings need to describe the
+same set of rows. Two independent queries can carry the same UTC cycle
+timestamp even if a lock disappears between them. A group runs one SQL
+statement. Write the SQL so the outputs reuse one read of the changing
+input. YAMA runs the query as supplied.
+
+This example uses [`backend_type` from PostgreSQL 10 or later](https://www.postgresql.org/docs/10/release-10.html).
+Add the item under `metrics` in `metrics.yaml` and restart `yama`.
+The [agent template](../configs/config.yaml.example) shows it as a
+comment. Leave the definitions in the separate metrics file.
+
+```yaml
+metrics:
+  - name: client_activity
+    type: group
+    query: |
+      SELECT count(*) AS client_sessions,
+             count(*) FILTER (WHERE state = 'active') AS active_clients
+      FROM pg_catalog.pg_stat_activity
+      WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()
+    outputs:
+      - name: client_sessions
+        type: gauge
+      - name: active_clients
+        type: gauge
+```
+
+Read the two series as `client_sessions` and `active_clients`. The name
+`client_activity` identifies the scheduled job in [agent logs](logging.md#investigate-a-missing-sample).
+It creates no series or prefix.
+
+### Compare wait totals and events
+
+1. On PostgreSQL 12 or later, find `postgres_activity` in your copy of
+   [metrics.yaml.example](../configs/metrics.yaml.example). In `metrics.yaml`,
+   remove `# ` from each line of that item through the last `value_type`.
+   Restart `yama`. This query counts active client backends other than the
+   connection executing it.
+2. After a successful poll, compare a fixed series with the event family
+   using the same agent and matching timestamps.
+
+   ```sh
+   curl -fsS http://127.0.0.1:19260/api/v1/metrics/wait_event_types.Lock/data
+   curl -fsS 'http://127.0.0.1:19260/api/v1/dynamic/snapshots?family=wait_events'
+   ```
+
+   At one timestamp a Lock count of 3 could mean two `Lock:relation`
+   and one `Lock:transactionid`. With no active clients, expect a stored
+   zero for Lock and a successful snapshot with `observations: []`.
+   An empty history means there are no stored samples in that range.
+3. In your copy of [graphs.yaml.example](../configs/graphs.yaml.example),
+   uncomment **Wait Event Types** and **Wait Events** together. Restart
+   `yama-web` 0.10.0 or later and open **Waits**. The example shows three
+   fixed categories and every reported event. See [group colors](graphs.md#inherit-group-colors)
+   for the matching rules.
+
+### Group result contract
+
+Set `name`, `type: group`, `query` and a nonempty `outputs` list on the
+parent. The query can use inline SQL or a [file](#queries-in-sql-files).
+Only the parent accepts `enabled`, `interval` and `query_timeout`. One
+poll uses one connection slot and one deadline. Omitted durations inherit
+`collector.interval` and `collector.query_timeout` independently. Keep
+the effective timeout within the interval. The [scheduler](agent.md#how-collection-is-scheduled)
+skips an overlapping poll for the whole group.
+
+Each output needs a nonblank `name` and a `type`. It can also set the YAML
+boolean `changes_only` and the type-specific fields below. Nested groups,
+unknown or duplicate fields and null output fields fail startup, including
+on disabled jobs. Parent, output, standalone and derived multi child names
+must all be unique. A group name identical to an anchored inline SQL
+string is rejected, including when a YAML alias supplies the name. Check
+the reported metrics file, definition and field before restarting.
+
+Return **exactly one row** with one non-NULL column per output. Match the
+aliases exactly, in any order, with no extra or duplicate columns.
+PostgreSQL [folds unquoted aliases to lower case](https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS)
+and normally limits them to 63 bytes. Quote mixed-case aliases in SQL.
+
+| Output type | Additional YAML | PostgreSQL column | Published name |
+| --- | --- | --- | --- |
+| `gauge`, `counter` | None | Finite `smallint`, `integer`, `bigint`, `real`, `double precision` or `numeric` | Output name |
+| `text` | None | Valid UTF-8 `text`, `varchar`, `char(n)` or `name`, including empty strings | Output name |
+| `multi` | Nonempty `columns` map of keys to `gauge` or `counter` | One `jsonb` object with exactly those keys | `output.key` for each key |
+| `dynamic` | `value_type: gauge` or `value_type: counter` | One `jsonb` object with up to 256 category keys | Output name as a family |
+
+Set PostgreSQL `client_encoding` to `UTF8` for groups that return text or
+JSONB. YAMA rejects the entire group if either contains invalid UTF-8.
+Replacing malformed bytes could merge distinct object keys.
+
+Use finite JSON numbers for every object value. Strings, arrays, nested
+objects, booleans, JSON null and the PostgreSQL `json` type fail validation.
+Numbers are stored as `float64`, which can round large integers.
+Each dynamic key must be unique, nonblank, NUL-free UTF-8 of at most
+256 bytes. Omit the standalone `key_column` and `value_column` fields.
+Aggregate by key first because [JSONB discards duplicate keys](https://www.postgresql.org/docs/current/datatype-json.html).
+Use `COALESCE(jsonb_object_agg(key, n), '{}'::jsonb)` for a successful
+empty family when the [aggregate has no input](https://www.postgresql.org/docs/current/functions-aggregate.html).
+For fixed keys, `count(*) FILTER (WHERE kind = 'Lock')` gives a zero
+even when no row matches.
+
+YAMA validates the whole result before saving any readings. All retained
+points and snapshots share the source and UTC cycle time and commit in one
+Badger transaction. A query or final cursor error, invalid output, timeout,
+cancellation before publication or failed write leaves the entire sample
+unpublished. The next scheduled poll tries again. Keep groups small enough
+for one transaction and keep unrelated jobs separate. For example, a 257th
+distinct user key in the sandbox also prevents saving that poll's wait counts.
+
+**Keep `changes_only` off for point-in-time comparisons.** Enabling it on
+an output filters each scalar, each multi child or the complete dynamic
+snapshot independently. A repeated total can retain its previous timestamp
+even when the event breakdown changes.
+
+### Sandbox activity query
+
+The [main agent](../sandbox/config.yaml) and [UAT agent](../sandbox/config_uat.yaml)
+share [metrics.yaml](../sandbox/metrics.yaml) and [activity.sql](../sandbox/sql/activity.sql).
+Each runs its own `postgres_activity` query every five seconds with a
+three-second timeout. To use the full example, replace the inline group
+with the sandbox group, put `activity.sql` under your configured
+[`sql_dir`](#queries-in-sql-files) and restart the agent. Keep your existing
+connection, data directory and access settings.
+
+Both wait examples use [PostgreSQL 12+ syntax](https://www.postgresql.org/docs/12/release-12.html).
+The sandbox uses a [materialized common table expression](https://www.postgresql.org/docs/current/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION)
+to read `pg_catalog.pg_stat_activity` once. It reuses those rows for six outputs.
+
+| Output | What the sandbox counts |
+| --- | --- |
+| `connection_utilization` | All rows, including the sampling backend and background processes, times 100 divided by `max_connections`, rounded to two decimals. It can exceed 100%. |
+| `sessions_by_state` | Seven configured states, excluding the sampling PID. A NULL state matches none. |
+| `sessions_by_user` | All rows except the sampling PID, grouped by user. A NULL user joins the `-` category. |
+| `wait_event_types` | Fixed category counts from the same rows as `wait_events`. Each absent category has a recorded zero. |
+| `wait_events` | Counts by `type:event` or `CPU`. Both wait outputs exclude the sampling PID and require `state <> 'idle'`. This includes idle-in-transaction sessions and excludes NULL states. |
+| `autovacuum_workers` | `max` reports `autovacuum_max_workers`. `current` counts rows with `backend_type = 'autovacuum worker'`. |
+
+`CPU` means PostgreSQL reported no wait event. CPU usage cannot be inferred
+from that label alone. The PID filter leaves other agent connections in
+scope. Run the query as the monitoring role to check visibility.
+PostgreSQL [can hide other sessions' fields](https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-STATS-VIEWS)
+from roles without `pg_read_all_stats` privileges. A successful poll can
+therefore undercount some states and waits.
+
+PostgreSQL [updates state and wait information independently](https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW).
+Materializing the rows cannot freeze all backends at one instant or capture
+events between polls. New wait types can appear in the dynamic family
+without a corresponding fixed key. Compare raw values at the same timestamp
+before interpreting differences between [averaged or smoothed charts](graphs.md#area-smoothing).
+
+### Keep or rename existing series
+
+The sandbox now uses these names. Other child names stay the same.
+
+| Previous name | New name |
+| --- | --- |
+| `cu` | `connection_utilization` |
+| `ss.*` | `sessions_by_state.*` |
+| `su` | `sessions_by_user` |
+| `wet.*` | `wait_event_types.*` |
+| `we` | `wait_events` |
+| `avw.max`, `avw.curr` | `autovacuum_workers.max`, `autovacuum_workers.current` |
+| `tx.*` | `transactions.*` |
+| `dt` | `dead_tuples` |
+
+`transactions` and `dead_tuples` remain independent. The change-only
+`server_role` and `server_version` queries retain their names and history.
+The separate optional templates previously called their fixed wait
+series `we.*` and database counters `db_stats.*`. Those examples now use
+`wait_event_types.*` and `database_stats.*`.
+
+**Renaming starts a new history.** Existing readings remain under their
+original names for the [same source](agent.md#keep-history-across-restarts).
+For continuity, keep the old metric or output name, exact SQL alias and
+multi keys. For example, use `AS avw`, the JSONB key `curr` and
+`name: avw` with `columns: {max: gauge, curr: gauge}`. Remove superseded
+definitions completely, since disabled names still count as duplicates.
+Keep the corresponding `metric`, `family` and `stack_groups.metric_prefix`
+in [graphs.yaml](../sandbox/graphs.yaml) and [graphs_uat.yaml](../sandbox/graphs_uat.yaml).
+If adopting the new names, update those references, links and API clients
+together. Restart the affected processes. For rollback, [restore the
+standalone definitions, SQL files and matching panels](agent.md#upgrade-and-rollback)
+before starting an older agent.
+
 ## Save only changes
 
-Agent 0.6.0 or later accepts `changes_only` on any metric definition. Omit
-it or set it to `false` to store every successful result. Use YAML `true`
+Agent 0.6.0 or later accepts `changes_only` on standalone metrics. From
+0.11.0 groups accept it only on individual outputs. Omit it or set it to
+`false` to store every successful result. Use YAML `true`
 or `false` without quotes. Null and other non-boolean values fail startup
 even on disabled metrics.
 
@@ -175,14 +364,14 @@ when enabling this setting on chart metrics.
 
 ## Multi metrics
 
-A `multi` metric runs **one query per collection** that returns exactly one
-row with one or more columns of the same supported numeric types. Use unique
+A standalone `multi` metric runs **one query per collection** that returns
+exactly one row with one or more supported numeric columns. Use unique
 aliases and non-NULL values. Each column becomes a stored series named
 `<metric>.<column>`, typed per the `columns` map.
 
 ```yaml
 metrics:
-  - name: db_stats
+  - name: database_stats
     query: "SELECT xact_commit AS commits, xact_rollback AS rollbacks, blks_read AS reads FROM pg_stat_database WHERE datname = current_database()"
     type: multi
     columns:
@@ -195,17 +384,15 @@ metrics:
   `gauge`), and `columns` is only valid on `multi` metrics — invalid
   configurations abort startup naming the metric and field.
 - At runtime the query's returned columns MUST exactly match the declared
-  set. On a mismatch, the agent logs missing or unexpected column names,
+  set. On a mismatch, the agent reports a collection failure,
   writes no points for that query and retries it on the next scheduled run.
-- The sub-series (`db_stats.commits`, `db_stats.reads`, ...) are ordinary
+- The sub-series (`database_stats.commits`, `database_stats.reads`, ...) are ordinary
   series. They appear in the agent API like any metric and can be mixed
   freely with other metrics in dashboard graphs.
-- Match SQL aliases exactly, including case. The `we` example in
-  [metrics.yaml.example](../configs/metrics.yaml.example) uses quoted aliases
-  and always returns one row. A quiet period produces recorded zero counts
-  for the chosen categories.
+- Match SQL aliases exactly, including case. A [grouped multi output](#group-result-contract)
+  uses JSONB keys for the child names.
 - Configured names must be unique. Declaring a separate metric named
-  `db_stats.commits` alongside the multi metric above prevents startup.
+  `database_stats.commits` alongside the multi metric above prevents startup.
 
 ## Dynamic metric families
 
@@ -214,9 +401,10 @@ in your copy of [the metrics example](../configs/metrics.yaml.example)
 and enable the matching [graph example](../configs/graphs.yaml.example) in
 `graphs.yaml`. Upgrade both binaries before using these entries.
 
-Set `type: dynamic`, `value_type: gauge` or `counter`, and distinct
-`key_column` and `value_column` aliases matching the SQL result. The query
-returns exactly those two columns in either order. Supported key types are
+For a standalone family, set `type: dynamic`, `value_type: gauge` or
+`counter`, and distinct `key_column` and `value_column` aliases matching
+the SQL result. The query returns exactly those two columns in either
+order. Supported key types are
 `text`, `varchar`, `char(n)`, and `name`. Supported value types are
 `smallint`, `integer`, `bigint`, `real`, `double precision`, and `numeric`.
 Each result can contain up to 256 rows. Keys must be unique, nonblank,

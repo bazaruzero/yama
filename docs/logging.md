@@ -104,6 +104,17 @@ reflect an unchanged result. A successful unchanged poll counts once in
 failure, skip and recovery events for polling health. A failed comparison
 or write follows the usual `collection_failed` reporting and retry rules.
 
+For a [group](metrics.md#grouped-queries), search the agent log for the
+parent, such as `metric=postgres_activity`. A failure in one output leaves
+all outputs without a new sample. Check the reported cause and SQLSTATE
+when present. For an invalid result, run the SQL as the monitoring role
+and check the [whole row](metrics.md#group-result-contract). Runtime logs
+omit returned aliases, object keys, values and raw driver errors.
+Repeated failures and recovery follow the same rules below for the
+whole job. A verified connection outage still covers the source. In
+[dashboard logs](#diagnose-an-agent-request), look for the series or
+family that the panel requested.
+
 For a sparse series, use [a cutoff](api.md#read-the-latest-value) to find
 the last stored state before or at the end of a window. An empty
 [text range](api.md#read-text-history) can be normal. A failed storage
@@ -245,9 +256,12 @@ outage and resets the totals for the next one. If the next login returns
 
 Each window reports elapsed `interval` and enabled metric count, then
 resets the counters. Count each completed job once. A persisted multi
-query or empty dynamic snapshot counts as one success. Timeouts are part
-of `failed`, slow queries are part of `success`, and skips are separate.
-Grouped job failures still count individually. Reporting continues during
+query or empty dynamic snapshot counts as one success. A six-output
+group adds one to `metrics_enabled` and contributes one success and one
+timing observation per successful run. A failed run adds one to `failed`
+even when several outputs are invalid. Timeouts are part of `failed`,
+slow queries are part of `success`, and skips are separate.
+Each failure still counts during repeat suppression. Reporting continues during
 outages, including empty windows. Connection attempts, discarded work and
 unscheduled cycles add no jobs or skips. Recovery starts no new report
 window and produces no final report.

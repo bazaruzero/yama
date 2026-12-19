@@ -1,7 +1,7 @@
 graphs:
   - name: "Connection Utilization %"
     category: "Activity"
-    metric: cu
+    metric: connection_utilization
     thresholds:
       - value: 80
         label: "WARNING"
@@ -14,8 +14,8 @@ graphs:
 
   - name: "Autovacuum Workers"
     category: "Vacuum"
-    metric: [avw.max, avw.curr]
+    metric: [autovacuum_workers.max, autovacuum_workers.current]
 
   - name: "Dead Tuples"
     category: "Vacuum"
-    metric: dt
+    metric: dead_tuples

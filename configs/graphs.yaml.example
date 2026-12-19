@@ -13,14 +13,14 @@
 # metric accepts a string or a nonempty ordered list of distinct series names.
 # Omit format for a chart. A metric list can mix plain names and objects
 # with name and optional color_hex (charts) or display_name (tables).
-# Alias case is significant. Quote the entire series name if needed, as in
-# "we.CPU". The SQL alias AS "CPU" is exposed as we.CPU, without inner quotes.
+# Use the output name directly for a group. Preserve the case of multi keys
+# and quote the entire series name if needed, as in "wait_event_types.CPU".
 # On charts with at least two series, the legend and readings show suffixes
 # if every name has the same nonempty parent before the last dot and a
 # nonempty suffix.
-# Parents match case-sensitively. [tx.total, tx.commits] shows total and commits.
-# [we.CPU, we.IO] shows CPU and IO. Hidden, empty, and unavailable series still
-# count. Data requests, series selection, and chart links use the full names.
+# Parents match case-sensitively. [wait_event_types.CPU, wait_event_types.IO]
+# shows CPU and IO. Hidden, empty, and unavailable series still count. Data
+# requests, series selection, and chart links use the full names.
 # Quote colors in "#RRGGBB" format. Top-level color_hex requires a scalar
 # metric. List overrides belong in the entries. Uncolored series use the
 # palette at their list position. Family colors are automatic unless inherited.
@@ -86,7 +86,7 @@ graphs:
 
   # Optional named lines using the original list of names.
   # - name: "Database Transactions"
-  #   metric: [db_stats.commits, db_stats.rollbacks]
+  #   metric: [database_stats.commits, database_stats.rollbacks]
   #   description: "Cumulative transaction counts for the monitored database"
 
   # Optional named area in yama-web 0.10.0+. Omit column_chart entirely.
@@ -94,63 +94,62 @@ graphs:
   # Leave out any total series to avoid counting each transaction twice.
   # Named areas also accept a single metric or a list from different groups.
   # - name: "Database Transactions per second"
-  #   metric: [db_stats.commits, db_stats.rollbacks]
+  #   metric: [database_stats.commits, database_stats.rollbacks]
   #   chart: stacked_area
   #   rate: true
   #   smoothing_px: 0
 
   # Optional adjacent columns using metrics from different groups.
-  # Enable active_sessions and we in metrics.yaml.
+  # Enable active_sessions and postgres_activity in metrics.yaml. These run
+  # independently, so the set of active sessions can change between reads.
   # - name: "Activity Comparison"
-  #   metric: [active_sessions, we.CPU]
+  #   metric: [active_sessions, wait_event_types.CPU]
   #   column_chart: true
-  #   description: "Active client sessions and the subset with no reported wait"
+  #   description: "Active clients and clients with no reported wait, sampled separately"
 
-  # Optional named stack. Enable we in metrics.yaml.
+  # Optional named stack. Enable postgres_activity in metrics.yaml.
   # All series share the parent before their last dot.
-  # The first listed series starts at the bottom. The palette supplies we.IO's color.
+  # The first listed series starts at the bottom. The palette supplies IO's color.
   # Recorded zeros stay in hover and statistics. Only positive segments are drawn.
   # - name: "Wait Event Types"
   #   category: Waits
   #   column_chart: true
   #   metric:
-  #     - name: we.CPU
+  #     - name: wait_event_types.CPU
   #       color_hex: "#3EA31C"
-  #     - "we.IO"
-  #     - name: we.Lock
+  #     - "wait_event_types.IO"
+  #     - name: wait_event_types.Lock
   #       color_hex: "#F72107"
-  #   description: "Fixed wait categories from one multi query"
+  #   description: "Active client sessions in three selected wait categories"
 
-  # Optional family area for yama-web 0.10.0+. Enable we and wait_activity
-  # in metrics.yaml, then uncomment both Wait Event Types and Wait Activity.
-  # Removing "we." gives CPU, IO and Lock in source order. The wait_activity
-  # query returns bare keys, so each match inherits its source color.
-  # In sandbox/graphs.yaml the source uses "wet." and the family is we.
-  # Its keys include CPU and IO:WALSync. The first colon separates the group
-  # from the event, so IO events share contrasting shades of the wet.IO color.
+  # Optional family area for yama-web 0.10.0+. Enable postgres_activity on
+  # yama 0.11.0+ and uncomment Wait Event Types and Wait Events together.
+  # Removing "wait_event_types." gives CPU, IO and Lock in source order.
+  # IO:WALSync inherits the IO color. Other types get automatic colors.
   # Only family areas accept stack_groups and smoothing_missing. The default
   # break ends a run at a missing member. With zero the member contributes
   # zero to the shared smoothing window without adding a recorded reading.
-  # - name: "Wait Activity"
+  # - name: "Wait Events"
   #   category: Waits
-  #   family: wait_activity
+  #   family: wait_events
   #   chart: stacked_area
   #   stack_groups:
   #     inherit_from: "Wait Event Types"
-  #     metric_prefix: "we."
+  #     metric_prefix: "wait_event_types."
   #     separator: ":"
   #     shades: contrast
   #   smoothing_px: 11
   #   smoothing_missing: zero
   #   transparency: 50
-  #   description: "Sampled active client sessions by observed wait category"
+  #   description: "Active client sessions by event. CPU means no wait was reported."
 
   # For exact key priorities without inheritance, remove the stack_groups
-  # block and add this line to Wait Activity. Only family areas accept it.
+  # block and add this line to Wait Events. Only family areas accept it.
   # Use unique nonblank strings with exact spelling and case. Other keys
   # follow in UTF-8 order. With inheritance, the priorities name groups.
-  #   stack_order: [CPU, IO]
+  #   stack_order: [CPU, "IO:WALSync"]
 
+  # Enable the standalone wait_activity metric for these next two panels.
   # Optional dynamic stacked columns. Several panels can share one family.
   # Columns rank each time's values or interval means from largest at the
   # bottom to smallest at the top. Equal values use ascending UTF-8 key order.

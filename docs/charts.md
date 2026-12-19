@@ -283,8 +283,8 @@ the complete graph. Dimmed rows remain available for selection.
 
 For named graphs the server fetches only selected metrics and fits the scale and summaries
 to them. Each metric retains its configured color. Selection is shared by
-repeated URL fields such as `p.Database%20Transactions.series=db_stats.commits`
-and `p.Database%20Transactions.series=db_stats.rollbacks`. Invalid names
+repeated URL fields such as `p.Database%20Transactions.series=database_stats.commits`
+and `p.Database%20Transactions.series=database_stats.rollbacks`. Invalid names
 or duplicate selections show all series. Selection survives polling, zoom,
 reset and browser history.
 

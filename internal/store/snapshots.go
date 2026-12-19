@@ -36,9 +36,12 @@ func (s *ScopedStore) WriteSnapshotIfChanged(ctx context.Context, family string,
 }
 
 func (s *ScopedStore) writeSnapshot(ctx context.Context, family string, snapshot dynamic.Snapshot, changesOnly bool) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	return s.updateWithRetry(ctx, func(txn *badger.Txn) error {
+		return s.stageSnapshot(txn, family, snapshot, changesOnly)
+	})
+}
+
+func (s *ScopedStore) stageSnapshot(txn *badger.Txn, family string, snapshot dynamic.Snapshot, changesOnly bool) error {
 	if snapshot.Timestamp.Before(minPointTime) || snapshot.Timestamp.After(maxPointTime) {
 		return fmt.Errorf("snapshot timestamp %s is outside the Unix-nanosecond range", snapshot.Timestamp)
 	}
@@ -51,52 +54,35 @@ func (s *ScopedStore) writeSnapshot(ctx context.Context, family string, snapshot
 	nameKey := scopedRecordKey(prefix, dynamicFamilyNameKind)
 	recordPrefix := append(prefix, dynamicSnapshotKind)
 	key := pointKey(recordPrefix, snapshot.Timestamp, signedTimeMask)
-	write := func(txn *badger.Txn) error {
-		err := verifyMetricName(txn, nameKey, family)
-		if errors.Is(err, badger.ErrKeyNotFound) {
-			if hasSnapshotRecords(txn, recordPrefix) {
-				return errors.New("snapshot records have no registered family name")
-			}
-			err = txn.Set(nameKey, []byte(family))
+	err = verifyMetricName(txn, nameKey, family)
+	if errors.Is(err, badger.ErrKeyNotFound) {
+		if hasSnapshotRecords(txn, recordPrefix) {
+			return errors.New("snapshot records have no registered family name")
 		}
-		if err != nil {
-			return err
-		}
-		item, err := txn.Get(key)
-		if errors.Is(err, badger.ErrKeyNotFound) {
-			if changesOnly {
-				same, err := matchesLatestSnapshot(txn, recordPrefix, snapshot)
-				if err != nil {
-					return err
-				}
-				if same {
-					return ctx.Err()
-				}
-			}
-			err = txn.Set(key, value)
-		} else if err == nil {
-			err = item.Value(func(persisted []byte) error {
-				if !bytes.Equal(value, persisted) {
-					return errors.New("snapshot contents conflict with the stored snapshot")
-				}
-				return nil
-			})
-		}
-		if err != nil {
-			return err
-		}
-		return ctx.Err()
+		err = txn.Set(nameKey, []byte(family))
 	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		err := s.store.db.Update(write)
-		if !errors.Is(err, badger.ErrConflict) {
-			return err
-		}
-		// Recheck keys in a fresh transaction after a racing first write.
+	if err != nil {
+		return err
 	}
+	item, err := txn.Get(key)
+	if err == nil {
+		return item.Value(func(persisted []byte) error {
+			if !bytes.Equal(value, persisted) {
+				return errors.New("snapshot contents conflict with the stored snapshot")
+			}
+			return nil
+		})
+	}
+	if !errors.Is(err, badger.ErrKeyNotFound) {
+		return err
+	}
+	if changesOnly {
+		same, err := matchesLatestSnapshot(txn, recordPrefix, snapshot)
+		if err != nil || same {
+			return err
+		}
+	}
+	return txn.Set(key, value)
 }
 
 func matchesLatestSnapshot(txn *badger.Txn, prefix []byte, snapshot dynamic.Snapshot) (bool, error) {

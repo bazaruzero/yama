@@ -209,8 +209,7 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	return &cfg, nil
 }
 
-// MetricType is the kind of a metric: counter, gauge, multi (named columns),
-// text (a string), or dynamic (a variable set of category/value rows).
+// MetricType identifies a standalone metric, a group job or one of its outputs.
 type MetricType string
 
 const (
@@ -219,6 +218,7 @@ const (
 	MetricTypeText    MetricType = "text"
 	MetricTypeMulti   MetricType = "multi"
 	MetricTypeDynamic MetricType = "dynamic"
+	MetricTypeGroup   MetricType = "group"
 )
 
 // Metric is a single metric definition from the metrics configuration file.
@@ -230,6 +230,7 @@ type Metric struct {
 	ValueType    dynamic.ValueType     `yaml:"value_type"`
 	KeyColumn    string                `yaml:"key_column"`
 	ValueColumn  string                `yaml:"value_column"`
+	Outputs      []MetricOutput        `yaml:"outputs"`
 	Enabled      *bool                 `yaml:"enabled"`
 	ChangesOnly  bool                  `yaml:"changes_only"`
 	Interval     Duration              `yaml:"interval"`
@@ -282,6 +283,7 @@ type metricDefinition struct {
 	ValueType    yaml.Node  `yaml:"value_type"`
 	KeyColumn    yaml.Node  `yaml:"key_column"`
 	ValueColumn  yaml.Node  `yaml:"value_column"`
+	Outputs      yaml.Node  `yaml:"outputs"`
 }
 
 // effectiveWithSource resolves a metric duration against its global fallback,
@@ -328,7 +330,7 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 	if file.Metrics != nil {
 		cfg.Metrics = make([]Metric, 0, len(file.Metrics))
 	}
-	seen := make(map[string]bool)
+	names := newMetricNames(file.Metrics)
 	for i, raw := range file.Metrics {
 		m := Metric{
 			Name: raw.Name, Type: raw.Type, Enabled: raw.Enabled,
@@ -337,14 +339,20 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		if m.Name == "" {
 			return nil, fmt.Errorf("metrics config %q: metric #%d is missing a name", path, i+1)
 		}
-		if seen[m.Name] {
-			return nil, fmt.Errorf("metrics config %q: duplicate metric name %q", path, m.Name)
+		if m.Type == MetricTypeGroup && names.anchoredSQL[m.Name] {
+			return nil, fmt.Errorf("metrics config %q: metric #%d: group name must not reuse an anchored SQL query", path, i+1)
 		}
-		seen[m.Name] = true
+		// Only a top-level definition owns its own name.
+		if names.owners[m.Name] == m.Name {
+			return nil, fmt.Errorf("metrics config %q: duplicate metric name %q", path, names.display(m.Name))
+		}
 		if err := raw.applyQuerySource(&m); err != nil {
 			return nil, fmt.Errorf("metrics config %q: metric %q: %w", path, m.Name, err)
 		}
 		if !raw.ChangesOnly.IsZero() {
+			if m.Type == MetricTypeGroup {
+				return nil, fmt.Errorf("metrics config %q: metric %q: changes_only belongs on group outputs", path, m.Name)
+			}
 			node := resolveYAMLAlias(&raw.ChangesOnly)
 			if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!bool" || node.Decode(&m.ChangesOnly) != nil {
 				return nil, fmt.Errorf("metrics config %q: metric %q: changes_only must be a YAML boolean", path, m.Name)
@@ -356,21 +364,15 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		if m.QueryTimeout.Duration < 0 {
 			return nil, fmt.Errorf("metrics config %q: metric %q has negative query_timeout %s", path, m.Name, m.QueryTimeout.Duration)
 		}
-		cfg.Metrics = append(cfg.Metrics, m)
-	}
-	// Sub-series names derived from multi metrics (<parent>.<column>) must
-	// not collide with any declared metric name or other sub-series name.
-	for _, m := range cfg.Metrics {
-		if m.Type != MetricTypeMulti {
-			continue
+		if err := names.register(m.Name, m.Name, m.Columns); err != nil {
+			return nil, fmt.Errorf("metrics config %q: %w", path, err)
 		}
-		for col := range m.Columns {
-			sub := m.Name + "." + col
-			if seen[sub] {
-				return nil, fmt.Errorf("metrics config %q: metric or sub-series name %q collides with another configured metric", path, sub)
+		for _, out := range m.Outputs {
+			if err := names.register(m.Name, out.Name, out.Columns); err != nil {
+				return nil, fmt.Errorf("metrics config %q: %w", path, err)
 			}
-			seen[sub] = true
 		}
+		cfg.Metrics = append(cfg.Metrics, m)
 	}
 	return &cfg, nil
 }
@@ -437,6 +439,9 @@ func (raw *metricDefinition) applyQuerySource(m *Metric) error {
 }
 
 func (raw *metricDefinition) applyTypeFields(m *Metric) error {
+	if m.Type != MetricTypeGroup && !raw.Outputs.IsZero() {
+		return fmt.Errorf("metric %q: outputs is only valid for type group", m.Name)
+	}
 	if m.Type == MetricTypeDynamic {
 		if err := raw.applyDynamicFields(m); err != nil {
 			return fmt.Errorf("metric %q: %w", m.Name, err)
@@ -453,9 +458,14 @@ func (raw *metricDefinition) applyTypeFields(m *Metric) error {
 			return fmt.Errorf("metric %q: %s is only valid for type dynamic", m.Name, field.name)
 		}
 	}
-	if m.Type == MetricTypeText {
+	if m.Type == MetricTypeText || m.Type == MetricTypeGroup {
 		if !raw.Columns.IsZero() {
 			return fmt.Errorf("metric %q: columns is only valid for type multi", m.Name)
+		}
+		if m.Type == MetricTypeGroup {
+			if err := m.readOutputs(&raw.Outputs); err != nil {
+				return fmt.Errorf("metric %q: %w", m.Name, err)
+			}
 		}
 		return nil
 	}
@@ -485,7 +495,7 @@ func (raw *metricDefinition) applyTypeFields(m *Metric) error {
 			}
 		}
 	default:
-		return fmt.Errorf("metric %q has unknown type (must be counter, gauge, text, multi, or dynamic)", m.Name)
+		return fmt.Errorf("metric %q has unknown type (must be counter, gauge, text, multi, dynamic, or group)", m.Name)
 	}
 	return nil
 }
@@ -595,6 +605,23 @@ func yamlDiagnosticFor(data []byte, err error, dashboard bool) error {
 			if dashboard {
 				if n == root.Content[0] && child.Value == "graphs" && value.Kind == yaml.SequenceNode {
 					walk(value)
+				}
+				continue
+			}
+			if n == root.Content[0] && child.Value == "metrics" && value.Kind == yaml.SequenceNode {
+				for _, metric := range value.Content {
+					before := len(fields)
+					walk(metric)
+					if len(fields) == before || metric.Kind != yaml.MappingNode {
+						continue
+					}
+					// Only a literal name can identify the failing job safely.
+					for i := 0; i < len(metric.Content); i += 2 {
+						if metric.Content[i].Value == "name" {
+							fields = append(fields, "metric "+safeFieldName(metric.Content[i+1]))
+							break
+						}
+					}
 				}
 				continue
 			}

@@ -1,0 +1,229 @@
+package yama
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/bazaruzero/yama/internal/config"
+	webconfig "github.com/bazaruzero/yama/internal/web/config"
+)
+
+func TestGroupedSandbox(t *testing.T) {
+	t.Chdir("sandbox")
+	ui, err := webconfig.LoadSystem("webui.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panels, err := webconfig.LoadAgentGraphs(ui, "webui.yaml", "graphs.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ agent, path string }{
+		{"agent-prod", "config.yaml"},
+		{"agent-uat", "config_uat.yaml"},
+	} {
+		t.Run(tt.agent, func(t *testing.T) {
+			_, metrics, err := config.Load(tt.path, "metrics.yaml", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := checkGroupExample(t, metrics, "postgres_activity", map[string]config.MetricType{
+				"connection_utilization": config.MetricTypeGauge,
+				"sessions_by_state":      config.MetricTypeMulti,
+				"sessions_by_user":       config.MetricTypeDynamic,
+				"wait_event_types":       config.MetricTypeMulti,
+				"wait_events":            config.MetricTypeDynamic,
+				"autovacuum_workers":     config.MetricTypeMulti,
+			})
+			input := regexp.MustCompile(`(?is)\bas\s+materialized\s*\(.*?\bfrom\s+pg_catalog\.pg_stat_activity\b`)
+			if job.QueryFile() != "activity.sql" || !input.MatchString(job.Query) {
+				t.Error("activity.sql must materialize the activity input")
+			}
+			reads := 0
+			for _, metric := range metrics.Metrics {
+				if metric.IsEnabled() {
+					reads += strings.Count(strings.ToLower(metric.Query), "pg_stat_activity")
+				}
+			}
+			if reads != 1 {
+				t.Errorf("enabled queries read pg_stat_activity %d times, want one", reads)
+			}
+
+			seen := checkPanelSources(t, metrics, panels[tt.agent])
+			want := []string{"connection_utilization", "autovacuum_workers.current", "autovacuum_workers.max", "dead_tuples"}
+			if tt.agent == "agent-prod" {
+				want = append(want, "server_role", "server_version", "transactions.total",
+					"sessions_by_state.active", "sessions_by_user", "wait_events")
+			} else {
+				override, err := webconfig.LoadGraphs("graphs_uat.yaml")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(panels[tt.agent], override.Graphs) {
+					t.Error("UAT dashboard does not match graphs_uat.yaml")
+				}
+			}
+			for _, name := range want {
+				if !seen[name] {
+					t.Errorf("no panel for %s", name)
+				}
+			}
+		})
+	}
+}
+
+func TestGroupedTemplates(t *testing.T) {
+	const agent = "configs/config.yaml.example"
+	_, defaults, err := config.Load(agent, "configs/metrics.yaml.example", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, metric := range defaults.Metrics {
+		if metric.IsEnabled() && metric.Name != "select_1" {
+			t.Errorf("unexpected default query %q", metric.Name)
+		}
+	}
+	_, metrics, err := config.Load(agent, enableExampleItems(t, "metrics"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGroupExample(t, metrics, "postgres_activity", map[string]config.MetricType{
+		"wait_event_types": config.MetricTypeMulti,
+		"wait_events":      config.MetricTypeDynamic,
+	})
+	graphs, err := webconfig.LoadGraphs(enableExampleItems(t, "graphs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !checkPanelSources(t, metrics, graphs.Graphs)["wait_events"] {
+		t.Error("no panel for wait_events")
+	}
+}
+
+func TestGroupInAgentTemplate(t *testing.T) {
+	const agent = "configs/config.yaml.example"
+	data, err := os.ReadFile(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Copy the commented metrics document to a separate file as instructed.
+	_, snippet, found := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n# metrics:\n")
+	if !found {
+		t.Fatal("missing metrics.yaml example in agent template")
+	}
+	snippet, _, _ = strings.Cut(snippet, "\n\n")
+	path := writeExample(t, "metrics", strings.ReplaceAll("metrics:\n"+snippet, "\n# ", "\n"))
+	_, metrics, err := config.Load(agent, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGroupExample(t, metrics, "client_activity", map[string]config.MetricType{
+		"client_sessions": config.MetricTypeGauge,
+		"active_clients":  config.MetricTypeGauge,
+	})
+}
+
+// Follow the templates' instructions to enable each optional list item.
+func enableExampleItems(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile("configs/" + name + ".yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(data), "\n")
+	inItem := false
+	for i, line := range lines {
+		inItem = strings.HasPrefix(line, "  # - name: ") || (inItem && strings.HasPrefix(line, "  #   "))
+		if inItem {
+			lines[i] = strings.Replace(line, "# ", "", 1)
+		}
+	}
+	return writeExample(t, name, strings.Join(lines, "\n"))
+}
+
+func writeExample(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name+".yaml")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func checkGroupExample(t *testing.T, metrics *config.MetricsConfig, name string, want map[string]config.MetricType) config.Metric {
+	t.Helper()
+	for _, m := range metrics.Metrics {
+		if m.Name != name || !m.IsEnabled() || m.Type != config.MetricTypeGroup {
+			continue
+		}
+		if len(m.Outputs) != len(want) {
+			t.Errorf("%s has %d outputs, want %d", name, len(m.Outputs), len(want))
+		}
+		for _, out := range m.Outputs {
+			if out.Type != want[out.Name] || out.ChangesOnly {
+				t.Errorf("unexpected group output %+v", out)
+			}
+			alias := regexp.MustCompile(`(?i)\bas\s+` + regexp.QuoteMeta(out.Name) + `\b`)
+			if len(alias.FindAllString(m.Query, -1)) != 1 {
+				t.Errorf("%s query must return alias %q exactly once", name, out.Name)
+			}
+		}
+		return m
+	}
+	t.Fatalf("missing enabled group %q", name)
+	return config.Metric{}
+}
+
+func checkPanelSources(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) map[string]bool {
+	t.Helper()
+	series := make(map[string]config.MetricType)
+	add := func(name string, kind config.MetricType, columns map[string]config.MetricType) {
+		if kind == config.MetricTypeMulti {
+			for column, typ := range columns {
+				series[name+"."+column] = typ
+			}
+		} else {
+			series[name] = kind
+		}
+	}
+	for _, m := range metrics.Metrics {
+		if !m.IsEnabled() {
+			continue
+		}
+		if m.Type != config.MetricTypeGroup {
+			add(m.Name, m.Type, m.Columns)
+		}
+		for _, out := range m.Outputs {
+			add(out.Name, out.Type, out.Columns)
+		}
+	}
+	seen := make(map[string]bool)
+	for _, panel := range panels {
+		for _, name := range panel.Metric {
+			kind := series[name]
+			if kind == "" || kind == config.MetricTypeDynamic || (panel.Rate && kind != config.MetricTypeCounter) {
+				t.Errorf("%s references incompatible metric %q (%s)", panel.Name, name, kind)
+			}
+			seen[name] = true
+		}
+		if family := panel.Family; family != "" {
+			if series[family] != config.MetricTypeDynamic {
+				t.Errorf("%s references unknown family %q", panel.Name, family)
+			}
+			seen[family] = true
+		}
+		if panel.Family == "wait_events" {
+			groups := panel.StackGroups
+			lock := webconfig.StackGroup{Name: "Lock", MetricIndex: 2, ColorHex: "#F72107"}
+			if groups == nil || groups.Separator != ":" || !slices.Contains(groups.Categories, lock) {
+				t.Errorf("%s does not inherit the Lock color and position for Lock:relation", panel.Name)
+			}
+		}
+	}
+	return seen
+}

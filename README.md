@@ -9,6 +9,11 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+**New in agent 0.11.0.** [Collect related metrics in one query](docs/metrics.md#grouped-queries)
+to compare wait totals and individual events from the same PostgreSQL rows.
+The [sandbox example](docs/metrics.md#sandbox-activity-query) uses PostgreSQL 12+
+and [renames several series](docs/metrics.md#keep-or-rename-existing-series).
+
 **Breaking change in 0.8.0.** The default agent API port changes from
 8080 to 19260 and the dashboard from 8081 to 19269. Before upgrading,
 [pin the current ports or update listeners and clients together](docs/dashboard.md#migrate-network-ports).

@@ -11,7 +11,7 @@ graphs:
 
   - name: "Connection Utilization %"
     category: "Activity"
-    metric: cu
+    metric: connection_utilization
     thresholds:
       - value: 80
         label: "WARNING"
@@ -24,17 +24,24 @@ graphs:
 
   - name: "Transaction Rate"
     category: "Activity"
-    metric: [tx.total, tx.commits, tx.rollbacks]
+    metric: [transactions.total, transactions.commits, transactions.rollbacks]
     rate: true
     description: "TPS"
 
   - name: "Sessions by State"
     category: "Activity"
-    metric: [ss.starting, ss.active, ss.idle, ss.idle_in_transaction, ss.idle_in_transaction_aborted, ss.fastpath_function_call, ss.disabled]
+    metric:
+      - sessions_by_state.starting
+      - sessions_by_state.active
+      - sessions_by_state.idle
+      - sessions_by_state.idle_in_transaction
+      - sessions_by_state.idle_in_transaction_aborted
+      - sessions_by_state.fastpath_function_call
+      - sessions_by_state.disabled
 
   - name: "Session by User"
     category: "Activity"
-    family: su
+    family: sessions_by_user
     chart: line
 
   - name: "Wait Event Types"
@@ -44,30 +51,30 @@ graphs:
     smoothing_px: 11
     transparency: 100
     metric:
-      - name: wet.CPU
+      - name: wait_event_types.CPU
         color_hex: "#3EA31C"
-      - name: wet.IO
+      - name: wait_event_types.IO
         color_hex: "#264CC7"
-      - name: wet.Lock
+      - name: wait_event_types.Lock
         color_hex: "#F72107"
-      - name: wet.LWLock
+      - name: wait_event_types.LWLock
         color_hex: "#9C2007"
-      - name: wet.BufferPin
+      - name: wait_event_types.BufferPin
         color_hex: "#27E4F5"
-      - name: wet.Activity
+      - name: wait_event_types.Activity
         color_hex: "#F5A627"
-      - name: wet.Extension
+      - name: wait_event_types.Extension
         color_hex: "#15941E"
-      - name: wet.Client
+      - name: wait_event_types.Client
         color_hex: "#C2CCC3"
-      - name: wet.IPC
+      - name: wait_event_types.IPC
         color_hex: "#ED66B6"
-      - name: wet.Timeout
+      - name: wait_event_types.Timeout
         color_hex: "#4F340B"
 
   - name: "Wait Events"
     category: "Activity"
-    family: we
+    family: wait_events
     #column_chart: true
     chart: stacked_area
     smoothing_px: 11
@@ -75,14 +82,14 @@ graphs:
     transparency: 100
     stack_groups:
       inherit_from: "Wait Event Types"
-      metric_prefix: "wet."
+      metric_prefix: "wait_event_types."
       separator: ":"
       shades: contrast
 
   - name: "Autovacuum Workers"
     category: "Vacuum"
-    metric: [avw.max, avw.curr]
+    metric: [autovacuum_workers.max, autovacuum_workers.current]
 
   - name: "Dead Tuples"
     category: "Vacuum"
-    metric: dt
+    metric: dead_tuples

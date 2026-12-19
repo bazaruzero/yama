@@ -81,6 +81,8 @@ func (c *Collector) collect(ctx context.Context, m config.Metric, ts time.Time) 
 	runCtx, cancel := context.WithTimeout(ctx, result.timeout)
 	defer cancel()
 	switch m.Type {
+	case config.MetricTypeGroup:
+		result.err = c.collectGroup(runCtx, m, ts, &result)
 	case config.MetricTypeMulti:
 		result.err = c.collectMulti(runCtx, m, ts, &result)
 	case config.MetricTypeDynamic:

@@ -44,6 +44,7 @@ collector:
   interval: 5s
   query_timeout: 3s
 
+# Start in sandbox/ so postgres_activity in metrics.yaml can read sql/activity.sql.
 sql_dir: "./sql"
 
 storage:

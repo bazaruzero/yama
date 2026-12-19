@@ -17,6 +17,9 @@ PostgreSQL sample and check it with curl.
 - [Define metrics](metrics.md) — [add an active sessions query and panel](metrics.md#show-active-sessions),
   [load SQL files](metrics.md#queries-in-sql-files), [choose a result shape](metrics.md#metric-types)
   or [record changes to server role and version](metrics.md#record-server-role-and-version).
+- [Collect related metrics in one query](metrics.md#grouped-queries) — [compare wait totals and events](metrics.md#compare-wait-totals-and-events),
+  [read six activity outputs](metrics.md#sandbox-activity-query) or
+  [preserve existing history](metrics.md#keep-or-rename-existing-series).
 - [Use the HTTP API](api.md) — [read a time range](api.md#read-a-series),
   [read a value as of a cutoff](api.md#read-the-latest-value),
   [inspect text history](api.md#read-text-history),

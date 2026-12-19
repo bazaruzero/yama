@@ -297,9 +297,8 @@ metrics:
     query: "SELECT 2"
     type: counter
 `)
-	if _, err := LoadMetrics(path); err == nil {
-		t.Fatal("expected error for duplicate metric names")
-	}
+	_, err := LoadMetrics(path)
+	requireStartupError(t, err, path, `duplicate metric name "dup"`)
 }
 
 func TestLoadMetricsMultiValidation(t *testing.T) {

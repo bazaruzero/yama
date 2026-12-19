@@ -64,11 +64,11 @@ The optional top-level `sql_dir` SHALL be a nonblank string when present. An omi
 - **THEN** the agent exits with a non-zero status and reports the configuration file, `postgres.session_params.application_name` and the cause before opening storage or connecting to PostgreSQL
 
 ### Requirement: Metrics configuration file
-The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, a `query`, and a type of `counter`, `gauge`, `text`, `multi`, or `dynamic`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Every metric MAY set `changes_only` to a YAML boolean (default false). All definitions, even disabled ones, SHALL reject explicit null or non-boolean values with a startup error naming the file, metric and field. Unknown fields SHALL be rejected.
+The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, a `query`, and a type of `counter`, `gauge`, `text`, `multi`, `dynamic`, or `group`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Every standalone metric and every group output MAY set `changes_only` to a YAML boolean (default false). All definitions, even disabled ones, SHALL reject explicit null or non-boolean values with a startup error naming the file, metric and field. Unknown fields SHALL be rejected.
 
 A `query` SHALL be either an inline SQL string or a mapping with exactly one `file` key and a nonblank string value. A string SHALL always be treated as inline SQL, including block scalars and strings ending in `.sql`. A file reference SHALL name a single entry ending in `.sql` inside the configured directory. Absolute paths, volume-qualified names, path separators, colons and parent traversal SHALL be rejected on all platforms. The structure and filename SHALL be validated for all metrics, including those with `enabled: false`.
 
-A `multi` definition SHALL declare a non-empty `columns` map from column name to `counter` or `gauge`. Other types SHALL reject `columns` mappings. A `text` definition SHALL reject any `columns` field, including null. Existing `gauge` and `counter` definitions continue to treat null `columns` as omitted. A `dynamic` definition SHALL declare one `value_type` of `counter` or `gauge` and distinct nonblank `key_column` and `value_column` aliases. The aliases SHALL match returned names exactly and the base type SHALL apply to every category in that execution. The three dynamic fields SHALL be valid only for `dynamic`.
+A `multi` definition SHALL declare a non-empty `columns` map from column name to `counter` or `gauge`. Other types SHALL reject `columns` mappings. A `text` definition SHALL reject any `columns` field, including null. Existing `gauge` and `counter` definitions continue to treat null `columns` as omitted. A standalone `dynamic` definition SHALL declare one `value_type` of `counter` or `gauge` and distinct nonblank `key_column` and `value_column` aliases. The aliases SHALL match returned names exactly and the base type SHALL apply to every category in that execution. The three dynamic fields SHALL be valid only for `dynamic`.
 
 The system SHALL reject duplicate definition names and collisions between a declared name and a multi child name of the form `<parent>.<column>`.
 
@@ -77,7 +77,7 @@ The system SHALL reject duplicate definition names and collisions between a decl
 - **THEN** that metric is registered for collection at its custom interval with its custom query timeout
 
 #### Scenario: Unknown metric type rejected
-- **WHEN** a metric definition uses a type other than `counter`, `gauge`, `text`, `multi`, or `dynamic`
+- **WHEN** a metric definition uses a type other than `counter`, `gauge`, `text`, `multi`, `dynamic`, or `group`
 - **THEN** the agent exits with a non-zero status and an error naming the offending metric
 
 #### Scenario: Duplicate metric names rejected
@@ -440,3 +440,24 @@ startup if it cannot bind.
 #### Scenario: Conflicting listener
 - **WHEN** the selected API port is already in use on the selected address
 - **THEN** startup fails without trying a neighboring port
+
+### Requirement: Group output declarations
+A top-level `group` SHALL have a query, optionally enabled, interval and query_timeout, and a nonempty `outputs` sequence. It SHALL reject changes_only and all fields specific to other types. Only groups SHALL accept outputs. Validate disabled groups and the effective timeout and SQL file policy as for other jobs.
+
+Each output MUST have a nonblank name, a type of gauge, counter, text, multi or dynamic and MAY set changes_only. Only multi outputs MUST declare a nonempty map of columns to gauge or counter. Only dynamic outputs MUST declare value_type of gauge or counter. Reject any other field including query, enabled, timing, key_column, value_column or outputs, explicit nulls, invalid shapes and duplicate keys. Group names, output names, standalone names and all multi child names MUST share one collision-free namespace. Startup errors SHALL identify the metrics file and offending definition and field or collision.
+
+#### Scenario: Shared query
+- **WHEN** a group references one SQL file and declares a gauge, a multi and a dynamic output
+- **THEN** the agent resolves the query once for the enabled group and registers a single scheduled job
+
+#### Scenario: Invalid child of a disabled group
+- **WHEN** a disabled group contains an output with a private interval, a nested group or a null changes_only
+- **THEN** startup fails before opening the database with the configuration error
+
+#### Scenario: Ambiguous registration
+- **WHEN** an output multi child shares a name with a metric or another output even in a different group
+- **THEN** startup rejects either declaration order
+
+#### Scenario: Group name exposes inline SQL
+- **WHEN** a YAML alias reuses anchored inline SQL as the group name
+- **THEN** startup SHALL reject the group without printing the SQL as an identifier

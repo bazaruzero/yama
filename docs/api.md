@@ -14,6 +14,12 @@ Use the endpoint for the process that collected your data.
 | `/api/v1/metrics/{name}/history` | Opening and closing values plus one page of stored readings (agent 0.7.0 or later) |
 | `/api/v1/dynamic/snapshots?family={name}` | All categories of a dynamic query at each sample time |
 
+[Grouped queries](metrics.md#grouped-queries) use these same endpoints.
+Use the exact output name for a scalar or family and `output.child` for
+a multi series. The group name identifies a collection job only. When
+comparing responses, check the source and match UTC timestamps. A new
+poll can finish between requests.
+
 ## Read a series
 
 Range requests return a JSON array of `{"timestamp":"...","value":...}`
@@ -63,7 +69,7 @@ If samples stay empty or stale, [check the collection logs](logging.md#investiga
 For a [change-only metric](metrics.md#save-only-changes), the last change
 can predate the window. Use the latest endpoint to read stored scalar state.
 For a [multi query](metrics.md#multi-metrics) request the
-full child name, such as `db_stats.commits`. The API returns the recorded
+full child name, such as `database_stats.commits`. The API returns the recorded
 counter level even if the panel displays [rates](graphs.md#counter-rates).
 
 ## Read the latest value
@@ -87,7 +93,7 @@ curl -i 'http://127.0.0.1:19260/api/v1/metrics/server_role/latest?from=2026-09-2
 The timestamp is the stored sample time in UTC RFC3339Nano. A response
 with stored type `gauge` or `counter` has a JSON number in `value`, and
 one with `text` has a JSON string, which may be empty. For a multi child,
-use the full name, such as `db_stats.commits`. For a dynamic family, use
+use the full name, such as `database_stats.commits`. For a dynamic family, use
 the [snapshot endpoint](#read-a-dynamic-family).
 
 Responses carry `Cache-Control: no-store`. The optional `source` follows
@@ -257,7 +263,8 @@ curl -i --get --data-urlencode 'family=wait_activity' \
 The response includes `family` and `snapshots`. Each snapshot has a
 `timestamp`, `value_type`, and an `observations` array of `{key, value}`
 objects. An empty observations array records a successful collection with
-zero rows. A category with `value: 0` is a reported reading.
+zero categories, including a grouped output of `{}`. A category with
+`value: 0` is a reported reading.
 
 For example, this response shows a quiet sample followed by two sessions
 waiting on I/O.

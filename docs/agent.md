@@ -295,6 +295,13 @@ wake the scheduler queues all enabled metrics that are due. Each inherits
 `collector.interval` unless it sets its own `interval`. Every sample in a cycle carries the
 same UTC wake time, even if some queries finish later.
 
+A [group](metrics.md#grouped-queries) occupies one worker and one connection
+slot for one query. Its `interval` and `query_timeout` each inherit the
+corresponding `collector` setting unless the group overrides it. One
+deadline applies to the group. If the next poll comes due while the job
+is queued or running, the scheduler skips the whole group once. Other
+jobs keep their schedules and can use the remaining slots.
+
 With `postgres.max_db_connections: 1`, queries run serially. Watch query
 durations and the `skipped` count in [statistics](logging.md#read-a-report).
 If jobs regularly overlap
@@ -331,6 +338,19 @@ one series saved every ten seconds adds 8,640 points per full day
 of uninterrupted collection. A shorter chart window leaves stored data intact.
 
 ## Upgrade and rollback
+
+**0.11.0 adds grouped queries.** Upgrade `yama` before adding any
+`type: group` entries to `metrics.yaml`. Save the previous definitions,
+SQL files and graph files. Keep the same storage directory and PostgreSQL
+target. See the [name mapping](metrics.md#keep-or-rename-existing-series)
+before adopting the sandbox files. The existing v1 API and dashboard
+work with the usual series and family names.
+
+Before downgrading the agent, restore the standalone definitions and
+their SQL files, including any that the group replaced. Remove every group
+and `outputs` entry, even on disabled jobs. Restore the matching dashboard
+files and restart the affected processes. Check the [latest sample](api.md#read-a-series)
+under the original name. History needs no conversion.
 
 **0.8.0 changes the default API port from 8080 to 19260.** To keep the
 old default, set `api.listen` to `":8080"` before upgrading. Preserve any

@@ -32,6 +32,11 @@ The dashboard on `:19269` lists `agent-prod` at
 at `localhost:19261` (`config_uat.yaml`). Before 0.8.0 the sandbox used
 8080 and 8081 for the APIs and 8089 for the dashboard.
 
+Both agents load the [shared activity query](metrics.md#sandbox-activity-query)
+from `sandbox/sql/activity.sql` on PostgreSQL 12 or later. Use
+`go test . -run Group` to check the templates, SQL file resolution and
+both graph files without starting any services.
+
 Both agents report statistics every five minutes. All three processes
 manage their own numbered files in `sandbox/logs/`. See how to
 [find each agent's current log](logging.md#find-the-current-log) and
