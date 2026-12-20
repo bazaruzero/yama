@@ -36,6 +36,15 @@ async function listen(server) {
   return server.address().port;
 }
 
+// A zoom boundary can fall a few nanoseconds past a stored millisecond.
+// Date.parse alone would let an out-of-range snapshot through to the client.
+function nanos(timestamp) {
+  const milliseconds = Date.parse(timestamp);
+  if (!Number.isFinite(milliseconds)) return null;
+  const remainder = timestamp.match(/\.\d{3}(\d{1,6})/)?.[1] ?? '';
+  return BigInt(milliseconds) * 1000000n + BigInt(remainder.padEnd(6, '0'));
+}
+
 async function launch(t, owner = family, {columns, namedColumns = false, namedStack = false, graphsYAML} = {}) {
   const requests = [];
   let current = first, frames = sample, processWeb;
@@ -54,9 +63,12 @@ async function launch(t, owner = family, {columns, namedColumns = false, namedSt
     requests.push({kind: dynamic ? 'dynamic' : 'point', source, current: current.source_id, from, to,
       family: url.searchParams.get('family')});
     if (source !== current.source_id) return res.writeHead(409, {[sourceHeader]: current.source_id}).end();
-    const lower = Date.parse(from), upper = Date.parse(to);
-    if (!Number.isFinite(lower) || !Number.isFinite(upper)) return res.writeHead(400).end();
-    const inRange = frames.filter(s => Date.parse(s.timestamp) >= lower && Date.parse(s.timestamp) <= upper);
+    const lower = nanos(from), upper = nanos(to);
+    if (lower === null || upper === null) return res.writeHead(400).end();
+    const inRange = frames.filter(frame => {
+      const stamp = nanos(frame.timestamp);
+      return stamp !== null && stamp >= lower && stamp <= upper;
+    });
     const name = url.searchParams.get('family');
     let points;
     if (waitKey) {

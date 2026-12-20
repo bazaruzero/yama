@@ -130,24 +130,27 @@ Restart yama-web after changing settings or graph definitions.
 
 ## Find an agent
 
-On wide screens, the directory header puts search, filters, **Expand all**
-and **Refresh** beside the YAMA logo and frontend address. The controls
-wrap on smaller screens. **All**, **UP** and **DOWN** show how many agents
-match the current search, environment and group.
+On **Agents**, each group starts closed. The number in parentheses counts
+matching agents. Select the heading or focus it and press **Enter** or
+**Space** to open the group. The chevrons beside **Refresh** switch
+between **Expand all** and **Collapse all**.
 
-Each group shows its own agent count and availability even when collapsed.
-Select a group heading or focus it and press **Enter** or **Space** to
-open it. Use **Expand all** to compare groups.
+Press **/** to search. Every term must match somewhere in the agent ID,
+description, environment, group, API endpoint or PostgreSQL address.
+Search ignores case. Combine it with **Environment** and **Group** to
+narrow the list. Matching groups open automatically. **Clear search**
+keeps those two selections. **Clear filters** clears both selections and
+the search. Removing the last filter restores the groups you had open.
 
-In each table, **Agent status** follows **Agent endpoint** and shows the
-result of the agent API check. The last column, **Metrics source**, shows
-the PostgreSQL host, port and database reported by that agent.
+Select a column heading to sort within each group. Only the active
+column has an arrow. Select it again to reverse the order. Choose
+**Agent status** to put failed checks first. On phones use **Sort agents**
+and choose **DOWN first**. This replaces the status filters in 0.13.0.
+Checks preserve your sort order and which groups you opened or closed.
 
-Search by name, description, address or database. Combine the environment
-and group filters with **DOWN** to find unavailable agents. Matching
-groups open automatically. **Clear filters** restores your previous
-group choices. Select a column heading to change the order. Status
-checks preserve the groups you opened or closed.
+Compare **Agent endpoint** (the API host and port) with **Metrics source**
+(the reported PostgreSQL host, port and database). Select the agent ID
+or its row to open the dashboard, even during a check or outage.
 
 The list appears before the checks finish. The frontend checks each
 configured agent's `GET /api/v1/source` endpoint on entry, when you select
@@ -159,9 +162,10 @@ for a server slot as well as connecting and reading the response. A check
 that exceeds the deadline reports **DOWN**. Slow agents can make a full
 pass take longer than the interval. Results appear as they arrive.
 
-When you select **Refresh**, arrows replace the label until the last
-agent check finishes, even if some agents are **DOWN**. Initial and
-scheduled checks leave the label visible.
+When you select **Refresh**, the arrows stay highlighted and rotate until
+the last agent check finishes, even if some agents are **DOWN**. With
+reduced motion the arrows stay still. Initial and scheduled checks
+leave the icon at rest.
 
 **Last check** appears below **Web UI**. It shows a dash until the first
 pass finishes, then the local time of the last completed pass. It stays
@@ -170,9 +174,9 @@ when that pass finishes.
 
 | Agent status | Meaning |
 |---|---|
-| Checking | The first check is pending. |
-| UP | The API returned a valid configured PostgreSQL source. This does not confirm database connectivity or fresh measurements. |
-| DOWN | The check timed out, failed or returned an invalid source. You can still open the dashboard. |
+| Dashed gray circle (Checking) | The first check is pending. |
+| Green circled check (UP) | The API returned a valid configured PostgreSQL source. This does not confirm database connectivity or fresh measurements. |
+| Red circled cross (DOWN) | The check timed out, failed or returned an invalid source. You can still open the dashboard. |
 
 To confirm collection, [check a recent timestamp](api.md#read-a-series)
 even when the directory reports **UP**. For **DOWN**, check
@@ -180,24 +184,37 @@ even when the directory reports **UP**. For **DOWN**, check
 `agent_id`. A deadline reached in the local queue can show **DOWN**
 without contacting the agent or logging a connection failure.
 
-For a failed check, **Last known** marks the address and time of the last
-successful directory check for this agent. The frontend keeps that value
+After a failed check, a muted address shows the last source the directory
+verified. Hover over the history icon beside it, focus it with **Tab** or
+tap it to see the local verification date and time. Press **Escape** or
+tap outside to dismiss it. The frontend keeps the last verified source
 in memory. After a restart the address reads **Unavailable** until the
 first success. Dashboards verify the source again before showing metrics.
 
-The directory, dashboard and standalone charts share the [YAMA logo](../logo/README.md)
-and a compact Y icon for browser tabs. Both SVGs are built into `yama-web`.
-On the dashboard, the first row of controls pairs
-**Dashboard range** with **Show All** or **Hide All** when categories are
-available. The second row pairs **Auto-refresh** with **Refresh**.
+The directory, dashboard, standalone charts and tables share the same
+[YAMA logo](../logo/README.md). The browser tab shows just the chart
+symbol. Both images are built into `yama-web`. Select the logo or
+**Agents** to return to the directory and choose another agent.
+
+The dashboard header shows the agent ID and verified database address
+beside the controls. The clock sets **Dashboard range** and the repeat
+arrows set **Auto-refresh**. Select **Custom** in the clock menu to edit
+a [fixed period](charts.md#chart-time-ranges) and pause polling. Select
+**Custom** in the repeat menu to set a [refresh interval](charts.md#refresh-cadence).
+**Last updated** shows the oldest successful refresh among visible panels.
+The double chevron immediately before **Refresh** opens or closes all
+categories.
 
 ## Open categories and inspect readings
 
 The dashboard starts with all categories closed. [Ungrouped panels](graphs.md#panel-placement)
 (`category: false`) appear above them and load as soon as the dashboard
 verifies the metrics source, even with **Auto-refresh** set to **Off**.
-Tables load only snapshots until you select a metric to
-[inspect its history](charts.md#inspect-metric-history).
+Tables span the full width. Read **Value** beside each metric and check
+**Last updated** on the right for the stored reading time. Open the circled
+**i** beside the table title to see the **As of** cutoff and any description.
+Select a metric name or its history icon to
+[inspect stored readings](charts.md#inspect-metric-history).
 
 Click or tap a category, or focus it and press **Enter** or **Space**.
 **Show All** opens the remaining groups. Once all are open, **Hide All**
@@ -236,8 +253,10 @@ labeled series summaries.
   the matching horizontal guide follows the pointer across the plot. Both guides
   clear when you leave the plot, enter an empty interval, or start drag zoom.
   Inspection follows the current plot after resize and refresh.
-- Dashboard legends start collapsed, even for a single metric. Select the
-  divider below a plot to [inspect its series](charts.md#series-visibility).
+- The colored keys below a plot identify the selected series. A count
+  such as **+3** means three more names are hidden. Select anywhere in
+  this row to [see all series and statistics](charts.md#series-visibility).
+  Select it again to close the legend.
 - In a two-column layout, neighboring panels with closed legends stay
   aligned even while one is loading, empty or showing an error. Opening
   a legend makes only its own panel taller. Both plots stay in place.
@@ -245,7 +264,7 @@ labeled series summaries.
   for the selected period. Open the legend to see configured metric names
   and colors. A dash marks an unavailable reading or statistic. A recorded
   zero counts as a measured value. A dynamic family with no known series
-  has no legend divider.
+  has no legend control.
 - If the agent becomes unreachable, the next refresh shows a banner
   and visible panels can report unavailable data. Refresh after the agent
   returns or wait for a scheduled update. The frontend can also start
@@ -262,19 +281,23 @@ agent ID travels with every chart and refresh, so separate tabs can show
 different agents even when they both report `localhost:5432/postgres`
 and therefore have the same source ID.
 
-On wide screens, the dashboard and standalone chart show the deployment
-panel between the YAMA logo and the range and refresh controls. The panel
-moves below them when space is tight. On phones, the service addresses
-appear below the database address.
+On a standalone chart or table, select **Dashboard** to open the same
+agent in that tab. The link keeps the verified source, applied dashboard
+range, refresh interval and the panel's own range, series and display
+settings. A zoom stays local to that panel, including its **Reset**
+destination. Other panels use the dashboard range. The original tab
+keeps its own settings.
 
-**Metrics source** shows the verified PostgreSQL host, port and database
-as `host:port/database`. **Web UI** shows the frontend process hostname and
-the TCP port bound by `yama-web`. **Agent** shows the configured API host,
-port and agent ID. When shown side by side, the source and services each
-occupy half of the panel.
+The inline address shows the verified PostgreSQL **Metrics source** as
+`host:port/database` or **Unavailable** before verification. Select the
+information button after the address to open **Connection details**. You can
+copy the full agent ID, **Agent** API host and port, **Metrics source**,
+**Web UI** process hostname and bound TCP port, and the last update time
+with its date and timezone. Select the button again, click or tap outside,
+or press **Escape** to close the details.
 
 For example, an HTTPS proxy on port `443` can forward to `yama-web` on port
-`19269`, and the header will show `web-01:19269` when the process runs on
+`19269`, and **Web UI** will show `web-01:19269` when the process runs on
 `web-01`. In a container the hostname can be the container name. Configure
 the web client with the agent endpoint that serves discovery and metric
 requests directly.

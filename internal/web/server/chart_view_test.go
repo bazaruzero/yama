@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"io"
@@ -192,6 +193,56 @@ func TestChartViewURL(t *testing.T) {
 			status, _, fragment := requestChartView(t, ts.URL+linkURL, true)
 			if status != http.StatusOK || !strings.Contains(fragment, "<svg") || strings.Contains(fragment, "<!doctype html>") {
 				t.Errorf("encoded panel refresh returned status %d without a chart fragment", status)
+			}
+		})
+	}
+}
+
+func TestFocusedChartDashboardLink(t *testing.T) {
+	desc := fixtureSource(t)
+	stale := testSource(t, "old-db", "archive")
+	agent := testEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/source" {
+			json.NewEncoder(w).Encode(desc)
+			return
+		}
+		sourcePoint(w, r, desc.ID, 1)
+	})
+	const name = "Reads / +? 東京"
+	const prefix = "p." + name + "."
+	h := directoryHandler(t, map[string]config.AgentConfig{"east.2": agent}, map[string][]config.Graph{
+		"east.2": {{Name: name, Metric: config.MetricList{"reads", "writes"}}},
+	})
+	for _, tc := range []struct {
+		mode, pin, expected string
+		hidden              bool
+	}{
+		{"follow", "", desc.ID, false},
+		{"pinned", desc.ID, desc.ID, false},
+		{"blocked", stale.ID, stale.ID, true},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			query := url.Values{
+				"panel": {name}, "range": {"3h"}, "refresh": {"47m"},
+				prefix + "from": {chartTestFrom}, prefix + "to": {chartTestTo},
+				prefix + "series": {"reads"}, prefix + "compact": {"1"}, prefix + "zoomBack": {"range=15m"},
+				"p.Other.range": {"1h"}, "note": {"ignored"}, "zoom.from": {zoomFrom}, "zoom.to": {zoomTo},
+			}
+			if tc.pin != "" {
+				query.Set("source", tc.pin)
+			}
+			page := directoryRequest(h, "/agents/east.2/chart?"+query.Encode()).Body.String()
+			tag := regexp.MustCompile(`<a id="dashboard-link" href="([^"]+)"[^>]*>Dashboard</a>`).FindStringSubmatch(page)
+			if tag == nil || strings.Contains(tag[0], " hidden") != tc.hidden {
+				t.Fatalf("missing Dashboard link or wrong source availability for %s", tc.mode)
+			}
+			want := url.Values{
+				"range": {"3h"}, "refresh": {"47m"}, "source": {tc.expected},
+				prefix + "from": {chartTestFrom}, prefix + "to": {chartTestTo},
+				prefix + "series": {"reads"}, prefix + "compact": {"1"}, prefix + "zoomBack": {"range=15m"},
+			}
+			if got := html.UnescapeString(tag[1]); got != "/agents/east.2/?"+want.Encode() {
+				t.Errorf("Dashboard link = %q, want selected state %s", got, want.Encode())
 			}
 		})
 	}

@@ -1,5 +1,8 @@
 <h1 align="center">
-  <img src="logo/yama.svg" width="256" alt="YAMA — Yet Another Monitoring Agent">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo/yama-github-on-dark.svg">
+    <img src="logo/yama-github-on-light.svg" width="256" alt="YAMA — Yet Another Monitoring Agent">
+  </picture>
 </h1>
 
 **YAMA** collects PostgreSQL metrics on a schedule. The `yama` agent runs
@@ -100,8 +103,15 @@ to `"127.0.0.1"`. Keep `agents.local.port` at `19260`.
 
 Open [the dashboard](http://127.0.0.1:19269), expand **Default** and select
 **local**. Expand **Default** again to see **Connectivity** plot `select_1`.
-Select **Refresh** to load the latest readings. Arrows replace the label
-until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
+Select the colored `select_1` key below the plot to see its
+[current value and range statistics](docs/charts.md#series-visibility).
+Select the **Refresh** arrows to load the latest readings. They stay
+highlighted until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
+
+With `yama-web` 0.13.0, press **/** in [Agents](docs/dashboard.md#find-an-agent)
+to find a database. Sort by **Agent status** to see failed checks first
+within each group. The history icon beside a muted address shows when
+the directory last verified that source.
 
 With `yama-web` 0.12.0 or later, add `unit: "%"` to a [graph definition](docs/graphs.md#graph-fields)
 to label the Y axis on a percentage chart.
@@ -128,8 +138,9 @@ and release past either edge to select through the first or last instant shown.
 
 With `yama-web` 0.7.0 or later, add the optional
 [Server State table](docs/graphs.md#metric-tables) to see the role and
-version at the end of a period. Agent 0.6.0 supports the table. Use agent
-0.7.0 or later to [inspect the readings in between](docs/charts.md#inspect-metric-history).
+version at the end of a period. Agent 0.6.0 supports the table. With
+agent 0.7.0 or later, select **Role** or its history icon to
+[inspect the readings in between](docs/charts.md#inspect-metric-history).
 
 The example dashboard writes its own numbered `yama-web-*.log` files in
 `./logs`. [Find the active file](docs/logging.md#find-the-dashboard-log)

@@ -183,10 +183,12 @@ type panelView struct {
 	Presets                 []string
 	RangeValue, WindowLabel string
 	BaseRangeValue          string
+	DashboardRange          string
 	Graph                   config.Graph
 	Table                   *tableWindow
 	PanelURL                string
 	ChartURL                string
+	DashboardURL            string
 	ChartAvailable          bool
 	State                   string
 	Compact                 bool
@@ -302,6 +304,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 
 	title := "YAMA Dashboard"
 	if focused != nil {
+		focused.DashboardURL = s.prefix + "/?" + panelViewQuery(focused.Graph.Name, q, focused.filter.value, nil).Encode()
 		focused.PanelURL = focused.ChartURL
 		if scope.ID == "" {
 			// A discovery probe is unbound. Leave the browser URL pinned.
@@ -383,6 +386,7 @@ func (s *Server) handleBanner(w http.ResponseWriter, r *http.Request) {
 }
 
 func panelMetadata(g config.Graph, q url.Values, rawQuery string, selected timeRange, zoom *timeRange) panelView {
+	dashboardRange := selected.value()
 	value := "inherit"
 	if override, ok := readRange(q, "p."+g.Name+"."); ok {
 		selected = override
@@ -401,6 +405,7 @@ func panelMetadata(g config.Graph, q url.Values, rawQuery string, selected timeR
 		Presets:        presets,
 		RangeValue:     value,
 		BaseRangeValue: base,
+		DashboardRange: dashboardRange,
 		WindowLabel:    selected.label(),
 		Compact:        compactMode(q, g.Name),
 		filter:         filter,

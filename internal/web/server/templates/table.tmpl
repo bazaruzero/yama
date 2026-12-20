@@ -2,14 +2,14 @@
 <div class="table-window" data-from="{{.From}}" data-to="{{.To}}"{{with $.UpdatedAt}} data-updated-at="{{.}}"{{end}}>
   <div class="table-scroll">
     <table class="metric-table" aria-label="{{$.Graph.Name}}">
-      <thead><tr><th scope="col">Metric</th><th scope="col">Value</th><th scope="col">Last Updated</th></tr></thead>
+      <thead><tr><th scope="col">Metric</th><th scope="col">Value</th><th scope="col">Last updated</th></tr></thead>
       <tbody>
       {{range .Rows}}
         <tr>
           <th scope="row">
-            <button type="button" class="table-history" data-metric="{{urlquery .Name}}" title="{{.Name}}" aria-label="View history for {{.Label}}" aria-haspopup="dialog">
-              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"><path d="m4 1 5 5-5 5"/></svg>
+            <button type="button" class="table-history" data-metric="{{urlquery .Name}}" title="{{.Name}}" aria-label="View history for {{.Label}}" aria-haspopup="dialog" aria-controls="metric-history">
               <span class="table-label">{{.Label}}</span>
+              {{template "history-icon"}}
             </button>
           </th>
           {{if .Reading}}
@@ -27,3 +27,9 @@
 {{else -}}
 <div class="state error">Data unavailable</div>
 {{end -}}
+
+{{define "history-icon"}}
+<svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+  <path d="M2 2v5h5M2.5 7a7.5 7.5 0 1 1 .2 6M10 6v4l3 2"/>
+</svg>
+{{end}}

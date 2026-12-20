@@ -215,9 +215,47 @@ test('Moscow Apply changes one history entry and only the inheriting panel', asy
 
 async function assertCustomPeriodMenu(picker) {
   const options = await picker.dashboardRange.locator('option').allTextContents();
-  assert.deepEqual(options.slice(-2), ['Last 24h', 'Custom period']);
-  assert.equal(await picker.dashboardRange.getByRole('option', {name: 'Custom period'}).isEnabled(), true);
+  assert.deepEqual(options.slice(-2), ['24h', 'Custom']);
+  assert.equal(await picker.dashboardRange.locator('option[value=custom]').isEnabled(), true);
 }
+
+test('both header menus center their native choices between the icon and arrow', async t => {
+  const page = await openDashboard(t, 'UTC', {});
+  for (const id of ['dashboard-range', 'refresh-cadence']) {
+    const menu = page.locator('#' + id);
+    assert.equal(await menu.locator('option[value=custom]').textContent(), 'Custom');
+    const layout = await menu.evaluate(el => {
+      const style = getComputedStyle(el);
+      return {
+        padding: [style.paddingLeft, style.paddingRight], center: style.textAlignLast,
+        icon: el.parentElement.querySelector('svg')?.getBoundingClientRect().width,
+        styled: CSS.supports('appearance: base-select') && CSS.supports('selector(select::picker(select))'),
+        options: [...el.options].map(option => getComputedStyle(option).justifyContent),
+      };
+    });
+    assert.equal(layout.padding[0], layout.padding[1]);
+    assert.equal(layout.center, 'center');
+    assert.ok(layout.icon > 0 && layout.icon <= parseFloat(layout.padding[0]));
+    if (layout.styled) assert.ok(layout.options.every(value => value === 'center'));
+  }
+  assert.equal(await page.locator('#dashboard-range option:checked').textContent(), '15m');
+  assert.equal(await page.locator('.panel-range option:checked').first().textContent(), 'Dashboard · 15m');
+  const cadence = page.getByRole('combobox', {name: 'Auto-refresh'});
+  const before = requests.length;
+  await cadence.selectOption('custom');
+  await page.fill('#custom-cadence', '47m');
+  await page.click('#custom-refresh button');
+  assert.equal(await cadence.locator('option:checked').textContent(), '47m');
+  assert.equal(params(page).get('refresh'), '47m');
+  await cadence.selectOption('custom');
+  await page.fill('#custom-cadence', '25h');
+  await page.click('#custom-refresh button');
+  assert.match(await page.locator('#refresh-feedback').innerText(), /Using 10s/);
+  assert.equal(await cadence.inputValue(), '10s');
+  assert.equal(params(page).has('refresh'), false);
+  assert.equal(params(page).has('range'), false);
+  assertRequests(before, {});
+});
 
 test('Custom period remains a dashboard menu action through Apply and preset changes', async t => {
   const page = await openDashboard(t, 'Europe/Moscow', {range: '3h'});
@@ -238,6 +276,8 @@ test('Custom period remains a dashboard menu action through Apply and preset cha
     assert.equal(page.url(), url);
     assert.equal(await historyLength(page), history);
     assert.equal(await picker.dashboardRange.inputValue(), 'custom');
+    assert.deepEqual(await page.locator('.panel-range option:checked').allTextContents(),
+      ['Dashboard · ' + (applied === 'fixed' ? 'Fixed' : applied), 'Fixed period']);
     assert.equal(await picker.form.isVisible(), true);
     await assertCustomPeriodMenu(picker);
   }
@@ -321,7 +361,7 @@ test('Choosing Custom period stops the scheduled panel and banner polling', asyn
   assert.equal(params(page).get('refresh'), 'off');
 });
 
-test('Last 1m hides the calendar before and after Apply and reopening retains the draft', async t => {
+test('1m hides the calendar before and after Apply and reopening retains the draft', async t => {
   const page = await openDashboard(t, 'Europe/Moscow');
   const picker = controls(page);
   const start = '2026-01-01T12:00:01';
@@ -727,7 +767,9 @@ test('The narrow calendar wraps controls and applies with the keyboard', async t
   const page = await openDashboard(t, 'America/New_York', undefined, {width: 320, height: 760});
   const picker = controls(page);
   await picker.dashboardRange.focus();
+  await page.keyboard.press('Space');
   await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
   assert.equal(await picker.form.isVisible(), true);
   assert.equal(await picker.dashboardRange.inputValue(), 'custom');
   await edit(picker, '2026-11-01T01:30', '2026-11-01T01:15');

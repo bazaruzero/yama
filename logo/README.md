@@ -1,43 +1,47 @@
-# YAMA logo
+# YAMA artwork
 
-![YAMA — Yet Another Monitoring Agent](png/yama-331x136.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="yama-github-on-dark.svg">
+    <img src="yama-github-on-light.svg" width="256" alt="YAMA — Yet Another Monitoring Agent">
+  </picture>
+</p>
 
-[Download the SVG](yama.svg) for the dashboard, documentation and other uses. The mountain ridge and **YET ANOTHER MONITORING AGENT** share the same left and right edges. The SVG has a transparent background and includes all letter outlines, so it works without installed fonts.
+The A5 mark uses two bands of a monitoring chart. The lower band is
+copper (`#C56D3A`). The upper band and wordmark are white on graphite
+or graphite (`#2B2725`) on white. All lettering is drawn as paths, so
+the images work without installed fonts.
 
-## Coffee and copper
+## Dashboard and browser tabs
 
-| Element | Color | Dashboard token |
+| Use | SVG | PNG |
 | --- | --- | --- |
-| Ridge and lettering | Coffee `#493B30` | `--text` |
-| Sun | Copper `#C56D3A` | `--accent` |
+| Graphite header | [YAMA](yama.svg) | [808 × 208](png/yama-on-graphite.png) |
+| White background | [YAMA](yama-on-white.svg) | [808 × 208](png/yama-on-white.png) |
+| Browser tab | [Chart](favicon.svg) | [16](png/favicon-16.png) · [32](png/favicon-32.png) · [48](png/favicon-48.png) · [64](png/favicon-64.png) · [128](png/favicon-128.png) px |
 
-## Transparent PNGs
+The browser tab shows the chart alone on a graphite tile. An
+[ICO file](favicon.ico) is also available for other applications.
 
-| Dimensions in pixels | Suggested use |
-| --- | --- |
-| [117 × 48](png/yama-117x48.png) | Short chart windows |
-| [166 × 68](png/yama-166x68.png) | Standard dashboard size |
-| [331 × 136](png/yama-331x136.png) | Dashboard size at double pixel density |
-| [190 × 78](png/yama-190x78.png) | Larger header |
-| [380 × 156](png/yama-380x156.png) | Larger header at double pixel density |
-| [1247 × 512](png/yama-1247x512.png) | Documents and slides |
-| [2494 × 1024](png/yama-2494x1024.png) | Large displays and print |
+## GitHub
 
-## Browser tabs
+The [repository heading](../README.md) shows **Yet Another Monitoring
+Agent** below the wordmark. Each version has a transparent background.
+Choose the version for the background it will appear on.
 
-![YAMA tab icon](favicon.svg)
+| Background | SVG | PNG widths in pixels |
+| --- | --- | --- |
+| Light | [Logo](yama-github-on-light.svg) | [256](png/yama-github-on-light-256.png) · [512](png/yama-github-on-light-512.png) · [1024](png/yama-github-on-light-1024.png) · [2048](png/yama-github-on-light-2048.png) |
+| Dark | [Logo](yama-github-on-dark.svg) | [256](png/yama-github-on-dark-256.png) · [512](png/yama-github-on-dark-512.png) · [1024](png/yama-github-on-dark-1024.png) · [2048](png/yama-github-on-dark-2048.png) |
 
-The [tab icon](favicon.svg) uses a geometric Y and a copper sun on a
-coffee-colored tile. The shape stays legible at 16 pixels without a
-font dependency. The directory, dashboard and standalone chart all
-reference the same icon.
+- Social preview — [SVG](yama-social-preview.svg) or [1280 × 640 PNG](png/yama-social-preview.png)
+- Square logo — [SVG](yama-square.svg) or [1024 × 1024 PNG](png/yama-square.png)
 
-## Dashboard use
+## Updating the dashboard
 
-Both `yama.svg` and `favicon.svg` are embedded in `yama-web`. The full
-logo links to the agent directory. Its standard height matches two rows
-of controls with an 8 px gap. When updating either SVG, bump its URL
-version in both `internal/web/server/templates/agents.tmpl` and
-`internal/web/server/templates/dashboard.tmpl`. For the tab icon, update
-the version in `internal/web/server/assets.go` too. Then rebuild `yama-web`.
-For the full logo, also keep the viewport tight and refresh the PNGs.
+`yama-web` embeds only `yama.svg` and `favicon.svg`. When either changes,
+refresh its PNG exports and bump the corresponding URL version under
+`internal/web/server/templates/`. The header uses `load-button.tmpl`.
+The tab icon uses `agents.tmpl` and `dashboard.tmpl`. Keep the icon
+cache version in `internal/web/server/assets.go` in sync and rebuild
+`yama-web`.

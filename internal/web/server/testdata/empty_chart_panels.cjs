@@ -5,7 +5,7 @@ const {launch, family, view, from, to, sample} = require('./dynamic_fixture.cjs'
 const {showGraphs} = require('./dashboard_fixture.cjs');
 
 const graphsYAML = `graphs:
-  - name: Database activity grouped by transaction state and application
+  - name: Database activity grouped by transaction state and application across production and reporting databases
     metric: total
   - name: Quiet
     metric: balance
@@ -99,10 +99,10 @@ test('a real zero, a missing reading and an unpaired rate share geometry across 
     assert.deepEqual(await endpoints(card), [[from, '05:30'], [to, '06:30']]);
     await empty(card);
   }
-  for (const width of [1340, 901, 900, 320, 1200]) {
+  for (const width of [1340, 901, 900, 751, 750, 320, 1200]) {
     await resize(page, width, 950);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    if (width <= 900) {
+    if (width <= 750) {
       const a = await measure(total), b = await measure(quiet);
       assert.ok(a.bottom < b.top);
       assert.ok(a.plot - a.top > b.plot - b.top, 'short header uses its own height');
@@ -233,6 +233,7 @@ test('local empty zoom keeps the named series open and matches a fetched fixed r
   await quiet.locator('.nodata').waitFor();
   await empty(quiet);
   assert.ok(await quiet.locator('.legend').isVisible());
+  assert.equal(await quiet.locator('.legend-toggle').innerText(), 'balance');
   assert.equal(await quiet.locator('.legend-chip .missing').count(), 4);
   assert.equal(await stamp(page), before);
   const params = new URL(page.url()).searchParams, ticks = await endpoints(quiet);
@@ -253,11 +254,13 @@ test('filtered-out series remain recoverable and fit above phone ticks without a
   }
   await events.locator('.legend-toggle').click();
   await empty(events);
+  assert.equal(await events.locator('.legend-toggle .legend-key:visible').count(), 0);
   await aligned(panel(page, 'Rate'), events);
   await resize(page, 320, 800);
   await empty(events);
   await events.locator('.dynamic-show-all').click();
   assert.ok(await events.locator('svg.chart').isVisible());
+  assert.deepEqual(await events.locator('.legend-key:visible').allTextContents(), ['CPU', 'IO', 'Lock']);
   assert.equal(reads(), 4);
 });
 

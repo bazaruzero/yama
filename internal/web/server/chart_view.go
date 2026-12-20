@@ -8,10 +8,16 @@ import (
 	"github.com/bazaruzero/yama/internal/web/config"
 )
 
-// chartViewURL keeps the selected panel's state and shared settings intact.
-// The view state resolvers interpret those values on arrival.
 func chartViewURL(name string, q url.Values, filter string, zoom *timeRange) string {
-	selected := url.Values{"panel": {name}}
+	selected := panelViewQuery(name, q, filter, zoom)
+	selected.Set("panel", name)
+	return "/chart?" + selected.Encode()
+}
+
+// Both directions carry only the selected panel's state and shared settings.
+// The view state resolvers interpret those values on arrival.
+func panelViewQuery(name string, q url.Values, filter string, zoom *timeRange) url.Values {
+	selected := url.Values{}
 	prefix := "p." + name + "."
 	for _, key := range []string{
 		"range", "from", "to", "refresh", "source",
@@ -27,7 +33,7 @@ func chartViewURL(name string, q url.Values, filter string, zoom *timeRange) str
 	}
 	if zoom != nil {
 		// A standalone tab owns its own zoom. Its first Reset restores the
-		// panel choice (an empty backup means inherit), even for Last 15m.
+		// panel choice (an empty backup means inherit), even for 15m.
 		backup := url.Values{}
 		if override, ok := readRange(q, prefix); ok {
 			override.setFields(backup, "")
@@ -36,7 +42,7 @@ func chartViewURL(name string, q url.Values, filter string, zoom *timeRange) str
 		selected.Del(prefix + "range")
 		zoom.setFields(selected, prefix)
 	}
-	return "/chart?" + selected.Encode()
+	return selected
 }
 
 func (s *Server) handleChart(w http.ResponseWriter, r *http.Request) {

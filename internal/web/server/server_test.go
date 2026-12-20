@@ -44,8 +44,8 @@ func TestStaticAssetsServedFromOwnOrigin(t *testing.T) {
 		{"/static/panel-description.js", "text/javascript", "aria-expanded"},
 		{"/static/table.js", "text/javascript", "YamaTable"},
 		{"/static/app.js", "text/javascript", "htmx:afterSwap"},
-		{"/static/yama.svg?v=3", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
-		{"/static/favicon.svg?v=1", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
+		{"/static/yama.svg?v=4", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
+		{"/static/favicon.svg?v=2", "image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"`},
 	} {
 		resp, err := http.Get(ts.URL + tc.path)
 		if err != nil {
@@ -192,23 +192,39 @@ func okAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func TestSharedLogo(t *testing.T) {
-	graphs := []config.Graph{{Name: "A", Metric: config.MetricList{"m"}}}
-	online := newTestServer(t, okAgent, graphs)
+	graphs := []config.Graph{
+		{Name: "A", Metric: config.MetricList{"m"}},
+		{Name: "State", Table: true, Metric: config.MetricList{"role"}},
+	}
+	directory := httptest.NewServer(directoryHandler(t, map[string]config.AgentConfig{
+		"default": {Host: "localhost", Port: 8080, Group: "Default"},
+	}, nil))
+	t.Cleanup(directory.Close)
+	online := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/metrics/role/latest" {
+			io.WriteString(w, tableReading)
+			return
+		}
+		okAgent(w, r)
+	}, graphs)
 	offline := newRawTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "offline", http.StatusServiceUnavailable)
 	}, graphs)
-	heading := regexp.MustCompile(`<h1\b[^>]*>(.*?)</h1>`)
+	heading := regexp.MustCompile(`(?s)<h1\b[^>]*>(.*?)</h1>`)
 	for _, tc := range []struct {
 		name, origin, path, title, offlineState string
 	}{
+		{"directory", directory.URL, "/", "YAMA Agents", ""},
 		{"dashboard", online.URL, "/", "YAMA Dashboard", ""},
 		{"chart", online.URL, "/chart?panel=A", "A — YAMA", ""},
+		{"table", online.URL, "/chart?panel=State", "State — YAMA", ""},
 		{"dashboard offline", offline.URL, "/", "YAMA Dashboard", "banner-down"},
 		{"chart offline", offline.URL, "/chart?panel=A", "A — YAMA", "Data unavailable"},
+		{"table offline", offline.URL, "/chart?panel=State", "State — YAMA", "Data unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page := get(t, tc.origin+tc.path)
-			if !strings.Contains(page, `<link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">`) {
+			if !strings.Contains(page, `<link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">`) {
 				t.Error("missing local SVG tab icon")
 			}
 			if !strings.Contains(page, "<title>"+tc.title+"</title>") {
@@ -218,24 +234,28 @@ func TestSharedLogo(t *testing.T) {
 				t.Errorf("missing offline state %q", tc.offlineState)
 			}
 			matches := heading.FindAllStringSubmatch(page, -1)
-			if len(matches) != 1 || strings.Count(matches[0][1], "<img ") != 1 {
-				t.Fatalf("expected one image in the page heading, got %v", matches)
+			if len(matches) != 1 || strings.Count(matches[0][1], `<a href="/"`) != 1 {
+				t.Fatalf("expected one linked home heading, got %v", matches)
 			}
-			for _, want := range []string{`src="/static/yama.svg?v=3"`, `alt="YAMA — Yet Another Monitoring Agent"`, `width="1252" height="514"`} {
+			if strings.Count(matches[0][1], "<img ") != 1 || strings.Contains(matches[0][1], "<svg") {
+				t.Error("expected one embedded image in the home link")
+			}
+			for _, want := range []string{
+				`src="/static/yama.svg?v=4"`, `alt="YAMA — Yet Another Monitoring Agent"`, `width="101"`, `height="26"`,
+			} {
 				if !strings.Contains(matches[0][1], want) {
 					t.Errorf("heading is missing %s", want)
 				}
 			}
-			body := get(t, tc.origin+"/static/yama.svg?v=3")
-			for _, want := range []string{
-				`viewBox="94 71 1252 514" width="1252" height="514"`,
-				`fill="#493B30"`,
-				`<path d="M0 433V432.55L284.5 159.5 506.8 364 866.2 0 1252 432.55`,
-				`<circle cx="514" cy="189.8" r="58.5" fill="#C56D3A"`,
-				`aria-label="YET ANOTHER MONITORING AGENT"`,
+			for path, artwork := range map[string]string{
+				"/static/yama.svg?v=4":    `viewBox="0 0 101 26"`,
+				"/static/favicon.svg?v=2": `fill="#2B2725"`,
 			} {
-				if !strings.Contains(body, want) {
-					t.Errorf("same-origin logo is missing %s", want)
+				body := get(t, tc.origin+path)
+				for _, want := range []string{artwork, `fill="#FFFFFF"`, `fill="#C56D3A"`} {
+					if !strings.Contains(body, want) {
+						t.Errorf("%s is missing %s", path, want)
+					}
 				}
 			}
 		})
@@ -265,9 +285,9 @@ func TestDashboardCategories(t *testing.T) {
 	if strings.Count(page, `id="toggle-categories"`) != 1 {
 		t.Error("expected one category button")
 	}
-	const refresh = `id="refresh-now" class="load-button"><span>Refresh</span>`
+	const refresh = `id="refresh-now"`
 	controls := page
-	for _, control := range []string{`id="dashboard-range"`, `id="toggle-categories">Show All</button>`, `id="refresh-cadence"`, refresh} {
+	for _, control := range []string{`id="dashboard-reset"`, `id="dashboard-range"`, `id="refresh-cadence"`, `id="last-updated"`, `id="toggle-categories"`, `aria-label="Show All"`, refresh} {
 		var found bool
 		_, controls, found = strings.Cut(controls, control)
 		if !found {
@@ -297,6 +317,12 @@ func TestDashboardCategories(t *testing.T) {
 		}
 		if group[1] != want[i].label || panels != want[i].panels {
 			t.Errorf("category %d = %q with %q, want %+v", i, group[1], panels, want[i])
+		}
+		for _, name := range want[i].panels {
+			control := regexp.MustCompile(fmt.Sprintf(`<select class="panel-range"[^>]*aria-label="Time range for %c"[^>]*>`, name)).FindString(group[2])
+			if !strings.Contains(control, `title="Panel range"`) {
+				t.Errorf("category %q missing named range and hint for panel %c", group[1], name)
+			}
 		}
 	}
 	link := renderedLink(t, groups[1][2], "chart-open")
@@ -537,7 +563,7 @@ func TestDashboardOnlySameOriginAssets(t *testing.T) {
 			t.Errorf("external asset reference %q; all src/href must be same-origin paths", v)
 		}
 	}
-	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=chart-units-1"`, `href="/static/app.css?v=chart-units-1"`} {
+	for _, want := range []string{`src="/static/htmx.min.js"`, `src="/static/app.js?v=copper-2"`, `href="/static/app.css?v=copper-3"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -557,15 +583,15 @@ func TestChartScriptOrder(t *testing.T) {
 			switch script {
 			case "stacked":
 				asset += "?v=stacked-area-5"
-			case "app":
-				asset += "?v=chart-units-1"
+			case "panel-description", "table", "app":
+				asset += "?v=copper-2"
 			case "area-smoothing":
 				asset += "?v=stacked-area-4"
 			case "axis-labels", "chart-layout":
 				asset += "?v=stacked-area-3"
 			case "zoom":
 				asset += "?v=stacked-area-2"
-			case "panel-description", "column-paint", "table":
+			case "column-paint":
 				asset += "?v=1"
 			}
 			index := strings.Index(page, `src="/static/`+asset+`" defer`)

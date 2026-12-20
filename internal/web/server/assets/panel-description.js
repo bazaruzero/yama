@@ -64,6 +64,18 @@
     const button = wrapper.querySelector(".panel-description-button");
     const popup = document.getElementById(button.getAttribute("aria-controls"));
     const description = {wrapper, button, popup, content: popup.querySelector(".panel-description-text")};
+    if (popup.hasAttribute("popover")) {
+      // Tables use native disclosure until hover, focus and pinning are ready.
+      popup.hidden = true;
+      popup.removeAttribute("popover");
+      button.removeAttribute("popovertarget");
+      button.setAttribute("aria-expanded", "false");
+      wrapper.addEventListener("detailschange", () => {
+        if (active !== description) return;
+        if (wrapper.hidden) close();
+        else position();
+      });
+    }
     let hovering = false;
     wrapper.addEventListener("pointerenter", event => {
       if (event.pointerType === "touch") return;

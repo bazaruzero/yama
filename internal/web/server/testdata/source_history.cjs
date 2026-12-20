@@ -119,41 +119,27 @@ const live = page => page.locator('#dashboard').getAttribute('data-follow-source
 const pinned = page => new URL(page.url()).searchParams.get('source');
 const fragment = request => request.headers()['hx-request'] === 'true';
 
-async function deploymentRows(page, sourceLabel) {
-  const rows = page.locator('.deployment-context > div');
-  const labels = await rows.locator('dt').allTextContents();
-  assert.deepEqual(labels.map(label => label.trim()),
-    ['Metrics source', 'Web UI', 'Agent'], 'the Metrics source is first in reading order');
-  assert.deepEqual(await rows.locator('dt + dd').allTextContents(),
-    [sourceLabel, hostname() + ':' + new URL(origin).port, host + ':' + agent.address().port + ' default']);
-  assert.equal(await rows.locator('.agent-id').innerText(), 'default');
-  const updated = page.locator('#last-updated');
-  assert.equal(await updated.count(), 1);
-  assert.equal(await page.locator('.deployment-source > #metrics-source + #last-updated').count(), 1,
-    'Last updated follows the address inside Metrics source');
-  const endpoint = await source(page).boundingBox(), stamp = await updated.boundingBox();
-  assert.equal(stamp.x, endpoint.x);
-  assert.ok(stamp.y >= endpoint.y + endpoint.height, 'Last updated sits below the full address');
-  return rows;
-}
+const info = page => page.getByRole('button', {name: 'Connection details'});
+const details = page => page.locator('#connection-details');
 
-async function assertWideDeploymentContext(page, sourceLabel) {
-  const rows = await deploymentRows(page, sourceLabel);
-  const [primary, web, api] = await rows.evaluateAll(groups => groups.map(group => {
-    const {left, right, top, bottom, width} = group.getBoundingClientRect();
-    const label = group.querySelector('dt'), value = group.querySelector('dd');
-    return {left, right, top, bottom, width, labelX: label.getBoundingClientRect().left,
-      valueX: value.getBoundingClientRect().left, valueSize: parseFloat(getComputedStyle(value).fontSize)};
-  }));
-  assert.ok(Math.abs(primary.width - web.width) <= 1,
-    `the source and service sections are equally wide (${primary.width}px and ${web.width}px)`);
-  assert.equal(primary.right, web.left, 'the source meets the service section on its right');
-  assert.ok(primary.top <= web.top && primary.bottom >= api.bottom, 'the source sits beside both service rows');
-  assert.ok(web.bottom <= api.top, 'Web UI is above Agent');
-  assert.equal(web.labelX, api.labelX, 'service labels are aligned');
-  assert.equal(web.valueX, api.valueX, 'service addresses are aligned');
-  assert.ok(primary.valueSize > web.valueSize, 'the source address has visual priority');
-  assert.ok(await rows.first().locator('dt svg[aria-hidden="true"]').isVisible(), 'the source has a decorative icon');
+async function checkConnection(page, sourceLabel) {
+  assert.equal(await source(page).textContent(), sourceLabel);
+  assert.equal(await page.locator('.agent-id').innerText(), 'default');
+  assert.equal(await info(page).count(), 1);
+  assert.equal(await details(page).isVisible(), false);
+  await info(page).click();
+  assert.ok(await details(page).isVisible());
+  assert.deepEqual(await details(page).locator('dt').allTextContents(),
+    ['Agent ID', 'Agent', 'Metrics source', 'Web UI', 'Last updated']);
+  const values = await selectableValues(page, details(page).locator('dd'));
+  assert.deepEqual(values.slice(0, 4).map(value => value.selected),
+    ['default', host + ':' + agent.address().port, sourceLabel, hostname() + ':' + new URL(origin).port]);
+  const stamp = page.locator('#last-updated time');
+  const timestamp = await stamp.getAttribute('datetime');
+  assert.equal(await details(page).locator('time').getAttribute('datetime'), timestamp);
+  assert.equal(await stamp.innerText(), timestamp ? values[4].selected.slice(11, 19) : values[4].selected);
+  await info(page).click();
+  assert.equal(await details(page).isVisible(), false);
 }
 
 async function screenshot(page, name) {
@@ -210,23 +196,30 @@ function hold(t) {
 }
 
 for (const [view, route] of [['dashboard', '/agents/default/?'], ['standalone', '/agents/default/chart?panel=Queries&']]) {
-  test('the wide ' + view + ' gives Metrics source priority beside aligned service rows', async t => {
+  test(view + ' connection details support dismissal without requests or navigation', async t => {
     const page = await open(t, route + 'refresh=off&range=1h');
-    await assertWideDeploymentContext(page, firstLabel);
+    const before = [page.url(), discoveries.length, metricRequests.length];
+    const requests = [];
+    page.on('request', request => { if (!isBrowserTabIcon(request, origin)) requests.push(request.url()); });
+    await checkConnection(page, firstLabel);
+    await info(page).focus();
+    await page.keyboard.press('Enter');
+    assert.ok(await details(page).isVisible());
     await screenshot(page, 'deployment-context-' + view + '-wide.png');
-    const navigations = [];
-    page.on('framenavigated', frame => navigations.push(frame.url()));
-    for (const width of [768, 1920]) {
-      await page.setViewportSize({width, height: 960});
-      await assertWideDeploymentContext(page, firstLabel);
-      assert.equal(await page.locator('#dashboard-range').inputValue(), '1h');
-    }
-    assert.deepEqual(navigations, [], 'resizing preserves the current investigation');
+    await page.keyboard.press('Escape');
+    assert.equal(await details(page).isVisible(), false);
+    assert.ok(await info(page).evaluate(button => button === document.activeElement));
+    await info(page).click();
+    await page.locator('.agent-id').click();
+    assert.equal(await details(page).isVisible(), false);
+    assert.equal(await page.locator('#dashboard-range').inputValue(), '1h');
+    assert.deepEqual(requests, []);
+    assert.deepEqual([page.url(), discoveries.length, metricRequests.length], before);
   });
 
-  test('long deployment values wrap inside the ' + view + ' header', async t => {
+  test('long literal addresses wrap inside the ' + view + ' header and connection details', async t => {
     current = second;
-    const page = await open(t, route + 'refresh=off', {timezoneId: 'Asia/Kolkata'});
+    const page = await open(t, route + 'refresh=off', {timezoneId: 'Asia/Kolkata', hasTouch: true});
     const time = page.locator('#last-updated time');
     const before = await time.getAttribute('datetime');
     await refresh(page);
@@ -234,68 +227,34 @@ for (const [view, route] of [['dashboard', '/agents/default/?'], ['standalone', 
       const stamp = document.querySelector('#last-updated time[datetime]');
       return stamp && stamp.dateTime !== previous;
     }, before);
-    const rows = await deploymentRows(page, secondLabel);
-    // Use a long host and ID without depending on the test machine's hostname.
-    const web = 'monitoring'.repeat(6) + '.example.test:9081';
-    const id = 'production'.repeat(5) + '-west';
-    await rows.nth(1).locator('dd').evaluate((dd, host) => dd.textContent = host, web);
-    await rows.locator('.agent-id').evaluate((badge, name) => badge.textContent = name, id);
-    const values = await selectableValues(page, rows.locator('dt + dd'));
-    assert.deepEqual(values.map(value => value.selected), [secondLabel, web, host + ':' + agent.address().port + ' ' + id]);
-    const context = await page.locator('.deployment-context').boundingBox();
-    assert.equal(context.y, (await page.locator('.dashboard-logo').boundingBox()).y);
-    assert.ok(context.height > 68);
-    for (const width of [1280, 320]) {
+    await checkConnection(page, secondLabel);
+    const url = page.url();
+    for (const width of [1280, 768, 320, 1920]) {
       await page.setViewportSize({width, height: 960});
-      const updated = page.locator('#last-updated');
-      const [stamp] = await selectableValues(page, updated);
-      assert.match(stamp.selected, /^Last updated \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\+05:30$/);
-      assert.equal(await updated.innerText(), stamp.selected);
+      await page.locator('#dashboard-range').selectOption('custom');
+      const [address] = await selectableValues(page, source(page));
+      assert.equal(address.selected, secondLabel);
+      if (width === 320) assert.ok(address.lines > 1);
+      await info(page).tap();
+      const values = await selectableValues(page, details(page).locator('dd'));
+      assert.equal(values[2].selected, secondLabel);
+      assert.match(values[4].selected, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\+05:30$/);
+      await page.locator('.agent-id').tap();
+      assert.equal(await details(page).isVisible(), false);
+      assert.equal(await page.locator('#dashboard-range').inputValue(), 'custom');
+      assert.equal(page.url(), url);
     }
   });
 }
 
-test('the dashboard centers the deployment divider as the chart columns reflow', async t => {
-  const height = 960;
-  const page = await open(t, '/agents/default/?refresh=off&range=1h', {viewport: {width: 1826, height}});
-  const cards = () => page.locator('.category > .grid > .panel').evaluateAll(panels =>
-    panels.map(panel => panel.getBoundingClientRect().toJSON()));
-  const divider = page.locator('.deployment-source');
-
-  for (const width of [1826, 1365, 901, 1024, 1199, 1200, 1280]) {
-    if (width !== 1826) await page.setViewportSize({width, height});
-    const [leftCard, rightCard] = await cards();
-    assert.equal(leftCard.top, rightCard.top, `the cards share a row at ${width}px`);
-    assert.ok(leftCard.right < rightCard.left, `the cards have a gap at ${width}px`);
-    const panel = await page.locator('.deployment-context').boundingBox();
-    const dividerX = await divider.evaluate(source => source.getBoundingClientRect().right);
-    assert.ok(Math.abs(dividerX - (panel.x + panel.width / 2)) <= 1,
-      `the divider bisects the deployment panel at ${width}px`);
-    if (width >= 1200) {
-      assert.ok(panel.x > leftCard.left && panel.x + panel.width < rightCard.right,
-        `the panel sits inside the header at ${width}px`);
-    } else {
-      const gapCenter = (leftCard.right + rightCard.left) / 2;
-      assert.ok(Math.abs(dividerX - gapCenter) <= 1,
-        `the divider aligns with the chart gap at ${width}px`);
-    }
-  }
-
-  await page.setViewportSize({width: 900, height});
-  const [firstCard, secondCard] = await cards();
-  assert.equal(firstCard.left, secondCard.left, 'the cards share a column at 900px');
-  assert.ok(firstCard.bottom <= secondCard.top, 'the cards stack at 900px');
-  await assertWideDeploymentContext(page, firstLabel);
-});
-
-test('dashboard defaults to Last 15m and polls after 5s with advanced rolling bounds', async t => {
+test('dashboard defaults to 15m and polls after 5s with advanced rolling bounds', async t => {
   const page = await open(t, '/agents/default/', {}, async page => {
     const now = new Date();
     await page.clock.install({time: now});
     await page.clock.pauseAt(new Date(now.getTime() + 60000));
   });
   assert.equal(await page.getByLabel('Auto-refresh').inputValue(), '5s');
-  assert.equal(await page.locator('#dashboard-range option:checked').innerText(), 'Last 15m');
+  assert.equal(await page.locator('#dashboard-range option:checked').textContent(), '15m');
   function checkRequests(requests) {
     assert.deepEqual(requests.map(request => request.metric).sort(), ['commits', 'reads', 'writes']);
     for (const {from, to, expected} of requests) {
@@ -394,7 +353,9 @@ test('source conflict invalidates held refresh and zoom synchronously before liv
         showingTooltip: document.querySelectorAll('.chart-tooltip:not([hidden])').length,
         successes: document.querySelectorAll('.panel-body[data-last-success]').length,
         stamp: document.querySelector('#last-updated time').getAttribute('datetime'),
-        status: document.querySelector('.deployment-source #last-updated').innerText,
+        status: document.querySelector('#last-updated').innerText,
+        detailsSource: document.querySelector('#connection-source').textContent,
+        detailsTime: document.querySelector('#connection-details time').getAttribute('datetime'),
         previousSource: document.querySelector('#metrics-source').textContent,
       };
     });
@@ -421,13 +382,14 @@ test('source conflict invalidates held refresh and zoom synchronously before liv
   await expectLabel(page, secondLabel);
   const {frozen, lateCharts} = await page.evaluate(() => JSON.parse(sessionStorage.sourceTransition));
   assert.deepEqual(frozen, {charts: 0, showingTooltip: 0, successes: 0, stamp: null,
-    status: 'Last updated Awaiting data', previousSource: 'Unavailable'});
+    status: 'Last updated Awaiting data', previousSource: 'Unavailable', detailsSource: 'Unavailable', detailsTime: null});
   assert.equal(lateCharts, 0, 'late fragments cannot revive A');
   assert.equal(await live(page), 'true');
   assert.equal(pinned(page), second.source_id);
   assert.equal(new URL(page.url()).searchParams.has('source-changed'), false);
   assert.equal(await page.locator('.banner-notice').innerText(), 'Metrics source changed');
-  assert.equal(await page.locator('.deployment-source #last-updated').innerText(), 'Last updated —');
+  assert.equal(await page.locator('#last-updated').innerText(), 'Last updated —');
+  await checkConnection(page, secondLabel);
   await showGraphs(page);
   const readings = await panel(page).locator('.hit').evaluateAll(hits => hits.map(hit => Number(hit.dataset.value)));
   assert.ok(readings.length && readings.every(value => value >= 900 && value <= 902), 'only B readings survive');
@@ -453,6 +415,7 @@ test('source-bound history remains pinned on conflict and waits for Use current 
   assert.equal(await source(page).innerText(), 'Unavailable');
   assert.equal(await page.locator('svg.chart').count(), 0);
   assert.equal(await link(page).isHidden(), true);
+  assert.equal(await page.locator('#dashboard-link').isVisible(), false);
   assert.equal(new URL(await link(page).getAttribute('href'), origin).searchParams.get('source'), first.source_id);
   assert.equal(await page.locator('#refresh-cadence').inputValue(), '5s');
   const counts = [discoveries.length, metricRequests.length];
@@ -544,9 +507,7 @@ for (const explicit of [false, true]) {
     assert.equal(await source(page).innerText(), 'Unavailable');
     assert.equal(await page.locator('svg.chart').count(), 0, 'no chart precedes verified discovery');
     if (!explicit) {
-      await assertWideDeploymentContext(page, 'Unavailable');
-      assert.equal((await page.locator('.deployment-context').boundingBox()).y,
-        (await page.locator('.dashboard-logo').boundingBox()).y);
+      await checkConnection(page, 'Unavailable');
       await screenshot(page, 'deployment-context-standalone-unavailable.png');
     }
     assert.equal(await live(page), String(!explicit));
@@ -579,7 +540,7 @@ for (const explicit of [false, true]) {
       assert.equal(metricRequests.length, 0, 'the unbound probe and blocked destination requested no measurements');
     } else {
       await expectLabel(page, secondLabel);
-      await assertWideDeploymentContext(page, secondLabel);
+      await checkConnection(page, secondLabel);
       assert.equal(pinned(page), second.source_id);
       assert.ok(metricRequests.length && metricRequests.every(request => request.expected === second.source_id));
       assert.equal(await page.locator('.banner-notice').count(), 0, 'first discovery is not a source switch');
@@ -648,15 +609,10 @@ test('neither panel nor banner swaps a success with missing, duplicate, or diffe
 });
 
 async function assertNarrowDeploymentContext(page, sourceLabel) {
-  const rows = await deploymentRows(page, sourceLabel);
-  const [primary, web, api] = await rows.evaluateAll(groups => groups.map(group => {
-    const {top, bottom} = group.getBoundingClientRect();
-    return {top, bottom};
-  }));
-  assert.ok(primary.bottom <= web.top && web.bottom <= api.top, 'the three groups stack in reading order');
-  const values = await selectableValues(page, rows.locator('dt + dd'));
-  assert.ok(values[0].lines > 1, 'the IPv6 source wraps across multiple lines');
-  assert.equal(values[0].selected, sourceLabel, 'the wrapped source can be selected in full');
+  await checkConnection(page, sourceLabel);
+  const [address] = await selectableValues(page, source(page));
+  assert.ok(address.lines > 1, 'the IPv6 source wraps across multiple lines');
+  assert.equal(address.selected, sourceLabel, 'the wrapped source can be selected in full');
 }
 
 async function selectableValues(page, locator) {
@@ -670,7 +626,7 @@ async function selectableValues(page, locator) {
     selection.removeAllRanges();
     const lines = [...range.getClientRects()];
     const group = element.parentElement.getBoundingClientRect();
-    const panel = element.closest('dl').getBoundingClientRect();
+    const panel = element.closest('dl, header').getBoundingClientRect();
     return {selected, lines: lines.length, selectable: getComputedStyle(element).userSelect !== 'none',
       insideGroup: lines.every(rect => rect.left >= Math.max(0, group.left) &&
         rect.right <= Math.min(document.documentElement.clientWidth, group.right) &&
@@ -692,7 +648,7 @@ test('a native chart link opens pinned without JavaScript and the whole source l
   });
   await page.locator('details.category > summary').click();
   await assertNarrowDeploymentContext(page, secondLabel);
-  assert.equal(await page.locator('#last-updated').innerText(), 'Last updated —');
+  assert.equal(await page.locator('#last-updated').textContent(), 'Last updated —');
   const native = new URL(await link(page).getAttribute('href'), origin);
   assert.equal(native.searchParams.get('source'), second.source_id);
   assert.equal(native.searchParams.get('p.Queries.series'), 'reads');
@@ -704,6 +660,16 @@ test('a native chart link opens pinned without JavaScript and the whole source l
   assert.equal(await live(focused), 'false');
   assert.deepEqual(await focused.locator('.panel h2').allTextContents(), ['Queries']);
   await assertNarrowDeploymentContext(focused, secondLabel);
-  assert.equal(await focused.locator('#last-updated').innerText(), 'Last updated Awaiting data');
+  assert.equal(await focused.locator('#last-updated').textContent(), 'Last updated Awaiting data');
+  const back = focused.getByRole('link', {name: 'Dashboard', exact: true});
+  assert.equal(await back.count(), 1);
+  const returned = new URL(await back.getAttribute('href'), origin);
+  assert.equal(returned.pathname, '/agents/default/');
+  assert.equal(returned.searchParams.has('panel'), false);
+  assert.equal(returned.searchParams.get('p.Queries.series'), 'reads');
+  assert.equal(returned.searchParams.get('source'), second.source_id);
   await screenshot(focused, 'task-4-source-320.png');
+  await back.click();
+  assert.equal(focused.url(), returned.href);
+  assert.equal(await focused.locator('details[open]').count(), 0);
 });

@@ -6,7 +6,7 @@ const {family, from, launch, snapshot} = require('./dynamic_fixture.cjs');
 
 const wait = 'Wait Event Types';
 const lockColor = [247, 33, 7];
-const panelColor = [255, 253, 250];
+const panelColor = [255, 255, 255];
 const graphsYAML = `graphs:
   - name: ${wait}
     column_chart: true
@@ -233,7 +233,15 @@ test('dense single, adjacent and dynamic columns cover the grid in their occupie
   const fixture = await launch(t, family, {namedStack: true, graphsYAML});
   useHistory(fixture, 3);
   const page = await open(t, fixture, 3);
+  // With two panels at 880px each bar is just 0.15px wide. Chrome quantizes
+  // the RGB channels even with the grid hidden, so compare the two paints
+  // directly here and check the rasterized color at the 935px layout.
+  const narrow = await bandPixels(page, plot(page, 'Single'), '.metric-bar');
+  assert.equal(narrow.geometry.fill, 'rgb(217, 125, 69)');
+  assert.equal(narrow.bandContrast, 0, 'hiding the grid leaves every covered pixel unchanged');
+  await page.setViewportSize({width: 935, height: 860});
   const single = await bandPixels(page, plot(page, 'Single'), '.metric-bar');
+  assert.ok(single.geometry.width < 1, 'the color check still samples subpixel bars');
   sameColor(single.onGrid, [217, 125, 69], 'single series on the grid');
 
   const adjacent = await bandPixels(page, plot(page, 'Adjacent'), '.metric-bar[data-series="we.Lock"]',

@@ -14,7 +14,7 @@ async function showGraphs(page, {clockPaused = false} = {}) {
 // Chromium reports a favicon lookup on history changes even on cache hits.
 // Keep counting every application request, including fetches for this URL.
 function isBrowserTabIcon(request, origin) {
-  return request.resourceType() === 'other' && request.url() === origin + '/static/favicon.svg?v=1';
+  return request.resourceType() === 'other' && request.url() === origin + '/static/favicon.svg?v=2';
 }
 
 async function dragChart(page, target, start, end) {

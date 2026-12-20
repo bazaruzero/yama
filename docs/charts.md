@@ -12,22 +12,24 @@ to check for newer readings.
 ## Chart time ranges
 
 Choose **1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h or 24h** for the dashboard. Each panel
-inherits that range until you choose a panel override. Clearing the override
-restores the dashboard selection. [Dashboard zoom](#drag-to-zoom) temporarily
-overrides both choices. A relative range advances with each poll.
+inherits that range until you choose a panel override. Choose **Dashboard**
+in the panel menu to restore inheritance. The menu shows the applied choice
+as **Dashboard · 15m** or **Dashboard · Fixed**, for example.
+[Dashboard zoom](#drag-to-zoom) temporarily overrides both choices.
+A relative range advances with each poll.
 The URL records your choices so you can share a view or revisit it with Back.
 
-In **Dashboard range**, choose **Custom period** below **Last 24h** to enter
+In the **Dashboard range** clock menu, choose **Custom** below **24h** to enter
 a **Start** and **End** to the second in the displayed browser timezone.
-Choosing **Custom period** sets **Auto-refresh** to **Off** and stops polling.
-The menu shows **Custom period** while you edit. The current chart range
+Choosing **Custom** sets **Auto-refresh** to **Off** and stops polling.
+The menu shows **Custom** while you edit. The current chart range
 stays applied until you select **Apply**. Applying a new period refreshes
 visible panels that inherit the dashboard range and keeps all series settings
 and panel overrides. Arrows replace **Apply** while those panels load.
 The label stays visible if the period is invalid or no panel needs data.
 Automatic and manual refreshes reuse the fixed bounds.
 Choose a dashboard preset to resume a rolling range and hide the calendar.
-Choose **Custom period** again to reopen the calendar with its draft intact.
+Choose **Custom** again to reopen the calendar with its draft intact.
 Outside dashboard zoom, choosing the already applied preset closes the
 calendar without refreshing the charts. Auto-refresh stays Off after Apply
 or a preset change until you choose a cadence. You can still use **Refresh**
@@ -61,16 +63,23 @@ inherit the dashboard range. The dashboard and standalone panels use a rolling
 ## Inspect metric history
 
 To investigate a failover, find the [Server State table](graphs.md#metric-tables)
-at the top of the example dashboard. Set **Panel range** to
-**Use dashboard range**. In **Dashboard range** choose
-**Custom period**, enter the incident's start and end in your browser's
+at the top of the example dashboard. Choose the **Dashboard** entry in
+the panel's range menu. In **Dashboard range** choose **Custom**,
+enter the incident's start and end in your browser's
 timezone and select **Apply**. The new-tab icon opens the table separately.
 
+In either view, hover over or focus the circled **i** beside the table
+title. Click, tap or press **Enter** to keep the details open. Press
+**Escape** to close them. The first line shows **As of** in your browser's
+local time with its UTC offset. Any configured description appears below.
+If the table is waiting for its first result, only the description is
+available and tables without one have no button yet.
+
 - **As of** is the cutoff for every row. **Value** shows the last reading
-  saved at or before that instant. **Last Updated** is the reading's own
+  saved at or before that instant. **Last updated** is the reading's own
   time. With [change filtering](metrics.md#save-only-changes), an unchanged
   version can predate the entire period.
-- **Last updated** under **Metrics source** tracks [dashboard refreshes](#refresh-cadence).
+- **Last updated** in the page header tracks [dashboard refreshes](#refresh-cadence).
   If a row says **Unavailable**, other rows can still load, but the table's
   last successful refresh time stays unchanged. `yama-web` also marks a row
   **Unavailable** if its `/latest` response body exceeds 32 MiB, even when
@@ -85,7 +94,8 @@ On the dashboard it can grow as tall as a chart with its legend closed.
 In a separate tab it can use the available window height. Scroll inside
 longer tables to see more rows while the column headings stay in view.
 
-Click or tap **Role** under **Metric**, or focus it and press **Enter**.
+Click or tap **Role** or the history icon beside it under **Metric**.
+With a keyboard, focus the metric and press **Enter** or **Space**.
 The **Metric history** drawer opens on the right. Select **i** beside the
 label to see the original name, `server_role`. Compare **At start** and
 **At end** with **Stored readings**. Both ends can say `Replica` even if
@@ -100,9 +110,9 @@ history only when you open the drawer or change pages.
 
 The drawer keeps the exact period it opened with, even if the table's
 rolling range advances. Use **Close history**, press **Escape** or click
-outside, then reopen the metric for the refreshed period. A verified
-[source change](dashboard.md#source-context-and-shared-links) clears the
-old readings and closes the drawer.
+outside to return focus to the metric. Reopen it for the refreshed period.
+A verified [source change](dashboard.md#source-context-and-shared-links)
+clears the old readings and closes the drawer.
 
 | Drawer message | What to check |
 | --- | --- |
@@ -235,6 +245,10 @@ Refresh requests for named graphs fetch only the visible series, while
 dynamic graphs fetch complete family snapshots. Edits to calendar fields enter
 the link when you select **Apply**.
 
+Use **Dashboard** in the header to take the current panel settings back to
+the same agent's dashboard in this tab. A focused zoom and its **Reset**
+target apply only to this panel. Other open tabs keep their own settings.
+
 ## Chart units
 
 A configured chart unit, such as `%` or `calls/second`, reads from bottom to top
@@ -246,9 +260,10 @@ rate suffixes, tooltips, legends and thresholds keep their usual formatting.
 
 Select the inward-arrows button labeled **Compact Y-axis labels** in a
 panel header to shorten its Y-axis captions with suffixes such as **K**
-for thousands and **M** for millions. An orange border shows when compact
-labels are active. The control defaults to off and changes the captions
-immediately without fetching metric data. Tooltips and legends keep full
+for thousands and **M** for millions. A shaded background and outline
+show when compact labels are active. The control defaults to off and
+changes the captions immediately without fetching metric data.
+Tooltips and legends keep full
 decimal values. The selected time range, original readings and legend
 summaries stay the same.
 
@@ -264,9 +279,13 @@ their URLs. Graph YAML requires no changes.
 
 ## Series visibility
 
-Click anywhere on the divider with the downward chevron below a plot to
-open its legend. Click again to close it. You can also focus the divider
-and press **Enter** or **Space**. Each dashboard panel remembers this
+The row below a dashboard plot shows the selected series in legend order
+with their colors. If the names need more room, a count such as **+3**
+shows how many are omitted. Widening the panel can reveal more names.
+
+Select anywhere on this row, including a colored key or the chevron, to
+open the full legend. Select it again to close it. You can also focus
+the row and press **Enter** or **Space**. Each dashboard panel remembers this
 choice through refreshes, range changes, zoom and **Reset**. Reloading
 the dashboard closes all legends. Opening or closing a legend leaves the
 series selection and shared link unchanged.
@@ -315,7 +334,7 @@ The band must span at least eight screen pixels inside the plot.
 In the [sandbox dashboard](../sandbox/graphs.yaml), select 14:05 to 14:12
 on **Transaction Rate**. Compare sessions and waits over those seven
 minutes. Open **Vacuum** to see the same period on **Dead Tuples**, even
-if its previous range was **Last 24h**. The **Server State** table shows
+if its previous range was **24h**. The **Server State** table shows
 the latest readings through 14:12. Open a row to
 [inspect its history](#inspect-metric-history) from 14:05 to 14:12.
 
@@ -334,9 +353,9 @@ categories wait until you open them.
   If a calendar draft was open before that drag, Reset also brings it back
   on the same page. Reloading the page clears unsaved drafts.
 - **Change the dashboard period** by choosing a preset or applying a valid
-  **Custom period**. Either ends zoom and restores individual overrides.
+  custom period. Either ends zoom and restores individual overrides.
   Dragging with the calendar open updates its fields in place. If the
-  calendar is closed, choose **Custom period** to see the interval and
+  calendar is closed, choose **Custom** to see the interval and
   pause polling. Editing one endpoint keeps the other's exact time.
   A preset hides the calendar and keeps the draft for the next time
   you open it.
@@ -356,8 +375,10 @@ period without readings shows a no-data message.
 
 ## Refresh cadence
 
-Choose Off, 5s, 10s, 30s, 1m or 5m, or enter a custom whole minute/hour
-interval such as `15m` or `2h` (one minute through 24 hours).
+In the **Auto-refresh** repeat menu, choose Off, 5s, 10s, 30s, 1m or 5m.
+Choose **Custom** to enter a whole number of minutes or hours such as
+`15m` or `2h` (one minute through 24 hours). An invalid entry shows
+an error and restores the configured interval.
 `?refresh=30s` shares the cadence. Without a valid URL cadence, the dashboard
 uses `refresh.interval` from `webui.yaml`. The interval defaults to `5s` when
 the config omits it. Cadence changes replace the current history entry.
@@ -369,16 +390,16 @@ manual and scheduled updates refresh ungrouped panels and panels in open
 categories. A standalone tab refreshes only its own panel. Relative ranges
 advance to the current time and fixed ranges retain their bounds.
 
-When you select **Refresh**, centered arrows replace the label until the
+When you select **Refresh**, the arrows stay highlighted until the
 connectivity check and all requested panels finish, even if a request
-fails. Scheduled updates leave the label visible. The arrows on **Refresh**
-and the calendar's **Apply** button rotate unless your device requests
-reduced motion.
+fails. Scheduled updates leave the icon unchanged. The arrows on **Refresh**
+and the calendar's **Apply** button rotate while loading unless your device
+requests reduced motion.
 
-On the dashboard and standalone panel, **Last updated** appears below
-the database address in **Metrics source**. It shows the oldest successful
-update among the displayed panels in your browser's timezone. After
-**Hide All**, it still tracks ungrouped panels. A dash means all configured
+On the dashboard and standalone panel, **Last updated** follows the
+refresh menu. Open **Connection details** for the full date and timezone.
+The time shows the oldest successful update among the displayed panels.
+After **Hide All**, it still tracks ungrouped panels. A dash means all configured
 panels are in closed categories. **Awaiting data** means at least one
 visible panel has yet to load successfully. Pausing preserves each panel's
 update time.

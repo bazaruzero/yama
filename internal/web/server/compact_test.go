@@ -84,8 +84,11 @@ func TestCompactAxisHTTPView(t *testing.T) {
 			page := get(t, ts.URL+"/"+query)
 			assertRequests()
 			firstPanel, _, _ := strings.Cut(page, `<section class="panel" data-panel="Other">`)
-			if !strings.Contains(firstPanel, `class="compact-toggle" aria-pressed="`+strconv.FormatBool(tc.active)+`"`) {
-				t.Error("panel lost compact setting before expansion")
+			control := regexp.MustCompile(`<button[^>]*class="compact-toggle"[^>]*>`).FindString(firstPanel)
+			for _, attr := range []string{`aria-pressed="` + strconv.FormatBool(tc.active) + `"`, `aria-label="Compact Y-axis labels for ` + name + `"`, `title="Compact Y-axis labels"`} {
+				if !strings.Contains(control, attr) {
+					t.Errorf("compact button before expansion missing %q in %q", attr, control)
+				}
 			}
 			getPanelBody(t, ts.URL, page, "Other")
 			assertRequests(other)

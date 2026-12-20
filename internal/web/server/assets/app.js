@@ -21,7 +21,9 @@
   const dashboardReset = document.getElementById("dashboard-reset");
   let dashboardZoom = dashboard?.dataset.zoomFrom ?
     {from: dashboard.dataset.zoomFrom, to: dashboard.dataset.zoomTo} : null;
-  const chartPath = (dashboard?.dataset.prefix || "") + "/chart";
+  const dashboardPath = (dashboard?.dataset.prefix || "") + "/";
+  const chartPath = dashboardPath + "chart";
+  const dashboardLink = document.getElementById("dashboard-link");
   const sourceId = dashboard?.dataset.sourceId || "";
   const tables = document.querySelector(".panel[data-table]") ?
     window.YamaTable({dashboard, sourceId, readingTime, sourceConflict}) : null;
@@ -47,11 +49,11 @@
     clear();
     for (const body of document.querySelectorAll(".panel-body")) discardSelection(body);
     for (const tooltip of document.querySelectorAll(".chart-tooltip")) tooltip.hidden = true;
-    for (const link of document.querySelectorAll(".chart-open")) link.hidden = true;
+    for (const link of document.querySelectorAll(".chart-open, #dashboard-link")) link.hidden = true;
     document.getElementById("metrics-source").textContent = "Unavailable";
-    const stamp = document.querySelector("#last-updated time");
-    stamp.removeAttribute("datetime");
-    stamp.textContent = "Awaiting data";
+    document.getElementById("connection-source").textContent = "Unavailable";
+    document.getElementById("connection-details").hidePopover?.();
+    showUpdate(null, "Awaiting data");
     for (const target of document.querySelectorAll(".panel-body, #banner")) htmx.trigger(target, "htmx:abort");
   }
 
@@ -582,6 +584,33 @@
     replacement?.focus({preventScroll: true});
   }
 
+  // Observe the persistent body, never a button replaced by a redraw.
+  const legendResize = new ResizeObserver(entries => {
+    for (const {target} of entries) fitLegend(target);
+  });
+
+  function fitLegend(body) {
+    const keys = body.querySelector(".legend-keys");
+    if (!keys?.childElementCount || !body.clientWidth) return;
+    const count = body.querySelector(".legend-count");
+    const labels = Array.from(keys.children);
+    count.hidden = true;
+    for (const key of labels) key.hidden = false;
+
+    // Try the full row before reserving space for a count. The available
+    // width already excludes the chevron and adapts to the count's digits.
+    const edge = keys.getBoundingClientRect().right;
+    let shown = labels.findIndex(key => key.getBoundingClientRect().right > edge);
+    if (shown < 0) return;
+    count.hidden = false;
+    for (;;) {
+      count.textContent = "+" + (labels.length - shown);
+      if (!shown || labels[shown - 1].getBoundingClientRect().right <= keys.getBoundingClientRect().right) break;
+      shown--;
+    }
+    for (const key of labels.slice(shown)) key.hidden = true;
+  }
+
   // Both server fragments and local redraws supply the same labeled statistics.
   // Use their formatted strings directly, including rate units and exact decimals.
   function prepareLegend(panel, body) {
@@ -624,7 +653,25 @@
     toggle.className = "legend-toggle";
     toggle.setAttribute("aria-label", panel.dataset.panel + " legend");
     toggle.setAttribute("aria-controls", legend.id);
-    toggle.append(document.createElement("span"));
+    const keys = document.createElement("span");
+    keys.className = "legend-keys";
+    keys.setAttribute("aria-hidden", "true");
+    for (const chip of chips) {
+      if (chip.querySelector('button[aria-pressed="false"]')) continue;
+      const key = document.createElement("span");
+      key.className = "legend-key";
+      key.style.setProperty("--series-color", chip.style.getPropertyValue("--series-color"));
+      key.textContent = legendLabel(chip);
+      keys.append(key);
+    }
+    const count = document.createElement("span");
+    count.className = "legend-count";
+    count.setAttribute("aria-hidden", "true");
+    count.hidden = true;
+    const chevron = document.createElement("span");
+    chevron.className = "legend-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    toggle.append(keys, count, chevron);
     function update() {
       legend.hidden = !panel.hasAttribute("data-legend-open");
       toggle.setAttribute("aria-expanded", String(!legend.hidden));
@@ -635,6 +682,8 @@
     });
     update();
     legend.before(toggle);
+    fitLegend(body);
+    legendResize.observe(body);
   }
 
   function refreshPlot(body) {
@@ -756,11 +805,12 @@
     return !filter || filter.keys.has(name) === (filter.mode === "include");
   }
 
-  function chartLink(panel, current) {
+  function panelViewLink(path, panel, current) {
     const name = panel.dataset.panel;
     const prefix = "p." + name + ".";
     const keys = [...rangeKeys, "refresh", "source", prefix + "series", compactKey(name)];
-    const fields = [new URLSearchParams({panel: name}).toString()];
+    const fields = [];
+    if (path === chartPath) fields.push(new URLSearchParams({panel: name}).toString());
     if (dashboardZoom) {
       // A standalone tab owns a local zoom and one local Reset destination.
       const saved = panel.querySelector(".panel-range").dataset.baseRange;
@@ -782,14 +832,15 @@
       const filter = readDynamicFilter(panel, current);
       if (filter) fields.push(filter.field);
     }
-    return chartPath + "?" + fields.join("&");
+    return path + "?" + fields.join("&");
   }
 
   function updateChartLinks() {
     if (!sourceId || suspended) return;
     const current = viewQueryFields();
     for (const panel of document.querySelectorAll(".panel[data-panel]")) {
-      panel.querySelector(".chart-open").href = chartLink(panel, current);
+      panel.querySelector(".chart-open").href = panelViewLink(chartPath, panel, current);
+      if (dashboardLink) dashboardLink.href = panelViewLink(dashboardPath, panel, current);
     }
   }
 
@@ -874,6 +925,7 @@
     root.insertBefore(message, root.querySelector(".legend"));
     message.textContent = "Selection is too large to share";
     addDynamicShowAll(root);
+    fitLegend(body);
   }
 
   function editDynamicFilter(panel, selection) {
@@ -890,7 +942,7 @@
       url.searchParams.set(key, value);
       const fields = editedViewFields(url, [key]);
       const target = url.pathname + "?" + fields.join("&");
-      if (utf8.encode(target).length > maxRequestTargetBytes || utf8.encode(chartLink(panel, fields)).length > maxRequestTargetBytes) {
+      if (utf8.encode(target).length > maxRequestTargetBytes || utf8.encode(panelViewLink(chartPath, panel, fields)).length > maxRequestTargetBytes) {
         return showDynamicShareWarning(body);
       }
     }
@@ -1110,7 +1162,7 @@
         rememberPanelFocus(body);
         clearReadings(body);
         // Preserve the table's scroll and focus until the next snapshot arrives.
-        if (panel.hasAttribute("data-table")) panel.querySelector(".table-cutoff").hidden = true;
+        if (panel.hasAttribute("data-table")) tables.updateDetails(panel);
       }
       redrawPanel(panel, button);
     }
@@ -1351,7 +1403,10 @@
       const category = grid.closest(".category");
       alignHeaders(grid);
       function sync() {
-        if (button) button.textContent = allOpen() ? "Hide All" : "Show All";
+        if (button) {
+          button.title = allOpen() ? "Hide All" : "Show All";
+          button.setAttribute("aria-label", button.title);
+        }
         for (const body of grid.querySelectorAll(".panel-body")) {
           if (!displayed(body)) closePanel(body);
           else if (suspended || (!category && !sourceId)) panelMessage(body, false);
@@ -1370,6 +1425,49 @@
     });
   }
 
+  function setupHeader() {
+    const header = dashboard.querySelector(".dashboard-header");
+    const values = header.querySelectorAll(".agent-id, #metrics-source");
+    const details = document.getElementById("connection-details");
+    const info = document.getElementById("connection-info");
+    details.addEventListener("beforetoggle", event => {
+      if (event.newState !== "open") return;
+      const anchor = info.getBoundingClientRect();
+      details.style.left = "clamp(8px, " + (anchor.right - 240) + "px, 100% - 22rem - 8px)";
+      details.style.top = Math.min(innerHeight * 0.3, anchor.bottom + 8) + "px";
+      details.style.translate = "none";
+    });
+
+    // Try the two smaller type sizes before giving a long address its own row.
+    const narrow = matchMedia("(max-width: 48rem)");
+    const fit = new ResizeObserver(() => {
+      for (const size of ["normal", "small", "compact"]) {
+        header.dataset.fit = size;
+        const lines = Math.max(...Array.from(values, el => el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight)));
+        if (lines <= 1.1) break;
+        if (size === "compact" && lines > 2.1 && !narrow.matches) header.dataset.fit = "wrap";
+      }
+      document.documentElement.style.setProperty("--bar-height", header.offsetHeight + "px");
+    });
+    fit.observe(header);
+    fit.observe(header.querySelector(".dashboard-actions"));
+  }
+
+  function showUpdate(time, placeholder) {
+    const stamp = document.querySelector("#last-updated time");
+    const full = document.querySelector("#connection-details time");
+    if (time) {
+      stamp.dateTime = full.dateTime = time;
+      full.textContent = readingTime(time).replace(/\.\d+ UTC/, " UTC");
+      stamp.textContent = full.textContent.slice(11, 19);
+    } else {
+      for (const field of [stamp, full]) {
+        field.removeAttribute("datetime");
+        field.textContent = placeholder;
+      }
+    }
+  }
+
   function setupRefresh() {
     const dashboard = document.getElementById("dashboard");
     if (!dashboard) return;
@@ -1378,8 +1476,6 @@
     const form = document.getElementById("custom-refresh");
     const input = document.getElementById("custom-cadence");
     const feedback = document.getElementById("refresh-feedback");
-    const status = document.getElementById("last-updated");
-    const stamp = status.querySelector("time");
     const bodies = Array.from(dashboard.querySelectorAll(".panel-body"));
     const defaultValue = dashboard.dataset.defaultRefresh;
     const defaultSeconds = Number(dashboard.dataset.defaultSeconds);
@@ -1418,20 +1514,10 @@
       for (const body of bodies) {
         if (!displayed(body)) continue;
         const time = body.dataset.lastSuccess;
-        if (!time) {
-          stamp.removeAttribute("datetime");
-          stamp.textContent = "Awaiting data";
-          return;
-        }
+        if (!time) return showUpdate(null, "Awaiting data");
         if (!earliest || epochNanos(time) < epochNanos(earliest)) earliest = time;
       }
-      if (!earliest) {
-        stamp.removeAttribute("datetime");
-        stamp.textContent = bodies.length ? "—" : "No panels";
-        return;
-      }
-      stamp.dateTime = earliest;
-      stamp.textContent = readingTime(earliest).replace(/\.\d+ UTC/, " UTC");
+      showUpdate(earliest, bodies.length ? "—" : "No panels");
     }
     bodies.forEach(recordSuccess);
     updateStatus();
@@ -1508,6 +1594,11 @@
 
   function applyRangeChange(url, editedKeys, {panel, unchanged, button} = {}) {
     if (suspended) return;
+    if (!panel) {
+      for (const option of dashboard.querySelectorAll('.panel-range option[value="inherit"]')) {
+        option.textContent = "Dashboard · " + (appliedSelection === "fixed" ? "Fixed" : appliedSelection);
+      }
+    }
     if (dashboardZoom && !panel) return applyDashboardZoom(null, url, {changeBase: true, button});
     writeViewHistory(url, editedKeys);
     const panels = panel ? [panel] : document.querySelectorAll(".panel");
@@ -1707,6 +1798,7 @@
       if (value === "custom") {
         pauseRefresh();
         openForm();
+        form.scrollIntoView({block: "nearest"});
         return;
       }
       if (!dashboardZoom) {
@@ -1769,6 +1861,7 @@
     const link = panel.querySelector(".chart-open");
     panel.dataset.panel = new URLSearchParams(link.search).get("panel");
   }
+  setupHeader();
   const calendar = setupAbsoluteRange(setupRefresh());
   if (sourceId) {
     const url = new URL(location.href);

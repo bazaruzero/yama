@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,16 +94,17 @@ func TestTableOverviewAndFocusedView(t *testing.T) {
 		}
 		for _, want := range []string{
 			`data-from="` + tableFrom + `"`, `data-to="` + tableTo + `"`, `data-updated-at="`,
-			`>Metric</th>`, `>Value</th>`, `>Last Updated</th>`, `datetime="2025-01-01T00:00:00Z"`,
+			`>Metric</th>`, `>Value</th>`, `>Last updated</th>`, `datetime="2025-01-01T00:00:00Z"`,
+			`aria-label="View history for &lt;Role&gt; &amp; version"`,
 			`title="db.&lt;role&gt;/A"`, `>&lt;Role&gt; &amp; version</span>`, `> &lt;server&gt; &amp; SECRET </td>`,
 			`>db.version</span>`, `>db.count</span>`, `>0</td>`, `class="table-empty"`, `class="table-missing"`,
 		} {
 			if !strings.Contains(body, want) {
-				t.Errorf("missing %s in %s", want, body)
+				t.Errorf("missing %s in %s", want, path)
 			}
 		}
-		if strings.Count(body, `aria-haspopup="dialog"`) != 4 {
-			t.Error("expected four history triggers")
+		if strings.Count(body, `aria-haspopup="dialog"`) != 4 || strings.Count(body, `aria-controls="metric-history"`) != 4 {
+			t.Error("expected four history triggers pointing to the history drawer")
 		}
 		last := -1
 		for _, id := range []string{"db.%3Crole%3E%2FA", "db.version", "db.count", "db.unknown"} {
@@ -117,6 +119,54 @@ func TestTableOverviewAndFocusedView(t *testing.T) {
 				t.Errorf("unexpected %q in table", bad)
 			}
 		}
+	}
+}
+
+func TestTableDetails(t *testing.T) {
+	const description = "Inspect <state>\nRole & version"
+	const escaped = "Inspect &lt;state&gt;\nRole &amp; version"
+	for _, tc := range []struct {
+		name, path, text string
+		snapshot, hidden bool
+	}{
+		{"dashboard with description", "/?", description, false, false},
+		{"dashboard awaiting data", "/?", " \t\n", false, true},
+		{"standalone with description", "/chart?panel=State&", description, true, false},
+		{"standalone cutoff only", "/chart?panel=State&", "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := config.Graph{Name: "State", Table: true, Description: tc.text, Metric: config.MetricList{"role"}}
+			ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, tableReading)
+			}, []config.Graph{g})
+			page := get(t, ts.URL+tc.path+tableBounds)
+			_, header, _ := strings.Cut(page, `<h2>State</h2>`)
+			header, _, _ = strings.Cut(header, `<div class="panel-controls">`)
+			trigger, popup, ok := strings.Cut(header, `class="panel-description-popup"`)
+			if !ok || strings.Count(header, `class="panel-description-button"`) != 1 ||
+				!strings.Contains(trigger, `aria-label="Details for State"`) || !strings.Contains(trigger, `>i</span>`) ||
+				strings.Contains(trigger, "<time") || strings.Contains(header, "<svg") {
+				t.Fatalf("expected one information button next to the title, got %s", header)
+			}
+			if strings.Contains(trigger, `class="panel-description" hidden`) != tc.hidden {
+				t.Errorf("details should be hidden only while both the snapshot and description are absent: %s", trigger)
+			}
+			match := regexp.MustCompile(`aria-controls="([^"]+)"`).FindStringSubmatch(trigger)
+			if match == nil || !strings.Contains(popup, `id="`+match[1]+`"`) || strings.Count(page, `id="`+match[1]+`"`) != 1 {
+				t.Errorf("expected a single associated details popup: %s", header)
+			}
+			if tc.snapshot {
+				stamp := `<strong>As of</strong> <time datetime="` + tableTo + `" title="` + tableTo + `">` + tableTo + `</time>`
+				if !strings.Contains(popup, stamp) || strings.Count(header, "<time") != 1 {
+					t.Errorf("expected the exact server-rendered cutoff in the popup: %s", popup)
+				}
+			} else if strings.Contains(popup, "<time") {
+				t.Errorf("no cutoff before the first snapshot: %s", popup)
+			}
+			if tc.text == description && strings.Index(popup, escaped) <= strings.Index(popup, "As of") {
+				t.Errorf("expected escaped multiline text below the cutoff: %s", popup)
+			}
+		})
 	}
 }
 

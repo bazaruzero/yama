@@ -3,7 +3,7 @@ package logo
 
 import _ "embed"
 
-// SVG is the approved YAMA logo with the full product name.
+// SVG is the YAMA chart and wordmark for the graphite header.
 //
 //go:embed yama.svg
 var SVG string

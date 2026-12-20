@@ -22,8 +22,8 @@ func TestDashboardAbsoluteRangeControls(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			page := get(t, ts.URL+"/"+tc.query)
 			dashboardRange := regexp.MustCompile(`(?s)<select\b[^>]*id="dashboard-range"[^>]*>.*?</select>`).FindString(page)
-			if !regexp.MustCompile(`>Last 24h</option>\s*<option value="custom">Custom period</option>\s*</select>`).MatchString(dashboardRange) {
-				t.Error("dashboard range must end with the enabled Custom period action after Last 24h")
+			if !regexp.MustCompile(`>24h</option>\s*<option value="custom">Custom</option>\s*</select>`).MatchString(dashboardRange) {
+				t.Error("dashboard range must end with the enabled Custom action after 24h")
 			}
 			panelRange := regexp.MustCompile(`(?s)<select\b[^>]*class="panel-range"[^>]*>.*?</select>`).FindString(page)
 			if panelRange == "" || strings.Contains(panelRange, `value="custom"`) {

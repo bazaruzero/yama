@@ -32,7 +32,6 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
       const header = panel.querySelector(".panel-header").cloneNode(true);
       header.style.removeProperty("--header-gap");
       header.querySelector(".panel-description-popup")?.remove();
-      header.querySelector(".table-cutoff")?.remove();
       probe.append(header);
     }
     grid.append(probe);
@@ -102,14 +101,22 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
     return new URLSearchParams("metric=" + button.dataset.metric).get("metric");
   }
 
+  function updateDetails(panel, snapshot) {
+    const details = panel.querySelector(".panel-description");
+    const cutoff = details.querySelector(".table-cutoff");
+    cutoff.querySelector("time")?.remove();
+    if (snapshot) cutoff.append(localize(document.createElement("time"), snapshot.dataset.to, "cutoff"));
+    cutoff.hidden = !snapshot;
+    details.hidden = !snapshot && !details.querySelector(".table-description");
+    details.dispatchEvent(new Event("detailschange"));
+  }
+
   function restore(body) {
     const position = positions.get(body);
     positions.delete(body);
     const snapshot = body.querySelector(".table-window");
-    const cutoff = body.closest(".panel").querySelector(".table-cutoff");
-    cutoff.hidden = !snapshot;
+    updateDetails(body.closest(".panel"), snapshot);
     if (!snapshot) return;
-    localize(cutoff.querySelector("time"), snapshot.dataset.to, "cutoff");
     for (const time of snapshot.querySelectorAll(".table-updated time")) localize(time, time.dateTime);
     let focus;
     for (const button of snapshot.querySelectorAll(".table-history")) {
@@ -269,5 +276,5 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
   });
   window.addEventListener("pagehide", dismiss);
 
-  return {layout, remember, restore, dismiss};
+  return {layout, remember, restore, updateDetails, dismiss};
 };

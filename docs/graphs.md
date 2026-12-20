@@ -51,7 +51,7 @@ Charts use the fields below. [Tables](#metric-tables) use only `name`,
 | `name` | Required panel title, unique across the file |
 | `format` | `chart` (default) or `table` |
 | `category` | Optional category name or Boolean `false` for an [ungrouped panel](#panel-placement). Omit for `Default`. |
-| `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. |
+| `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. Tables also show the **As of** cutoff there, even without a description. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name in place of `metric` on a chart |
 | `unit` | Optional chart-wide string, such as `"%"` or `"calls/second"`, shown beside the Y axis. Omit it or use a blank string to leave the axis unlabeled. |

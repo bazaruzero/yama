@@ -17,6 +17,7 @@ documentation. Detailed reference material SHALL live in Markdown under
 
 - **WHEN** a reader opens the repository home page
 - **THEN** the compact YAMA logo serves as the page heading and the product description follows it directly
+- **AND** the heading SHALL show the A5 chart, YAMA and the expansion Yet Another Monitoring Agent with colors suited to the reader’s light or dark theme
 - **AND** the logo's alternative text gives the full project name when images are unavailable
 
 #### Scenario: Check collection without the dashboard

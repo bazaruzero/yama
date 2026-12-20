@@ -246,12 +246,13 @@ func TestSourceHeaderRoles(t *testing.T) {
 	}
 	port := strconv.Itoa(ts.Listener.Addr().(*net.TCPAddr).Port)
 	webEndpoint := html.EscapeString(net.JoinHostPort(host, port))
-	contextMarkup := regexp.MustCompile(`(?s)<dl class="deployment-context"[^>]*>(.*?)</dl>`)
-	roleMarkup := regexp.MustCompile(`(?s)<dt>\s*(?:<svg\b.*?</svg>\s*)?([^<]+?)\s*</dt>\s*<dd[^>]*>([^<]*)</dd>`)
+	contextMarkup := regexp.MustCompile(`(?s)<dl id="connection-details"[^>]*>(.*?)</dl>`)
+	roleMarkup := regexp.MustCompile(`(?s)<dt>([^<]+)</dt>\s*<dd[^>]*>(?:<time>)?([^<]*)(?:</time>)?</dd>`)
 	roles := []struct{ label, endpointPattern string }{
+		{"Agent", `127\.0\.0\.1:[0-9]+`},
 		{"Metrics source", regexp.QuoteMeta(`[2001:db8::5]:5432/metrics/&lt;&amp;&gt;`)},
 		{"Web UI", regexp.QuoteMeta(webEndpoint)},
-		{"Agent", `127\.0\.0\.1:[0-9]+`},
+		{"Last updated", `—|Awaiting data`},
 	}
 	for _, path := range []string{"/", "/chart?panel=A&p.A.compact=1"} {
 		req, err := http.NewRequest(http.MethodGet, ts.URL+path, nil)
@@ -275,6 +276,11 @@ func TestSourceHeaderRoles(t *testing.T) {
 			t.Fatalf("GET %s: status = %d, want 200", path, resp.StatusCode)
 		}
 		page := string(body)
+		for _, want := range []string{`href="/">Agents</a>`, `id="metrics-source"`, `popovertarget="connection-details"`, `aria-label="Connection details"`} {
+			if !strings.Contains(page, want) {
+				t.Errorf("GET %s: missing %s", path, want)
+			}
+		}
 		rows := roleMarkup.FindAllStringSubmatch(contextMarkup.FindString(page), -1)
 		if len(rows) != len(roles) {
 			t.Fatalf("GET %s: found %d deployment rows, want %d", path, len(rows), len(roles))

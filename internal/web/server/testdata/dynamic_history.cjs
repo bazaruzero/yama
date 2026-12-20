@@ -164,7 +164,7 @@ async function checkTable(graph) {
   }), 'five aligned cells per row with readable, right-aligned statistics');
 }
 
-test('dashboard dividers disclose each legend independently without changing the view', async t => {
+test('dashboard summaries disclose each legend independently without changing the view', async t => {
   const engine = await launch(t, family, {graphsYAML: `graphs:
   - name: Wait activity
     family: wait_activity
@@ -182,23 +182,24 @@ test('dashboard dividers disclose each legend independently without changing the
   assert.equal(await page.locator('.legend').count(), 3);
   assert.deepEqual(await expanded(), [], 'all dashboard legends start collapsed');
   assert.equal(await page.locator('[data-panel="Absent"] .legend-toggle').count(), 0);
-  for (const name of ['Wait activity', 'Total', 'Totals']) {
+  for (const [name, keys] of [['Wait activity', ['CPU', 'IO', 'Lock']], ['Total', ['total']], ['Totals', ['total', 'balance']]]) {
     const control = toggle(name);
     assert.equal(await control.getAttribute('aria-expanded'), 'false');
-    assert.equal(await control.innerText(), '');
+    assert.deepEqual(await control.locator('.legend-key:visible').allTextContents(), keys);
+    assert.equal(await control.locator('button, a, [tabindex]').count(), 0);
     assert.ok(await control.evaluate(button =>
       document.getElementById(button.getAttribute('aria-controls')) === button.closest('.panel').querySelector('.legend') &&
-      button.offsetWidth === button.closest('.panel-body').offsetWidth));
+      Math.abs(button.offsetWidth - button.closest('.panel').offsetWidth) <= 1));
   }
   const state = () => page.evaluate(() => [location.href, history.length, ...Array.from(document.querySelectorAll('.chart-open'), a => a.href)]);
   const before = await state(), plots = await observations(page), requests = [];
   page.on('request', request => requests.push(request.url()));
   const dynamic = toggle('Wait activity');
-  const chevron = () => dynamic.locator('span').evaluate(arrow => {
+  const chevron = () => dynamic.locator('.legend-chevron').evaluate(arrow => {
     const box = arrow.getBoundingClientRect(), divider = arrow.parentElement.getBoundingClientRect();
     const style = getComputedStyle(arrow);
     if (!box.width || !box.height || !parseFloat(style.borderBottomWidth) || !parseFloat(style.borderRightWidth) ||
-        Math.abs(box.left + box.width / 2 - divider.left - divider.width / 2) > 1) return null;
+        divider.right - box.right > 34 || box.right > divider.right) return null;
     // The two painted borders meet at the bottom right before rotation.
     const tip = new DOMPoint(1, 1).matrixTransform(new DOMMatrix(style.transform));
     if (Math.abs(tip.x) > 0.01) return null;
@@ -221,7 +222,7 @@ test('dashboard dividers disclose each legend independently without changing the
   await chip(page, 'CPU').focus();
   assert.ok(await dynamic.evaluate(button => document.activeElement === button), 'hidden rows cannot receive focus');
   assert.deepEqual(await expanded(), ['Total']);
-  await toggle('Totals').tap();
+  await toggle('Totals').locator('.legend-key').last().tap();
   await checkTable(multi);
   assert.deepEqual(await multi.locator('button[data-series="balance"] > *').allTextContents(), ['balance', '-1.25', '-2', '-1.25', '-1.63']);
   assert.deepEqual(await state(), before);
@@ -231,6 +232,66 @@ test('dashboard dividers disclose each legend independently without changing the
   await showGraphs(page);
   assert.equal(await page.locator('.legend').count(), 3);
   assert.deepEqual(await expanded(), []);
+});
+
+test('a single oversized key keeps its count, chevron and disclosure across resize and refresh', async t => {
+  const name = '<not markup> ' + 'oversized_'.repeat(10);
+  fixture.useSnapshots([snapshot(times[2], [[name, 12]])]);
+  const page = await open(t, view, {viewport: {width: 320, height: 900}});
+  const toggle = divider(page);
+  const initial = await observations(page), url = page.url(), reads = dynamicRequests().length;
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await toggle.innerText(), '+1');
+  assert.equal(await toggle.getByRole('button').count(), 0);
+  await toggle.press('Enter');
+  assert.equal(await chip(page, name).locator('.legend-name').textContent(), name);
+  for (const width of [1920, 320]) {
+    await page.setViewportSize({width, height: 900});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await toggle.innerText(), width === 320 ? '+1' : name);
+    assert.ok(await toggle.locator('.legend-chevron').isVisible());
+    assert.ok(await toggle.evaluate(el => el === document.activeElement && el.scrollWidth <= el.clientWidth));
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(await observations(page), initial);
+    assert.equal(page.url(), url);
+    assert.equal(dynamicRequests().length, reads);
+  }
+  await fetchPanel(page, () => page.locator('#refresh-now').evaluate(button => button.click()));
+  assert.ok(await toggle.evaluate(el => el === document.activeElement));
+  assert.equal(await toggle.innerText(), '+1');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(await observations(page), initial);
+  await toggle.press('Space');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+});
+
+test('the legend fits a prefix of whole ordered keys before the count and chevron', async t => {
+  const names = Array.from({length: 16}, (_, i) => 'category_' + String(i).padStart(2, '0'));
+  fixture.useSnapshots([snapshot(times[0], names.map(key => [key, 1]))]);
+  const page = await open(t);
+  const toggle = divider(page), reads = dynamicRequests().length;
+  let shown = 0;
+  for (const width of [320, 935, 1920]) {
+    await page.setViewportSize({width, height: 900});
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const visible = await toggle.locator('.legend-key:visible').allTextContents();
+    assert.ok(visible.length > shown && visible.length < names.length);
+    shown = visible.length;
+    assert.deepEqual(visible, names.slice(0, shown));
+    assert.equal(await toggle.locator('.legend-count').innerText(), '+' + (names.length - shown));
+    assert.ok(await toggle.evaluate(button => {
+      const items = [...button.querySelectorAll('.legend-key, .legend-count, .legend-chevron')].filter(n => n.offsetWidth);
+      const bounds = button.getBoundingClientRect();
+      return items.every((el, i) => {
+        const box = el.getBoundingClientRect();
+        return el.scrollWidth <= el.clientWidth && box.top >= bounds.top && box.bottom <= bounds.bottom &&
+          box.left >= (i ? items[i-1].getBoundingClientRect().right : bounds.left) && box.right <= bounds.right;
+      });
+    }));
+  }
+  assert.deepEqual(await selected(page), names);
+  assert.equal(dynamicRequests().length, reads);
 });
 
 test('the standalone table stays open and preserves long names and precision at phone width', async t => {
@@ -1204,7 +1265,7 @@ test('keyboard isolation and modifier toggles preserve exact identities as categ
   assert.equal(target.searchParams.get('source'), first.source_id);
   assert.equal(target.searchParams.has('p.Total.compact'), false);
   await divider(page).click();
-  assert.equal(await divider(page).innerText(), '');
+  assert.deepEqual(await divider(page).locator('.legend-key:visible').allTextContents(), [unusual]);
   assert.equal(await category.isVisible(), false);
   const opened = page.context().waitForEvent('page');
   await link(page).click();
@@ -1213,7 +1274,12 @@ test('keyboard isolation and modifier toggles preserve exact identities as categ
   assert.deepEqual(await selected(focused), [unusual]);
   await checkTable(panel(focused));
   assert.equal(await divider(focused).count(), 0);
+  const back = focused.getByRole('link', {name: 'Dashboard', exact: true});
+  assert.equal(await back.count(), 1);
+  const returned = async () => new URL(await back.getAttribute('href'), fixture.origin).searchParams;
+  assert.equal((await returned()).get(field), filter('include', [unusual]));
   await chip(focused, unusual).press('Space');
+  assert.equal((await returned()).has(field), false);
   assert.equal(params(focused).has(field), false);
   assert.equal(params(page).get(field), filter('include', [unusual]));
   await focused.close();
@@ -1237,6 +1303,7 @@ test('keyboard isolation and modifier toggles preserve exact identities as categ
   fixture.useSnapshots([snapshot(times[4], [['CPU', 7], ['Later', 4]])]);
   await fetchPanel(page, () => refresh(page));
   assert.deepEqual(await selected(page), ['Later']);
+  assert.equal(await divider(page).innerText(), 'Later');
   fixture.useSnapshots([snapshot(times[4], [['CPU', 7], ['Lock', 4]])]);
   await fetchPanel(page, () => refresh(page));
   assert.deepEqual(await selected(page), []);
@@ -1629,6 +1696,19 @@ test('family lines retain recorded values and gaps after a local zoom', async t 
   assert.deepEqual(await lineGeometry(page), isolated);
   await chip(page, 'monitoring').click();
   assert.deepEqual(await lineGeometry(page), expected);
+});
+
+test('dynamic history includes both exact bounds and excludes neighboring submillisecond samples', async t => {
+  const rows = ['400', '40000003', '405', '405000001'].map((fraction, index) =>
+    snapshot('2026-01-01T00:00:00.' + fraction + 'Z', [['CPU', index + 1]]));
+  fixture.useSnapshots(rows);
+  const page = await open(t, '/agents/default/?' + new URLSearchParams({
+    from: rows[1].timestamp, to: rows[2].timestamp, refresh: 'off',
+  }));
+  assert.deepEqual(await observations(page), [
+    ['2026-01-01T00:00:00.40000003Z', 'CPU', 2],
+    ['2026-01-01T00:00:00.405Z', 'CPU', 3],
+  ]);
 });
 
 test('dense family lines fetch original readings on close zoom', async t => {

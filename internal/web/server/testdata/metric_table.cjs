@@ -24,7 +24,7 @@ const serverVersion = 'PostgreSQL 15.14 on x86_64-pc-linux-gnu, compiled by gcc 
 const label = 'Version <img src=x> & build';
 const longTitle = 'Transactions across all monitored instances and databases, including maintenance and reporting';
 const metrics = [{name: role, display_name: 'Role'}, {name: 'version', display_name: label},
-  'db.empty', 'tx.commits', 'missing', 'db.version', ...Array.from({length: 19}, (_, i) => 'connections.' + i)];
+  'db.empty', 'tx.commits', 'missing', 'db.version', ...Array.from({length: 27}, (_, i) => 'connections.' + i)];
 const inactive = Array.from({length: 10}, (_, i) => 'inactive.' + i);
 const graphs = [
   {name: 'Sessions', metric: 'sessions'},
@@ -186,7 +186,7 @@ async function checkShortTable(table, count) {
 async function checkRows(page, grid) {
   assert.deepEqual(await grid.locator('.panel').evaluateAll(nodes => nodes.map(n => n.dataset.panel)),
     ['Sessions', 'State', 'Summary', longTitle, 'Other']);
-  for (const width of [1500, 958, 860, 390, 320]) {
+  for (const width of [1500, 958, 860, 751, 750, 390, 320]) {
     await resize(page, width);
     const bounds = await grid.evaluate(grid => {
       const rect = node => node.getBoundingClientRect();
@@ -200,7 +200,7 @@ async function checkRows(page, grid) {
     await checkShortTable(grid.locator('[data-panel=Summary]'), 1);
     assert.equal(bounds.overflow, 0);
     assert.ok(odd.bottom < state.y && state.bottom < summary.y && summary.bottom < left.y);
-    if (width > 900) {
+    if (width > 750) {
       assert.ok(left.x < right.x && left.y === right.y);
       assert.ok(Math.abs(bounds.plots[3].y - bounds.plots[4].y) <= 1);
       assert.ok(Math.abs(left.height - right.height) <= 1);
@@ -237,7 +237,7 @@ test('ungrouped charts and tables load once above closed sections and keep their
   await page.click('#toggle-categories');
   await page.locator('details .metric-table').waitFor();
   await page.click('#toggle-categories');
-  await page.getByText('Show All', {exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Show All', exact: true}).waitFor();
   assert.deepEqual(requests.slice(reads).map(r => r.name).sort(), inactive);
   assert.equal(await stamp(), first);
   assert.ok(await grid.locator('.legend:visible').isVisible());
@@ -293,7 +293,7 @@ test('a long table in its own category accounts for wrapped controls with all ch
   const page = await open(t);
   const first = page.locator('summary').first();
   const expected = [];
-  for (const width of [1500, 1100, 910, 901, 900, 390, 375]) {
+  for (const width of [1500, 1100, 910, 751, 750, 390, 375]) {
     await resize(page, width);
     expected.push([width, (await page.locator('[data-panel=Sessions]').boundingBox()).height]);
   }
@@ -310,10 +310,95 @@ test('a long table in its own category accounts for wrapped controls with all ch
   assert.deepEqual(requests.slice(count).map(r => r.name).sort(), inactive);
 });
 
+for (const standalone of [false, true]) {
+  for (const description of ['PostgreSQL <state>\nRole & version', '']) {
+    const name = (standalone ? 'standalone' : 'dashboard') + ' table details ' + (description ? 'with text' : 'without text');
+    test(name + ' show the local cutoff only inside the information popup', async t => {
+      const panels = [{...graphs[1], metric: 'version', description}];
+      const page = await open(t, {standalone, panels, width: 320, hasTouch: standalone});
+      const table = page.locator(panel);
+      const url = page.url();
+      const button = table.getByRole('button', {name: 'Details for State'});
+      const popup = table.locator('.panel-description-popup');
+      assert.equal(await table.locator('.table-cutoff:visible, .panel-title svg').count(), 0);
+      assert.equal(await table.locator('.panel-title button').count(), 1);
+      assert.equal(await button.getAttribute('aria-expanded'), 'false');
+      assert.equal(await button.getAttribute('aria-controls'), await popup.getAttribute('id'));
+      if (standalone) await button.tap();
+      else {
+        await button.hover();
+        assert.ok(await popup.isVisible());
+        await page.mouse.move(0, 0);
+        assert.ok(await popup.isHidden());
+        await button.focus();
+      }
+      assert.equal(await button.getAttribute('aria-expanded'), 'true');
+      const stamp = popup.locator('.table-cutoff');
+      assert.equal(await stamp.locator('strong').innerText(), 'As of');
+      assert.ok(await stamp.evaluate(el => Number(getComputedStyle(el.querySelector('strong')).fontWeight) >= 600 &&
+        getComputedStyle(el.querySelector('time')).fontWeight === '400'));
+      const time = stamp.locator('time');
+      assert.equal(await time.getAttribute('datetime'), to);
+      assert.equal(await time.getAttribute('title'), '2026-01-01 04:00:00.987654321 UTC+03:00');
+      const firstLine = 'As of 2026-01-01 04:00:00 UTC+03:00';
+      assert.equal(await popup.innerText(), firstLine + (description ? '\n' + description : ''));
+      assert.equal(await popup.locator('state').count(), 0);
+      const box = await popup.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 320);
+      assert.ok(await popup.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth));
+      if (standalone) await button.tap();
+      else {
+        await button.press('Space');
+        await page.keyboard.press('Tab');
+        assert.ok(await popup.isVisible(), 'keyboard activation pins the preview');
+        await page.keyboard.press('Escape');
+      }
+      assert.ok(await popup.isHidden());
+      assert.equal(await button.getAttribute('aria-expanded'), 'false');
+      assert.equal(page.url(), url);
+      assert.deepEqual(requests.map(r => r.kind), ['latest']);
+    });
+  }
+}
+
+test('standalone table details expose the exact server cutoff without scripting', async t => {
+  const panels = [{...graphs[2], name: 'State'}];
+  const page = await open(t, {standalone: true, panels, javaScriptEnabled: false, width: 320});
+  const table = page.locator(panel);
+  assert.equal(await table.locator('.table-cutoff:visible').count(), 0);
+  await table.getByRole('button', {name: 'Details for State'}).press('Enter');
+  const time = table.locator('.panel-description-popup .table-cutoff time');
+  assert.ok(await time.isVisible());
+  assert.equal(await time.innerText(), to);
+  assert.equal(await time.getAttribute('datetime'), to);
+  await page.keyboard.press('Escape');
+  assert.ok(await time.isHidden());
+  assert.deepEqual(requests.map(r => r.kind), ['latest']);
+});
+
+test('pinned table details follow the displayed snapshot through rolling refresh', async t => {
+  const panels = [{...graphs[2], name: 'State'}];
+  const page = await open(t, {panels, query: 'range=1h&refresh=5s'});
+  const table = page.locator(panel);
+  const snapshot = () => table.locator('.table-window').getAttribute('data-to');
+  const before = await snapshot();
+  assert.equal(await table.locator('.panel-description-button:visible').count(), 1);
+  await table.locator('.panel-description-button').click();
+  await page.mouse.move(0, 0);
+  const time = table.locator('.panel-description-popup .table-cutoff time');
+  assert.equal(await time.getAttribute('datetime'), before);
+  await page.clock.fastForward(5000);
+  await page.waitForFunction(old => document.querySelector('.table-window').dataset.to !== old, before);
+  await settled(page);
+  assert.ok(await time.isVisible());
+  assert.equal(await time.getAttribute('datetime'), await snapshot());
+  assert.deepEqual(requests.map(r => r.kind), ['latest', 'latest']);
+});
+
 test('table rows separate cutoff, observed time, empty string, zero and absence without chart controls', async t => {
   const page = await open(t, {width: 390});
   const table = page.locator(panel);
-  assert.deepEqual(await table.locator('thead th').allTextContents(), ['Metric', 'Value', 'Last Updated']);
+  assert.deepEqual(await table.locator('thead th').allTextContents(), ['Metric', 'Value', 'Last updated']);
   assert.deepEqual((await table.locator('.table-label').allTextContents()).slice(0, 5),
     ['Role', label, 'db.empty', 'tx.commits', 'missing']);
   assert.equal(await table.locator('.table-history').first().getAttribute('title'), role);
@@ -334,7 +419,7 @@ test('table rows separate cutoff, observed time, empty string, zero and absence 
   assert.ok((await updated.boundingBox()).width > 60);
   assert.ok(requests.every(r => r.source === fixtureSource.source_id && r.to === to));
   await table.locator('.panel-description-button').click();
-  assert.equal(await table.locator('.panel-description-text').innerText(), 'PostgreSQL <state>');
+  assert.equal(await table.locator('.panel-description-text').innerText(), 'As of 2026-01-01 04:00:00 UTC+03:00\nPostgreSQL <state>');
   await table.locator('.panel-range').selectOption('1h');
   await settled(page);
   assert.equal(await actual.nth(1).textContent(), version);
@@ -352,6 +437,29 @@ test('table rows separate cutoff, observed time, empty string, zero and absence 
   assert.equal(requests.length, count);
 });
 
+test('focused table Dashboard link returns its own cutoff and follows the applied period', async t => {
+  const page = await open(t, {standalone: true, query: fixed + '&p.State.range=3h&p.Other.range=1h'});
+  const back = page.getByRole('link', {name: 'Dashboard', exact: true});
+  assert.equal(await back.count(), 1);
+  const destination = async () => new URL(await back.getAttribute('href'), page.url());
+  const initial = await destination();
+  assert.equal(initial.pathname, prefix);
+  assert.equal(initial.searchParams.get('p.State.range'), '3h');
+  assert.equal(initial.searchParams.has('p.Other.range'), false);
+  await page.selectOption('.panel-range', 'inherit');
+  await settled(page);
+  const inherited = await destination();
+  assert.deepEqual([...inherited.searchParams].sort(), [
+    ['from', from], ['refresh', 'off'], ['source', fixtureSource.source_id], ['to', to],
+  ]);
+  await back.click();
+  await page.waitForURL(inherited.href);
+  assert.equal(await page.locator('details[open]').count(), 0);
+  await page.locator('summary').first().click();
+  await page.locator(panel + ' .metric-table').waitFor();
+  assert.equal(await page.locator(panel + ' .table-cutoff time').getAttribute('datetime'), to);
+});
+
 for (const standalone of [false, true]) {
   test((standalone ? 'standalone' : 'dashboard') + ' leaves a readable row under sticky headings with tall controls', async t => {
     const panels = standalone ? graphs : [graphs[1], {...graphs[1], name: longTitle + ' ' + longTitle}];
@@ -364,7 +472,7 @@ for (const standalone of [false, true]) {
   test((standalone ? 'standalone' : 'dashboard') + ' keeps column proportions and fits the server version on wide screens', async t => {
     const page = await open(t, {standalone});
     const versionText = page.locator(panel).getByText(serverVersion, {exact: true});
-    for (const width of [1500, 390]) {
+    for (const width of [1500, 935, 390, 320]) {
       await resize(page, width);
       assert.ok(await versionText.isVisible());
       const layout = await versionText.evaluate(entry => {
@@ -376,10 +484,21 @@ for (const standalone of [false, true]) {
           overflow: scroll.scrollWidth - scroll.clientWidth,
           pageOverflow: document.documentElement.scrollWidth - innerWidth,
           clipped: entry.scrollWidth > entry.clientWidth || entry.scrollHeight > entry.clientHeight,
+          dateLines: table.querySelector('tbody time').getClientRects().length,
+          rowHeight: table.querySelector('tbody tr').getBoundingClientRect().height,
+          alignment: [...entry.closest('tr').cells].map(cell => getComputedStyle(cell).textAlign),
         };
       });
       assert.equal(layout.overflow, 0);
       assert.equal(layout.pageOverflow, 0);
+      assert.deepEqual(layout.alignment, ['left', 'left', 'right']);
+      if (width < 400) {
+        assert.equal(layout.dateLines, 2, 'date above time');
+        assert.ok(layout.cells[1] > 100, 'room to inspect wrapped values');
+        continue;
+      }
+      assert.ok(layout.rowHeight >= 30 && layout.rowHeight <= 32, 'compact single-line readings');
+      assert.equal(layout.dateLines, 1);
       if (width === 1500) assert.equal(layout.clipped, false, 'server version clipped at ' + width);
       for (const [i, share] of [0.27, 0.50, 0.23].entries()) {
         const expected = layout.table * share;
@@ -437,6 +556,46 @@ async function activate(page, index = 0, action = control => control.click()) {
   return drawer;
 }
 
+for (const width of [935, 320]) {
+  test('reading and history rows highlight on hover and clear on exit at ' + width, async t => {
+    const page = await open(t, {width, panels: [graphs[1]]});
+    const row = page.locator(panel + ' tbody tr').first();
+    const history = row.getByRole('button', {name: 'View history for Role', exact: true});
+    const label = await history.locator('.table-label').boundingBox();
+    const glyph = await history.locator('svg[aria-hidden=true]').boundingBox();
+    assert.ok(glyph.x >= label.x + label.width && glyph.x - label.x - label.width <= 8, 'glyph follows the name');
+    const highlight = 'rgb(250, 248, 244)';
+    const background = row => row.evaluate(el => getComputedStyle(el).backgroundColor);
+    async function hoverAndExit(row) {
+      const initial = await background(row);
+      assert.notEqual(initial, highlight);
+      await row.locator('td').last().hover();
+      assert.equal(await background(row), highlight);
+      await page.mouse.move(0, 0);
+      assert.equal(await background(row), initial);
+    }
+    const original = await background(row);
+    await hoverAndExit(row);
+    await history.focus();
+    assert.equal(await background(row), highlight);
+    await page.keyboard.press('Tab');
+    assert.notEqual(await background(row), highlight);
+    assert.deepEqual(historyRequests(), []);
+    const drawer = await activate(page, 0, button => button.press('Space'));
+    assert.ok(await drawer.evaluate(el => el.contains(document.activeElement)));
+    assert.equal(await background(row), original, 'the originating row clears when focus enters history');
+    await records(drawer).nth(24).waitFor();
+    await hoverAndExit(records(drawer).first());
+    const scroll = drawer.locator('.history-scroll');
+    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    assert.ok(Math.abs((await scroll.boundingBox()).y - (await scroll.locator('th').first().boundingBox()).y) <= 1);
+    await page.keyboard.press('Escape');
+    assert.ok(await focused(history));
+    assert.equal(await background(row), highlight);
+    assert.equal(historyRequests().length, 1);
+  });
+}
+
 test('dashboard zoom and Reset preserve long-table scroll and restore the focused row after a drag', async t => {
   const page = await open(t);
   const scroll = page.locator(panel + ' .table-scroll');
@@ -489,6 +648,40 @@ test('dashboard zoom coordinates ungrouped charts, overridden table snapshots an
   await settled(page);
   assert.equal(await table.locator('.panel-range').inputValue(), '3h');
   assert.equal(historyRequests().length, 1);
+});
+
+test('dashboard zoom clears old table details while replacements are pending', async t => {
+  const page = await open(t, {panels: [graphs[0], {...graphs[1], metric: 'version'}, graphs[2]]});
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route(url => ['State', 'Summary'].some(name => url.pathname === prefix + 'panels/' + name), async route => {
+    await release.promise;
+    await route.continue();
+  });
+  const summary = page.locator('[data-panel=Summary]');
+  const state = page.locator(panel);
+  assert.equal(await summary.locator('.panel-description-button:visible').count(), 1);
+  await summary.locator('.panel-description-button').click();
+  await dragChart(page, page.locator('svg.chart'), 0.18, 0.83);
+  await page.locator('[data-table] .state.loading').nth(1).waitFor();
+  assert.equal(await page.locator('.table-window, .table-cutoff time').count(), 0);
+  assert.equal(await summary.locator('.panel-description-button:visible, .panel-description-popup:visible').count(), 0);
+  assert.equal(await summary.locator('.panel-description-button').getAttribute('aria-expanded'), 'false');
+  await state.locator('.panel-description-button').focus();
+  assert.equal(await state.locator('.panel-description-popup').innerText(), 'PostgreSQL <state>');
+  const cutoff = new URL(page.url()).searchParams.get('zoom.to');
+  assert.ok(cutoff && cutoff !== to);
+  release.resolve();
+  await settled(page);
+  assert.ok(await state.locator('.table-cutoff').isVisible());
+  assert.ok(await summary.locator('.panel-description-popup').isHidden(), 'empty details were dismissed');
+  await summary.locator('.panel-description-button').focus();
+  for (const table of [state, summary]) {
+    assert.equal(await table.locator('.table-window').getAttribute('data-to'), cutoff);
+    assert.equal(await table.locator('.panel-description-popup time').getAttribute('datetime'), cutoff);
+  }
+  assert.equal(requests.filter(r => r.kind === 'latest').length, 4);
+  assert.deepEqual(historyRequests(), []);
 });
 
 test('dashboard zoom removes obsolete readings on failed chart and table requests and allows retry', async t => {
@@ -694,7 +887,7 @@ test('a verified history conflict invalidates all old table and drawer readings'
   await records(drawer).nth(24).waitFor();
   await page.evaluate(() => {
     window.addEventListener('pagehide', () => {
-      sessionStorage.remaining = document.querySelectorAll('.table-value, dialog[open], dialog .history-value').length;
+      sessionStorage.remaining = document.querySelectorAll('.table-value, .table-cutoff time, dialog[open], dialog .history-value').length;
     });
   });
   source = second;

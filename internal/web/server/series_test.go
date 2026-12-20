@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -161,6 +162,13 @@ func TestSeriesSelectionFetchesOnlyVisible(t *testing.T) {
 		}
 		if tc.count == 1 && !onlyReads {
 			t.Error("selection fetched the wrong metric")
+		}
+		// A hidden series stays in the detailed legend. Each plotted key
+		// inherits the corresponding label and original palette position.
+		rows := regexp.MustCompile(`<li class="legend-chip"[^>]*style="--series-color:([^"]+)"><button[^>]*aria-pressed="([^"]+)"><span class="legend-name">([^<]*)</span>`).FindAllStringSubmatch(page, -1)
+		if len(rows) != 2 || rows[0][1] != "#d97d45" || rows[0][2] != strconv.FormatBool(tc.count == 2) || rows[0][3] != "commits" ||
+			rows[1][1] != "#3f72af" || rows[1][2] != "true" || rows[1][3] != "reads" {
+			t.Errorf("%s lost ordered legend labels, colors or selection: %v", tc.query, rows)
 		}
 	}
 }

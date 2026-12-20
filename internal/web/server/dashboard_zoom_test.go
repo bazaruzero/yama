@@ -48,7 +48,7 @@ func TestDashboardZoomControlsAndLinks(t *testing.T) {
 				picker := regexp.MustCompile(`(?s)<select [^>]*` + control.attr + `[^>]*>.*?</select>`).FindString(page)
 				tag, options, _ := strings.Cut(picker, ">")
 				if !strings.Contains(tag, `data-base-range="`+control.base+`"`) || strings.Contains(tag, " disabled") != control.disabled ||
-					!strings.Contains(options, `value="fixed" selected`) || strings.Count(options, " selected") != 1 {
+					!strings.Contains(options, `value="fixed" selected disabled>Fixed period</option>`) || strings.Count(options, " selected") != 1 {
 					t.Errorf("incorrect active range or base choice on %s", tag)
 				}
 			}

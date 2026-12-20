@@ -130,6 +130,17 @@ const panel = (page, name = 'Queries') => page.locator('.panel').filter({
 const chartLink = (page, name = 'Queries') => panel(page, name).getByRole('link', {name: 'Open chart '+name+' in a new tab'});
 const linkAddress = async (page, name) => new URL(await chartLink(page, name).getAttribute('href'), page.url());
 
+async function returnAddress(page) {
+  const link = page.getByRole('link', {name: 'Dashboard', exact: true});
+  assert.equal(await link.count(), 1);
+  const back = new URL(await link.getAttribute('href'), page.url());
+  assert.equal(back.origin, origin);
+  assert.equal(back.pathname, '/agents/default/');
+  assert.equal(back.searchParams.has('panel'), false);
+  assert.equal(back.searchParams.get('source'), fixtureSource.source_id);
+  return back;
+}
+
 test('the icon-only new-tab link sits immediately after Reset and opens from the keyboard', async t => {
   const source = await dashboard(t, {
     refresh: 'off', 'p.Queries.from': hour[0], 'p.Queries.to': hour[1], 'p.Queries.series': 'reads',
@@ -449,112 +460,76 @@ test('both views load the accessible logo, align the controls and fit a narrow s
       const cadence = page.getByRole('combobox', {name: 'Auto-refresh'});
       const refresh = page.getByRole('button', {name: 'Refresh', exact: true});
       const bulk = page.getByRole('button', {name: 'Show All', exact: true});
-      const deployment = page.locator('.deployment-context');
-      assert.equal(await deployment.count(), 1);
-      // Keep the header height independent of the machine hostname.
-      await deployment.locator('div').filter({has: page.locator('dt', {hasText: /^Web UI$/})})
-        .locator('dd').evaluate(value => { value.textContent = 'web.test:8080'; });
+      const agents = page.getByRole('link', {name: 'Agents', exact: true});
+      const info = page.getByRole('button', {name: 'Connection details'});
+      const source = page.locator('#metrics-source');
+      const updated = page.locator('#last-updated');
+      assert.equal(await agents.count(), 1);
+      assert.equal(await agents.getAttribute('href'), '/');
+      assert.equal(await page.locator('#metrics-source svg').count(), 0);
+      assert.equal(await page.locator('#connection-details').isVisible(), false);
       assert.equal(await logo.count(), 1, 'the shared heading has one accessible logo');
-      await logo.evaluate(image => image.decode());
-      const controls = [range, cadence, refresh];
+      assert.equal(await logo.getAttribute('alt'), name);
+      assert.deepEqual(await logo.evaluate(el => [el.naturalWidth, el.naturalHeight]), [101, 26]);
+      const controls = [range, cadence, updated];
       assert.equal(await bulk.count(), dashboard ? 1 : 0);
       if (dashboard) controls.push(bulk);
+      controls.push(refresh);
 
-      async function checkRows() {
-        const first = await range.boundingBox(), second = await cadence.boundingBox();
-        const action = await refresh.boundingBox();
-        assert.equal(first.height, 30);
-        assert.equal(second.y - first.y - first.height, 8, 'Auto-refresh is below Dashboard range');
-        assert.equal(second.x, first.x);
-        assert.ok(second.x + second.width < action.x);
-        assert.equal(action.y, second.y);
-        assert.equal(action.height, second.height);
-        if (dashboard) {
-          assert.equal(first.width, second.width);
-          assert.deepEqual(await bulk.boundingBox(), {...action, y: first.y}, 'Show All sits directly above Refresh');
+      for (const width of [1280, 768, 540, 320, 1920]) {
+        await page.setViewportSize({width, height: 800});
+        await settleLayout(page);
+        const header = await page.locator('.dashboard-header').boundingBox();
+        assert.equal((await page.locator('main').boundingBox()).y, header.y + header.height);
+        let right = 0;
+        for (const element of [logo, agents, page.locator('.agent-id'), source, info, ...controls]) {
+          const box = await element.boundingBox();
+          assert.ok(box && box.x >= 0 && box.x + box.width <= width, 'header contents fit at ' + width);
+          if (width >= 1280) {
+            assert.equal(header.height, 54);
+            assert.ok(box.x >= right && Math.abs(box.y + box.height / 2 - 27) < 1,
+              'controls share a row in reading order at ' + width);
+            right = box.x + box.width;
+          }
         }
+        if (width >= 1280) {
+          assert.equal(await source.evaluate(el => getComputedStyle(el).fontSize), '14px');
+          assert.equal(await page.locator('.agent-id').evaluate(el => getComputedStyle(el).fontSize), '15px');
+          assert.equal(await source.evaluate(el => getComputedStyle(el.parentElement).borderLeftWidth), '1px');
+        }
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       }
 
-      assert.equal(await logo.evaluate(image => image.currentSrc), origin + '/static/yama.svg?v=3');
-      for (const [width, custom] of [
-        [1280, false], [901, false], [540, false], [1920, false], [1280, true], [768, false],
-      ]) {
-        await t.test(`two rows beside the logo at ${width}px${custom ? ' with custom refresh' : ''}`, async () => {
-          await page.setViewportSize({width, height: 800});
-          await cadence.selectOption(custom ? 'custom' : 'off');
-          await settleLayout(page);
-          await checkRows();
-          const normal = await logo.boundingBox();
-          assert.equal(normal.height, 68);
-          assert.ok(Math.abs(normal.width - 68 * 1252 / 514) < 0.02);
-          assert.equal((await range.boundingBox()).y, normal.y);
-          const expectedBottom = normal.y + normal.height;
-          const lowerRow = [['Auto-refresh', cadence], ['Refresh', refresh]];
-          if (custom) {
-            lowerRow.push(['Interval', page.getByRole('textbox', {name: 'Interval'})],
-              ['Apply interval', page.locator('#custom-refresh').getByRole('button', {name: 'Apply'})]);
-          }
-          for (const [label, element] of lowerRow) {
-            const box = await element.boundingBox();
-            assert.ok(box && box.x >= normal.x + normal.width, `${label} fits beside the logo`);
-            assert.equal(box.y + box.height, expectedBottom, `${label} aligns with the bottom of the logo`);
-          }
-          const contextBox = await deployment.boundingBox();
-          const header = await page.locator('.dashboard-header').boundingBox();
-          assert.equal(normal.x, header.x);
-          if (width >= 1200 && !custom) {
-            const actions = await page.locator('.dashboard-actions').boundingBox();
-            const leftGap = contextBox.x - normal.x - normal.width;
-            const rightGap = actions.x - contextBox.x - contextBox.width;
-            assert.equal(contextBox.y, normal.y, 'deployment context shares the logo row');
-            assert.equal(contextBox.height, normal.height);
-            assert.ok(leftGap > 0 && rightGap > 0 && Math.abs(leftGap - rightGap) < 1,
-              `balanced deployment spacing (${leftGap}px and ${rightGap}px)`);
-            assert.equal(header.height, normal.height, 'Last updated fits in the logo row');
-            assert.equal((await page.locator('main').boundingBox()).y - header.y - header.height, 12,
-              'content follows the header without a separate timestamp row');
-          } else {
-            assert.equal(contextBox.y - expectedBottom, 8, 'deployment context follows the controls');
-            assert.equal(contextBox.x, header.x);
-            assert.equal(contextBox.width, header.width);
-          }
-          const actionBox = await lowerRow.at(-1)[1].boundingBox();
-          assert.equal(actionBox.x + actionBox.width, header.x + header.width,
-            'the empty refresh status leaves no gap after the last action');
-        });
-      }
-
-      for (const width of [768, 1280]) {
-        await t.test(`interval feedback keeps the two rows aligned at ${width}px`, async () => {
-          await page.setViewportSize({width, height: 800});
-          await cadence.selectOption('custom');
-          await page.locator('#custom-refresh button').click();
-          const feedback = await page.locator('#refresh-feedback').boundingBox();
-          assert.ok(feedback && feedback.width > 0 && feedback.x >= 0 && feedback.x + feedback.width <= width);
-          assert.ok(feedback.y + feedback.height <= (await deployment.boundingBox()).y);
-          assert.equal((await range.boundingBox()).y, (await logo.boundingBox()).y);
-          await cadence.selectOption('off');
-        });
+      for (const width of [1280, 768, 320]) {
+        await page.setViewportSize({width, height: 800});
+        await cadence.selectOption('custom');
+        const bottom = await refresh.evaluate(node => node.getBoundingClientRect().bottom);
+        const editor = await page.locator('#custom-refresh').boundingBox();
+        assert.ok(editor && editor.y >= bottom && editor.x + editor.width <= width);
+        await page.locator('#custom-refresh button').click();
+        const feedback = await page.locator('#refresh-feedback').boundingBox();
+        assert.ok(feedback && feedback.width > 0 && feedback.y >= bottom && feedback.x + feedback.width <= width);
+        await cadence.selectOption('off');
       }
 
       await page.setViewportSize({width: 320, height: 640});
       await range.selectOption('custom');
       await settleLayout(page);
-      const widths = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
-      assert.equal(widths[0], widths[1], 'the narrow page fits without horizontal scrolling');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       const narrowLogo = await logo.boundingBox();
-      assert.equal(narrowLogo.height, dashboard ? 68 : 48);
-      await checkRows();
       assert.ok((await range.boundingBox()).y >= narrowLogo.y + narrowLogo.height, 'the range control wraps below the logo');
       for (const element of [logo, ...controls,
         page.getByRole('form', {name: 'Custom period'}).getByRole('button', {name: 'Apply'})]) {
         const rect = await element.boundingBox();
-        assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= widths[1], 'the logo and controls fit the narrow page');
+        assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 320, 'the logo and controls fit the narrow page');
       }
 
       await page.route(url => url.pathname === '/static/yama.svg', route => route.abort());
       await page.reload();
       assert.equal(await heading.count(), 1, 'the accessible heading survives an unavailable image');
+      assert.equal(await logo.evaluate(el => el.naturalWidth), 0, 'the logo request was blocked');
+      assert.ok(await heading.getByRole('link', {name, exact: true}).isVisible());
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     });
   }
 });
@@ -562,13 +537,13 @@ test('both views load the accessible logo, align the controls and fit a narrow s
 test('the compact logo stays aligned with Refresh when the interval editor and its error wrap', async t => {
   const page = await focusedChart(t, {panel: 'Magnitudes'}, {viewport: {width: 540, height: 640}});
   const bottom = selector => page.locator(selector).evaluate(node => node.getBoundingClientRect().bottom);
-  const expected = await bottom('#refresh-now');
   const edges = async () => [await bottom('.dashboard-logo'), await bottom('#refresh-now')];
+  const expected = await edges();
   await page.selectOption('#refresh-cadence', 'custom');
   const editing = await edges();
   await page.click('#custom-refresh button');
   assert.ok(await page.locator('#refresh-feedback').isVisible());
-  assert.deepEqual([editing, await edges()], [[expected, expected], [expected, expected]]);
+  assert.deepEqual([editing, await edges()], [expected, expected]);
 });
 
 test('the logo leaves room for the focused plot, twelve legend rows and the custom period controls', async t => {
@@ -579,15 +554,12 @@ test('the logo leaves room for the focused plot, twelve legend rows and the cust
       }, {viewport: {width, height}});
       const logo = page.getByRole('img', {name: 'YAMA — Yet Another Monitoring Agent', exact: true});
       const artwork = await logo.boundingBox();
-      assert.equal(artwork.height, height < 750 ? 48 : 68);
       await withoutRequests(page, () => page.locator('#dashboard-range').selectOption('custom'));
       const refresh = await page.locator('#refresh-now').boundingBox();
-      assert.equal(artwork.y + artwork.height, refresh.y + refresh.height);
-      const context = await page.locator('.deployment-context').boundingBox();
-      assert.equal(context.y, (await page.locator('#dashboard-range').boundingBox()).y);
+      assert.ok(Math.abs(artwork.y + artwork.height / 2 - refresh.y - refresh.height / 2) < 1);
       const picker = await page.locator('#absolute-range').boundingBox();
-      assert.ok(picker && picker.y >= context.y + context.height && picker.x === artwork.x);
-      assert.equal(picker.x + picker.width, refresh.x + refresh.width);
+      assert.ok(picker && picker.y >= refresh.y + refresh.height && picker.x <= artwork.x);
+      assert.ok(picker.x + picker.width >= refresh.x + refresh.width);
       assert.equal(await page.locator('.legend-chip').count(), 12);
       const layout = await chartGeometry(page);
       assert.equal(layout.scrollWidth, width);
@@ -890,6 +862,9 @@ test('resized focused charts retain exact samples and zoom state through redraw 
       const linked = (await linkAddress(page)).searchParams;
       assert.deepEqual([linked.get('p.Queries.from'), linked.get('p.Queries.to')], selected);
       assert.equal(linked.get('p.Queries.zoomBack'), new URLSearchParams({from: hour[0], to: hour[1]}).toString());
+      const back = (await returnAddress(page)).searchParams;
+      assert.deepEqual([back.get('p.Queries.from'), back.get('p.Queries.to')], selected);
+      assert.equal(back.get('p.Queries.zoomBack'), new URLSearchParams({from: hour[0], to: hour[1]}).toString());
       assert.equal(linked.get('p.Queries.series'), 'reads');
       assert.equal(linked.get('refresh'), 'off');
       if (!local) metricRequests(mark, 'reads', selected);
@@ -911,6 +886,7 @@ test('resized focused charts retain exact samples and zoom state through redraw 
       await chartRequest(page, '/agents/default/chart', () => panel(page).getByRole('button', {name: 'Reset time range for Queries'}).click());
       metricRequests(resetMark, 'reads', hour);
       assert.deepEqual(await bounds(page), hour);
+      assert.equal((await returnAddress(page)).searchParams.has('p.Queries.zoomBack'), false);
       const refreshMark = observed.length;
       await chartRequest(page, '/agents/default/chart', () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
       metricRequests(refreshMark, 'reads', hour);
@@ -919,6 +895,44 @@ test('resized focused charts retain exact samples and zoom state through redraw 
       await assertFullRange();
     });
   }
+});
+
+test('Dashboard return keeps a shared zoom local after a second drag in the focused tab', async t => {
+  const source = await dashboard(t, {
+    range: '3h', refresh: 'off', 'p.Queries.series': 'reads', 'p.Queries.range': '15m',
+    'zoom.from': hour[0], 'zoom.to': hour[1],
+  });
+  const original = source.url();
+  assert.equal(await source.locator('#dashboard-link').count(), 0);
+  const focus = await openChart(source);
+  const {left, right, top, bottom} = await chartGeometry(focus);
+  await withoutRequests(focus, async () => {
+    await focus.mouse.move(left + (right - left) / 4, (top + bottom) / 2);
+    await focus.mouse.down();
+    await focus.mouse.move(left + (right - left) / 2, (top + bottom) / 2);
+    await focus.mouse.up();
+    await focus.locator('.compact-toggle').click();
+  });
+  const selected = await bounds(focus);
+  assert.notDeepEqual(selected, hour);
+  const back = await returnAddress(focus);
+  assert.deepEqual([...back.searchParams].sort(), [
+    ['p.Queries.compact', '1'], ['p.Queries.from', selected[0]], ['p.Queries.series', 'reads'],
+    ['p.Queries.to', selected[1]], ['p.Queries.zoomBack', 'range=15m'], ['range', '3h'],
+    ['refresh', 'off'], ['source', fixtureSource.source_id],
+  ]);
+  await focus.locator('#dashboard-link').press('Enter');
+  await focus.waitForURL(back.href);
+  assert.equal(await focus.locator('details[open]').count(), 0);
+  await showGraphs(focus);
+  assert.deepEqual(await bounds(focus), selected);
+  const other = await bounds(focus, 'Other');
+  assert.equal(nanos(other[1]) - nanos(other[0]), 10800000000000n);
+  await chartRequest(focus, '/agents/default/panels/Queries', () => panel(focus).locator('.zoom-reset').click());
+  assert.equal(await panel(focus).locator('.panel-range').inputValue(), '15m');
+  assert.deepEqual(await bounds(focus, 'Other'), other);
+  assert.equal(source.url(), original);
+  assert.deepEqual(await bounds(source), hour);
 });
 
 test('native opening and copied fixed links preserve exact bounds and independent tab state', async t => {
@@ -1064,7 +1078,7 @@ test('direct views keep existing invalid-state fallback and error rendering', as
   const page = await (await newContext(t)).newPage();
   let mark = observed.length;
   await page.goto(origin + '/agents/default/chart?panel=Queries&refresh=invalid&range=3h&range=24h&p.Queries.range=invalid&p.Queries.series=unknown');
-  assert.equal(await page.locator('#dashboard-range option:checked').innerText(), 'Last 15m');
+  assert.equal(await page.locator('#dashboard-range option:checked').textContent(), '15m');
   assert.equal(await page.getByLabel('Auto-refresh').inputValue(), '10s');
   const requests = observed.slice(mark);
   assert.deepEqual(requests.map(r => r.metric).sort(), ['reads', 'writes']);
@@ -1110,6 +1124,9 @@ test('chart links and panel controls preserve carriage returns in configured nam
   assert.equal(selection.searchParams.get(prefix + 'series'), 'first_writes');
   rollingRequest(mark, 'first_writes', 15);
   const updated = await linkAddress(page, 'First Second');
+  const back = (await returnAddress(page)).searchParams;
+  assert.equal(back.get(prefix + 'range'), '15m');
+  assert.equal(back.get(prefix + 'series'), 'first_writes');
   assert.equal(updated.searchParams.get('panel'), carriageReturnName);
   assert.equal(updated.searchParams.get(prefix + 'range'), '15m');
   assert.equal(updated.searchParams.get(prefix + 'series'), 'first_writes');
@@ -1133,6 +1150,9 @@ test('malformed query pairs stay discarded when copying a chart link and changin
       const mark = observed.length;
       await copiedPage.goto(serverLink.href);
       rollingRequest(mark, 'commits', Number(minutes));
+      const nativeBack = await returnAddress(copiedPage);
+      assert.deepEqual(nativeBack.searchParams.getAll('range'), values);
+      if (pair === 'range=%FF') assert.ok(nativeBack.search.includes(pair));
 
       await withScripts.goto(address);
       await showGraphs(withScripts);
@@ -1185,7 +1205,11 @@ test('dashboard preset, cadence, drafts and fixed Apply update links from applie
   const page = await (await newContext(t)).newPage();
   await page.goto(origin + '/agents/default/chart?panel=Queries&range=3h&refresh=off&p.Queries.series=reads');
   const range = page.locator('#dashboard-range'), cadence = page.locator('#refresh-cadence');
-  const linked = async key => (await linkAddress(page)).searchParams.get(key);
+  const linked = async key => {
+    const value = (await linkAddress(page)).searchParams.get(key);
+    assert.equal((await returnAddress(page)).searchParams.get(key), value);
+    return value;
+  };
   let mark = observed.length;
   await chartRequest(page, '/agents/default/chart', () => range.selectOption('30m'));
   rollingRequest(mark, 'reads', 30);

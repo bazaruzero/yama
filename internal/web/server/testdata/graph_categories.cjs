@@ -7,7 +7,7 @@ const {launch, family, first, second, view, from, to} = require('./dynamic_fixtu
 const graphsYAML = `graphs:
   - name: Totals
     category: "Activity & <waits>"
-    metric: [total, balance]
+    metric: [{name: total, color_hex: "#3EA31C"}, balance]
   - name: Other
     metric: balance
   - name: Events
@@ -87,7 +87,7 @@ async function expectLoads(page, ...busy) {
     const visible = await button.evaluate(el => Array.from(el.children)
       .filter(child => child.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}))
       .map(child => child.localName));
-    assert.deepEqual(visible, [active ? 'svg' : 'span'], name);
+    assert.deepEqual(visible, [name === 'Refresh' || active ? 'svg' : 'span'], name);
   }
 }
 
@@ -105,6 +105,7 @@ for (const standalone of [false, true]) {
 
   test(title + ' Refresh follows its panel and banner through the final response', async t => {
     const page = await openCharts(t);
+    await page.emulateMedia({reducedMotion: 'reduce'});
     // Keep interception enabled when the first one-shot handler finishes,
     // otherwise Chrome can release the second response at the same time.
     await page.route('**/*', route => route.continue());
@@ -112,9 +113,14 @@ for (const standalone of [false, true]) {
     const banner = await hold(t, page, '/agents/default/banner');
     const button = page.locator('#refresh-now');
     const idle = await button.boundingBox();
+    const background = () => page.locator('#refresh-now:hover').evaluate(el => getComputedStyle(el).backgroundColor);
+    await button.hover();
+    const hovered = await background();
     await button.click();
     await Promise.all([panel.pending, banner.pending]);
     assert.equal(await button.getAttribute('aria-busy'), 'true');
+    assert.equal(await button.locator('svg').evaluate(el => el.getAnimations().length), 0);
+    assert.notEqual(await background(), hovered, 'busy Refresh stays distinct under a stationary pointer');
     await expectLoads(page, 'Refresh');
     assert.deepEqual(await button.boundingBox(), idle);
     await banner.release();
@@ -124,6 +130,7 @@ for (const standalone of [false, true]) {
     await panel.release();
     await page.waitForFunction(() => !document.querySelector('.htmx-request'));
     await expectLoads(page);
+    assert.equal(await background(), hovered);
   });
 
   test(title + ' Apply ends independently of a queued Refresh that fails', async t => {
@@ -233,7 +240,7 @@ test('collapsed refresh only probes the source, then first expansion uses the co
   assert.equal(await page.locator('[data-panel=Totals] .compact-toggle').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await page.locator('[data-panel=Totals] .hit').evaluateAll(nodes =>
     nodes.map(n => n.dataset.series)), ['balance', 'balance']);
-  assert.equal(await page.locator('#toggle-categories').innerText(), 'Show All');
+  assert.equal(await page.locator('#toggle-categories').getAttribute('aria-label'), 'Show All');
   assert.equal(page.url(), url);
   assert.equal(await page.evaluate(() => history.length), length);
   await page.reload();
@@ -294,6 +301,8 @@ test('an ungrouped-only dashboard loads exact chart names and effective ranges w
 test('Show All fills only missing histories and a cached investigation keeps its oldest time', async t => {
   const page = await open(t);
   const button = page.locator('#toggle-categories');
+  assert.equal(await button.getAttribute('title'), 'Show All');
+  assert.ok(await button.locator('svg').isVisible());
   await page.click(activity + ' summary');
   await ready(page, 2);
   const oldest = await stamp(page);
@@ -305,15 +314,16 @@ test('Show All fills only missing histories and a cached investigation keeps its
   const chart = await panel.locator('svg.chart').elementHandle();
   await button.click();
   await ready(page, 3);
-  assert.equal(await button.innerText(), 'Hide All');
+  assert.equal(await button.getAttribute('aria-label'), 'Hide All');
+  assert.equal(await button.getAttribute('title'), 'Hide All');
   assert.deepEqual(kinds(), ['dynamic', 'point', 'point']);
   await page.click(activity + ' summary');
-  await page.getByText('Show All', {exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Show All', exact: true}).waitFor();
   await refresh(page);
   assert.deepEqual(kinds(), ['dynamic', 'point', 'point', 'point']);
   assert.ok(Date.parse(await stamp(page)) > Date.parse(oldest));
   await page.click(activity + ' summary');
-  await page.getByText('Hide All', {exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Hide All', exact: true}).waitFor();
   await ready(page, 3);
   assert.equal(await stamp(page), oldest);
   assert.ok(await chart.isVisible());
@@ -324,7 +334,7 @@ test('Show All fills only missing histories and a cached investigation keeps its
   await refresh(page);
   assert.deepEqual(kinds(), ['dynamic', 'dynamic', 'point', 'point', 'point', 'point', 'point']);
   await button.click();
-  await page.getByText('Show All', {exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Show All', exact: true}).waitFor();
   assert.equal(await stamp(page), null);
   assert.equal(await page.locator('#last-updated').innerText(), 'Last updated —');
   assert.equal(await page.locator('details[open]').count(), 0);
@@ -471,15 +481,127 @@ test('a source conflict clears closed and visible panels before late results arr
   assert.equal(historyReads().at(-1).source, second.source_id);
 });
 
+test('Custom reveals the calendar below the sticky bar and polling preserves later scrolling', async t => {
+  const graphs = Array.from({length: 20}, (_, i) => '  - name: Activity ' + i + '\n    metric: total\n');
+  const fx = await launch(t, family, {graphsYAML: 'graphs:\n' + graphs.join('')});
+  const page = await newPage(t, {viewport: {width: 1280, height: 640}});
+  await page.clock.install();
+  await page.goto(fx.origin + '/agents/default/?range=1h&refresh=off');
+  await showGraphs(page);
+  const scrollDown = () => page.evaluate(() => {
+    scrollTo(0, 960);
+    return scrollY;
+  });
+  assert.equal(await scrollDown(), 960);
+  const before = fx.requests.length;
+  await page.locator('#dashboard-range').click();
+  await page.locator('#dashboard-range option[value=custom]').click();
+  const bar = await page.locator('.dashboard-header').boundingBox();
+  const editor = await page.locator('#absolute-range').boundingBox();
+  assert.ok(editor && editor.y >= bar.y + bar.height && editor.y + editor.height <= 640,
+    'calendar must be fully visible after choosing Custom, top = ' + editor?.y);
+  assert.equal(fx.requests.length, before);
+  assert.equal(new URL(page.url()).searchParams.get('range'), '1h');
+
+  await page.selectOption('#refresh-cadence', '5s');
+  assert.equal(await scrollDown(), 960);
+  const banner = page.waitForResponse(r => new URL(r.url()).pathname === '/agents/default/banner');
+  await page.clock.fastForward(5000);
+  await banner;
+  await ready(page, graphs.length);
+  assert.equal(await page.evaluate(() => scrollY), 960);
+});
+
+test('flat category bars open a full-width chart grid and resizing reuses loaded panels', async t => {
+  const page = await open(t, view, {viewport: {width: 935, height: 860}});
+  const summary = page.locator(activity + ' summary');
+  await summary.press('Enter');
+  await ready(page, 2);
+  const row = await summary.evaluate(el => {
+    const rect = el.getBoundingClientRect(), style = getComputedStyle(el);
+    return [rect.x, rect.width, rect.height, style.backgroundColor, style.borderRadius];
+  });
+  assert.deepEqual(row, [0, 935, 33, 'rgb(243, 242, 239)', '0px']);
+  for (const width of [935, 800, 750, 375, 1280]) {
+    await page.setViewportSize({width, height: 860});
+    const [left, right] = await page.locator(activity + ' .panel').evaluateAll(nodes => nodes.map(node => {
+      const box = selector => node.querySelector(selector).getBoundingClientRect();
+      return {card: node.getBoundingClientRect(), title: box('h2'), controls: box('.panel-controls'),
+        plot: box('svg.chart'), radius: getComputedStyle(node).borderRadius};
+    }));
+    assert.equal(left.card.x, 0);
+    assert.equal(right.card.right, width);
+    assert.equal(left.radius, '0px');
+    assert.equal(left.card.width, right.card.width);
+    if (width > 750) {
+      assert.equal(right.card.x - left.card.right, 1, 'thin vertical rule');
+      assert.equal(left.plot.y, right.plot.y);
+      assert.ok(left.title.right < left.controls.left && left.title.top < left.controls.bottom &&
+        left.controls.top < left.title.bottom, 'titles and actions share a line');
+    } else {
+      assert.equal(right.card.y - left.card.bottom, 1, 'thin horizontal rule');
+    }
+    assert.ok(await summary.evaluate(el => el === document.activeElement));
+  }
+  assert.deepEqual(kinds(), ['dynamic', 'point', 'point']);
+});
+
+for (const width of [935, 320]) {
+  test('legend keys and statistics retain their colors on hover, focus and isolation at ' + width, async t => {
+    const page = await open(t, view, {viewport: {width, height: 900}});
+    await page.click(activity + ' summary');
+    await ready(page, 2);
+    const panel = page.locator('[data-panel=Totals]');
+    const toggle = panel.getByRole('button', {name: 'Totals legend', exact: true});
+    const keys = toggle.locator('.legend-key:visible');
+    const expected = [['total', 'rgb(62, 163, 28)'], ['balance', 'rgb(63, 114, 175)']];
+    const colors = () => keys.evaluateAll(nodes => nodes.map(node =>
+      [node.textContent, getComputedStyle(node, '::before').backgroundColor]));
+    const background = row => row.evaluate(el => getComputedStyle(el).backgroundColor);
+    const highlight = 'rgb(250, 248, 244)';
+    assert.deepEqual(await colors(), expected);
+    assert.equal(await toggle.locator('button, a, [tabindex]').count(), 0);
+    await keys.first().hover();
+    assert.equal(await background(toggle), highlight);
+    assert.deepEqual(await colors(), expected);
+    await page.mouse.move(0, 0);
+    assert.notEqual(await background(toggle), highlight);
+    await keys.last().click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert.deepEqual(await colors(), expected, 'the key opens statistics without isolating a series');
+    await page.mouse.move(0, 0);
+    await toggle.focus();
+    assert.equal(await background(toggle), highlight);
+    const row = panel.locator('.legend-chip').first();
+    const action = row.locator('button');
+    await page.keyboard.press('Tab');
+    assert.ok(await action.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== 'none'));
+    assert.equal(await background(row), highlight);
+    assert.notEqual(await background(toggle), highlight);
+    await page.keyboard.press('Tab');
+    assert.notEqual(await background(row), highlight);
+    await row.hover();
+    assert.equal(await background(row), highlight);
+    await page.mouse.move(0, 0);
+    assert.notEqual(await background(row), highlight);
+    assert.deepEqual(kinds(), ['dynamic', 'point', 'point']);
+    await action.press('Enter');
+    await panel.locator('button[data-series=balance][aria-pressed=false]').waitFor();
+    assert.ok(await action.evaluate(el => el === document.activeElement));
+    assert.deepEqual(await colors(), [expected[0]]);
+    assert.deepEqual(kinds(), ['dynamic', 'point', 'point', 'point']);
+  });
+}
+
 test('native keyboard and touch disclosure keeps focus visible, skips hidden charts and adapts to narrow screens', async t => {
   const page = await open(t, '/agents/default/?refresh=off', {hasTouch: true});
   const summary = page.locator(other + ' summary'), next = page.locator(activity + ' summary');
   assert.equal(await next.innerText(), 'Activity & <waits>');
   const row = await summary.boundingBox();
-  assert.equal(row.height, 48);
-  assert.equal((await next.boundingBox()).y - row.y - row.height, 12);
+  assert.ok(row.height >= 40, 'larger target for touch');
+  assert.equal((await next.boundingBox()).y - row.y - row.height, 0);
   await page.focus('#dashboard-range');
-  for (const id of ['toggle-categories', 'refresh-cadence', 'refresh-now']) {
+  for (const id of ['refresh-cadence', 'toggle-categories', 'refresh-now']) {
     await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.id), id);
   }
@@ -502,9 +624,9 @@ test('native keyboard and touch disclosure keeps focus visible, skips hidden cha
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const refresh = await page.locator('#refresh-now').boundingBox();
     const bulk = await page.locator('#toggle-categories').boundingBox();
-    assert.equal(refresh.x, bulk.x);
+    assert.ok(bulk.x + bulk.width <= refresh.x);
     assert.equal(refresh.width, bulk.width);
-    assert.ok(bulk.y + bulk.height < refresh.y);
+    assert.equal(refresh.y, bulk.y);
   }
 });
 

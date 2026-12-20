@@ -329,12 +329,14 @@ test('interval hover traces the midpoint and clears both guides in an empty inte
     const plotY = (Number(plotTop) + Number(plotBottom)) / 2;
     const start = new DOMPoint(grid.x1.baseVal.value, plotY).matrixTransform(screen);
     const end = new DOMPoint(grid.x2.baseVal.value, plotY).matrixTransform(screen);
-    // Pick an occupied cell with room for a native mouse event at an integer pixel.
+    // Chrome can hit a subpixel cell just outside the plot after rounding.
+    // Keep the integer mouse location inside the actual plot as well.
     const y = Math.round(start.y);
     const occupied = [...svg.querySelectorAll('.hit[data-interval-start]')].slice(0, 20).map(hit => {
       const box = hit.getBoundingClientRect();
       return {x: Math.round(box.x + box.width / 2), y, start: hit.dataset.intervalStart, end: hit.dataset.intervalEnd};
-    }).find(point => document.elementFromPoint(point.x, point.y)?.dataset.intervalStart === point.start);
+    }).find(point => point.x > start.x && point.x < end.x &&
+      document.elementFromPoint(point.x, point.y)?.dataset.intervalStart === point.start);
     return {occupied, left: start.x, right: end.x, gap: {x: Math.round(start.x + (end.x - start.x) * gapFraction), y}};
   }, gapFraction);
   assert.ok(occupied, 'the dense fixture has a native hit in an occupied interval');

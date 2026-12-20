@@ -201,6 +201,13 @@ test('keyboard toggles only the selected panel without any network or data chang
   assert.equal(await sibling.innerHTML(), siblingHTML);
   assert.equal(await button.evaluate(element => element === document.activeElement), true);
   assert.equal(await button.evaluate(element => getComputedStyle(element).outlineStyle), 'solid');
+  assert.deepEqual(await button.evaluate(el => {
+    const icon = el.querySelector('svg').getBoundingClientRect(), rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return [rect.width === rect.height, icon.left - rect.left === rect.right - icon.right,
+      icon.top - rect.top === rect.bottom - icon.bottom, el.innerText,
+      getComputedStyle(el, '::after').content, style.backgroundColor, style.borderColor];
+  }), [true, true, true, '', 'none', 'rgb(239, 237, 233)', 'rgb(148, 136, 125)']);
   assert.deepEqual(await target.locator('.panel-actions').evaluate(actions =>
     Array.from(actions.children, child => child.className)), ['compact-toggle', 'zoom-reset', 'chart-open']);
   assert.equal(await page.evaluate(() => history.length), depth + 1);
@@ -211,6 +218,24 @@ test('keyboard toggles only the selected panel without any network or data chang
   assert.deepEqual(await renderData(target), before);
   assert.equal(await target.locator('.legend-toggle').count(), 1);
   assert.ok(await target.locator('.legend-head').isVisible());
+});
+
+test('dashboard resize preserves compact focus and exact sample inspection across grid changes', async t => {
+  const page = await newPage(t);
+  await open(page);
+  const target = panel(page), button = control(target);
+  await button.press('Enter');
+  assert.deepEqual(await traffic(page, async () => {
+    for (const width of [935, 780, 750, 375, 1280]) {
+      await page.setViewportSize({width, height: 950});
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const card = await target.boundingBox();
+      assert.equal(card.width, width > 750 ? (width - 1) / 2 : width);
+      await mode(target, true);
+      assert.ok(await button.evaluate(el => el === document.activeElement));
+      await assertSample(target, 'reads', 30);
+    }
+  }), quiet);
 });
 
 test('history, reload, and copied or opened native links restore independent exact panel state', async t => {

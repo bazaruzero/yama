@@ -22,7 +22,7 @@ func staticHandler() http.Handler {
 	mux.HandleFunc("GET /static/favicon.svg", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		// Browsers revisit the tab icon on chart history changes.
-		if r.URL.Query().Get("v") == "1" {
+		if r.URL.Query().Get("v") == "2" {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		}
 		_, _ = io.WriteString(w, logo.Favicon)

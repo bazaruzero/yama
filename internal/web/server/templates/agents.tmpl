@@ -4,100 +4,105 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>YAMA Agents</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
-  <link rel="stylesheet" href="/static/app.css?v=metric-table-1">
-  <link rel="stylesheet" href="/static/agents.css?v=5">
-  <script src="/static/agents.js?v=4" defer></script>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
+  <link rel="stylesheet" href="/static/app.css?v=copper-3">
+  <link rel="stylesheet" href="/static/agents.css?v=copper-2">
+  <script src="/static/agents.js?v=copper-1" defer></script>
 </head>
 <body data-interval="{{.IntervalSeconds}}">
 <header class="head" id="heading">
   <div class="brand">
-    <h1><a href="/"><img class="dashboard-logo" src="/static/yama.svg?v=3" alt="YAMA — Yet Another Monitoring Agent" width="1252" height="514"></a></h1>
-    <div class="heading">
-      <h2>Agents</h2>
-      <div class="host" id="caption"><span>Web UI</span><code>{{.WebEndpoint}}</code></div>
-      <div class="stamp">Last check <time id="checked">—</time></div>
-    </div>
+    {{template "brand" .}}
+    <h2>Agents</h2>
   </div>
-  <div class="toolbar">
-    <div class="filters">
-      <div class="search">
-        <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="7.2"/><path d="m16 16 5 5"/></svg>
-        <input type="search" id="search" aria-label="Search agents, hosts or databases" placeholder="Search agents, hosts or databases" autocomplete="off" spellcheck="false">
-        <kbd>/</kbd>
-        <button id="clear-search" aria-label="Clear search"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
-      </div>
-      <div class="picker" id="env-picker"><select id="env" aria-label="Environment"><option value="">All environments</option></select><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
-      <div class="picker" id="group-picker"><select id="group" aria-label="Group"><option value="">All groups</option></select><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div>
+  <div class="filters" hidden>
+    <div class="search">
+      <input type="search" id="search" aria-label="Search agents, hosts or databases" placeholder="Search agents, hosts or databases" title="Press / to search" autocomplete="off" spellcheck="false">
+      <button id="clear-search" aria-label="Clear search" title="Clear search" hidden><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </div>
-    <div class="actions">
-      <div class="status-switch" role="group" aria-label="Filter by agent status">
-        <button data-state="all" aria-pressed="true">All <span class="num">{{len .Agents}}</span></button>
-        <button data-state="up" class="up" aria-pressed="false"><span class="dot"></span>UP <span class="num">0</span></button>
-        <button data-state="down" class="down" aria-pressed="false"><span class="dot"></span>DOWN <span class="num">0</span></button>
-      </div>
-      <button class="clear" id="clear" hidden><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg>Clear filters</button>
-      <button class="btn" id="expand"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m6 9 6-6 6 6m-12 6 6 6 6-6"/></svg><span>Expand all</span></button>
-      <button id="refresh" class="btn load-button" type="button">{{template "load-button" "Refresh"}}</button>
-      <label class="picker order" id="sortBy"><span>Sort by</span><select id="order" aria-label="Sort agents"></select><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></label>
-    </div>
+    <select id="env" aria-label="Environment"><option value="">All environments</option></select>
+    <select id="group" aria-label="Group"><option value="">All groups</option></select>
+    <select id="order" aria-label="Sort agents"></select>
+    <button class="icon-action" id="clear" aria-label="Clear filters" title="Clear filters" hidden>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M3 4h18l-7 8v3l-4 3v-6L3 4zm13 12 5 5m0-5-5 5"/></svg>
+    </button>
+  </div>
+  <div class="info">
+    <div id="caption"><span>Web UI</span><code>{{.WebEndpoint}}</code></div>
+    <div class="stamp"><span>Last check</span><time id="checked">—</time></div>
+  </div>
+  <div class="actions" hidden>
+    <button class="icon-action" id="expand" aria-controls="results" aria-label="Expand all" title="Expand all">
+      <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m6.5 8 5.5-5.5L17.5 8M6.5 16l5.5 5.5 5.5-5.5"/></svg>
+    </button>
+    {{template "refresh" "refresh"}}
   </div>
 </header>
 <main id="directory" aria-label="YAMA agents">
   <div id="results">
-    {{$group := ""}}
+    {{/* Contiguous groups in the sorted directory are also usable without scripts. */}}
+    {{$start := 0}}
     {{range $i, $agent := .Agents}}
-      {{if ne .Group $group}}
-        {{if $i}}</tbody></table></div></details>{{end}}
-        {{$group = .Group}}
-        <details class="grouped">
-          <summary class="groupbar" data-group="{{.Group}}">
-            <span class="group-label"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span>{{.Group}}</span><small></small></span>
-            <span class="tallies">
-              <span class="tally up" hidden><span class="dot"></span><span></span></span>
-              <span class="tally down" hidden><span class="dot"></span><span></span></span>
-            </span>
-          </summary>
-          <div class="sheet">
-            <table aria-label="{{.Group}} agents">
-              <thead><tr>
-                <th scope="col"><button class="sort" data-sort="id">Agent<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
-                <th scope="col"><button class="sort" data-sort="env">Environment<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
-                <th scope="col"><button class="sort" data-sort="endpoint">Agent endpoint<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
-                <th scope="col"><button class="sort" data-sort="status">Agent status<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
-                <th scope="col"><button class="sort" data-sort="source">Metrics source<svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m8 8 4-4 4 4m-8 8 4 4 4-4"/></svg></button></th>
-                <th aria-hidden="true"></th>
-              </tr></thead>
-              <tbody>
+      {{if ne .Group (index $.Agents $start).Group}}
+        {{template "agent-group" (slice $.Agents $start $i)}}
+        {{$start = $i}}
       {{end}}
-                <tr class="agent-row" data-id="{{.ID}}">
-                  <td class="identity">
-                    <a class="agent-link" {{localHref .URL}}>{{.ID}}</a>
-                    {{if .Description}}<span class="description">{{.Description}}</span>{{end}}
-                  </td>
-                  <td class="where"><span class="env">{{if .Environment}}{{.Environment}}{{else}}—{{end}}</span></td>
-                  <td class="address-cell server-cell"><span class="cell-label">Agent</span><span>{{.Endpoint}}</span></td>
-                  <td class="agent-state"><span class="status checking"><span class="dot"></span><span>Checking</span></span></td>
-                  <td class="source-cell">
-                    <span class="cell-label">Source</span><code class="db unavailable">—</code>
-                    <span class="last" hidden><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 .6 6M12 7v5l3 2"/></svg><span>Last known · <time></time></span></span>
-                  </td>
-                  <td class="end" aria-hidden="true"><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></td>
-                </tr>
     {{end}}
-              </tbody>
-            </table>
-          </div>
-        </details>
+    {{if .Agents}}{{template "agent-group" (slice .Agents $start)}}{{end}}
   </div>
   <div id="empty">
-    <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="7.2"/><path d="m16 16 5 5"/></svg>
     <div id="empty-status" role="status"></div>
-    <div id="empty-actions" hidden>
-      <p class="subtle">Try a different name or change the filters.</p>
-      <button class="btn" id="reset">Clear filters</button>
-    </div>
+    <button id="reset" hidden>Clear filters</button>
   </div>
+  <div id="source-note" role="tooltip" hidden>Source last verified<br><time></time></div>
+  <template id="sort-arrow">
+    <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
+  </template>
 </main>
 </body>
 </html>
+
+{{define "agent-group"}}
+  {{$name := (index . 0).Group}}
+  <details class="grouped">
+    <summary class="groupbar" data-group="{{$name}}">
+      <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+      <b>{{$name}}</b><small>({{len .}})</small>
+    </summary>
+    <table aria-label="{{$name}} agents">
+      <thead><tr>
+        <th scope="col" data-sort="id">Agent</th>
+        <th scope="col" data-sort="env">Environment</th>
+        <th scope="col" data-sort="endpoint">Agent endpoint</th>
+        <th scope="col" data-sort="status">Agent status</th>
+        <th scope="col" data-sort="source">Metrics source</th>
+      </tr></thead>
+      <tbody>
+        {{range .}}
+        <tr class="agent-row" data-id="{{.ID}}">
+          <td class="identity"><span class="agent-name">
+            <a class="agent-link" {{localHref .URL}}>{{.ID}}</a>
+            {{if .Description}}<span class="description">{{.Description}}</span>{{end}}
+          </span></td>
+          <td class="where"><span class="cell-label">Environment</span><span class="env">{{if .Environment}}{{.Environment}}{{else}}—{{end}}</span></td>
+          <td class="server-cell"><span class="cell-label">Agent endpoint</span><code>{{.Endpoint}}</code></td>
+          <td class="agent-state">
+            <span class="status checking" role="img" aria-label="Checking" title="Checking">
+              <svg aria-hidden="true" class="ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/><path/></svg>
+            </span>
+          </td>
+          <td class="source-cell">
+            <span class="cell-label">Metrics source</span>
+            <span class="source">
+              <code class="db unavailable">—</code>
+              <button class="source-time" aria-controls="source-note" aria-expanded="false" hidden>
+                <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 .6 6M12 7v5l3 2"/></svg>
+              </button>
+            </span>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </details>
+{{end}}
