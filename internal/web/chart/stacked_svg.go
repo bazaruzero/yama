@@ -25,7 +25,7 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 	if low == 0 && high == 0 {
 		high = 1 // Keep the nonnegative axis usable when the entire range is zero.
 	}
-	axis := makeValueAxis(low, high, opts.CompactYAxis, true)
+	axis := makeValueAxis(low, high, opts.CompactYAxis, true, false)
 	var b strings.Builder
 	x := writeFrameAxes(&b, axis, family, earliest, opts, frames[0].interval.present())
 	hitMode := stackAreaHits
@@ -395,7 +395,7 @@ func writeFrameHitRegions(ctx context.Context, b *strings.Builder, frame stackFr
 	writeHit := func(sample stackSample, upper, lower float64) {
 		name, label := sample.category.escapedName, sample.category.escapedLabel
 		if frame.interval.present() {
-			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, sample.value)
+			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, decimalValue(sample.value))
 			return
 		}
 		value := formatValue(sample.value)

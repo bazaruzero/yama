@@ -13,9 +13,10 @@ import (
 const maxConcurrentChecks = 12
 
 type agentStatus struct {
-	Status      string `json:"status"`
-	Source      string `json:"source,omitempty"`
-	LastSuccess string `json:"last_success,omitempty"`
+	SelfMonitoring string `json:"self_monitoring"`
+	Status         string `json:"status"`
+	Source         string `json:"source,omitempty"`
+	LastSuccess    string `json:"last_success,omitempty"`
 }
 
 // A health record belongs to one registered agent ID. Concurrent viewers
@@ -37,11 +38,12 @@ func (d *Directory) registerStatus(s *Server) {
 		seq := record.started
 		record.mu.Unlock()
 
-		address := d.checkSource(ctx, s)
+		address, self := d.checkSource(ctx, s)
 		record.mu.Lock()
-		result := agentStatus{Status: "DOWN"}
+		result := agentStatus{Status: "DOWN", SelfMonitoring: "unavailable"}
 		if address != "" && ctx.Err() == nil {
 			result.Status = "UP"
+			result.SelfMonitoring = self
 			if seq > record.verified {
 				record.verified = seq
 				record.source = address
@@ -60,19 +62,21 @@ func (d *Directory) registerStatus(s *Server) {
 }
 
 // Admission counts against the agent's timeout, including across tabs.
-func (d *Directory) checkSource(ctx context.Context, s *Server) string {
+func (d *Directory) checkSource(ctx context.Context, s *Server) (string, string) {
 	select {
 	case d.checkSlots <- struct{}{}:
 		defer func() { <-d.checkSlots }()
 	case <-ctx.Done():
-		return ""
+		return "", ""
 	}
 	if ctx.Err() != nil {
-		return ""
+		return "", ""
 	}
-	desc, err := s.discoverSource(ctx)
+	finish := s.observe(ctx, "source", "", "")
+	desc, self, err := s.client.CheckSource(ctx)
+	finish(err)
 	if err != nil {
-		return ""
+		return "", ""
 	}
-	return agent.FormatEndpoint(desc.Host, desc.Port) + "/" + desc.Database
+	return agent.FormatEndpoint(desc.Host, desc.Port) + "/" + desc.Database, self
 }

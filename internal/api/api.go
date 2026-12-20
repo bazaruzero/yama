@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/dynamic"
@@ -35,6 +36,11 @@ type metricReader interface {
 
 // Server serves the metric data REST API.
 type Server struct {
+	self         selfReader
+	selfSlots    chan struct{}
+	selfCtx      context.Context
+	selfCancel   context.CancelFunc
+	selfReads    sync.RWMutex
 	store        metricReader
 	log          *slog.Logger
 	historySlots chan struct{}
@@ -59,6 +65,8 @@ func NewServer(st metricReader, log *slog.Logger) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/source", s.handleSource)
+	mux.HandleFunc("GET /api/v1/self-monitoring", s.handleSelf)
+	mux.HandleFunc("GET /api/v1/self-monitoring/history", s.handleSelfHistory)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/data", s.handleMetricData)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/latest", s.handleMetricLatest)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/history", s.handleMetricHistory)
@@ -70,6 +78,11 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) handleSource(w http.ResponseWriter, _ *http.Request) {
+	state := "disabled"
+	if s.self != nil {
+		state = "enabled"
+	}
+	w.Header().Set("Yama-Self-Monitoring", state)
 	writeJSON(w, http.StatusOK, s.store.Source())
 }
 

@@ -8,14 +8,16 @@
   <link rel="stylesheet" href="/static/app.css?v=copper-3">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/axis-labels.js?v=stacked-area-3" defer></script>
-  <script src="/static/zoom.js?v=stacked-area-2" defer></script>
+  <script src="/static/zoom.js?v=units-1" defer></script>
   <script src="/static/area-smoothing.js?v=stacked-area-4" defer></script>
   <script src="/static/stacked.js?v=stacked-area-5" defer></script>
   {{if .SingleChart}}<script src="/static/chart-layout.js?v=stacked-area-3" defer></script>{{end}}
   <script src="/static/column-paint.js?v=1" defer></script>
   <script src="/static/panel-description.js?v=copper-2" defer></script>
   <script src="/static/table.js?v=copper-2" defer></script>
-  <script src="/static/app.js?v=copper-2" defer></script>
+  <script src="/static/app.js?v=units-1" defer></script>
+  {{if .Self}}<link rel="stylesheet" href="/static/self.css?v=1">
+  <script src="/static/self.js?v=1" defer></script>{{end}}
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">

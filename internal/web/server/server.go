@@ -67,6 +67,7 @@ func (c *connectivity) failed(sourceID string) bool {
 // Server renders the dashboard and proxies metric data from the agent.
 type Server struct {
 	*frontend
+	self       bool
 	id, prefix string
 	cfg        config.SystemConfig
 	graphs     []config.Graph
@@ -74,7 +75,7 @@ type Server struct {
 	client     *agent.Client
 	now        func() time.Time
 	conn       connectivity
-	requests   agentRequests
+	requests   *agentRequests
 	agentHost  string
 }
 
@@ -142,6 +143,7 @@ func (f frontend) dashboard(id string, cfg config.SystemConfig, graphs []config.
 	}
 	return &Server{
 		frontend:  &f,
+		requests:  new(agentRequests),
 		id:        id,
 		cfg:       cfg,
 		graphs:    graphs,
@@ -162,10 +164,18 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) register(mux *http.ServeMux) {
 	base := "GET " + s.prefix
+	if s.id != "" && !s.self {
+		child := &Server{frontend: s.frontend, id: s.id, prefix: s.prefix + "/self-monitoring", cfg: s.cfg, client: s.client,
+			self: true, graphs: selfGraphs(), now: s.now, agentHost: s.agentHost, requests: s.requests}
+		child.register(mux)
+		mux.HandleFunc("GET "+child.prefix, child.handleDashboard)
+	}
 	mux.HandleFunc(base+"/{$}", s.handleDashboard)
 	mux.HandleFunc(base+"/chart", s.handleChart)
 	mux.HandleFunc(base+"/panels/{name}", s.handlePanel)
-	mux.HandleFunc(base+"/table-history", s.handleTableHistory)
+	if !s.self {
+		mux.HandleFunc(base+"/table-history", s.handleTableHistory)
+	}
 	mux.HandleFunc(base+"/banner", s.handleBanner)
 }
 
@@ -195,6 +205,9 @@ type panelView struct {
 	Chart                   template.HTML
 	ZoomData                template.JS
 	DynamicZoomData         template.JS
+	SelfEvents              template.JS
+	AutoUnit                bool
+	SelfNote                string
 	Message                 string
 	ShowAllDynamicSeries    bool
 	filter                  dynamicFilter
@@ -237,6 +250,7 @@ func groupPanels(views []panelView) ([]*panelView, []categoryView) {
 }
 
 type dashboardView struct {
+	Self                                  bool
 	RefreshValue, DefaultRefresh          string
 	RefreshSeconds, DefaultRefreshSeconds float64
 	Presets                               []string
@@ -303,6 +317,12 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 	}
 
 	title := "YAMA Dashboard"
+	if s.self && focused == nil {
+		title = "Self-monitoring — " + s.id + " — YAMA"
+		if scope.ID != "" {
+			scope.Banner = s.selfBanner(r.Context())
+		}
+	}
 	if focused != nil {
 		focused.DashboardURL = s.prefix + "/?" + panelViewQuery(focused.Graph.Name, q, focused.filter.value, nil).Encode()
 		focused.PanelURL = focused.ChartURL
@@ -314,6 +334,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 		title = focused.Graph.Name + " — YAMA"
 	}
 	view := dashboardView{
+		Self:         s.self,
 		RefreshValue: refreshValue(interval), DefaultRefresh: refreshValue(s.cfg.Refresh.EffectiveInterval()),
 		RefreshSeconds: interval.Seconds(), DefaultRefreshSeconds: s.cfg.Refresh.EffectiveInterval().Seconds(),
 		WebEndpoint: s.endpoint(r),
@@ -382,7 +403,11 @@ func (s *Server) handleBanner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set(source.IDHeader, id)
-	s.render(w, r, http.StatusOK, "banner.tmpl", bannerView{BackendDown: s.conn.failed(id)})
+	view := bannerView{BackendDown: s.conn.failed(id)}
+	if s.self && !r.URL.Query().Has("panel") {
+		view = s.selfBanner(r.Context())
+	}
+	s.render(w, r, http.StatusOK, "banner.tmpl", view)
 }
 
 func panelMetadata(g config.Graph, q url.Values, rawQuery string, selected timeRange, zoom *timeRange) panelView {
@@ -442,6 +467,9 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		return s.fetchDynamicPanel(ctx, cancel, view, view.filter, window, sourceID)
 	}
 
+	if s.self {
+		return s.fetchSelf(ctx, view, window, q, sourceID)
+	}
 	visible := visibleSeries(q, g.Name, g.Metric)
 	series := make([]chart.Series, len(g.Metric))
 	failed := make([]bool, len(g.Metric))
@@ -482,6 +510,11 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		}
 	}
 
+	return s.renderSeries(ctx, view, window, series, sourceID)
+}
+
+func (s *Server) renderSeries(ctx context.Context, view panelView, window chart.Options, series []chart.Series, sourceID string) panelView {
+	g := view.Graph
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	if snapshot, err := chart.ZoomSnapshot(series, window, sourceID); err != nil {
 		s.zoomFailure(ctx, g)

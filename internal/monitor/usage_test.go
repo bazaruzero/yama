@@ -1,0 +1,159 @@
+package monitor
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/bazaruzero/yama/internal/config"
+	"github.com/bazaruzero/yama/internal/selfmon"
+	"github.com/bazaruzero/yama/internal/source"
+	"github.com/bazaruzero/yama/internal/store"
+)
+
+func TestUsageCadence(t *testing.T) {
+	for _, tc := range []struct {
+		interval time.Duration
+		publish  bool
+		want     string
+	}{
+		{time.Minute, true, "0:both 60:both 120:both "},
+		{45 * time.Second, true, "0:both 45:checkpoint 60:sample 90:checkpoint 120:sample "},
+		{2 * time.Minute, true, "0:both 60:sample 120:both "},
+		{time.Minute, false, "60:checkpoint 120:checkpoint "},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			start := time.Now()
+			var got string
+			go recordUsage(ctx, tc.interval, tc.publish, func(at time.Time, checkpoint, sample bool) {
+				kind := "sample"
+				if checkpoint && sample {
+					kind = "both"
+				} else if checkpoint {
+					kind = "checkpoint"
+				} else if !sample {
+					t.Error("neither operation due")
+				}
+				got += fmt.Sprintf("%d:%s ", int(at.Sub(start).Seconds()), kind)
+			})
+			time.Sleep(121 * time.Second)
+			cancel()
+			synctest.Wait()
+			if got != tc.want {
+				t.Fatalf("cadence %s/%t: %s, want %s", tc.interval, tc.publish, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUsageStartup(t *testing.T) {
+	db, err := store.OpenBadgerInMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.RestoreLogicalUsage(); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := source.New("host", 5432, "app")
+	if _, err := db.ForSource(d); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().UTC()
+	cfg := config.SelfMonitoringConfig{Interval: time.Hour, Retention: 2 * time.Minute, RetentionCheckInterval: time.Hour, CgroupIO: "disabled"}
+	m := New(cfg, t.TempDir(), "agent", db, offline{}, selfmon.Launch{Started: start}, slog.Default())
+	if db.LogicalUsage()[d.ID] <= 0 {
+		t.Fatal("missing registration while disabled")
+	}
+	m.cfg.Enabled = true
+	m.cfg.StorageBySource = true
+	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	done := make(chan struct{})
+	go func() { m.Run(ctx); close(done) }()
+	defer func() { stop(); <-done }()
+	for {
+		h, err := m.History(ctx, start, time.Now(), []string{selfmon.StorageBySource})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(h.Times) > 0 {
+			if len(h.Times) != 1 || len(h.Sources) != 1 || h.Sources[0] != d || *h.Series[d.ID][0] <= 0 || *h.Series[selfmon.SelfStorage][0] <= 0 {
+				t.Fatalf("initial measurement: %+v", h)
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("no logical storage measurement before first regular sample")
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+func TestUsageStates(t *testing.T) {
+	db, err := store.OpenBadgerInMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.RestoreLogicalUsage(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := db.WriteUsageSample(now, map[string]int64{selfmon.SelfStorage: 512}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.SelfMonitoringConfig{Enabled: true, Interval: time.Hour, Retention: time.Hour, RetentionCheckInterval: time.Hour, CgroupIO: "disabled"}
+	m := New(cfg, t.TempDir(), "agent", db, offline{}, selfmon.Launch{Started: now}, slog.Default())
+	assertState := func(want string) {
+		t.Helper()
+		h, err := m.History(t.Context(), now, time.Now(), []string{selfmon.StorageBySource})
+		if err != nil || h.StorageState != want || len(h.Times) != 0 || h.Times == nil || len(h.Sources) != 0 || len(h.Series) != 1 || h.Series[selfmon.SelfStorage] == nil || len(h.Series[selfmon.SelfStorage]) != 0 {
+			t.Fatalf("%s: %+v %v", want, h, err)
+		}
+	}
+	assertState("disabled")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	done := make(chan struct{})
+	go func() { m.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	for {
+		h, err := m.History(ctx, now, time.Now(), []string{"cpu_total"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(h.Launches) > 0 {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("no regular self launch")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	if db.LogicalUsage()[selfmon.SelfStorage] <= 0 {
+		t.Fatal("child switch suppressed internal accounting")
+	}
+	m.cfg.StorageBySource = true
+	assertState("initializing")
+	broken, err := store.OpenBadgerInMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broken.Close()
+	if err := broken.WriteSelfSample(now, nil); err != nil {
+		t.Fatal(err)
+	}
+	if broken.RestoreLogicalUsage() == nil {
+		t.Fatal("expected missing metadata")
+	}
+	m.db = broken
+	m.runUsage(t.Context())
+	assertState("unavailable")
+}

@@ -88,26 +88,37 @@ type rawPoint struct {
 
 // CurrentSource discovers and validates the agent's configured source.
 func (c *Client) CurrentSource(ctx context.Context) (source.Descriptor, error) {
+	desc, _, err := c.CheckSource(ctx)
+	return desc, err
+}
+
+// CheckSource also reports self-monitoring support from the same source response.
+func (c *Client) CheckSource(ctx context.Context) (source.Descriptor, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/source", nil)
 	if err != nil {
-		return source.Descriptor{}, fmt.Errorf("request agent source: %w", err)
+		return source.Descriptor{}, "", fmt.Errorf("request agent source: %w", err)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return source.Descriptor{}, fmt.Errorf("request agent source: %w", err)
+		return source.Descriptor{}, "", fmt.Errorf("request agent source: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return source.Descriptor{}, HTTPStatusError(resp.StatusCode)
+		return source.Descriptor{}, "", HTTPStatusError(resp.StatusCode)
 	}
 	var descriptor source.Descriptor
 	if err := decodeResponse(resp.Body, &descriptor); err != nil {
-		return source.Descriptor{}, fmt.Errorf("decode agent source: %w", err)
+		return source.Descriptor{}, "", fmt.Errorf("decode agent source: %w", err)
 	}
 	if err := descriptor.Validate(); err != nil {
-		return source.Descriptor{}, fmt.Errorf("invalid agent source descriptor: %w", err)
+		return source.Descriptor{}, "", fmt.Errorf("invalid agent source descriptor: %w", err)
 	}
-	return descriptor, nil
+	state := "unsupported"
+	values := resp.Header.Values("Yama-Self-Monitoring")
+	if len(values) == 1 && (values[0] == "enabled" || values[0] == "disabled") {
+		state = values[0]
+	}
+	return descriptor, state, nil
 }
 
 // SourcePoints fetches an ascending point array for the inclusive bounds and

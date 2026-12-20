@@ -44,7 +44,16 @@ func (c *Collector) collectGroup(ctx context.Context, m config.Metric, ts time.T
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
-	if err := writer.WriteGroup(ctx, group); err != nil {
+	result.values = len(group.Points)
+	for _, f := range group.Snapshots {
+		result.values += len(f.Snapshot.Observations)
+	}
+	if st, ok := c.st.(*store.ScopedStore); ok {
+		result.stored, err = st.WriteGroupCount(ctx, group)
+	} else {
+		err = writer.WriteGroup(ctx, group)
+	}
+	if err != nil {
 		result.storage = true
 		return fmt.Errorf("metric %q: store: %w", m.Name, err)
 	}

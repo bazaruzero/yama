@@ -215,3 +215,49 @@ func TestAgentStatusLimitsAllChecksIncludingQueue(t *testing.T) {
 	default:
 	}
 }
+
+func TestAgentStatusSelfMonitoring(t *testing.T) {
+	desc := fixtureSource(t)
+	checks := []struct {
+		header, want string
+		down         bool
+	}{
+		{"enabled", "enabled", false},
+		{"enabled", "unavailable", true},
+		{"enabled", "enabled", false},
+		{"disabled", "disabled", false},
+		{"", "unsupported", false},
+		{"unknown", "unsupported", false},
+	}
+	var calls atomic.Int32
+	a := testEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
+		i := int(calls.Add(1)) - 1
+		if i >= len(checks) || r.URL.RequestURI() != "/api/v1/source" {
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(404)
+			return
+		}
+		check := checks[i]
+		if check.header != "" {
+			w.Header().Set("Yama-Self-Monitoring", check.header)
+		}
+		if check.down {
+			w.WriteHeader(503)
+			return
+		}
+		json.NewEncoder(w).Encode(desc)
+	})
+	h := directoryHandler(t, map[string]config.AgentConfig{"one": a}, nil)
+	for i, check := range checks {
+		var result struct {
+			SelfMonitoring string `json:"self_monitoring"`
+			Status         string
+		}
+		if err := json.Unmarshal(directoryRequest(h, "/agents/one/status").Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.SelfMonitoring != check.want || (result.Status == "DOWN") != check.down || int(calls.Load()) != i+1 {
+			t.Errorf("check %d: got %+v after %d calls, want %+v", i, result, calls.Load(), check)
+		}
+	}
+}

@@ -76,6 +76,7 @@
         <th scope="col" data-sort="endpoint">Agent endpoint</th>
         <th scope="col" data-sort="status">Agent status</th>
         <th scope="col" data-sort="source">Metrics source</th>
+        <th scope="col" class="self-heading">Self monitor</th>
       </tr></thead>
       <tbody>
         {{range .}}
@@ -98,6 +99,12 @@
               <button class="source-time" aria-controls="source-note" aria-expanded="false" hidden>
                 <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 .6 6M12 7v5l3 2"/></svg>
               </button>
+            </span>
+          </td>
+          <td class="self-cell" data-url="{{.SelfURL}}">
+            <span class="cell-label">Self monitor</span>
+            <span class="self-icon" role="img" aria-label="Unavailable" title="Unavailable">
+              <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
             </span>
           </td>
         </tr>

@@ -69,9 +69,14 @@ type Series struct {
 	// ColorHex is an optional #RRGGBB override validated by the graph loader.
 	ColorHex string
 
-	rate               bool
-	currentRateMissing bool
-	rateBreaks         []time.Time
+	// Breaks are ordered timestamps of resets, missing samples or restarts.
+	Breaks         []time.Time
+	MissingCurrent bool
+	// ThreeDecimals is shared by the series of a high-precision panel.
+	ThreeDecimals bool
+	// UnitScale is shared by self-monitoring series converted to a common unit.
+	UnitScale *UnitScale
+	rate      bool
 }
 
 func (s Series) displayLabel() string {
@@ -226,7 +231,7 @@ func Render(series []Series, opts Options) View {
 	if opts.Columns {
 		vmin, vmax = min(vmin, 0), max(vmax, 0)
 	}
-	axis := plotValueAxis(vmin, vmax, opts, opts.Columns || averaged)
+	axis := plotValueAxis(vmin, vmax, opts, opts.Columns || averaged, in[0].ThreeDecimals)
 	left := axis.left
 	span := to.Sub(from)
 	xOf, tickAt := timeScale(from, to, left)
@@ -279,6 +284,14 @@ func Render(series []Series, opts Options) View {
 		}
 	}
 	format := readingFormat(opts.Rate)
+	if averaged {
+		format = decimalValue
+	}
+	if in[0].ThreeDecimals {
+		format = formatThreeDecimals
+	} else if in[0].UnitScale != nil {
+		format = formatScaled
+	}
 	if opts.Columns {
 		writeMetricColumns(&b, hits, axis, xOf, format)
 	} else {
@@ -324,12 +337,17 @@ func namedLegend(series []Series, emptyWindow bool) string {
 		} else if !s.Hidden {
 			suffix := ""
 			format := decimalValue
+			if s.ThreeDecimals {
+				format = formatThreeDecimals
+			} else if s.UnitScale != nil {
+				format = formatScaled
+			}
 			if s.rate {
 				suffix = "/s"
 				format = formatTwoDecimals
 			}
 			current := "—"
-			if len(s.Points) > 0 && !s.currentRateMissing {
+			if len(s.Points) > 0 && !s.MissingCurrent {
 				current = format(s.Points[len(s.Points)-1].Value) + suffix
 				if visible == 1 {
 					current = "current " + current
@@ -344,7 +362,7 @@ func namedLegend(series []Series, emptyWindow bool) string {
 				}
 				fmt.Fprintf(&b, ` <span class="legend-min">min %s%s</span> <span class="legend-max">max %s%s</span>`,
 					format(low), suffix, format(high), suffix)
-				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s.Points), suffix)
+				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s), suffix)
 			}
 		}
 		if interactive {
@@ -361,13 +379,32 @@ func decimalValue(value float64) string {
 }
 
 // meanValue uses all selected-window readings before display averaging.
-func meanValue(points []agent.Point) string {
+func meanValue(s Series) string {
 	var mean valueMean
-	for _, point := range points {
+	for _, point := range s.Points {
 		mean.add(point.Value)
+	}
+	if s.ThreeDecimals {
+		return formatThreeDecimals(mean.average())
+	}
+	if s.UnitScale != nil {
+		return formatScaled(mean.average())
 	}
 	return formatTwoDecimals(mean.average())
 }
+
+// Retain three significant digits for small components of a much larger
+// total, such as a 4 KiB value log on a GiB axis. Match zoom.js.
+func formatScaled(value float64) string {
+	if value == 0 {
+		return "0"
+	}
+	places := max(3, 2-int(math.Floor(math.Log10(math.Abs(value)))))
+	text := strconv.FormatFloat(value, 'f', places, 64)
+	return strings.TrimSuffix(strings.TrimRight(text, "0"), ".")
+}
+
+func formatThreeDecimals(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
 
 func formatTwoDecimals(value float64) string {
 	whole, fraction, _ := strings.Cut(decimalValue(math.Abs(value)), ".")
@@ -483,7 +520,7 @@ func writePlotTime(b *strings.Builder, at time.Time, interval plotInterval) {
 
 func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64, format func(float64) string) {
 	if h.point.interval.present() {
-		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, h.point.Value)
+		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, format(h.point.Value))
 		return
 	}
 	ts := utcTimestamp(h.point.Timestamp)
@@ -492,8 +529,8 @@ func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64, forma
 		coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, value, h.label, ts, value)
 }
 
-func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, mean float64) {
-	start, end, value := utcTimestamp(interval.from), utcTimestamp(interval.to), decimalValue(mean)
+func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, value string) {
+	start, end := utcTimestamp(interval.from), utcTimestamp(interval.to)
 	fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-interval-start="%s" data-interval-end="%s" data-value="%s" role="img" aria-label="%s mean %s, %s to %s"/>`,
 		left, top, right-left, bottom-top, coord(at), series, start, end, value, label, value, start, end)
 }

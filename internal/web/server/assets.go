@@ -10,11 +10,18 @@ import (
 
 //go:embed assets/htmx.min.js assets/app.css assets/axis-labels.js assets/zoom.js assets/area-smoothing.js assets/stacked.js assets/chart-layout.js assets/column-paint.js assets/panel-description.js assets/app.js
 //go:embed assets/table.js assets/agents.css assets/agents.js
+//go:embed assets/self.css assets/self.js
 var assetsFS embed.FS
 
 // staticHandler serves the embedded page assets at fixed same-origin paths.
 func staticHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /static/self.css", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, "self.css", "text/css; charset=utf-8")
+	})
+	mux.HandleFunc("GET /static/self.js", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, "self.js", "text/javascript; charset=utf-8")
+	})
 	mux.HandleFunc("GET /static/yama.svg", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		_, _ = io.WriteString(w, logo.SVG)

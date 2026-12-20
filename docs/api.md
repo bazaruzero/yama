@@ -8,6 +8,8 @@ Use the endpoint for the process that collected your data.
 | GET path | Result |
 | --- | --- |
 | `/api/v1/source` | Configured PostgreSQL target |
+| `/api/v1/self-monitoring` | Live agent and collector status |
+| `/api/v1/self-monitoring/history` | Selected agent series, launches and outages |
 | `/api/v1/metrics/{name}/data` | Numeric history for a gauge, counter or named multi child |
 | `/api/v1/metrics/{name}/data?type=text` | Stored strings within a time range (agent 0.6.0 or later) |
 | `/api/v1/metrics/{name}/latest` | Latest scalar or named multi child through an optional cutoff (agent 0.6.0 or later) |
@@ -19,6 +21,72 @@ Use the exact output name for a scalar or family and `output.child` for
 a multi series. The group name identifies a collection job only. When
 comparing responses, check the source and match UTC timestamps. A new
 poll can finish between requests.
+
+## Read agent health and history
+
+Agent 0.14.0 adds the `Yama-Self-Monitoring` header to `GET /api/v1/source`
+without changing its JSON. Expect `enabled` or `disabled`. Both self routes
+return 404 when disabled. Older agents omit the header.
+
+On Linux with GNU date, query the last ten minutes of CPU and memory.
+
+```sh
+base=http://127.0.0.1:19260/api/v1/self-monitoring
+curl -sS "$base"
+curl -sS --get "$base/history" \
+  --data-urlencode "from=$(date -u -d '10 minutes ago' +%FT%TZ)" \
+  --data-urlencode "to=$(date -u +%FT%TZ)" \
+  --data-urlencode series=cpu_total --data-urlencode series=rss
+```
+
+Status includes build, PID, uptime, sample interval, connection state,
+retry details and current failures. History requires one inclusive RFC3339
+`from` and `to` each, with `from` at or before `to`. Repeat `series` for
+one to eight distinct [series names](../internal/selfmon/model.go).
+Other parameters, including `source`, are invalid. Reads cover the retained
+history of this data directory through now.
+
+Match each array in `series` by index to ascending UTC `times`. A `null`
+cell means unknown. Optional `launches` and `outages` describe starts and
+connection gaps. Live status can explain missing measurements in
+`unavailable`. History includes a reason only for a missing value in its
+last row when that row is the latest sample. Older gaps can have no
+reason. See [measurement limits and units](self-monitoring.md).
+
+History reports allocated `lsm`, `vlog`, `memtable_wal`, `badger_other` and
+`size` in MiB, with net `growth` in MiB/h. The filesystem gauges `fs_total`,
+`fs_used` and `fs_available` also use MiB. Memory and heap sizes use MiB,
+Go allocations use MiB/s and disk and logical throughput use KiB/s.
+Query, collection and queue wait times use ms. GC pauses use ms/s.
+These units stay fixed in storage and API responses. The dashboard
+[chooses a display unit](self-monitoring.md#read-display-units) for each
+graph based on the largest absolute visible reading in the selected period.
+
+Request `series=storage_by_source` alone to read [logical sizes](self-monitoring.md#compare-sources).
+This selector uses its own timestamps after restoration or initialization
+and every 60 seconds. The `series` object contains `self_monitoring`, one column per
+source ID and optionally `unassigned`, all in MiB. A source has `null`
+before its first measurement. The optional `sources` array maps each ID
+to a descriptor with `source_id`, `host`, `port` and `database`. This query
+includes names and sizes for previous targets. Ordinary metric values stay
+scoped to the current source. Mixing this selector with others returns 400.
+
+While the first measurement is pending the selector returns HTTP 200
+with `storage_state: "initializing"`. When only the storage breakdown is
+disabled it returns `storage_state: "disabled"`. Missing or invalid recovery
+metadata and failures during replay produce `storage_state: "unavailable"`.
+All three states include empty
+`times` and `series.self_monitoring` arrays and omit source descriptors.
+Ready responses omit `storage_state`. Disabling all self-monitoring still
+returns 404 for both self routes.
+
+The agent prepares two history requests concurrently. Waiting counts
+toward the 30s deadline. Invalid parameters return 400, timeouts 408 and
+internal errors 500. A range exceeding 100,000 samples, 100,000 launches
+or 32 MiB of JSON returns 422. The same limit response applies above
+1,000,000 cells in a logical size result, including nulls. Request shorter
+windows and account for the dashboard's own
+[agent timeout](dashboard.md#configure-multiple-agents).
 
 ## Read a series
 
@@ -246,7 +314,8 @@ The source ID has 64 lowercase hexadecimal characters. It identifies the
 [configured database address](agent.md#keep-history-across-restarts).
 A dashboard agent ID such as `local` selects an API endpoint in
 [webui.yaml](dashboard.md). Supplying `source` guards against a target
-change. Only the current target's history is available through this API.
+change. Database history routes expose only the current target's readings.
+Self history spans all targets monitored in the same data directory.
 
 ## Read a dynamic family
 

@@ -92,12 +92,13 @@ type APIConfig struct {
 
 // AgentConfig is the root of the agent configuration file.
 type AgentConfig struct {
-	Postgres  PostgresConfig  `yaml:"-"`
-	Collector CollectorConfig `yaml:"collector"`
-	Storage   StorageConfig   `yaml:"storage"`
-	API       APIConfig       `yaml:"api"`
-	Agent     AgentIdentity   `yaml:"-"`
-	Log       LogConfig       `yaml:"-"`
+	SelfMonitoring SelfMonitoringConfig `yaml:"-"`
+	Postgres       PostgresConfig       `yaml:"-"`
+	Collector      CollectorConfig      `yaml:"collector"`
+	Storage        StorageConfig        `yaml:"storage"`
+	API            APIConfig            `yaml:"api"`
+	Agent          AgentIdentity        `yaml:"-"`
+	Log            LogConfig            `yaml:"-"`
 	// SQLDir is the configured SQL directory path, empty when omitted.
 	SQLDir string `yaml:"-"`
 }
@@ -127,6 +128,7 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		SQLDir      yaml.Node `yaml:"sql_dir"`
 		Identity    yaml.Node `yaml:"agent"`
 		Logging     yaml.Node `yaml:"log"`
+		Self        yaml.Node `yaml:"self_monitoring"`
 		// Keep nodes to distinguish null from omission and retain session parameter order.
 		Postgres struct {
 			PostgresConfig `yaml:",inline"`
@@ -148,6 +150,9 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		cfg.Postgres.Port = defaultPort
 	}
 	if err := cfg.loadLogging(&file.Identity, &file.Logging, os.Getenv("YAMA_LOG_LEVEL")); err != nil {
+		return nil, fmt.Errorf("agent config %q: %w", path, err)
+	}
+	if err := cfg.SelfMonitoring.load(&file.Self); err != nil {
 		return nil, fmt.Errorf("agent config %q: %w", path, err)
 	}
 	if !file.SQLDir.IsZero() {

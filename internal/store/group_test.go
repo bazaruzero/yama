@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"github.com/bazaruzero/yama/internal/dynamic"
-	badger "github.com/dgraph-io/badger/v4"
 )
 
 func TestGroupStorageRetriesBadgerConflict(t *testing.T) {
-	_, s := newSnapshotStore(t)
+	db, s := newAccountingStore(t)
 	first := time.Unix(0, 1).UTC()
 	next := first.Add(time.Second)
 	prior := Point{Name: "state.active", Type: "gauge", Value: 1, Timestamp: first}
@@ -25,19 +24,23 @@ func TestGroupStorageRetriesBadgerConflict(t *testing.T) {
 	}
 
 	attempts := 0
-	err := s.updateWithRetry(t.Context(), func(txn *badger.Txn) error {
+	err := s.updateWithRetry(t.Context(), func(txn *writeTxn) error {
 		attempts++
 		if attempts > 2 {
 			t.Fatal("unexpected additional retry")
 		}
-		if err := s.stagePoint(txn, repeated, true); err != nil {
+		var count int
+		if err := s.stagePoint(txn, repeated, true, &count); err != nil {
 			return err
 		}
-		if err := s.stagePoint(txn, commits, false); err != nil {
+		if err := s.stagePoint(txn, commits, false, &count); err != nil {
 			return err
 		}
-		if err := s.stageSnapshot(txn, "waits", waits, false); err != nil {
+		if err := s.stageSnapshot(txn, "waits", waits, false, &count); err != nil {
 			return err
+		}
+		if count != 4-attempts {
+			t.Fatalf("staged values on attempt %d: %d", attempts, count)
 		}
 		if attempts == 1 {
 			// Register the same metric in a competing transaction before commit.
@@ -52,6 +55,7 @@ func TestGroupStorageRetriesBadgerConflict(t *testing.T) {
 	requirePoints(t, s, prior.Name, first, next, []Point{prior})
 	requirePoints(t, s, commits.Name, first, next, []Point{commits})
 	requireSnapshots(t, s, "waits", first, next, []dynamic.Snapshot{waits})
+	checkLogical(t, db, s)
 }
 
 func TestGroupStorage(t *testing.T) {
@@ -73,8 +77,8 @@ func TestGroupStorage(t *testing.T) {
 				{Family: "waits", Snapshot: conflict, ChangesOnly: true},
 			},
 		}
-		if err := s.WriteGroup(t.Context(), group); err == nil {
-			t.Fatal("accepted a conflicting snapshot")
+		if count, err := s.WriteGroupCount(t.Context(), group); err == nil || count != 0 {
+			t.Fatalf("conflicting snapshot committed %d values: %v", count, err)
 		}
 		if db.db.MaxVersion() != before {
 			t.Error("failed group committed records or name registrations")

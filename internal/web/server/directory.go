@@ -20,7 +20,7 @@ type Directory struct {
 }
 
 type agentView struct {
-	ID, Description, Environment, Group, Endpoint, URL string
+	ID, Description, Environment, Group, Endpoint, URL, SelfURL string
 }
 
 type directoryView struct {
@@ -50,7 +50,7 @@ func NewDirectory(cfg config.SystemConfig, graphs map[string][]config.Graph, log
 		d.registerStatus(s)
 		d.agents = append(d.agents, agentView{
 			ID: id, Description: a.Description, Environment: a.Environment, Group: a.Group,
-			Endpoint: s.agentHost, URL: s.prefix + "/",
+			Endpoint: s.agentHost, URL: s.prefix + "/", SelfURL: s.prefix + "/self-monitoring",
 		})
 	}
 	slices.SortFunc(d.agents, func(a, b agentView) int {

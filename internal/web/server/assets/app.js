@@ -230,13 +230,14 @@
     }
     const rows = document.createDocumentFragment();
     const rate = chart.closest("[data-rate]") !== null;
+    const unit = chart.closest("[data-display-unit]")?.dataset.displayUnit;
     function addReading(sample, label = sample.dataset.series, color) {
       const row = document.createElement("span");
       row.className = "reading-row";
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
       const value = inspectionValue(sample, rate);
-      row.textContent = label + " · " + (intervalStart ? "mean " : "") + value;
+      row.textContent = label + " · " + (intervalStart ? "mean " : "") + value + (unit ? " " + unit : "");
       rows.append(row);
     }
     for (const chip of panel.querySelectorAll(".legend-chip[data-series]")) {
@@ -1001,6 +1002,10 @@
     const template = body.closest(".panel").querySelector(".unit-plot-template");
     if (chart && template) {
       const plot = template.content.firstElementChild.cloneNode(true);
+      if (root.dataset.displayUnit) {
+        const label = plot.querySelector(".chart-unit");
+        label.title = label.textContent = root.dataset.displayUnit;
+      }
       chart.replaceWith(plot);
       plot.append(chart);
     }

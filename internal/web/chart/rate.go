@@ -38,13 +38,13 @@ func deriveRates(series *Series) {
 		delta := sample.Value - previous.Value
 		previous = sample
 		if elapsed <= 0 {
-			series.currentRateMissing = true
+			series.MissingCurrent = true
 			continue
 		}
 		rate := ratePerSecond(delta, elapsed)
-		series.currentRateMissing = delta < 0 || math.IsNaN(rate) || math.IsInf(rate, 0)
-		if series.currentRateMissing {
-			series.rateBreaks = append(series.rateBreaks, sample.Timestamp)
+		series.MissingCurrent = delta < 0 || math.IsNaN(rate) || math.IsInf(rate, 0)
+		if series.MissingCurrent {
+			series.Breaks = append(series.Breaks, sample.Timestamp)
 			continue
 		}
 		sample.Value = max(0, rate)
@@ -78,7 +78,7 @@ func ratePerSecond(delta, elapsedNanos float64) float64 {
 }
 
 func (s Series) rateBreakBetween(previous, next plottedPoint) bool {
-	if len(s.rateBreaks) == 0 {
+	if len(s.Breaks) == 0 {
 		return false
 	}
 	from, to := previous.Timestamp, next.Timestamp
@@ -95,8 +95,8 @@ func (s Series) rateBreakBetween(previous, next plottedPoint) bool {
 			to = s.Points[start].Timestamp
 		}
 	}
-	i := sort.Search(len(s.rateBreaks), func(i int) bool { return s.rateBreaks[i].After(from) })
-	return i < len(s.rateBreaks) && !s.rateBreaks[i].After(to)
+	i := sort.Search(len(s.Breaks), func(i int) bool { return s.Breaks[i].After(from) })
+	return i < len(s.Breaks) && !s.Breaks[i].After(to)
 }
 
 func readingFormat(rate bool) func(float64) string {

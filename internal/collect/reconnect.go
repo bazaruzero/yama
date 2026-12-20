@@ -21,6 +21,7 @@ func (s *Scheduler) RunManaged(ctx context.Context, cfg config.PostgresConfig, p
 		if pool != nil {
 			if ctx.Err() == nil {
 				delays.reset()
+				s.telemetry.connected(pool)
 				r.connectionRestored()
 				r.sourceErr = pool.Err
 				period := *s
@@ -51,6 +52,7 @@ func (s *Scheduler) RunManaged(ctx context.Context, cfg config.PostgresConfig, p
 		}
 		r.postgres.Info("reconnecting", "retry_attempt", retry.attempt,
 			"planned_delay_ms", millis(wait), "actual_delay_ms", millis(time.Since(retry.failedAt)))
+		s.telemetry.retry()
 		pool, err = postgres.Open(ctx, cfg, timeout)
 	}
 }
@@ -124,6 +126,7 @@ func (r *reporter) connectionLost(err error, timeout, wait time.Duration) retryP
 	// Keep the last completed failure and its deadline together until
 	// the next attempt finishes, even if a reminder fires during login.
 	retry := retryPlan{attempt: i.attempts, failedAt: now, at: now.Add(wait)}
+	r.telemetry.lost(d.Cause, retry)
 	i.lastLoss, i.retryAt, i.suspended = now, retry.at, r.enabled
 	if changed || r.cfg.Level == "debug" {
 		attrs := append(i.attrs(key), "retry_in_ms", millis(wait))

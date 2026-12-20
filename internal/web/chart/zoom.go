@@ -5,18 +5,29 @@ import (
 	"time"
 )
 
+// UnitScale identifies the unit of cached points and the available scales
+// for a narrower window. Base is the default for zero-only selections.
+type UnitScale struct {
+	Units []string `json:"units"`
+	Step  int      `json:"step"`
+	Base  int      `json:"base"`
+	Index int      `json:"index"`
+}
+
 type zoomSnapshot struct {
-	Version      int          `json:"version"`
-	SourceID     string       `json:"sourceId"`
-	Panel        string       `json:"panel"`
-	From         time.Time    `json:"from"`
-	To           time.Time    `json:"to"`
-	MaxPoints    int          `json:"maxPoints"`
-	MaxValues    int          `json:"maxValues"`
-	StackColumns bool         `json:"stackColumns,omitempty"`
-	StackedArea  bool         `json:"stackedArea"`
-	Rate         bool         `json:"rate,omitempty"`
-	Series       []zoomSeries `json:"series"`
+	UnitScale     *UnitScale   `json:"unitScale,omitempty"`
+	ThreeDecimals bool         `json:"threeDecimals,omitempty"`
+	Version       int          `json:"version"`
+	SourceID      string       `json:"sourceId"`
+	Panel         string       `json:"panel"`
+	From          time.Time    `json:"from"`
+	To            time.Time    `json:"to"`
+	MaxPoints     int          `json:"maxPoints"`
+	MaxValues     int          `json:"maxValues"`
+	StackColumns  bool         `json:"stackColumns,omitempty"`
+	StackedArea   bool         `json:"stackedArea"`
+	Rate          bool         `json:"rate,omitempty"`
+	Series        []zoomSeries `json:"series"`
 }
 
 type zoomSeries struct {
@@ -29,8 +40,9 @@ type zoomSeries struct {
 }
 
 type zoomPoint struct {
-	Timestamp time.Time `json:"timestamp"`
-	Value     float64   `json:"value"`
+	BreakBefore bool      `json:"breakBefore,omitempty"`
+	Timestamp   time.Time `json:"timestamp"`
+	Value       float64   `json:"value"`
 }
 
 // ZoomSnapshot encodes panel coverage after all visible series have fetched
@@ -61,11 +73,16 @@ func ZoomSnapshot(series []Series, opts Options, sourceID string) ([]byte, error
 		Series:       make([]zoomSeries, len(series)),
 	}
 	for i, s := range series {
+		snapshot.ThreeDecimals = s.ThreeDecimals
+		snapshot.UnitScale = s.UnitScale
 		entry := zoomSeries{Index: i, Name: s.Name, Color: s.colorAt(i), Hidden: s.Hidden}
 		if !s.Hidden {
 			points := make([]zoomPoint, len(s.Points))
 			for j, p := range s.Points {
 				points[j] = zoomPoint{Timestamp: p.Timestamp.UTC(), Value: p.Value}
+				if j > 0 && len(s.Breaks) > 0 {
+					points[j].BreakBefore = s.rateBreakBetween(plottedPoint{Point: s.Points[j-1]}, plottedPoint{Point: p})
+				}
 			}
 			entry.Complete = true
 			entry.Points = points

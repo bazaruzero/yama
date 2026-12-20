@@ -62,7 +62,16 @@
         previous = p.time;
       }
     }
-    return {sourceId, panel: data.panel, series: data.series, stackColumns, stackedArea, rate, start, end, updatedAt: root.dataset.updatedAt};
+    const events = root.querySelector("script.self-events");
+    const {unitScale} = data;
+    if (unitScale !== undefined || root.hasAttribute("data-display-unit")) {
+      if (!unitScale || ![1000, 1024].includes(unitScale.step) || !Array.isArray(unitScale.units) ||
+          !unitScale.units.length || unitScale.units.length > 7 || unitScale.units.some(u => typeof u !== "string" || !u) ||
+          ![unitScale.index, unitScale.base].every(i => Number.isInteger(i) && i >= 0 && i < unitScale.units.length) ||
+          unitScale.units[unitScale.index] !== root.dataset.displayUnit) return null;
+    }
+    return {sourceId, panel: data.panel, series: data.series, unitScale, stackColumns, stackedArea, rate, start, end,
+      events: events?.cloneNode(true), threeDecimals: data.threeDecimals === true, updatedAt: root.dataset.updatedAt};
   }
 
   function element(parent, tag, attrs = {}, text) {
@@ -126,11 +135,30 @@
     return formatTwoDecimals(scaledMean(values));
   }
 
+  function fixedHalfEven(value, places) {
+    // Exact binary halfway cases repeat every four half steps. Round
+    // down when the last retained digit is even, consistent with Go.
+    const half = 2 ** (-places - 1);
+    if (Math.abs(value) % (4 * half) === half) return value.toFixed(places + 1).slice(0, -1);
+    return value.toFixed(places);
+  }
+
+  // Keep small components visible beside a large total, as in chart.formatScaled.
+  function scaledReading(value) {
+    const magnitude = Math.abs(value);
+    if (!magnitude) return "0";
+    const places = Math.max(3, 2 - Math.floor(Math.log10(magnitude)));
+    if (places > 99) return decimal(Number(value.toPrecision(3)));
+    return decimal(Number(fixedHalfEven(value, places)));
+  }
+
   function legend(root, series, visible) {
     const list = element(root, "ul", {class: "legend", "aria-label": "Series"});
     const rate = root.hasAttribute("data-rate");
     const suffix = rate ? "/s" : "";
-    const format = rate ? formatTwoDecimals : decimal;
+    const precise = root.hasAttribute("data-three-decimals");
+    const scaled = root.hasAttribute("data-display-unit");
+    const format = scaled ? scaledReading : precise ? v => fixedHalfEven(v, 3) : rate ? formatTwoDecimals : decimal;
     for (const s of series) {
       const chip = element(list, "li", {class: "legend-chip", "data-series": s.name,
         "data-series-index": s.index, style: "--series-color:" + s.color});
@@ -150,7 +178,7 @@
       if (!values.length) continue;
       summary("span", "min", "min " + format(Math.min(...values)) + suffix);
       summary("span", "max", "max " + format(Math.max(...values)) + suffix);
-      summary("span", "mean", "mean " + mean(values) + suffix);
+      summary("span", "mean", "mean " + (precise || scaled ? format(scaledMean(values)) : mean(values)) + suffix);
     }
   }
 
@@ -174,13 +202,14 @@
     return [low, high];
   }
 
-  function valueAxis(low, high, fit) {
+  function valueAxis(low, high, fit, threeDecimals = false) {
     const magnitude = Math.max(Math.abs(low), Math.abs(high));
     let scale = magnitude ? 2 ** Math.min(1023, Math.floor(Math.log2(magnitude))) : 1;
     if (magnitude && scale > magnitude) scale /= 2;
     let lo = low / scale, hi = high / scale;
     if (hi - lo < 1e-10) { lo -= 0.5; hi += 0.5; }
     let step = niceStep((hi - lo) / 4 * scale) / scale;
+    if (threeDecimals) step = Math.max(step, .001 / scale);
     if (!step || !Number.isFinite(step)) step = Math.max((hi - lo) / 4, Number.MIN_VALUE);
     const topTick = upper => Math.ceil((upper + (upper - lo) * 0.08) / step);
     const first = Math.floor(lo / step), last = topTick(hi);
@@ -188,7 +217,8 @@
     const y = value => bottom - (value / scale - ymin) / (ymax - ymin) * (bottom - top);
     const ticks = [];
     for (let k = 0; k <= round(last - first); k++) {
-      const value = (first + k) * step * scale;
+      const raw = (first + k) * step * scale;
+      const value = threeDecimals ? Math.round(raw * 1000) / 1000 : raw;
       if (!Number.isFinite(value)) continue;
       const full = decimal(value || 0);
       ticks.push({value, full, y: round(y(value))});
@@ -319,7 +349,9 @@
   }
 
   function writeHit(group, hit, left, edge, upper, lower) {
-    const value = hit.rate ? decimal(hit.point.value) : reading(hit.point.value), time = hit.point.timestamp;
+    const value = hit.scaled ? scaledReading(hit.point.value) :
+      hit.threeDecimals ? fixedHalfEven(hit.point.value, 3) : hit.rate ? decimal(hit.point.value) : reading(hit.point.value);
+    const time = hit.point.timestamp;
     element(group, "rect", {class: "hit", x: coord(left), y: coord(upper), width: coord(edge - left),
       height: coord(lower - upper), "data-x": coord(hit.x), "data-series": hit.name, "data-time": time,
       "data-value": value, role: "img", "aria-label": [hit.label, time, value].join(" ")});
@@ -421,6 +453,27 @@
     series.points = rates;
   }
 
+  // Only the filtered series are rescaled. Cached points also serve later
+  // selections and must stay in the unit of the original response.
+  function rescaleSelection(series, {units, step, base, index}) {
+    let peak = 0;
+    for (const s of series) for (const p of s.points) peak = Math.max(peak, Math.abs(p.value));
+    let selected = peak ? index : base;
+    while (peak >= step && selected + 1 < units.length) {
+      peak /= step;
+      selected++;
+    }
+    while (peak > 0 && peak < 1 && selected > 0) {
+      peak *= step;
+      selected--;
+    }
+    if (selected !== index) {
+      const factor = step ** (index - selected);
+      for (const s of series) s.points = s.points.map(p => ({...p, value: p.value * factor}));
+    }
+    return units[selected];
+  }
+
   function render(snapshot, from, to, visibleNames, parseInstant, compact = false, columns = false) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || start < snapshot.start || end > snapshot.end) return null;
@@ -431,6 +484,9 @@
       points: visible.has(s.name) ? s.points.filter(p => p.time >= start && p.time <= end) : []}));
     const root = document.createElement("div");
     root.dataset.updatedAt = snapshot.updatedAt;
+    if (snapshot.events) root.append(snapshot.events.cloneNode(true));
+    if (snapshot.unitScale) root.dataset.displayUnit = rescaleSelection(series, snapshot.unitScale);
+    if (snapshot.threeDecimals) root.setAttribute("data-three-decimals", "");
     if (snapshot.rate) {
       root.setAttribute("data-rate", "");
       for (const s of series) deriveRates(s);
@@ -459,7 +515,7 @@
       high = Math.max(high, 0);
     }
     const [axisLow, axisHigh] = thresholdBounds(low, high, thresholds);
-    const axis = valueAxis(axisLow, axisHigh, columns || thresholds.length > 0);
+    const axis = valueAxis(axisLow, axisHigh, columns || thresholds.length > 0, snapshot.threeDecimals);
     const span = end - start;
     const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
     const svg = chartElement(root, from, to, axis.left, compact);
@@ -470,7 +526,8 @@
       if (!s.points.length) continue;
       const {color} = s;
       const vertices = s.points.map(point => ({
-        x: x(point.time), y: axis.y(point.value), name: s.name, label: s.label, point, color, rate: snapshot.rate
+        x: x(point.time), y: axis.y(point.value), name: s.name, label: s.label, point, color, rate: snapshot.rate,
+        threeDecimals: snapshot.threeDecimals, scaled: Boolean(snapshot.unitScale)
       }));
       hits.push(...vertices);
       if (columns) continue;

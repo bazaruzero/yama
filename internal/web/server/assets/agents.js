@@ -23,7 +23,7 @@
     body.setAttribute('aria-labelledby', toggle.id);
     const cell = document.createElement('th');
     cell.scope = 'rowgroup';
-    cell.colSpan = 5;
+    cell.colSpan = heading.rows[0].cells.length;
     cell.append(toggle);
     body.insertRow(0).append(cell);
     const group = {body, toggle, name: toggle.dataset.group, open: section.open};
@@ -236,11 +236,28 @@
       return;
     }
     const row = event.target.closest('.agent-row');
-    if (!row || event.target.closest('a,button') || window.getSelection()?.toString()) return;
+    if (!row || event.target.closest('a,button,.self-cell') || window.getSelection()?.toString()) return;
     const link = row.querySelector('a');
     if (event.ctrlKey || event.metaKey || event.shiftKey) window.open(link.href, '_blank', 'noopener');
     else link.click();
   };
+
+  function updateSelf(row, state) {
+    const cell = row.querySelector('.self-cell');
+    const previous = cell.querySelector('.self-icon');
+    const hint = state === 'enabled' ? 'View' : state === 'disabled' ? 'Disabled'
+      : state === 'unavailable' ? 'Unavailable' : 'Unsupported';
+    if (previous.title === hint) return;
+    const icon = document.createElement(state === 'enabled' ? 'a' : 'span');
+    if (state === 'enabled') icon.setAttribute('href', cell.dataset.url);
+    else icon.setAttribute('role', 'img');
+    icon.className = 'self-icon';
+    icon.title = hint;
+    icon.setAttribute('aria-label', hint);
+    icon.append(previous.querySelector('svg'));
+    if (previous === document.activeElement) row.querySelector('.agent-link').focus();
+    previous.replaceWith(icon);
+  }
 
   function timestamp(element, date) {
     element.dateTime = date.toISOString();
@@ -262,6 +279,7 @@
       agent.lastSuccess = null;
     }
     agent.status = verified && result.status === 'UP' ? 'up' : 'down';
+    updateSelf(row, agent.status === 'up' ? result.self_monitoring : 'unavailable');
     const status = row.querySelector('.status');
     status.className = 'status ' + agent.status;
     status.title = agent.status.toUpperCase();

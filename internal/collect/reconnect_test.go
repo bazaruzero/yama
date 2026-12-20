@@ -99,10 +99,15 @@ func TestConcurrentJobsShareSourceErrorAtDebug(t *testing.T) {
 		r, buf := testReporter(config.LogConfig{Level: "debug", Stats: config.LogStatsConfig{Enabled: true}})
 		r.sourceErr = func() error { return loss }
 		s := NewScheduler(NewCollector(q, timedStore{}, time.Second), metrics.Metrics, time.Minute, 2, r.events)
+		tel := NewTelemetry(time.Now())
+		s.SetTelemetry(tel)
+		r.telemetry = tel
+		tel.connected(nil)
 		failed := make(chan struct{})
 		// Deliver the pool notification after both in-flight jobs finish.
 		time.AfterFunc(5*time.Millisecond, func() { close(failed) })
 		s.runPeriod(t.Context(), metrics.Metrics, r, failed)
+		checkTelemetry(t, tel.Sample(time.Now()), map[string]float64{"suspended": 2, "failed": 0, "connected": 0})
 		r.connectionLost(loss, 5*time.Second, 2*time.Second)
 		r.report(true)
 		if strings.Contains(buf.String(), "secret") || strings.Count(buf.String(), "57P01") != 1 || strings.Count(buf.String(), `"level":"ERROR"`) != 1 {
@@ -347,9 +352,12 @@ func TestReconnectDeadlineIncludesLoggingTime(t *testing.T) {
 					ConnectTimeout: config.Duration{Duration: 5 * time.Second},
 					Reconnect:      config.ReconnectConfig{InitialDelay: config.Duration{Duration: tc.initial}, Jitter: tc.jitter}}
 				start := time.Now()
+				tel := NewTelemetry(start)
+				s.SetTelemetry(tel)
 				if status := s.RunManaged(t.Context(), cfg, nil, context.DeadlineExceeded); status != 78 {
 					t.Fatalf("status = %d, want 78", status)
 				}
+				checkTelemetry(t, tel.Sample(time.Now()), map[string]float64{"retries": 1, "connected": 0})
 				got := records(t, &buf.Buffer)
 				checkRecords(t, got, record{"event": "connection_lost"}, record{"event": "reconnecting"}, record{"event": "connection_failed"})
 				delay, ok := got[0]["retry_in_ms"].(float64)

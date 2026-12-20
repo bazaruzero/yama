@@ -31,6 +31,7 @@ async function backend(t, value) {
     const url = new URL(request.url, 'http://' + host);
     if (url.pathname === '/api/v1/source') {
       state.checks++;
+      if (state.self) response.setHeader('Yama-Self-Monitoring', state.self);
       response.on('close', () => { if (!response.writableEnded) state.cancelled++; });
       if (state.hold) await state.hold;
       return serveSource(url, response, state.source);
@@ -720,7 +721,7 @@ test('keyboard disclosure, combined filters and counts survive manual checks', a
   await expectState(row(page, 'replica'), 'DOWN');
   const cols = page.locator('thead th');
   const cells = row(page, 'replica').getByRole('cell');
-  for (let index = 0; index < 5; index++) {
+  for (let index = 0; index < 6; index++) {
     const header = await cols.nth(index).boundingBox();
     const value = await cells.nth(index).boundingBox();
     assert.equal(value.x, header.x);
@@ -783,7 +784,7 @@ test('the five approved columns sort their own data and reordering keeps a focus
   assert.deepEqual(await headers.allTextContents(), ['Agent', 'Environment', 'Agent endpoint', 'Agent status', 'Metrics source']);
   await waitChecked(page);
   const cells = row(page, 'alpha').getByRole('cell');
-  assert.deepEqual(await cells.allInnerTexts(), ['alpha', 'Test', host + ':' + a.port, '', 'zed.test:5432/db']);
+  assert.deepEqual(await cells.allInnerTexts(), ['alpha', 'Test', host + ':' + a.port, '', 'zed.test:5432/db', '']);
   assert.ok((await cells.nth(4).boundingBox()).width > (await cells.nth(3).boundingBox()).width,
     'the database address has more room than the status badge');
   const forward = ['alpha', 'beta'], reverse = ['beta', 'alpha'];
@@ -921,12 +922,12 @@ test('phone rows wrap untrusted metadata and keep status beside the native dashb
       cells: Array.from(tr.cells, cell => getComputedStyle(cell).borderTopWidth),
     }));
     assert.equal(borders.row, '1px', 'compact rows have one divider at ' + width);
-    assert.deepEqual(borders.cells, Array(5).fill('0px'), 'no dividers inside compact rows at ' + width);
+    assert.deepEqual(borders.cells, Array(6).fill('0px'), 'no dividers inside compact rows at ' + width);
   }
   assert.equal(await page.getByRole('combobox', {name: 'Sort agents'}).count(), 1);
   const agentRow = row(page, long);
   await label(agentRow, 'db.test:5432/<em>' + long + '</em>');
-  for (const field of ['Environment', 'Agent endpoint', 'Metrics source']) await label(agentRow, field);
+  for (const field of ['Environment', 'Agent endpoint', 'Metrics source', 'Self monitor']) await label(agentRow, field);
   const status = await state(agentRow, 'UP').boundingBox();
   const name = await agentRow.locator('a').boundingBox();
   assert.ok(Math.abs(status.y - name.y) < 6);
@@ -1035,4 +1036,34 @@ test('two tabs with the same verified PostgreSQL ID retain distinct readings, ch
   assert.equal(await back.count(), 1);
   assert.equal(new URL(await back.getAttribute('href'), origin).pathname, '/agents/two/');
   assert.equal(await chart.getByRole('link', {name: 'Agents', exact: true}).getAttribute('href'), '/');
+});
+
+test('self-monitoring uses the latest source check and only View navigates', async t => {
+  const agent = await backend(t);
+  const {page, origin} = await directory(t, {primary: {host, port: agent.port}});
+  await page.goto(origin);
+  await page.locator('.groupbar').click();
+  await waitChecked(page);
+  assert.equal(await page.locator('thead th').last().innerText(), 'Self monitor');
+  const cell = row(page, 'primary').getByRole('cell').nth(5);
+  for (const [header, hint] of [['', 'Unsupported'], ['disabled', 'Disabled'], ['enabled', 'View'],
+    ['enabled', 'Unavailable'], ['enabled', 'View']]) {
+    if (header) {
+      agent.self = header;
+      agent.source = hint === 'Unavailable' ? null : fixtureSource;
+      await button(page, 'Refresh').click();
+    }
+    const icon = cell.getByRole(hint === 'View' ? 'link' : 'img', {name: hint, exact: true});
+    await icon.waitFor();
+    assert.equal(await icon.getAttribute('title'), hint);
+    assert.ok(await icon.locator('svg').isVisible());
+    if (hint === 'View') {
+      assert.equal(await icon.getAttribute('href'), '/agents/primary/self-monitoring');
+    } else {
+      assert.equal(await cell.getByRole('link').count(), 0);
+      await icon.click();
+      assert.equal(page.url(), origin + '/');
+    }
+  }
+  assert.equal(agent.checks, 5);
 });

@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/selfmon"
 	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/config"
 )
@@ -42,7 +43,7 @@ type incident struct {
 // Observe the whole operation after local admission, including all split
 // history calls. Sequence numbers order concurrent starts even on a fixed clock.
 func (s *Server) observe(ctx context.Context, operation, graph, name string) func(error) {
-	d := &s.requests
+	d := s.requests
 	d.mu.Lock()
 	d.started++
 	seq := d.started
@@ -51,6 +52,19 @@ func (s *Server) observe(ctx context.Context, operation, graph, name string) fun
 	return func(err error) {
 		end := s.now()
 		result, failure := requestResult(ctx, err)
+		if s.self && (operation == "self_history" || operation == "self_status") {
+			// Open tabs can outlive an agent upgrade or a configuration change.
+			switch failure.status {
+			case http.StatusBadRequest:
+				if operation == "self_history" && name == selfmon.StorageBySource {
+					result = "unavailable"
+				}
+			case http.StatusNotFound:
+				result = "unavailable"
+			case http.StatusUnprocessableEntity:
+				result = "range_limit"
+			}
+		}
 		logger := func() *slog.Logger {
 			log := s.log.With("component", "agent", "operation", operation)
 			if config.SafeLogName(graph) {

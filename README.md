@@ -147,6 +147,12 @@ The example dashboard writes its own numbered `yama-web-*.log` files in
 and check `ready` or errors for `agent_id=local`. Check terminal 2 for early
 startup and log file errors. Omit `log` in `webui.yaml` for INFO on stderr.
 
+From **Agents**, choose **View** under **Self monitor** to check the
+agent's CPU, memory, collection failures and storage growth. Starting in
+0.14.0 the agent records this history by default. Review
+[access, retention and how to disable sampling](docs/self-monitoring.md)
+before exposing either service.
+
 **Stop** each process with **Ctrl+C** in its terminal.
 
 ## Network ports

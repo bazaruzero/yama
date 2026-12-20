@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/selfmon"
 	badger "github.com/dgraph-io/badger/v4"
 )
 
@@ -19,6 +20,7 @@ import (
 type BadgerStore struct {
 	db             *badger.DB
 	registrationMu sync.Mutex
+	logical        logicalUsage
 }
 
 var _ Store = (*BadgerStore)(nil)
@@ -58,8 +60,8 @@ func (s *BadgerStore) Write(p Point) error {
 		return err
 	}
 	key := pointKey(keyPrefix(p.Name), p.Timestamp, 0)
-	return s.db.Update(func(txn *badger.Txn) error {
-		return txn.Set(key, val)
+	return s.update(selfmon.UnassignedStorage, func(txn *writeTxn) error {
+		return txn.put(key, val)
 	})
 }
 
@@ -127,6 +129,11 @@ func queryPoints(txn *badger.Txn, name string, prefix []byte, from, to time.Time
 func (s *BadgerStore) Close() error {
 	s.registrationMu.Lock()
 	defer s.registrationMu.Unlock()
+	// Startup can fail after preparing recovery but before starting its worker.
+	if s.logical.snapshot != nil {
+		s.logical.snapshot.Discard()
+		s.logical.snapshot = nil
+	}
 	return s.db.Close()
 }
 

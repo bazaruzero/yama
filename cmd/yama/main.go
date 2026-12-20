@@ -22,7 +22,9 @@ import (
 	"github.com/bazaruzero/yama/internal/collect"
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/logging"
+	"github.com/bazaruzero/yama/internal/monitor"
 	"github.com/bazaruzero/yama/internal/postgres"
+	"github.com/bazaruzero/yama/internal/selfmon"
 	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/store"
 )
@@ -43,6 +45,7 @@ func main() {
 }
 
 func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) (status int) {
+	started := time.Now().UTC()
 	build := yama.CurrentBuild("yama")
 	cfg, err := config.LoadAgent(configPath)
 	if err != nil {
@@ -107,6 +110,8 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 	out.StartMaintenance(instance)
 	events, stats := logging.New(cfg.Log, instance, out)
 	a := agent{events: events, stats: stats, startup: build.WithIdentity(events), out: out, emergency: emergency}
+	version, commit := build.VersionAndCommit()
+	a.launch = selfmon.Launch{Started: started, Version: version, Commit: commit}
 	a.startup.Info("startup", "component", "agent")
 	if out.Err() != nil {
 		return 1
@@ -130,6 +135,7 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 }
 
 type agent struct {
+	launch                 selfmon.Launch
 	events, stats, startup *slog.Logger
 	out                    *logging.Output
 	emergency              func(error)
@@ -182,6 +188,14 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 			}
 		}
 	}()
+	// Restore before registration can add a new source. Deferred shutdown
+	// joins the scheduler and monitor before saving, then closes Badger.
+	monitor.ReportCheckpoint(events, "usage_restore", db.RestoreLogicalUsage())
+	defer func() {
+		if db.LogicalUsage() != nil {
+			monitor.ReportCheckpoint(events, "usage_save", db.SaveLogicalUsage())
+		}
+	}()
 	st, err := db.ForSource(desc)
 	if err != nil {
 		startup.Error("startup_failed", "component", "storage", "cause", "cannot register source")
@@ -225,13 +239,36 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 		listener.Close()
 		return 1
 	}
-	server := &http.Server{
-		Handler:  api.NewServer(st, apiLog).Handler(),
-		ErrorLog: log.New(serverDiagnostics{apiLog}, "", 0),
-	}
+	handler := api.NewServer(st, apiLog)
 	collector := collect.NewCollector(pool, st, cfg.Collector.QueryTimeout.Duration)
 	scheduler := collect.NewScheduler(collector, mcfg.Metrics, cfg.Collector.Interval.Duration, maxConns, events)
 	scheduler.ConfigureLogging(cfg.Log, a.stats)
+	var telemetry *collect.Telemetry
+	if cfg.SelfMonitoring.Enabled {
+		telemetry = collect.NewTelemetry(time.Now())
+		scheduler.SetTelemetry(telemetry)
+	}
+	m := monitor.New(cfg.SelfMonitoring, cfg.Storage.DataDir, cfg.InstanceName(), db, telemetry, a.launch, events)
+	if cfg.SelfMonitoring.Enabled {
+		handler.SetSelfMonitoring(m)
+	}
+	monCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.Run(monCtx)
+	}()
+	defer func() {
+		cancel()
+		if cfg.SelfMonitoring.Enabled {
+			handler.StopSelfMonitoring()
+		}
+		<-done
+	}()
+	server := &http.Server{
+		Handler:  handler.Handler(),
+		ErrorLog: log.New(serverDiagnostics{apiLog}, "", 0),
+	}
 	ready = true
 	return a.serve(ctx, listener, server, func(ctx context.Context) int {
 		return scheduler.RunManaged(ctx, cfg.Postgres, pool, openErr)

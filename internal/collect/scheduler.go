@@ -15,6 +15,7 @@ import (
 type collectJob struct {
 	metric config.Metric
 	ts     time.Time
+	queued time.Time
 }
 
 // dispatch is a FIFO job queue with per-metric dedup: a metric whose
@@ -22,9 +23,10 @@ type collectJob struct {
 // this rule the number of in-flight jobs never exceeds the number of enabled
 // metrics, so a buffered channel of that capacity never blocks the producer.
 type dispatch struct {
-	ch      chan collectJob
-	mu      sync.Mutex
-	pending map[string]bool
+	telemetry *Telemetry
+	ch        chan collectJob
+	mu        sync.Mutex
+	pending   map[string]bool
 }
 
 func newDispatch(capacity int) *dispatch {
@@ -47,6 +49,7 @@ func (d *dispatch) tryEnqueue(job collectJob) bool {
 	}
 	d.pending[job.metric.Name] = true
 	d.mu.Unlock()
+	job.queued = d.telemetry.enqueue()
 	d.ch <- job
 	return true
 }
@@ -64,6 +67,7 @@ func (d *dispatch) finish(name string) {
 // whole cycle. Jobs execute on a bounded worker pool of at most maxConns
 // workers, so concurrent database connections never exceed maxConns.
 type Scheduler struct {
+	telemetry *Telemetry
 	collector *Collector
 	metrics   []config.Metric
 	global    time.Duration
@@ -102,6 +106,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	if len(enabled) == 0 && !s.logCfg.Stats.Enabled {
 		return
 	}
+	s.telemetry.connected(nil)
 	s.runPeriod(ctx, enabled, r, nil)
 }
 
@@ -114,6 +119,7 @@ func (s *Scheduler) startReports(ctx context.Context) ([]config.Metric, *reporte
 		enabled = append(enabled, m)
 	}
 	r := newReporter(s.logCfg, s.log, s.stats, len(enabled))
+	r.telemetry = s.telemetry
 	ctx, stop := context.WithCancel(ctx)
 	var reports sync.WaitGroup
 	reports.Go(func() { r.run(ctx) })
@@ -128,6 +134,19 @@ func (s *Scheduler) startReports(ctx context.Context) ([]config.Metric, *reporte
 // Each verified pool gets its own queue and cadence. Discard pending jobs
 // and drain active workers before the caller closes the pool.
 func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *reporter, failed <-chan struct{}) {
+	// Report loss before draining workers or closing the failed pool. The
+	// supervisor adds the retry deadline once outstanding logins finish.
+	var workerWG sync.WaitGroup
+	defer workerWG.Wait()
+	if s.telemetry != nil && failed != nil {
+		defer func() {
+			select {
+			case <-failed:
+				s.telemetry.lost("PostgreSQL connection unavailable", retryPlan{failedAt: time.Now()})
+			default:
+			}
+		}()
+	}
 	if len(enabled) == 0 {
 		select {
 		case <-ctx.Done():
@@ -137,8 +156,7 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
-	var workerWG sync.WaitGroup
-	defer workerWG.Wait()
+	defer s.telemetry.discard()
 	defer cancel()
 	stopped := func() bool {
 		select {
@@ -149,6 +167,7 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 		}
 	}
 	d := newDispatch(len(enabled))
+	d.telemetry = s.telemetry
 
 	workers := s.maxConns
 	if workers > len(enabled) {
@@ -164,10 +183,11 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 				case <-ctx.Done():
 					return
 				case job := <-d.ch:
-					if stopped() {
+					if !s.telemetry.begin(job.queued, stopped) {
 						return
 					}
 					s.collectAndLog(ctx, job, r)
+					s.telemetry.end()
 					d.finish(job.metric.Name)
 				}
 			}

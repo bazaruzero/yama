@@ -240,3 +240,6 @@ func quoteConnValue(s string) string {
 	r := strings.NewReplacer("\\", "\\\\", "'", "\\'")
 	return "'" + r.Replace(s) + "'"
 }
+
+// Stat reads local pool counters without acquiring a connection.
+func (p *Pool) Stat() *pgxpool.Stat { return p.pool.Stat() }

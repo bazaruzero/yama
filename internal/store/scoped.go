@@ -43,14 +43,14 @@ func (s *BadgerStore) ForSource(d source.Descriptor) (*ScopedStore, error) {
 	s.registrationMu.Lock()
 	defer s.registrationMu.Unlock()
 	key := descriptorKey(d.ID)
-	err := s.db.Update(func(txn *badger.Txn) error {
+	err := s.update(d.ID, func(txn *writeTxn) error {
 		item, err := txn.Get(key)
 		if errors.Is(err, badger.ErrKeyNotFound) {
 			value, err := json.Marshal(d)
 			if err != nil {
 				return err
 			}
-			return txn.Set(key, value)
+			return txn.insert(key, value)
 		}
 		if err != nil {
 			return err
@@ -110,28 +110,36 @@ func (s *ScopedStore) Source() source.Descriptor {
 
 // Write persists the point in this source's history.
 func (s *ScopedStore) Write(p Point) error {
-	return s.writePoint(p, false)
+	_, err := s.WritePointCount(p, false)
+	return err
 }
 
 // WriteIfChanged persists a first reading or a transition in type or value.
 func (s *ScopedStore) WriteIfChanged(p Point) error {
-	return s.writePoint(p, true)
-}
-
-func (s *ScopedStore) writePoint(p Point, changesOnly bool) error {
-	write := func(txn *badger.Txn) error {
-		return s.stagePoint(txn, p, changesOnly)
-	}
-	err := s.store.db.Update(write)
-	if errors.Is(err, badger.ErrConflict) {
-		// A concurrent first write can register the mapping before this commit.
-		// Verify that mapping in a fresh transaction and write the point again.
-		err = s.store.db.Update(write)
-	}
+	_, err := s.WritePointCount(p, true)
 	return err
 }
 
-func (s *ScopedStore) stagePoint(txn *badger.Txn, p Point, changesOnly bool) error {
+// WritePointCount reports whether this transaction committed a reading.
+func (s *ScopedStore) WritePointCount(p Point, changesOnly bool) (int, error) {
+	var count int
+	write := func(txn *writeTxn) error {
+		count = 0
+		return s.stagePoint(txn, p, changesOnly, &count)
+	}
+	err := s.store.update(s.source.ID, write)
+	if errors.Is(err, badger.ErrConflict) {
+		// A concurrent first write can register the mapping before this commit.
+		// Verify that mapping in a fresh transaction and write the point again.
+		err = s.store.update(s.source.ID, write)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (s *ScopedStore) stagePoint(txn *writeTxn, p Point, changesOnly bool, count *int) error {
 	if p.Timestamp.Before(minPointTime) || p.Timestamp.After(maxPointTime) {
 		return fmt.Errorf("point timestamp %s is outside the Unix-nanosecond range", p.Timestamp)
 	}
@@ -153,13 +161,13 @@ func (s *ScopedStore) stagePoint(txn *badger.Txn, p Point, changesOnly bool) err
 	prefix := s.metricPrefix(p.Name)
 	nameKey := scopedRecordKey(prefix, metricNameKind)
 	key := pointKey(append(prefix, kind), p.Timestamp, signedTimeMask)
-	err := verifyMetricName(txn, nameKey, p.Name)
+	err := verifyMetricName(txn.Txn, nameKey, p.Name)
 	missing := errors.Is(err, badger.ErrKeyNotFound)
 	if err != nil && !missing {
 		return err
 	}
 	if changesOnly {
-		last, found, err := latestPoint(txn, prefix, p.Name, missing, maxPointTime)
+		last, found, err := latestPoint(txn.Txn, prefix, p.Name, missing, maxPointTime)
 		if err != nil {
 			return err
 		}
@@ -168,11 +176,12 @@ func (s *ScopedStore) stagePoint(txn *badger.Txn, p Point, changesOnly bool) err
 		}
 	}
 	if missing {
-		if err := txn.Set(nameKey, []byte(p.Name)); err != nil {
+		if err := txn.insert(nameKey, []byte(p.Name)); err != nil {
 			return err
 		}
 	}
-	return txn.Set(key, value)
+	(*count)++
+	return txn.put(key, value)
 }
 
 func sameReading(a, b Point) bool {

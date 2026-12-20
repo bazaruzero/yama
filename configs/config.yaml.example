@@ -29,6 +29,18 @@ log:
     max_total_size: 1GB
     compress: true
 
+# Agent self-monitoring defaults in 0.14.0 and later. See docs/self-monitoring.md.
+# Set enabled to false to stop sampling, history access and cleanup.
+self_monitoring:
+  enabled: true
+  interval: 5s                  # minimum 1s
+  retention: 7d                 # self history only
+  retention_check_interval: 1h
+  cgroup_io: auto               # auto, enabled or disabled
+  storage_by_source:
+    enabled: true               # false stops size samples and panel access
+    checkpoint_interval: 60s    # minimum 10s. Accounting continues even if either switch is off.
+
 postgres:
   host: "localhost"    # required
   port: 5432           # default 5432

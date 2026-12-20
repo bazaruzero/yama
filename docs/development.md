@@ -112,6 +112,7 @@ node --test internal/web/server/testdata/source_history.cjs
 node --test internal/web/server/testdata/graph_categories.cjs
 node --test internal/web/server/testdata/metric_table.cjs
 node --test internal/web/server/testdata/agent_directory.cjs
+node --test internal/web/server/testdata/self_monitoring.cjs
 node --test internal/web/server/testdata/empty_chart_panels.cjs
 node --test internal/web/server/testdata/area_smoothing.cjs
 node --test internal/web/server/testdata/area_smoothing_browser.cjs

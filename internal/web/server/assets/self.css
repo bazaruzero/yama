@@ -1,0 +1,37 @@
+.self-overview {
+  margin: 0 var(--gutter);
+  padding: var(--space-4) 0 var(--space-3);
+  font-size: var(--font-detail);
+}
+.self-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.self-heading h1 { font-size: 1.1rem; font-weight: 600; }
+.self-heading a { margin-left: auto; color: var(--accent); text-underline-offset: 3px; }
+.self-connection { display: inline-flex; align-items: center; gap: 6px; color: #1e694f; font-weight: 600; }
+.self-connection::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.self-connection.down, .self-failures[data-failing] > summary { color: var(--error); }
+.self-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.6rem), 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: var(--space-3) 0;
+}
+.self-stats div { min-width: 0; }
+.self-stats dt { color: var(--muted); font-size: .75rem; }
+.self-stats dd { margin: 2px 0 0; overflow-wrap: anywhere; font-weight: 500; }
+.self-stats code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.self-failures { border-top: 1px solid var(--border); padding-top: var(--space-2); }
+.self-failures > summary { cursor: pointer; font-weight: 600; }
+.self-table { overflow-x: auto; margin-top: var(--space-2); }
+.self-table table { width: 100%; text-align: left; border-collapse: collapse; font-size: inherit; }
+.self-table :is(th, td) { padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.self-table th { background: var(--surface-soft); font-weight: 600; }
+.self-table tr:hover { background: var(--row-highlight); }
+.self-note { color: var(--muted); font-size: .75rem; margin: var(--space-1) 0; }
+.self-outage { fill: #ad4434; fill-opacity: .12; pointer-events: none; }
+.self-launch line { stroke: #864b25; stroke-width: 1.2; vector-effect: non-scaling-stroke; stroke-dasharray: 4 3; pointer-events: none; }
+.self-launch path { fill: #864b25; pointer-events: all; cursor: help; }

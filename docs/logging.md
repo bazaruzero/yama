@@ -248,6 +248,35 @@ stay paired until the attempt finishes. A verified recovery closes the
 outage and resets the totals for the next one. If the next login returns
 `28P01`, expect `connection_failed` and exit 77.
 
+## Diagnose self-monitoring
+
+For gaps across multiple charts, look for `component=self_monitoring`
+and `event=self_monitoring_failed` at ERROR. The `operation` identifies
+`launch`, `sample`, `usage` (size snapshots), `usage_checkpoint` (periodic
+checkpoints including any coincident snapshot), `cleanup`
+or `history`. Check free space and the
+agent's access to its data directory. Each operation logs at most once
+per minute during a continuous failure and emits `self_monitoring_recovered`
+at INFO on its next success. A single missing line can instead indicate
+an [unavailable measurement](self-monitoring.md#diagnose-missing-iops).
+Sampling and current failures are independent of `log.stats.enabled`.
+
+The same failure event identifies one-time operations. Check
+`usage_restore` for missing or damaged recovery metadata in a nonempty
+directory, `usage_replay` for errors reading recent data and `usage_save`
+for errors at orderly shutdown. Each runs at most once per start or stop
+and has no periodic retry. A restore or replay failure leaves the logical
+size chart **Unavailable**. Other collection continues. A failed save
+leaves the previous checkpoint in place. See the
+[recovery instructions](self-monitoring.md#compare-sources).
+
+For dashboard requests, follow [agent diagnostics](#diagnose-an-agent-request)
+with `operation=self_status` or `operation=self_history`. A 404 gives
+the DEBUG result `unavailable` and a 422 gives `range_limit`. Check the
+directory hint for the former and shorten the period for the latter.
+An older agent can reject `storage_by_source` with 400. The dashboard
+reports this as `unavailable` for that panel only.
+
 ## Read a report
 
 ```json

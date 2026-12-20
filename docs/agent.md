@@ -92,6 +92,19 @@ any overrides. For example, use `interval: 1s` and `query_timeout: 1s`
 together when the global timeout is `3s`. The [connection and retry timers](postgres-connections.md#retry-timing)
 are independent and can exceed the collection interval.
 
+### Self-monitoring settings
+
+Starting in 0.14.0, even existing configurations collect agent health
+every 5s and retain it for 7d in `storage.data_dir`. To opt out, add
+`self_monitoring: {enabled: false}` at the top level of `config.yaml`
+and restart the agent. To hide just the storage breakdown and stop
+recording its samples, set `self_monitoring.storage_by_source.enabled`
+to `false`. Internal accounting continues with either setting. Use
+`self_monitoring.storage_by_source.checkpoint_interval` to control how
+often counters are saved (default 60s, minimum 10s). See
+[self-monitoring](self-monitoring.md) for recovery requirements, visibility,
+Linux permissions and cleanup behavior.
+
 ## PostgreSQL session parameters
 
 From **0.5.0**, edit `session_params` inside the existing `postgres` section
@@ -325,24 +338,36 @@ counts as a successful poll even though the stored timestamp stays the same.
 
 ## Keep history across restarts
 
-Reuse the same `storage.data_dir`. Badger separates history by the exact
-effective PostgreSQL host, port and database. Even switching between
+Reuse the same `storage.data_dir`. Badger separates database readings by
+the exact effective PostgreSQL host, port and database. Even switching between
 `localhost` and `127.0.0.1` changes the source ID. Restoring the original
 settings brings its history back into view. Replacing a cluster behind an
 unchanged address continues the same history. Use a separate directory
 for each concurrent agent and assign distinct API ports on the same host.
 
-YAMA writes samples without an expiration time and has no automatic
-retention setting. Monitor free space on the data volume. For example,
+PostgreSQL samples have no automatic expiration. Self-monitoring has its
+own retention setting. Monitor free space on the data volume. For example,
 one series saved every ten seconds adds 8,640 points per full day
 of uninterrupted collection. A shorter chart window leaves stored data intact.
 
 ## Upgrade and rollback
 
+**Rolling back across the 0.14.0 boundary.** Agents older than
+0.14.0 can add series without registering them in the catalog.
+This can silently undercount [storage by source](self-monitoring.md#compare-sources)
+after you upgrade again.
+
+1. Stop the agent and leave the original data directory untouched.
+2. Remove the entire `self_monitoring` section, even if disabled. Set
+   `storage.data_dir` to a separate empty directory before starting the older agent.
+3. When upgrading again, stop the older agent and restore the original
+   directory path and configuration. History collected during rollback
+   stays in the separate directory.
+
 **0.11.0 adds grouped queries.** Upgrade `yama` before adding any
 `type: group` entries to `metrics.yaml`. Save the previous definitions,
-SQL files and graph files. Keep the same storage directory and PostgreSQL
-target. See the [name mapping](metrics.md#keep-or-rename-existing-series)
+SQL files and graph files. For the 0.11.0 upgrade, keep the same storage
+directory and PostgreSQL target. See the [name mapping](metrics.md#keep-or-rename-existing-series)
 before adopting the sandbox files. The existing v1 API and dashboard
 work with the usual series and family names.
 
@@ -364,14 +389,15 @@ ends before reverting the binary. See [mixed-version upgrades](dashboard.md#migr
 agent 0.6.0 or later before adding `type: text` or `changes_only` to
 `metrics.yaml` or using [latest reads with an optional cutoff](api.md#read-the-latest-value)
 and [text history](api.md#read-text-history).
-Reuse the existing data directory and check [collection](../README.md#2-check-collection-in-terminal-2)
+For the 0.6.0 upgrade, reuse the existing data directory and check
+[collection](../README.md#2-check-collection-in-terminal-2)
 after restarting. See the [role and version examples](metrics.md#record-server-role-and-version)
 to opt in.
 
 Before starting an older agent, remove all `changes_only` fields and all
 `type: text` definitions, including disabled ones. Stop clients from calling
-`/latest` and requesting `/data?type=text`. The older agent can reuse the
-same data directory and leaves text records alone. Gaps from filtered
+`/latest` and requesting `/data?type=text`. Agents before 0.6.0 leave
+existing text records alone. Gaps from filtered
 collection remain in numeric and snapshot history. To resume saving every
 poll on 0.6.0, remove the flag or set it to `false` and restart.
 

@@ -46,7 +46,7 @@ func renderDynamicLineSVG(ctx context.Context, family string, frames []plotFrame
 		hitFrames[i] = hits
 	}
 
-	axis := plotValueAxis(low, high, opts, true)
+	axis := plotValueAxis(low, high, opts, true, false)
 	var b strings.Builder
 	x := writeFrameAxes(&b, axis, family, earliest, opts, frames[0].interval.present())
 	writeDynamicLinePaths(ctx, &b, opts.Panel, hitFrames, axis, x)

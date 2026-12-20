@@ -1,5 +1,6 @@
 {{if .Graph.Table}}{{template "table.tmpl" .}}{{else -}}
-<div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}{{if .Graph.Rate}} data-rate{{end}}>{{if .ZoomData}}<script class="zoom-data" type="application/json">{{.ZoomData}}</script>{{end}}{{if .DynamicZoomData}}<script class="dynamic-zoom-data" type="application/json">{{.DynamicZoomData}}</script>{{end}}
+<div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}{{if .Graph.Rate}} data-rate{{end}}{{if .AutoUnit}} data-display-unit="{{.Graph.Unit}}"{{end}}>{{if .ZoomData}}<script class="zoom-data" type="application/json">{{.ZoomData}}</script>{{end}}{{if .DynamicZoomData}}<script class="dynamic-zoom-data" type="application/json">{{.DynamicZoomData}}</script>{{end}}
+{{if .SelfEvents}}<script class="self-events" type="application/json">{{.SelfEvents}}</script>{{end}}
 {{if eq .State "chart"}}
   {{if .Graph.Unit}}<div class="unit-plot">{{template "chart-unit" .Graph.Unit}}{{.Chart}}</div>{{else}}{{.Chart}}{{end}}
 {{else}}<div class="empty-plot">{{.EmptyFrame}}
@@ -7,7 +8,7 @@
   {{else if eq .State "nodata"}}<div class="state nodata">No data in {{.WindowLabel}}</div>
   {{else}}<div class="state error">Data unavailable</div>
   {{end}}{{if .ShowAllDynamicSeries}}<button class="dynamic-show-all" type="button">Show all series</button>{{end}}
-</div>{{end}}{{.Legend}}</div>
+</div>{{end}}{{.Legend}}{{with .SelfNote}}<div class="self-note">{{.}}</div>{{end}}</div>
 {{end -}}
 
 {{define "chart-unit"}}<span class="chart-unit" title="{{.}}">{{.}}</span>{{end}}

@@ -29,6 +29,9 @@ PostgreSQL sample and check it with curl.
 
 ## Display and investigate readings
 
+- [Monitor the agent](self-monitoring.md) — inspect collector health,
+  [diagnose missing IOPS](self-monitoring.md#diagnose-missing-iops) and
+  [query self history](api.md#read-agent-health-and-history).
 - [Run the dashboard](dashboard.md) — [connect multiple agents](dashboard.md#configure-multiple-agents)
   and [check their status](dashboard.md#find-an-agent).
 - [Read dashboard logs](logging.md#dashboard-logging) — [locate the current file](logging.md#find-the-dashboard-log)

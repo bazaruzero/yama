@@ -205,6 +205,33 @@ a [fixed period](charts.md#chart-time-ranges) and pause polling. Select
 The double chevron immediately before **Refresh** opens or closes all
 categories.
 
+## Inspect agent health
+
+In **Agents**, use the **Self monitor** column. The existing source
+check determines the icon hint. **View** opens
+`/agents/{id}/self-monitoring`. **Disabled** means the agent opted out,
+**Unsupported** indicates missing support and **Unavailable** indicates
+a failed check. Only **View** is a link. The agent ID still opens the
+ordinary dashboard in every state. The first five columns support sorting.
+
+Check the live overview and expand **Current failures** even with all
+eight categories closed. Changing the history window leaves this summary
+live. Open a category to load its charts. The 30 built-in charts use
+the usual [range, refresh, legend and zoom controls](charts.md) and
+standalone views. Check launch markers for local start time and build,
+and shaded intervals for PostgreSQL outages. Select **Database metrics**
+to return to the configured graphs.
+
+In **Storage**, open [Badger Logical Size by Source](self-monitoring.md#compare-sources)
+to compare the agent's own history with each PostgreSQL target that still
+has data in the directory. Select **Self-monitoring** in the legend to
+inspect it alone. Use **Badger Disk Usage** for disk capacity planning.
+
+Both binaries need 0.14.0 or later for the
+[self-monitoring page](self-monitoring.md). Upgrade either first.
+Older dashboards ignore the new response header. No changes to
+`graphs.yaml` or `webui.yaml` are needed.
+
 ## Open categories and inspect readings
 
 The dashboard starts with all categories closed. [Ungrouped panels](graphs.md#panel-placement)

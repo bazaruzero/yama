@@ -65,6 +65,27 @@ func checkDiagnostics(t *testing.T, output string, want ...string) {
 	}
 }
 
+func TestSelfSharedDiagnostics(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	addr := closed.Listener.Addr().(*net.TCPAddr)
+	closed.Close()
+	var out bytes.Buffer
+	log, _ := logging.New(settings.LogConfig{Level: "info", Format: "text"}, "ops", &out)
+	f, err := newFrontend(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.dashboard("east", config.SystemConfig{}, nil, agent.NewClient(addr.IP.String(), addr.Port, time.Second))
+	s.prefix = "/agents/east"
+	h := s.Handler()
+	directoryRequest(h, s.prefix+"/banner")
+	directoryRequest(h, s.prefix+"/self-monitoring")
+	s.observe(t.Context(), "source", "", "")(nil)
+	checkDiagnostics(t, out.String(),
+		"event=agent_request_failed agent_id=east scope=connection",
+		"event=agent_recovered agent_id=east scope=connection failed_attempts=2")
+}
+
 func TestDashboardDiagnostics(t *testing.T) {
 	desc := fixtureSource(t)
 	up := testEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
@@ -291,7 +312,7 @@ func TestIncidentStaleMixedCauses(t *testing.T) {
 			var out bytes.Buffer
 			log, _ := logging.New(settings.LogConfig{Level: "info"}, "ops", &out)
 			now := time.Unix(1_800_000_000, 0)
-			s := &Server{frontend: &frontend{log: log.With("agent_id", "east")}, now: func() time.Time { return now }}
+			s := &Server{frontend: &frontend{log: log.With("agent_id", "east")}, requests: new(agentRequests), now: func() time.Time { return now }}
 			begin := func() func(error) { return s.observe(t.Context(), "series", "Load", "cpu") }
 			older := begin()
 			begin()(agent.HTTPStatusError(503))
@@ -409,7 +430,7 @@ func TestIncidentInterruptedConnection(t *testing.T) {
 	var out bytes.Buffer
 	log, _ := logging.New(settings.LogConfig{Level: "debug"}, "ops", &out)
 	now := time.Unix(1_800_000_000, 0)
-	s := &Server{frontend: &frontend{log: log.With("agent_id", "east")}, now: func() time.Time { return now }}
+	s := &Server{frontend: &frontend{log: log.With("agent_id", "east")}, requests: new(agentRequests), now: func() time.Time { return now }}
 	// Inject the transport error at the observation boundary so the OS cannot
 	// turn the reset into a plain EOF or transparently retry a reused socket.
 	reset := &net.OpError{Op: "read", Net: "tcp", Err: fmt.Errorf("SECRET: %w", syscall.ECONNRESET)}

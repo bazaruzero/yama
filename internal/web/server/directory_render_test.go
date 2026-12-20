@@ -28,7 +28,7 @@ func TestDirectoryInitialTables(t *testing.T) {
 	}
 	for _, want := range []string{
 		`<h1><a href="/">`, ">Agents<", `id="search"`, `id="env"`, `id="group"`, "Web UI", "Last check", `id="expand"`, `id="refresh"`,
-		"East", "<table", ">Agent<", ">Environment<", ">Agent endpoint<", ">Agent status<", ">Metrics source<",
+		"East", "<table", ">Agent<", ">Environment<", ">Agent endpoint<", ">Agent status<", ">Metrics source<", ">Self monitor<",
 		`href="/agents/replica/"`, "&lt;i&gt;replica&lt;/i&gt;", "QA", "east.example:8080", `aria-label="Checking"`, "<circle", ">—</code>",
 		"West", "<table", `href="/agents/primary/"`, ">—</span>", "west.example:8081", `aria-label="Checking"`, "<circle", ">—</code>",
 	} {

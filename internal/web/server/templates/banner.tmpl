@@ -1,3 +1,4 @@
+{{with .Self}}{{template "self.tmpl" .}}{{end}}
 {{if .SourceError}}<div class="banner-down" role="alert">{{.SourceError}} <a class="use-current-source" {{localHref .UseCurrentSourceURL}}>Use current source</a></div>
 {{else if .SourceUnavailable}}<div class="banner-down" role="alert">Metrics source unavailable. Backend unreachable or source verification failed.</div>
 {{else if .BackendDown}}<div class="banner-down" role="alert">Backend unreachable or metric data could not be verified.</div>{{end}}

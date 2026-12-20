@@ -28,6 +28,27 @@ func renderMarkup(series []Series, opts Options) string {
 	return view.Chart + view.Legend
 }
 
+func TestPreciseCPUAxis(t *testing.T) {
+	line := Series{Name: "host_total", ThreeDecimals: true, Points: []agent.Point{
+		{Timestamp: winFrom, Value: 0.01}, {Timestamp: winTo, Value: 0.32},
+	}}
+	view := Render([]Series{line}, Options{From: winFrom, To: winTo})
+	if strings.Contains(view.Chart, "0.30000000000000004") || !strings.Contains(view.Chart, `data-value="0.3"`) {
+		t.Error("CPU tick contains binary rounding noise")
+	}
+}
+
+func TestPreciseAveragedCPU(t *testing.T) {
+	line := Series{Name: "cpu_total", ThreeDecimals: true}
+	for i := range maxPlotTimes + 1 {
+		line.Points = append(line.Points, agent.Point{Timestamp: winFrom.Add(time.Duration(i) * time.Second), Value: 0.0126})
+	}
+	view := Render([]Series{line}, Options{From: winFrom, To: winTo})
+	if !strings.Contains(view.Chart, `data-value="0.013"`) || strings.Contains(view.Chart, `data-value="0.0126"`) || !strings.Contains(view.Legend, "mean 0.013") {
+		t.Error("interval means and legend should retain CPU precision")
+	}
+}
+
 func TestRenderEmpty(t *testing.T) {
 	if view := Render(nil, Options{From: winFrom, To: winTo}); view.Legend != "" {
 		t.Error("absent series produced an empty legend control")

@@ -21,9 +21,9 @@ type valueAxis struct {
 	y              func(float64) float64
 }
 
-func plotValueAxis(low, high float64, opts Options, fit bool) valueAxis {
+func plotValueAxis(low, high float64, opts Options, fit, threeDecimals bool) valueAxis {
 	low, high = thresholdBounds(low, high, opts.Thresholds)
-	return makeValueAxis(low, high, opts.CompactYAxis, fit || len(opts.Thresholds) > 0)
+	return makeValueAxis(low, high, opts.CompactYAxis, fit || len(opts.Thresholds) > 0, threeDecimals)
 }
 
 func thresholdBounds(low, high float64, thresholds []config.Threshold) (float64, float64) {
@@ -34,7 +34,7 @@ func thresholdBounds(low, high float64, thresholds []config.Threshold) (float64,
 	return low, high
 }
 
-func makeValueAxis(low, high float64, compact, fit bool) valueAxis {
+func makeValueAxis(low, high float64, compact, fit, threeDecimals bool) valueAxis {
 	// Scale before subtracting extrema so large signed and subnormal values
 	// can share the same tick and projection arithmetic.
 	magnitude := math.Max(math.Abs(low), math.Abs(high))
@@ -49,6 +49,10 @@ func makeValueAxis(low, high float64, compact, fit bool) valueAxis {
 		hi += 0.5
 	}
 	step := niceStep((hi-lo)/4*scale) / scale
+	if threeDecimals {
+		// Adjacent ticks must stay distinct at the precision of CPU readings.
+		step = max(step, 0.001/scale)
+	}
 	if step == 0 || math.IsInf(step, 0) {
 		step = math.Max((hi-lo)/4, math.SmallestNonzeroFloat64)
 	}
@@ -63,6 +67,9 @@ func makeValueAxis(low, high float64, compact, fit bool) valueAxis {
 	ticks := make([]float64, 0, intervals+1)
 	for i := 0; i <= intervals; i++ {
 		value := (first + float64(i)) * step * scale
+		if threeDecimals {
+			value = math.Round(value*1000) / 1000
+		}
 		if !math.IsInf(value, 0) {
 			ticks = append(ticks, value)
 		}

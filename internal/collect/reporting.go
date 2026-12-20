@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
+	"github.com/bazaruzero/yama/internal/postgres"
 )
 
 type window struct {
@@ -19,6 +20,7 @@ type window struct {
 }
 
 type reporter struct {
+	telemetry           *Telemetry
 	cfg                 config.LogConfig
 	events, stats       *slog.Logger
 	scheduler, postgres *slog.Logger
@@ -78,6 +80,7 @@ func (r *reporter) run(ctx context.Context) {
 func (r *reporter) skip(m config.Metric) {
 	r.mu.Lock()
 	r.window.skipped++
+	r.telemetry.skip()
 	r.mu.Unlock()
 	r.scheduler.Debug("collection_skipped", "metric", m.Name, "cause", "previous job in flight")
 }
@@ -99,9 +102,11 @@ func (r *reporter) observe(m config.Metric, result jobResult) {
 			}
 			return
 		}
+		r.telemetry.observe(m.Name, result, d, now)
 		r.unlockAndEmit(r.failure(m, result, d, now))
 		return
 	}
+	r.telemetry.observe(m.Name, result, postgres.Diagnostic{}, now)
 	w.success++
 	w.querySum += result.query
 	w.totalSum += result.total

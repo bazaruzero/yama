@@ -1,0 +1,43 @@
+{{define "self-time"}}{{if .IsZero}}—{{else}}<time datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{.Format "2006-01-02 15:04:05 MST"}}</time>{{end}}{{end}}
+<section class="self-overview" aria-label="Live agent status"{{if .Available}} data-updated-at="{{.UpdatedAt}}"{{end}}>
+  <div class="self-heading">
+    <h1>Self-monitoring</h1>
+    {{if .Available}}<span class="self-connection{{if ne .Connection "Connected"}} down{{end}}">PostgreSQL · {{.Connection}}</span>{{end}}
+    <a href="{{.MetricsURL}}">Database metrics</a>
+  </div>
+  {{if .Available}}
+  <dl class="self-stats">
+    <div><dt>Agent</dt><dd>{{.Agent}}</dd></div>
+    <div><dt>Version</dt><dd>{{.Version}}</dd></div>
+    <div><dt>Commit</dt><dd><code title="{{.Commit}}">{{.Commit}}</code></dd></div>
+    <div><dt>PID</dt><dd>{{.PID}}</dd></div>
+    <div><dt>Started</dt><dd>{{template "self-time" .Started}}</dd></div>
+    <div><dt>Uptime</dt><dd>{{.Running}}</dd></div>
+    <div><dt>Enabled jobs</dt><dd>{{.Enabled}}</dd></div>
+    <div><dt>Sample interval</dt><dd>{{.Interval}}s</dd></div>
+    <div><dt>Last success</dt><dd>{{template "self-time" .LastSuccess}}</dd></div>
+    <div><dt>Last connected</dt><dd>{{template "self-time" .LastConnected}}</dd></div>
+    {{if ne .Connection "Connected"}}
+    <div><dt>Disconnected since</dt><dd>{{template "self-time" .DownSince}}</dd></div>
+    <div><dt>Downtime</dt><dd>{{or .Downtime "—"}}</dd></div>
+    <div><dt>Retry attempts</dt><dd>{{.Attempts}}</dd></div>
+    <div><dt>Next retry</dt><dd>{{template "self-time" .NextRetry}}</dd></div>
+    <div><dt>Cause</dt><dd>{{or .Cause "—"}}</dd></div>
+    {{end}}
+  </dl>
+  <details class="self-failures"{{if .Failures}} data-failing{{end}}>
+    <summary>Current failures ({{len .Failures}})</summary>
+    {{if .Failures}}
+    <div class="self-table" tabindex="0" role="region" aria-label="Failed collection jobs">
+      <table>
+        <thead><tr><th>Metric</th><th>Last success</th><th>First failure</th><th>Consecutive failures</th><th>Cause</th></tr></thead>
+        <tbody>{{range .Failures}}<tr>
+          <td>{{.Metric}}</td><td>{{template "self-time" .LastSuccess}}</td><td>{{template "self-time" .FirstFailure}}</td>
+          <td>{{.Consecutive}}</td><td>{{.Cause}}</td>
+        </tr>{{end}}</tbody>
+      </table>
+    </div>
+    {{else}}<p>No current failures.</p>{{end}}
+  </details>
+  {{else}}<p role="status">Self-monitoring is unavailable for this agent.</p>{{end}}
+</section>

@@ -1298,11 +1298,11 @@ Adjacent cards in one two-column dashboard row SHALL align their plot areas, tim
 
 ### Requirement: Grouped agent directory
 
-A bare GET / SHALL show the grouped agent directory for any positive number of agents. The frontend SHALL render configured information and usable links immediately without waiting on agent requests. Show the frontend hostname and bound port, agent names, optional descriptions, agent endpoints, health, PostgreSQL sources and environments. Use a full-width white table with fine rules. The columns SHALL appear in this order — Agent, Environment, Agent endpoint, Agent status, Metrics source. Each row SHALL match the column order. Agent status SHALL describe the result of the agent API check. Missing or blank group labels SHALL belong to Default. Start with all groups collapsed and sort by group and agent name. All agents SHALL remain selectable, including during checks and outages.
+A bare GET / SHALL show the grouped agent directory for any positive number of agents. The frontend SHALL render configured information and usable links immediately without waiting on agent requests. Show the frontend hostname and bound port, agent names, optional descriptions, agent endpoints, health, PostgreSQL sources and environments. Use a full-width white table with fine rules. The columns SHALL appear in this order — Agent, Environment, Agent endpoint, Agent status, Metrics source, Self monitor. Each row SHALL match the column order. Agent status SHALL describe the result of the agent API check. Missing or blank group labels SHALL belong to Default. Start with all groups collapsed and sort by group and agent name. All agents SHALL remain selectable, including during checks and outages.
 
 Groups SHALL open independently and support expand and collapse all. Each flat group header SHALL display the group name and matching agent count in parentheses, without UP or DOWN subtotals. With scripting and space for columns, one shared sortable heading SHALL align with all groups. Show the arrow only for the active sort. Keep the main controls and headings visible while scrolling where height permits. Desktop agent rows SHALL be at least 35 CSS pixels high at default text size. Place short descriptions beside the ID when space permits and wrap otherwise.
 
-Search SHALL match every entered term without case sensitivity across agent names, descriptions, environments, groups, endpoints and sources. Users SHALL be able to combine search with group and environment, sort within groups by any of the five columns, clear filters and distinguish empty results. Filter edits SHALL reveal matching groups. Check results SHALL respect the current controls and disclosure choices. Retain the keyboard search shortcut outside editable controls. Keyboard, pointer and narrow displays SHALL support selection and readable addresses.
+Search SHALL match every entered term without case sensitivity across agent names, descriptions, environments, groups, endpoints and sources. Users SHALL be able to combine search with group and environment, sort within groups by any of the first five columns, clear filters and distinguish empty results. Filter edits SHALL reveal matching groups. Check results SHALL respect the current controls and disclosure choices. Retain the keyboard search shortcut outside editable controls. Keyboard, pointer and narrow displays SHALL support selection and readable addresses.
 
 The directory SHALL group the YAMA logo, Agents title, search, environment and group selectors, Web UI address, Last check and actions in a compact graphite header. On wide desktops these SHALL share one horizontal row. The expand or collapse action SHALL be an icon button immediately before the Refresh icon with a name and hint reflecting its current action. Omit the overall agent and group summary, All, UP and DOWN presets and separate status counters. At smaller sizes the controls SHALL reflow without overlap or horizontal page scrolling.
 
@@ -1349,8 +1349,8 @@ The directory SHALL group the YAMA logo, Agents title, search, environment and g
 
 #### Scenario: Compare an agent check with its database address
 - **WHEN** the operator expands a group on the Agents page
-- **THEN** the fourth column is Agent status and the last data column is Metrics source
-- **AND** each header sorts its corresponding values and remains aligned with its cells as check results arrive
+- **THEN** the fourth column is Agent status followed by Metrics source and Self monitor
+- **AND** each original header sorts its corresponding values and all six headings remain aligned with their cells as check results arrive
 
 #### Scenario: Consistent row highlighting
 - **WHEN** a viewer moves the pointer over a data row in Agents, a scalar table, reading history or a chart legend
@@ -1830,3 +1830,61 @@ A unit SHALL remain independent of compact labels, legends, tooltips, thresholds
 
 - **WHEN** a unit contains markup-like text and exceeds the available plot height
 - **THEN** it is treated as text and the full caption is available without covering the ticks, data, time axis or legend
+
+### Requirement: Built-in self-monitoring dashboard
+An enabled agent SHALL offer an icon link to /agents/{id}/self-monitoring with an accessible View hint. Disabled, Unavailable and Unsupported SHALL have distinct non-navigating hints. Use only the existing directory check and keep browser requests on the frontend origin. Use the selected agent's client and dashboard diagnostic rules. No web settings define this page.
+
+#### Scenario: Mixed deployment
+- **WHEN** a check returns an enabled header, a disabled header, fails, or returns no header
+- **THEN** the directory respectively offers View, Disabled, Unavailable or Unsupported without an extra agent call
+
+#### Scenario: Inspect a running agent
+- **WHEN** the page opens
+- **THEN** it shows identity, version, commit, PID, start time, uptime, configured jobs, sampling interval, last success, connection and retry details, and a collapsible table of current failed jobs
+- **AND** all eight categories are closed and no chart history is loaded
+
+### Requirement: Fixed self-monitoring charts
+The page SHALL provide exactly 30 charts in eight categories with English descriptions covering sources, units, calculations, relationships and limitations. Preserve normal dashboard controls, default range and refresh, standalone charts, visibility, legend and zoom. Only open categories request history. Indicate unavailable measurements and plot launch markers with local time and build identity and PostgreSQL outage bands.
+
+#### Scenario: Inspect resources
+- **WHEN** resource categories open
+- **THEN** Process CPU shows user, system and total at three decimals for one logical CPU and host share
+- **AND** Process Memory shows RSS with anonymous, file and shared portions and swap, allocated/live/goal/released heap and allocation rate
+- **AND** Process I/O separates disk bytes including cancelled writes, logical bytes, system calls and block operations with read and write directions
+
+#### Scenario: Diagnose collection
+- **WHEN** collection categories open
+- **THEN** Metrics Collection shows throughput, errors and health including suspended jobs
+- **AND** Collection Performance shows average and maximum query, collection and queue wait durations, running and pending averages and peaks with worker limit and acquired/idle/total/max connections
+- **AND** PostgreSQL Connectivity shows availability and retry counts per interval
+
+#### Scenario: Investigate capacity
+- **WHEN** Storage and Runtime Diagnostics open
+- **THEN** Badger Disk Usage shows allocated SST, Value log, Memtable WAL, Other and Total
+- **AND** Badger Storage Growth shows net change per hour after one hour of measurements in the current run
+- **AND** Badger Logical Size by Source separately plots self-monitoring, each recorded PostgreSQL target labeled by host, port and database, and any unassigned legacy data, with automatic byte units and an explanation of the difference from disk usage
+- **AND** Filesystem Space shows volume total, used and available and Filesystem Utilization shows percent used with 80% and 90% thresholds
+- **AND** each description explains the scope, units, calculation and how to interpret the readings
+- **AND** runtime shows goroutines and OS threads, automatic and forced GC rates, pause time per second, context switches, page faults and open descriptors with soft limit
+
+### Requirement: Readable self-monitoring units
+The dashboard SHALL choose one shared display unit per size, byte-rate or duration graph using the largest absolute visible sample inside the selected period. Use binary byte units and decimal time units, preserving rate denominators. Apply the same scale to the axis, legend, tooltips, standalone charts and zoom. Leave other panels and stored values unchanged.
+
+#### Scenario: Pending or disabled logical storage
+- **WHEN** the breakdown is starting, disabled or lacks trustworthy accounting data
+- **THEN** display Initializing, Disabled or Unavailable respectively and keep other panels usable
+
+#### Scenario: Inspect a period before a selected source was registered
+- **WHEN** an operator selects one or more lines on Badger Logical Size by Source and zooms to a period without one of those sources
+- **THEN** only selected sources with data can contribute points and affect the scale
+- **AND** the graph shows an empty state when no selected source has measurements
+
+#### Scenario: Inspect disk usage at different scales
+- **WHEN** the visible peak is 604 KiB, then 3 GiB, then a zoom or series selection excludes the large readings
+- **THEN** the panel displays KiB, then GiB, then the unit appropriate to the remaining data
+- **AND** a small nonzero series retains a nonzero displayed reading alongside a large total
+
+#### Scenario: Inspect a decrease or a short duration
+- **WHEN** the peak magnitude is a decrease of 2 GiB per hour or a query duration of 250 microseconds
+- **THEN** the graph shows negative growth in GiB/h or query latency in µs respectively
+- **AND** missing readings stay missing and zero-only ranges have a stable default unit

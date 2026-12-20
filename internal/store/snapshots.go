@@ -36,12 +36,24 @@ func (s *ScopedStore) WriteSnapshotIfChanged(ctx context.Context, family string,
 }
 
 func (s *ScopedStore) writeSnapshot(ctx context.Context, family string, snapshot dynamic.Snapshot, changesOnly bool) error {
-	return s.updateWithRetry(ctx, func(txn *badger.Txn) error {
-		return s.stageSnapshot(txn, family, snapshot, changesOnly)
-	})
+	_, err := s.WriteSnapshotCount(ctx, family, snapshot, changesOnly)
+	return err
 }
 
-func (s *ScopedStore) stageSnapshot(txn *badger.Txn, family string, snapshot dynamic.Snapshot, changesOnly bool) error {
+// WriteSnapshotCount returns the number of observations committed in a new snapshot.
+func (s *ScopedStore) WriteSnapshotCount(ctx context.Context, family string, snapshot dynamic.Snapshot, changesOnly bool) (int, error) {
+	var count int
+	err := s.updateWithRetry(ctx, func(txn *writeTxn) error {
+		count = 0
+		return s.stageSnapshot(txn, family, snapshot, changesOnly, &count)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+func (s *ScopedStore) stageSnapshot(txn *writeTxn, family string, snapshot dynamic.Snapshot, changesOnly bool, count *int) error {
 	if snapshot.Timestamp.Before(minPointTime) || snapshot.Timestamp.After(maxPointTime) {
 		return fmt.Errorf("snapshot timestamp %s is outside the Unix-nanosecond range", snapshot.Timestamp)
 	}
@@ -54,12 +66,12 @@ func (s *ScopedStore) stageSnapshot(txn *badger.Txn, family string, snapshot dyn
 	nameKey := scopedRecordKey(prefix, dynamicFamilyNameKind)
 	recordPrefix := append(prefix, dynamicSnapshotKind)
 	key := pointKey(recordPrefix, snapshot.Timestamp, signedTimeMask)
-	err = verifyMetricName(txn, nameKey, family)
+	err = verifyMetricName(txn.Txn, nameKey, family)
 	if errors.Is(err, badger.ErrKeyNotFound) {
-		if hasSnapshotRecords(txn, recordPrefix) {
+		if hasSnapshotRecords(txn.Txn, recordPrefix) {
 			return errors.New("snapshot records have no registered family name")
 		}
-		err = txn.Set(nameKey, []byte(family))
+		err = txn.insert(nameKey, []byte(family))
 	}
 	if err != nil {
 		return err
@@ -77,12 +89,13 @@ func (s *ScopedStore) stageSnapshot(txn *badger.Txn, family string, snapshot dyn
 		return err
 	}
 	if changesOnly {
-		same, err := matchesLatestSnapshot(txn, recordPrefix, snapshot)
+		same, err := matchesLatestSnapshot(txn.Txn, recordPrefix, snapshot)
 		if err != nil || same {
 			return err
 		}
 	}
-	return txn.Set(key, value)
+	*count += len(snapshot.Observations)
+	return txn.insertPoint(key, value)
 }
 
 func matchesLatestSnapshot(txn *badger.Txn, prefix []byte, snapshot dynamic.Snapshot) (bool, error) {

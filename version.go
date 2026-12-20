@@ -49,6 +49,11 @@ func buildInfo(program, version string, settings []debug.BuildSetting) BuildInfo
 	return build
 }
 
+// VersionAndCommit returns the same build identifiers used by startup logs.
+func (build BuildInfo) VersionAndCommit() (string, string) {
+	return build.version, build.commit
+}
+
 // String formats the identity as one line for the version flag.
 func (build BuildInfo) String() string {
 	var marker string

@@ -29,12 +29,20 @@ type GroupSnapshot struct {
 
 // WriteGroup publishes all retained observations in one source transaction.
 func (s *ScopedStore) WriteGroup(ctx context.Context, group Group) error {
-	return s.updateWithRetry(ctx, func(txn *badger.Txn) error {
+	_, err := s.WriteGroupCount(ctx, group)
+	return err
+}
+
+// WriteGroupCount returns the number of individual values committed after filtering.
+func (s *ScopedStore) WriteGroupCount(ctx context.Context, group Group) (int, error) {
+	var count int
+	err := s.updateWithRetry(ctx, func(txn *writeTxn) error {
+		count = 0
 		for _, p := range group.Points {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := s.stagePoint(txn, p.Point, p.ChangesOnly); err != nil {
+			if err := s.stagePoint(txn, p.Point, p.ChangesOnly, &count); err != nil {
 				return err
 			}
 		}
@@ -42,21 +50,25 @@ func (s *ScopedStore) WriteGroup(ctx context.Context, group Group) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := s.stageSnapshot(txn, f.Family, f.Snapshot, f.ChangesOnly); err != nil {
+			if err := s.stageSnapshot(txn, f.Family, f.Snapshot, f.ChangesOnly, &count); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // Retry every lookup and write together, checking cancellation before commit.
-func (s *ScopedStore) updateWithRetry(ctx context.Context, stage func(*badger.Txn) error) error {
+func (s *ScopedStore) updateWithRetry(ctx context.Context, stage func(*writeTxn) error) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := s.store.db.Update(func(txn *badger.Txn) error {
+		err := s.store.update(s.source.ID, func(txn *writeTxn) error {
 			if err := stage(txn); err != nil {
 				return err
 			}

@@ -64,6 +64,7 @@ func (c *Collector) CollectOnce(ctx context.Context, m config.Metric, ts time.Ti
 }
 
 type jobResult struct {
+	values, stored        int
 	query, total, timeout time.Duration
 	queryEnd              time.Time
 	storage               bool
@@ -111,10 +112,20 @@ func (c *Collector) collectScalar(ctx context.Context, m config.Metric, ts time.
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
+	result.values = 1
 	return c.writePoint(m, p, result)
 }
 
 func (c *Collector) writePoint(m config.Metric, p store.Point, result *jobResult) error {
+	if st, ok := c.st.(*store.ScopedStore); ok {
+		n, err := st.WritePointCount(p, m.ChangesOnly)
+		if err != nil {
+			result.storage = true
+			return fmt.Errorf("metric %q: store: %w", m.Name, err)
+		}
+		result.stored += n
+		return nil
+	}
 	write := c.st.Write
 	if m.ChangesOnly {
 		writer, ok := c.st.(changeWriter)
@@ -127,6 +138,9 @@ func (c *Collector) writePoint(m config.Metric, p store.Point, result *jobResult
 	if err := write(p); err != nil {
 		result.storage = true
 		return fmt.Errorf("metric %q: store: %w", m.Name, err)
+	}
+	if !m.ChangesOnly {
+		result.stored++
 	}
 	return nil
 }
@@ -147,6 +161,15 @@ func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
 	snapshot := dynamic.Snapshot{Timestamp: ts.UTC(), ValueType: m.ValueType, Observations: observations}
+	result.values = len(observations)
+	if st, ok := c.st.(*store.ScopedStore); ok {
+		result.stored, err = st.WriteSnapshotCount(ctx, m.Name, snapshot, m.ChangesOnly)
+		if err != nil {
+			result.storage = true
+			return fmt.Errorf("metric %q: store: %w", m.Name, err)
+		}
+		return nil
+	}
 	write := writer.WriteSnapshot
 	if m.ChangesOnly {
 		changes, ok := c.st.(snapshotChangeWriter)
@@ -177,6 +200,7 @@ func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.T
 	if err := matchColumns(m.Columns, row); err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
+	result.values = len(row)
 	// Sorted order keeps writes deterministic.
 	for _, col := range slices.Sorted(maps.Keys(m.Columns)) {
 		p := store.Point{

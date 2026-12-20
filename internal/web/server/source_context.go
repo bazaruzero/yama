@@ -18,6 +18,7 @@ type sourceView struct {
 }
 
 type bannerView struct {
+	Self                                          *selfOverview
 	BackendDown, SourceUnavailable, SourceChanged bool
 	SourceError, UseCurrentSourceURL              string
 }

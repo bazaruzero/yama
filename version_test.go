@@ -62,6 +62,9 @@ func TestBuildInfo(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			build := buildInfo(tt.program, "0.1.0", tt.settings)
+			if v, c := build.VersionAndCommit(); v != tt.version || c != tt.commit {
+				t.Errorf("reported build %q %q", v, c)
+			}
 			if got := build.String(); got != tt.line {
 				t.Errorf("version line = %q, want %q", got, tt.line)
 			}
