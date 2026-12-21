@@ -2,40 +2,50 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
 
 // The recovery worker is independent of sampling and HTTP access.
 func (m *Monitor) runUsage(ctx context.Context) {
-	if !m.db.TrackingLogicalUsage() {
-		return // The startup diagnostic already identified the restore failure.
-	}
-	if err := m.db.StartLogicalUsage(ctx); err != nil {
-		if ctx.Err() == nil {
+	if m.db.TrackingLogicalUsage() {
+		if err := m.db.StartLogicalUsage(ctx); err != nil && ctx.Err() == nil {
 			m.usageFailed.Store(true)
 			m.report("usage_replay", time.Now(), err)
 		}
-		return
+	} else {
+		// The startup diagnostic already identified the restore failure.
+		m.usageFailed.Store(true)
 	}
 	publish := m.cfg.Enabled && m.cfg.StorageBySource
-	recordUsage(ctx, m.cfg.CheckpointInterval, publish, func(at time.Time, checkpoint, sample bool) {
-		var err error
-		if checkpoint {
-			err = m.db.CheckpointUsage(at.UTC(), sample)
-			m.report("usage_checkpoint", at, err)
-		} else {
-			err = m.db.WriteUsageSample(at.UTC(), m.db.LogicalUsage())
+	recordUsage(ctx, m.cfg.CheckpointInterval, publish, m.saveUsage)
+}
+
+func (m *Monitor) saveUsage(at time.Time, checkpoint, sample bool) {
+	// A rotation can replace an untrusted active store with a healthy one.
+	if !m.db.TrackingLogicalUsage() {
+		return
+	}
+	var err error
+	if checkpoint {
+		err = m.db.CheckpointUsage(at.UTC(), sample)
+		m.report("usage_checkpoint", at, err)
+	} else if totals := m.db.LogicalUsage(); totals != nil {
+		err = m.db.WriteUsageSample(at.UTC(), totals)
+	} else {
+		// One untrusted sealed contribution makes the whole snapshot unavailable.
+		err = errors.New("missing storage totals")
+	}
+	if sample {
+		m.usageFailed.Store(err != nil)
+		if err == nil {
+			m.usageRecorded.Store(true)
 		}
-		if sample {
-			if err == nil {
-				m.usageRecorded.Store(true)
-			}
-			if !checkpoint || err == nil {
-				m.report("usage", at, err)
-			}
+		if !checkpoint || err == nil {
+			m.report("usage", at, err)
 		}
-	})
+	}
 }
 
 // ReportCheckpoint emits one sanitized diagnostic for a failed lifecycle operation.

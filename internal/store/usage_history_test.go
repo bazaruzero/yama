@@ -72,12 +72,6 @@ func TestUsageHistory(t *testing.T) {
 	if err != nil || len(normal.Sources) != 0 || len(normal.Series) != 1 || len(normal.Times) != 2 {
 		t.Fatalf("regular history: %+v, %v", normal, err)
 	}
-	if err := db.CleanSelf(t.Context(), last); err != nil {
-		t.Fatal(err)
-	}
-	if got := read(first); len(got.Times) != 1 || !got.Times[0].Equal(last) || len(got.Sources) != 2 {
-		t.Fatalf("after sweep: %+v", got)
-	}
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
 	if _, err := db.SelfHistory(ctx, first, last, first, []string{"storage_by_source"}); !errors.Is(err, context.Canceled) {

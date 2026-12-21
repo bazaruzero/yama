@@ -14,7 +14,7 @@ func columnBounds(at, previous, next, left, right float64) (float64, float64) {
 	return max(left, at-half), min(right, at+half)
 }
 
-func writeMetricColumns(b *strings.Builder, hits []hit, axis valueAxis, x func(time.Time) float64, format func(float64) string) {
+func writeMetricColumns(b *strings.Builder, hits []hit, axis valueAxis, x func(time.Time) float64, format hitFormat) {
 	b.WriteString(`<g class="column-plot">`)
 	sort.SliceStable(hits, func(i, j int) bool {
 		return hits[i].point.Timestamp.Before(hits[j].point.Timestamp)

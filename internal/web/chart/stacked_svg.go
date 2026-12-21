@@ -108,7 +108,7 @@ func writeFrameAxes(b *strings.Builder, axis valueAxis, family string, earliest 
 		seconds, fraction := math.Modf(offset / 1e9)
 		return time.Unix(from.Unix()+int64(seconds), int64(from.Nanosecond())+int64(fraction*1e9))
 	}
-	writeChartStart(b, from, to, axis.left, opts.CompactYAxis, family, averaged)
+	writeChartStart(b, from, to, axis.left, opts.CompactYAxis, family, intervalAggregation(averaged, "mean"))
 	writeAxes(b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest, opts.Rate)
 	return x
 }
@@ -395,7 +395,7 @@ func writeFrameHitRegions(ctx context.Context, b *strings.Builder, frame stackFr
 	writeHit := func(sample stackSample, upper, lower float64) {
 		name, label := sample.category.escapedName, sample.category.escapedLabel
 		if frame.interval.present() {
-			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, decimalValue(sample.value))
+			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, "mean", decimalValue(sample.value))
 			return
 		}
 		value := formatValue(sample.value)

@@ -148,10 +148,19 @@ and check `ready` or errors for `agent_id=local`. Check terminal 2 for early
 startup and log file errors. Omit `log` in `webui.yaml` for INFO on stderr.
 
 From **Agents**, choose **View** under **Self monitor** to check the
-agent's CPU, memory, collection failures and storage growth. Starting in
-0.14.0 the agent records this history by default. Review
+agent's CPU, memory, collection failures and storage growth. Open
+[Housekeeping](docs/self-monitoring.md#check-housekeeping) to see when
+cleanup last ran, how much space it freed and how far history reaches.
+The agent records self history by default. Review
 [access, retention and how to disable sampling](docs/self-monitoring.md)
 before exposing either service.
+
+**Upgrading to 0.15.0 starts fresh history.** YAMA now creates
+`yama-{agent.name}` under the shared `storage.data_dir` parent. The old
+flat files stay on disk. Global [housekeeping](docs/agent.md#storage-and-housekeeping)
+defaults to 30 days and a 1 GB allocated-space target per agent, checked
+every five minutes and on rotation. Remove the old self retention keys
+before startup. See [upgrade and rollback](docs/agent.md#upgrade-and-rollback).
 
 **Stop** each process with **Ctrl+C** in its terminal.
 

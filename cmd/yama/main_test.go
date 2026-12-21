@@ -75,6 +75,23 @@ const testMetrics = `metrics:
     query: SELECT secret
 `
 
+func TestRunProtectsStorageBeforeFileLogging(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "config.yaml", testAgent+"log: {output: file, dir: logs}\n")
+	const metrics = "data/yama-test-agent/metrics.yaml"
+	if err := os.MkdirAll(filepath.Dir(metrics), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, metrics, testMetrics)
+	var stderr bytes.Buffer
+	if status := run(t.Context(), "config.yaml", metrics, &stderr); status != 78 || !strings.Contains(stderr.String(), "storage.data_dir") || !strings.Contains(stderr.String(), metrics) || strings.Contains(stderr.String(), "secret") {
+		t.Fatalf("status=%d stderr=%s", status, &stderr)
+	}
+	if _, err := os.Stat("logs"); !os.IsNotExist(err) {
+		t.Fatalf("log directory created: %v", err)
+	}
+}
+
 func TestRunRequiresSQLDirectoryBeforeFileLogging(t *testing.T) {
 	t.Setenv("YAMA_LOG_LEVEL", "error")
 	for _, scenario := range []string{"missing", "regular file"} {
@@ -163,13 +180,23 @@ func TestRunProtectsConfigInputs(t *testing.T) {
 	}
 }
 
+// Fail storage opening after configuration and logging have succeeded.
+func blockStorageOpen(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join("data", "yama-test-agent")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "secret"), "foreign file")
+}
+
 func TestRunProtectsSQLInputs(t *testing.T) {
 	t.Setenv("YAMA_LOG_LEVEL", "debug")
 	const sql = "SELECT secret"
 	for _, kind := range []string{"missing", "missing different case", "existing", "hardlink", "log symlink", "query symlink", "dangling query symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Chdir(t.TempDir())
-			writeFile(t, "data", "block storage")
+			blockStorageOpen(t)
 			query, log := "sample.sql", strings.TrimSuffix(agentLog(), ".log")+".sql"
 			if kind == "missing" || kind == "existing" {
 				query = log
@@ -461,7 +488,7 @@ func TestRunSQLLogging(t *testing.T) {
 			writeFile(t, "config.yaml", testAgent+"log: {include_sql: true, format: json, output: both, dir: .}\n")
 			writeFile(t, "metrics.yaml", testMetrics)
 			writeFile(t, "sample.sql", "SELECT secret")
-			writeFile(t, "data", "block storage")
+			blockStorageOpen(t)
 			var stderr bytes.Buffer
 			if status := runAgent(t.Context(), &stderr); status != 1 {
 				t.Fatalf("status=%d", status)
@@ -496,7 +523,8 @@ func TestRunSQLLogging(t *testing.T) {
 						t.Errorf("config %s", line)
 					}
 				case "startup_failed":
-					if r["program"] != "yama" || r["component"] != "storage" || r["cause"] == nil {
+					dir, err := filepath.Abs(filepath.Join("data", "yama-test-agent"))
+					if err != nil || r["program"] != "yama" || r["component"] != "storage" || r["data_dir"] != dir || r["cause"] != "cannot open storage" {
 						t.Errorf("error %s", line)
 					}
 				}

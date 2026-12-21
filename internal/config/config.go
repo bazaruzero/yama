@@ -92,15 +92,17 @@ type APIConfig struct {
 
 // AgentConfig is the root of the agent configuration file.
 type AgentConfig struct {
+	Housekeeping   HousekeepingConfig   `yaml:"-"`
 	SelfMonitoring SelfMonitoringConfig `yaml:"-"`
 	Postgres       PostgresConfig       `yaml:"-"`
 	Collector      CollectorConfig      `yaml:"collector"`
-	Storage        StorageConfig        `yaml:"storage"`
+	Storage        StorageConfig        `yaml:"-"`
 	API            APIConfig            `yaml:"api"`
 	Agent          AgentIdentity        `yaml:"-"`
 	Log            LogConfig            `yaml:"-"`
 	// SQLDir is the configured SQL directory path, empty when omitted.
-	SQLDir string `yaml:"-"`
+	SQLDir     string `yaml:"-"`
+	storageDir string
 }
 
 const (
@@ -129,6 +131,8 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		Identity    yaml.Node `yaml:"agent"`
 		Logging     yaml.Node `yaml:"log"`
 		Self        yaml.Node `yaml:"self_monitoring"`
+		Policy      yaml.Node `yaml:"housekeeping"`
+		StorageNode yaml.Node `yaml:"storage"`
 		// Keep nodes to distinguish null from omission and retain session parameter order.
 		Postgres struct {
 			PostgresConfig `yaml:",inline"`
@@ -153,6 +157,12 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		return nil, fmt.Errorf("agent config %q: %w", path, err)
 	}
 	if err := cfg.SelfMonitoring.load(&file.Self); err != nil {
+		return nil, fmt.Errorf("agent config %q: %w", path, err)
+	}
+	if err := cfg.Housekeeping.load(&file.Policy); err != nil {
+		return nil, fmt.Errorf("agent config %q: %w", path, err)
+	}
+	if err := cfg.loadStorage(&file.StorageNode, path); err != nil {
 		return nil, fmt.Errorf("agent config %q: %w", path, err)
 	}
 	if !file.SQLDir.IsZero() {
@@ -204,9 +214,6 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	}
 	if cfg.Collector.QueryTimeout.Duration > cfg.Collector.Interval.Duration {
 		return nil, fmt.Errorf("agent config %q: collector.query_timeout %s exceeds collector.interval %s", path, cfg.Collector.QueryTimeout.Duration, cfg.Collector.Interval.Duration)
-	}
-	if cfg.Storage.DataDir == "" {
-		cfg.Storage.DataDir = defaultDataDir
 	}
 	if cfg.API.Listen == "" {
 		cfg.API.Listen = defaultListen

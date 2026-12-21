@@ -9,7 +9,6 @@ import (
 
 	"github.com/bazaruzero/yama/internal/selfmon"
 	"github.com/bazaruzero/yama/internal/source"
-	badger "github.com/dgraph-io/badger/v4"
 )
 
 // WriteUsageSample stores byte counts once per minute. Descriptors are
@@ -26,9 +25,9 @@ func (s *BadgerStore) WriteUsageSample(at time.Time, sizes map[string]int64) err
 // interval before a newly registered source first appears.
 const maxUsageCells = 1_000_000
 
-func readUsageHistory(ctx context.Context, tx *badger.Txn, from, to time.Time, h *selfmon.History) error {
+func (v *segmentView) readUsageHistory(ctx context.Context, from, to time.Time, h *selfmon.History) error {
 	h.Series[selfmon.SelfStorage] = []*float64{}
-	_, err := visitSelf(ctx, tx, usagePrefix, from, to, func(at time.Time, data []byte) error {
+	_, err := v.visitSelf(ctx, usagePrefix, from, to, func(at time.Time, data []byte) error {
 		var sizes map[string]int64
 		if err := json.Unmarshal(data, &sizes); err != nil {
 			return err
@@ -72,13 +71,18 @@ func readUsageHistory(ctx context.Context, tx *badger.Txn, from, to time.Time, h
 		if !source.ValidID(id) {
 			return errors.New("invalid storage source ID")
 		}
-		item, err := tx.Get(descriptorKey(id))
-		if err != nil {
-			return err
-		}
-		var d source.Descriptor
-		if err := item.Value(func(data []byte) error { return json.Unmarshal(data, &d) }); err != nil {
-			return err
+		d, found := v.sources[id]
+		if !found {
+			if v.txn == nil {
+				return errors.New("missing storage source descriptor")
+			}
+			item, err := v.txn.Get(descriptorKey(id))
+			if err != nil {
+				return err
+			}
+			if err := item.Value(func(data []byte) error { return json.Unmarshal(data, &d) }); err != nil {
+				return err
+			}
 		}
 		if d.ID != id || d.Validate() != nil {
 			return errors.New("invalid storage source descriptor")

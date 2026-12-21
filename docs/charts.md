@@ -126,10 +126,13 @@ clears the old readings and closes the drawer.
 At twelve hours and above, ticks include the local date. Charts draw
 individual readings or rates through 3,000 distinct timestamps and 48,000
 visible values per panel. When either limit is exceeded, the chart uses a
-shared time grid and draws each series' arithmetic mean in each interval.
-Inspect the plot to see the interval bounds and its means. A measured zero
+shared time grid and draws each series' arithmetic mean in each interval
+by default. Two [housekeeping charts](self-monitoring.md#check-housekeeping)
+use different summaries. Duration preserves the maximum and Space
+Reclaimed sums each reason. Inspect the plot to see the interval bounds
+and the operation used for each reading. A measured zero
 counts as a reading. An interval without readings is a gap. The legend uses
-values before display averaging, and the vertical scale fits the values drawn.
+values before grouping, and the vertical scale fits the values drawn.
 
 Three hours of ten-second samples across three synchronized series fit as
 1,080 time positions and 3,240 original values. Six hours of five-second
@@ -368,7 +371,7 @@ categories wait until you open them.
 
 Each chart reuses complete original readings from the verified source when
 available. A local redraw keeps the last successful fetch time. A chart
-with only interval means or incomplete coverage requests the exact period.
+with only interval summaries or incomplete coverage requests the exact period.
 As you narrow the window, each chart shows original values and timestamps
 once it fits both [display limits](#display-limits-and-averaging). A covered
 period without readings shows a no-data message.

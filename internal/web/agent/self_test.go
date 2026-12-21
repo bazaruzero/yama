@@ -11,6 +11,44 @@ import (
 	"github.com/bazaruzero/yama/internal/source"
 )
 
+func TestHousekeepingResponses(t *testing.T) {
+	at := time.Now().UTC()
+	badSize := int64(-1)
+	for _, tc := range []struct {
+		name  string
+		hk    *selfmon.HousekeepingStatus
+		valid bool
+	}{
+		{"older agent", nil, true},
+		{"disabled", &selfmon.HousekeepingStatus{}, true},
+		{"enabled", &selfmon.HousekeepingStatus{Enabled: true, LastCheck: at}, true},
+		{"negative size", &selfmon.HousekeepingStatus{Enabled: true, FreedBytes: &badSize}, false},
+		{"negative segments", &selfmon.HousekeepingStatus{Enabled: true, RemovedSegments: -1}, false},
+		{"negative duration", &selfmon.HousekeepingStatus{Enabled: true, DurationMS: -1}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				json.NewEncoder(w).Encode(selfmon.Status{PID: 1, Interval: 5, Launch: selfmon.Launch{Started: at}, Housekeeping: tc.hk})
+			}))
+			defer server.Close()
+			c := Client{baseURL: server.URL, hc: server.Client()}
+			s, err := c.SelfStatus(t.Context())
+			if (err == nil) != tc.valid || (s.Housekeeping == nil) != (tc.hk == nil) {
+				t.Errorf("status: %+v, %v", s, err)
+			}
+		})
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		val := -1.0
+		json.NewEncoder(w).Encode(selfmon.History{Times: []time.Time{at}, Series: map[string][]*float64{"hk_active": {&val}}})
+	}))
+	defer server.Close()
+	c := Client{baseURL: server.URL, hc: server.Client()}
+	if _, err := c.SelfHistory(t.Context(), at, at, []string{"hk_active"}); err == nil {
+		t.Error("accepted a negative segment count")
+	}
+}
+
 func TestLogicalHistoryValidation(t *testing.T) {
 	d, _ := source.New("db", 5432, "orders")
 	wrong := d

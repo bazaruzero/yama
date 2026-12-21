@@ -141,7 +141,7 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 	p.plot.addFrame(snapshot.Timestamp, p.readings)
 	// Retain true empties independently of zoom coverage, which may be
 	// unavailable even for a small visible selection.
-	if !p.plot.averaged && len(snapshot.Observations) == 0 && !p.opts.Columns && !p.opts.FamilyLines {
+	if !p.plot.reduced && len(snapshot.Observations) == 0 && !p.opts.Columns && !p.opts.FamilyLines {
 		p.emptyFrames = append(p.emptyFrames, len(p.plot.raw)-1)
 	}
 

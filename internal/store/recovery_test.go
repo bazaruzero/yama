@@ -50,7 +50,7 @@ func TestLogicalCrashTails(t *testing.T) {
 	point.Text = "new tail"
 	must(s.Write(point))
 	must(db.WriteSelfSample(at.Add(time.Second), nil))
-	must(db.CleanSelf(t.Context(), at.Add(2*time.Second)))
+	must(deleteTestRecords(db, at.Add(2*time.Second)))
 	b := requireSource(t, db, newTestSource(t, "second"))
 	must(b.Write(point))
 	want := db.LogicalUsage()
@@ -204,7 +204,7 @@ func TestConcurrentCheckpointRecovery(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if err := db.CleanSelf(t.Context(), now); err != nil {
+			if err := deleteTestRecords(db, now); err != nil {
 				t.Error(err)
 				return
 			}

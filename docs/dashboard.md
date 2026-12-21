@@ -215,8 +215,8 @@ a failed check. Only **View** is a link. The agent ID still opens the
 ordinary dashboard in every state. The first five columns support sorting.
 
 Check the live overview and expand **Current failures** even with all
-eight categories closed. Changing the history window leaves this summary
-live. Open a category to load its charts. The 30 built-in charts use
+nine categories closed. Changing the history window leaves this summary
+live. Open a category to load its charts. The 34 built-in charts use
 the usual [range, refresh, legend and zoom controls](charts.md) and
 standalone views. Check launch markers for local start time and build,
 and shaded intervals for PostgreSQL outages. Select **Database metrics**
@@ -226,6 +226,11 @@ In **Storage**, open [Badger Logical Size by Source](self-monitoring.md#compare-
 to compare the agent's own history with each PostgreSQL target that still
 has data in the directory. Select **Self-monitoring** in the legend to
 inspect it alone. Use **Badger Disk Usage** for disk capacity planning.
+
+With both binaries at 0.15.0 or later, [Housekeeping](self-monitoring.md#check-housekeeping)
+shows the last check, cleanup and error in the live overview. Expand the
+category for duration, reclaimed space, segment counts and history depth.
+Compare the dashed size limit and cleanup target with **Badger Disk Usage**.
 
 Both binaries need 0.14.0 or later for the
 [self-monitoring page](self-monitoring.md). Upgrade either first.

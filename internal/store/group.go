@@ -69,6 +69,7 @@ func (s *ScopedStore) updateWithRetry(ctx context.Context, stage func(*writeTxn)
 			return err
 		}
 		err := s.store.update(s.source.ID, func(txn *writeTxn) error {
+			txn.ctx = ctx
 			if err := stage(txn); err != nil {
 				return err
 			}

@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/selfmon"
 	"github.com/bazaruzero/yama/internal/store"
 )
@@ -34,7 +37,7 @@ func TestLiveSelfMonitoring(t *testing.T) {
 			t.Errorf("exit %d", status)
 			return
 		}
-		db, err := store.OpenBadger("data")
+		db, err := store.OpenSegments(filepath.Join("data", "yama-monitor"), config.HousekeepingConfig{})
 		if err != nil {
 			t.Error(err)
 			return
@@ -88,14 +91,39 @@ func TestAccountingWithSamplingDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, "config.yaml", string(data)+"self_monitoring: {enabled: false, storage_by_source: {enabled: false, checkpoint_interval: 10s}}\n")
+	if err := os.Mkdir("shared", 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join("shared", "MANIFEST")
+	writeFile(t, legacy, "legacy manifest")
+	writeFile(t, "config.yaml", string(data)+`storage: {data_dir: shared}
+self_monitoring: {enabled: false, storage_by_source: {enabled: false, checkpoint_interval: 10s}}
+housekeeping: {retention_max_size: 2GB, check_interval: 20ms}
+`)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	sink := &eventSink{trigger: "collection_completed", onEvent: cancel}
-	if runAgent(ctx, sink) != 0 || ctx.Err() != context.Canceled {
-		t.Fatal("collection did not finish")
+	sink := &eventSink{trigger: "housekeeping_checked"}
+	sink.onEvent = func() {
+		if strings.Count(sink.String(), "event=housekeeping_checked ") >= 2 && strings.Contains(sink.String(), "event=collection_completed ") {
+			cancel()
+		}
 	}
-	db, err := store.OpenBadger("data")
+	if runAgent(ctx, sink) != 0 || ctx.Err() != context.Canceled {
+		t.Fatalf("collection or maintenance did not finish: %s", sink.String())
+	}
+	if data, err := os.ReadFile(legacy); err != nil || string(data) != "legacy manifest" {
+		t.Fatalf("legacy data changed: %q %v", data, err)
+	}
+	dir, err := filepath.Abs(filepath.Join("shared", "yama-monitor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := sink.String()
+	resolved := strings.Contains(logs, "data_dir="+dir+"\n") || strings.Contains(logs, "data_dir="+strconv.Quote(dir)+"\n")
+	if !strings.Contains(logs, "event=storage_opened ") || !resolved || !strings.Contains(logs, "limit_bytes=2000000000") || strings.Contains(logs, "secret") {
+		t.Fatalf("unexpected service diagnostics: %s", logs)
+	}
+	db, err := store.OpenSegments(dir, config.HousekeepingConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

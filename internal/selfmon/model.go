@@ -31,7 +31,9 @@ var series = strings.Fields(`cpu_user cpu_system cpu_total host_user host_system
  jobs values stored failed timeouts skipped healthy failing untested suspended
  query_avg query_max collection_avg collection_max wait_avg wait_max
  running_avg running_max pending_avg pending_max workers acquired idle connections max_connections connected retries
- lsm vlog size growth memtable_wal badger_other`)
+ lsm vlog size growth memtable_wal badger_other
+ hk_check_ms hk_rotation_ms hk_freed_age hk_freed_size hk_freed_both
+ hk_active hk_closed hk_pending hk_retention_days hk_history_days hk_limit hk_target`)
 
 var ids = func() map[string]byte {
 	m := make(map[string]byte, len(series))
@@ -76,15 +78,30 @@ type Collection struct {
 	NextRetry     time.Time `json:"next_retry,omitzero"`
 }
 
+// HousekeepingStatus describes this launch. A nil FreedBytes means the
+// reduction could not be measured, while a measured zero is meaningful.
+type HousekeepingStatus struct {
+	Enabled         bool      `json:"enabled"`
+	LastCheck       time.Time `json:"last_check,omitzero"`
+	LastCleanup     time.Time `json:"last_cleanup,omitzero"`
+	Reason          string    `json:"reason,omitempty"`
+	FreedBytes      *int64    `json:"freed_bytes,omitempty"`
+	RemovedSegments int       `json:"removed_segments,omitempty"`
+	DurationMS      float64   `json:"duration_ms,omitempty"`
+	LastError       string    `json:"last_error,omitempty"`
+	LastErrorAt     time.Time `json:"last_error_at,omitzero"`
+}
+
 // Status is an instantaneous view independent of the selected history period.
 type Status struct {
 	Launch
 	Collection
-	Agent       string            `json:"agent"`
-	PID         int               `json:"pid"`
-	Uptime      float64           `json:"uptime_seconds"`
-	Interval    float64           `json:"interval_seconds"`
-	Unavailable map[string]string `json:"unavailable,omitempty"`
+	Agent        string              `json:"agent"`
+	PID          int                 `json:"pid"`
+	Uptime       float64             `json:"uptime_seconds"`
+	Interval     float64             `json:"interval_seconds"`
+	Unavailable  map[string]string   `json:"unavailable,omitempty"`
+	Housekeeping *HousekeepingStatus `json:"housekeeping,omitempty"`
 }
 
 // Outage is a period with no verified PostgreSQL connection.

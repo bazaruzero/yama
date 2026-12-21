@@ -147,25 +147,49 @@ func (c *Client) SourcePoints(ctx context.Context, sourceID, name string, from, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &Error{Metric: name, Err: HTTPStatusError(resp.StatusCode)}
 	}
-	var raw []rawPoint
-	if err := decodeResponse(resp.Body, &raw); err != nil {
+	points, err := decodePoints(ctx, resp.Body)
+	if err != nil {
 		return nil, &Error{Metric: name, Err: fmt.Errorf("decode agent response: %w", err)}
 	}
-	if raw == nil {
-		return nil, &Error{Metric: name, Err: errors.New("agent response must contain a point array")}
+	return points, nil
+}
+
+func decodePoints(ctx context.Context, body io.Reader) ([]Point, error) {
+	decoder := json.NewDecoder(body)
+	start, err := decoder.Token()
+	if err != nil {
+		return nil, err
 	}
-	points := make([]Point, 0, len(raw))
-	for _, p := range raw {
+	if start != json.Delim('[') {
+		return nil, errors.New("agent response must contain a point array")
+	}
+	points := []Point{}
+	var p rawPoint
+	for decoder.More() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		p = rawPoint{}
+		if err := decoder.Decode(&p); err != nil {
+			return nil, err
+		}
 		ts, err := time.Parse(time.RFC3339Nano, p.Timestamp)
 		if err != nil {
-			return nil, &Error{Metric: name, Err: fmt.Errorf("decode point timestamp %q: %w", p.Timestamp, err)}
+			return nil, fmt.Errorf("decode point timestamp %q: %w", p.Timestamp, err)
 		}
 		if p.Value == nil {
-			return nil, &Error{Metric: name, Err: fmt.Errorf("missing numeric value for point at %q", p.Timestamp)}
+			return nil, fmt.Errorf("missing numeric value for point at %q", p.Timestamp)
 		}
 		points = append(points, Point{Timestamp: ts, Value: *p.Value})
 	}
-	return points, nil
+	// More also stops at EOF. Require the matching closing delimiter.
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	if err := requireEndOfResponse(decoder); err != nil {
+		return nil, err
+	}
+	return points, ctx.Err()
 }
 
 func verifyResponseSource(resp *http.Response, requestedID string) error {
@@ -195,6 +219,10 @@ func decodeResponse(body io.Reader, target any) error {
 	if err := decoder.Decode(target); err != nil {
 		return err
 	}
+	return requireEndOfResponse(decoder)
+}
+
+func requireEndOfResponse(decoder *json.Decoder) error {
 	_, err := decoder.Token()
 	if err == io.EOF {
 		return nil

@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,10 +26,9 @@ import (
 const defaultWindow = 3 * time.Hour
 
 type metricReader interface {
-	Latest(name string) (store.Point, bool, error)
-	LatestAt(name string, to time.Time) (store.Point, bool, error)
+	LatestContext(ctx context.Context, name string, cutoff *time.Time) (store.Point, bool, error)
 	ScalarHistory(ctx context.Context, name string, from, to time.Time, cursor *store.HistoryCursor) (store.HistoryPage, error)
-	Query(name string, from, to time.Time) ([]store.Point, error)
+	VisitPoints(ctx context.Context, name string, from, to time.Time, visit func(store.Point) error) error
 	VisitText(ctx context.Context, name string, from, to time.Time, visit func(store.Point) error) error
 	Source() source.Descriptor
 	VisitSnapshots(ctx context.Context, family string, from, to time.Time, visit func(dynamic.Snapshot) error) error
@@ -86,11 +86,6 @@ func (s *Server) handleSource(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.store.Source())
 }
 
-type dataPoint struct {
-	Timestamp string  `json:"timestamp"`
-	Value     float64 `json:"value"`
-}
-
 func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
 	currentID, ok := s.selectSource(w, r)
 	if !ok {
@@ -126,21 +121,50 @@ func (s *Server) handleMetricData(w http.ResponseWriter, r *http.Request) {
 		s.handleTextHistory(w, r, currentID, name, from, to)
 		return
 	}
-	points, err := s.store.Query(name, from, to)
-	if err != nil {
+	// Keep the entire response private until the last segment succeeds.
+	var body bytes.Buffer
+	body.WriteByte('[')
+	err = s.store.VisitPoints(r.Context(), name, from, to, func(p store.Point) error {
+		if math.IsNaN(p.Value) || math.IsInf(p.Value, 0) {
+			return errNonFinite
+		}
+		if body.Len() > 1 {
+			body.WriteByte(',')
+		}
+		body.Grow(96) // One object, including a nanosecond timestamp and a float64.
+		buf := append(body.AvailableBuffer(), `{"timestamp":"`...)
+		buf = p.Timestamp.AppendFormat(buf, time.RFC3339Nano)
+		buf = append(buf, `","value":`...)
+		buf = appendJSONFloat(buf, p.Value)
+		body.Write(append(buf, '}'))
+		return nil
+	})
+	switch {
+	case r.Context().Err() != nil:
+		writeError(w, http.StatusRequestTimeout, "metric request was canceled or timed out")
+	case errors.Is(err, errNonFinite):
+		s.metricReadFailed(w, "non-finite numeric value")
+	case err != nil:
 		s.metricReadFailed(w, "storage query failed")
-		return
+	default:
+		body.WriteString("]\n")
+		w.Header().Set(source.IDHeader, currentID)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body.Bytes())
 	}
+}
 
-	resp := make([]dataPoint, 0, len(points))
-	for _, p := range points {
-		resp = append(resp, dataPoint{
-			Timestamp: p.Timestamp.Format(time.RFC3339Nano),
-			Value:     p.Value,
-		})
+// Match encoding/json's decimal cutoffs and unpadded exponents.
+func appendJSONFloat(buf []byte, v float64) []byte {
+	if a := math.Abs(v); a == 0 || (a >= 1e-6 && a < 1e21) {
+		return strconv.AppendFloat(buf, v, 'f', -1, 64)
 	}
-	w.Header().Set(source.IDHeader, currentID)
-	writeJSON(w, http.StatusOK, resp)
+	buf = strconv.AppendFloat(buf, v, 'e', -1, 64)
+	if n := len(buf); buf[n-4] == 'e' && buf[n-2] == '0' {
+		buf[n-2] = buf[n-1]
+		buf = buf[:n-1]
+	}
+	return buf
 }
 
 // time.Parse also accepts single-digit hours, decimal commas and overflowing zone offsets.
@@ -157,18 +181,19 @@ func (s *Server) handleMetricLatest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	var p store.Point
-	var found bool
-	var err error
+	var cutoff *time.Time
 	if raw != "" {
 		to, parseErr := time.Parse(time.RFC3339, raw)
 		if parseErr != nil || !rfc3339Clock.MatchString(raw) {
 			writeError(w, http.StatusBadRequest, "invalid to parameter: expected RFC3339 timestamp")
 			return
 		}
-		p, found, err = s.store.LatestAt(name, to)
-	} else {
-		p, found, err = s.store.Latest(name)
+		cutoff = &to
+	}
+	p, found, err := s.store.LatestContext(r.Context(), name, cutoff)
+	if r.Context().Err() != nil {
+		writeError(w, http.StatusRequestTimeout, "metric request was canceled or timed out")
+		return
 	}
 	if err != nil {
 		s.metricReadFailed(w, "storage query failed")

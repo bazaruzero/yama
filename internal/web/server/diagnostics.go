@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -56,7 +57,7 @@ func (s *Server) observe(ctx context.Context, operation, graph, name string) fun
 			// Open tabs can outlive an agent upgrade or a configuration change.
 			switch failure.status {
 			case http.StatusBadRequest:
-				if operation == "self_history" && name == selfmon.StorageBySource {
+				if operation == "self_history" && (name == selfmon.StorageBySource || strings.HasPrefix(name, "hk_")) {
 					result = "unavailable"
 				}
 			case http.StatusNotFound:

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -79,6 +80,11 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 		build.WithIdentity(log).Error("logging_failed", "component", "logger", "cause", err)
 	}
 	mcfg, metricsErr := config.LoadMetrics(metricsPath)
+	if err := cfg.ValidateStorageInputs(metricsPath, mcfg); err != nil {
+		log, _ := logging.New(cfg.Log, instance, stderr)
+		build.WithIdentity(log).Error("startup_failed", "component", "config", "cause", err)
+		return 78
+	}
 	inputs := []string{configPath, metricsPath}
 	if protectSQL {
 		// Without the complete list of query files we cannot safely open the log.
@@ -175,33 +181,32 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 			events.Info("shutdown_completed", "component", "agent", "status", status)
 		}
 	}()
-	db, err := store.OpenBadger(cfg.Storage.DataDir)
+	dir := cfg.StorageDir()
+	db, err := store.OpenSegments(dir, cfg.Housekeeping)
 	if err != nil {
-		startup.Error("startup_failed", "component", "storage", "data_dir", cfg.Storage.DataDir, "cause", "cannot open storage")
+		startup.Error("startup_failed", "component", "storage", "data_dir", dir, "cause", "cannot open storage")
 		return 1
 	}
 	defer func() {
 		if err := db.Close(); err != nil {
-			events.Error("storage_close_failed", "component", "storage", "cause", "cannot close storage")
+			if errors.Is(err, store.ErrUsageSave) {
+				monitor.ReportCheckpoint(events, "usage_save", err)
+			}
+			events.Error("storage_close_failed", "component", "storage", "data_dir", dir, "cause", "cannot close storage")
 			if status == 0 {
 				status = 1
 			}
 		}
 	}()
-	// Restore before registration can add a new source. Deferred shutdown
-	// joins the scheduler and monitor before saving, then closes Badger.
+	// OpenSegments restores the checkpoint before registration. Close saves
+	// the last checkpoint after all writers and maintenance have stopped.
 	monitor.ReportCheckpoint(events, "usage_restore", db.RestoreLogicalUsage())
-	defer func() {
-		if db.LogicalUsage() != nil {
-			monitor.ReportCheckpoint(events, "usage_save", db.SaveLogicalUsage())
-		}
-	}()
 	st, err := db.ForSource(desc)
 	if err != nil {
-		startup.Error("startup_failed", "component", "storage", "cause", "cannot register source")
+		startup.Error("startup_failed", "component", "storage", "data_dir", dir, "cause", "cannot register source")
 		return 1
 	}
-	events.Info("storage_opened", "component", "storage", "data_dir", cfg.Storage.DataDir)
+	events.Info("storage_opened", "component", "storage", "data_dir", dir)
 	if out.Err() != nil {
 		return 1
 	}
@@ -248,47 +253,43 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 		telemetry = collect.NewTelemetry(time.Now())
 		scheduler.SetTelemetry(telemetry)
 	}
-	m := monitor.New(cfg.SelfMonitoring, cfg.Storage.DataDir, cfg.InstanceName(), db, telemetry, a.launch, events)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	m := monitor.New(cfg.SelfMonitoring, dir, cfg.InstanceName(), db, telemetry, a.launch, events)
 	if cfg.SelfMonitoring.Enabled {
 		handler.SetSelfMonitoring(m)
+		defer handler.StopSelfMonitoring()
 	}
-	monCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		m.Run(monCtx)
-	}()
-	defer func() {
-		cancel()
-		if cfg.SelfMonitoring.Enabled {
-			handler.StopSelfMonitoring()
-		}
-		<-done
-	}()
 	server := &http.Server{
 		Handler:  handler.Handler(),
 		ErrorLog: log.New(serverDiagnostics{apiLog}, "", 0),
 	}
 	ready = true
 	return a.serve(ctx, listener, server, func(ctx context.Context) int {
+		workers.Go(func() { m.Run(ctx) })
+		workers.Go(func() { db.Run(ctx, events) })
 		return scheduler.RunManaged(ctx, cfg.Postgres, pool, openErr)
 	})
 }
 
 func (a agent) serve(ctx context.Context, listener net.Listener, server *http.Server, runScheduler func(context.Context) int) (status int) {
 	apiLog := a.events.With("component", "api")
+	// Cancel blocked storage reads and maintenance on every shutdown path,
+	// including a terminal login failure or the HTTP listener closing.
+	workCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	server.BaseContext = func(net.Listener) context.Context { return workCtx }
 	serveDone := make(chan struct{})
 	var serveErr error
 	go func() {
 		defer close(serveDone)
 		serveErr = server.Serve(listener)
 	}()
-	collectCtx, stop := context.WithCancel(ctx)
 	schedDone := make(chan struct{})
 	var schedStatus int
 	go func() {
 		defer close(schedDone)
-		schedStatus = runScheduler(collectCtx)
+		schedStatus = runScheduler(workCtx)
 	}()
 
 	agentLog := a.events.With("component", "agent")

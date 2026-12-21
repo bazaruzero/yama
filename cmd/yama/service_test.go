@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/store"
 	"github.com/jackc/pgx/v5/pgproto3"
 )
@@ -94,6 +96,7 @@ func TestServiceLifecycle(t *testing.T) {
 			writeFile(t, "config.yaml", fmt.Sprintf(`agent: {name: test-agent}
 postgres: {host: 127.0.0.1, port: %d, user: private, sslmode: disable}
 api: {listen: %q}
+housekeeping: {retention_max_size: 0}
 log:
   level: %s
   output: both
@@ -160,7 +163,11 @@ log:
 					t.Errorf("order: %s", got)
 				}
 			}
-			db, err := store.OpenBadger("data")
+			dir := filepath.Join("data", "yama-test-agent")
+			if _, err := os.Stat(filepath.Join(dir, "catalog")); err != nil {
+				t.Fatalf("missing store before reopen: %v", err)
+			}
+			db, err := store.OpenSegments(dir, config.HousekeepingConfig{})
 			if err != nil {
 				t.Fatalf("storage still held: %v", err)
 			}

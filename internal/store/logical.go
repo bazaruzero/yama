@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/binary"
 	"maps"
 	"sync"
@@ -48,6 +49,9 @@ func (s *BadgerStore) LogicalUsage() map[string]int64 {
 // until Badger confirms the commit, including on each conflict retry.
 type writeTxn struct {
 	*badger.Txn
+	segments          *Segments
+	ctx               context.Context
+	observed          []usagePoint
 	usage             *logicalUsage
 	owner             string
 	delta, correction int64
@@ -67,7 +71,7 @@ func (s *BadgerStore) update(owner string, stage func(*writeTxn) error) error {
 	u := &s.logical
 	u.gate.RLock()
 	defer u.gate.RUnlock()
-	tx := writeTxn{usage: u, owner: owner}
+	tx := writeTxn{usage: u, owner: owner, segments: s.segments}
 	err := s.db.Update(func(t *badger.Txn) error {
 		tx.Txn = t
 		if err := stage(&tx); err != nil {
@@ -97,6 +101,9 @@ func (s *BadgerStore) update(owner string, stage func(*writeTxn) error) error {
 	})
 	if tx.locked {
 		defer u.mu.Unlock()
+	}
+	if err == nil && s.segments != nil {
+		s.segments.committed(tx.observed)
 	}
 	if err != nil || (len(tx.points) == 0 && tx.delta == 0) {
 		return err
@@ -179,7 +186,7 @@ func (tx *writeTxn) insertPoint(key, value []byte) error {
 	if tx.usage.totals != nil {
 		tx.recordPoint(key, int64(len(key)+len(value)))
 	}
-	return tx.Set(key, value)
+	return tx.setReading(key, value)
 }
 
 // Badger's ValueSize estimates the header length for value-log entries.
@@ -207,17 +214,5 @@ func (tx *writeTxn) put(key, value []byte) error {
 		}
 		tx.recordPoint(key, n)
 	}
-	return tx.Set(key, value)
-}
-
-func (tx *writeTxn) remove(item *badger.Item) error {
-	key := item.KeyCopy(nil)
-	if tx.usage.totals != nil {
-		n, err := logicalBytes(item)
-		if err != nil {
-			return err
-		}
-		tx.recordPoint(key, -n)
-	}
-	return tx.Delete(key)
+	return tx.setReading(key, value)
 }

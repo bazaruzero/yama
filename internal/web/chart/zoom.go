@@ -34,6 +34,7 @@ type zoomSeries struct {
 	Index    int         `json:"index"`
 	Name     string      `json:"name"`
 	Color    string      `json:"color"`
+	Dashed   bool        `json:"dashed,omitempty"`
 	Hidden   bool        `json:"hidden"`
 	Complete bool        `json:"complete"`
 	Points   []zoomPoint `json:"points,omitzero"`
@@ -75,7 +76,7 @@ func ZoomSnapshot(series []Series, opts Options, sourceID string) ([]byte, error
 	for i, s := range series {
 		snapshot.ThreeDecimals = s.ThreeDecimals
 		snapshot.UnitScale = s.UnitScale
-		entry := zoomSeries{Index: i, Name: s.Name, Color: s.colorAt(i), Hidden: s.Hidden}
+		entry := zoomSeries{Index: i, Name: s.Name, Color: s.colorAt(i), Hidden: s.Hidden, Dashed: s.Dashed}
 		if !s.Hidden {
 			points := make([]zoomPoint, len(s.Points))
 			for j, p := range s.Points {

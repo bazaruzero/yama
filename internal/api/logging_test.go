@@ -18,8 +18,11 @@ import (
 
 type failedReader struct{ *store.ScopedStore }
 
-func (failedReader) Query(string, time.Time, time.Time) ([]store.Point, error) {
-	return nil, errors.New("secret")
+func (failedReader) VisitPoints(_ context.Context, _ string, _, _ time.Time, visit func(store.Point) error) error {
+	if err := visit(store.Point{Timestamp: fixedNow, Value: 12345}); err != nil {
+		return err
+	}
+	return errors.New("secret")
 }
 func (failedReader) VisitSnapshots(context.Context, string, time.Time, time.Time, func(dynamic.Snapshot) error) error {
 	return errors.New("secret")
@@ -48,6 +51,9 @@ func TestAPIDiagnosticsOmitPrivateData(t *testing.T) {
 			w = failedDeadline{rec}
 		}
 		handler.ServeHTTP(w, httptest.NewRequest("GET", tc.path, nil))
+		if tc.event == "metric_read_failed" && rec.Body.String() != "{\"error\":\"internal error\"}\n" {
+			t.Errorf("late failure returned %q, want only a safe JSON error", rec.Body)
+		}
 		got := out.String()
 		if rec.Code != 500 || !strings.Contains(got, "event="+tc.event) || !strings.Contains(got, "cause=") || strings.Contains(got, "private") || strings.Contains(got, "secret") {
 			t.Errorf("status=%d diagnostic=%s", rec.Code, got)

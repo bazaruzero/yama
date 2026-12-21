@@ -29,6 +29,12 @@ type changeWriter interface {
 	WriteIfChanged(store.Point) error
 }
 
+// countingWriter reports committed observations after change filtering.
+type countingWriter interface {
+	WriteSnapshotCount(context.Context, string, dynamic.Snapshot, bool) (int, error)
+	WriteGroupCount(context.Context, store.Group) (int, error)
+}
+
 type snapshotChangeWriter interface {
 	WriteSnapshotIfChanged(context.Context, string, dynamic.Snapshot) error
 }
@@ -113,12 +119,13 @@ func (c *Collector) collectScalar(ctx context.Context, m config.Metric, ts time.
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
 	result.values = 1
-	return c.writePoint(m, p, result)
+	return c.writePoint(ctx, m, p, result)
 }
 
-func (c *Collector) writePoint(m config.Metric, p store.Point, result *jobResult) error {
-	if st, ok := c.st.(*store.ScopedStore); ok {
-		n, err := st.WritePointCount(p, m.ChangesOnly)
+func (c *Collector) writePoint(ctx context.Context, m config.Metric, p store.Point, result *jobResult) error {
+	if st, ok := c.st.(countingWriter); ok {
+		point := store.GroupPoint{Point: p, ChangesOnly: m.ChangesOnly}
+		n, err := st.WriteGroupCount(ctx, store.Group{Points: []store.GroupPoint{point}})
 		if err != nil {
 			result.storage = true
 			return fmt.Errorf("metric %q: store: %w", m.Name, err)
@@ -162,7 +169,7 @@ func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time
 	}
 	snapshot := dynamic.Snapshot{Timestamp: ts.UTC(), ValueType: m.ValueType, Observations: observations}
 	result.values = len(observations)
-	if st, ok := c.st.(*store.ScopedStore); ok {
+	if st, ok := c.st.(countingWriter); ok {
 		result.stored, err = st.WriteSnapshotCount(ctx, m.Name, snapshot, m.ChangesOnly)
 		if err != nil {
 			result.storage = true
@@ -209,7 +216,7 @@ func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.T
 			Value:     row[col],
 			Timestamp: ts.UTC(),
 		}
-		if err := c.writePoint(m, p, result); err != nil {
+		if err := c.writePoint(ctx, m, p, result); err != nil {
 			return err
 		}
 	}

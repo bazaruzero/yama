@@ -105,6 +105,11 @@ func TestSelfDisplayUnits(t *testing.T) {
 		to, _ := time.Parse(time.RFC3339Nano, q.Get("to"))
 		h := selfmon.History{Times: []time.Time{to.Add(-time.Second), to}, Series: map[string][]*float64{}}
 		for _, name := range q["series"] {
+			if name == "hk_limit" || name == "hk_target" {
+				// With no active size policy, disk zoom can reuse the samples.
+				h.Series[name] = []*float64{nil, nil}
+				continue
+			}
 			v, last := samples[name].raw, 0.0
 			if name == selfmon.StorageBySource {
 				name = selfmon.SelfStorage
@@ -136,6 +141,9 @@ func TestSelfDisplayUnits(t *testing.T) {
 		}
 		if g.Name == "Badger Disk Usage" && (!strings.Contains(body, `data-value="0.00000381"`) || !strings.Contains(body, `max 0.00000381`)) {
 			t.Error("4 KiB became zero alongside a 3 GiB total")
+		}
+		if g.Name == "Badger Disk Usage" && (strings.Contains(body, "Unavailable") || strings.Contains(body, "Retention limit") || strings.Contains(body, "Cleanup target")) {
+			t.Error("disabled size policy should omit guides without an error")
 		}
 	}
 	if adaptive != 13 {

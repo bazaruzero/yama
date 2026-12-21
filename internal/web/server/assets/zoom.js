@@ -39,7 +39,8 @@
     for (const [index, s] of data.series.entries()) {
       if (!s || s.index !== index || typeof s.name !== "string" || !s.name || names.has(s.name) ||
           typeof s.color !== "string" || s.color.length !== 7 || !/^#[0-9a-fA-F]{6}$/.test(s.color) ||
-          typeof s.hidden !== "boolean" || typeof s.complete !== "boolean") return null;
+          typeof s.hidden !== "boolean" || typeof s.complete !== "boolean" ||
+          (s.dashed !== undefined && typeof s.dashed !== "boolean")) return null;
       const chip = chips[index];
       if (chip && (chip.dataset.series !== s.name || chip.dataset.seriesIndex !== String(index))) return null;
       if (data.series.length > 1 && chip.querySelector("button")?.getAttribute("aria-pressed") !== String(!s.hidden)) return null;
@@ -320,12 +321,14 @@
     element(gradient, "stop", {offset: 1, "stop-color": color, "stop-opacity": 0});
   }
 
-  function drawLineRun(svg, id, color, points, series) {
+  function drawLineRun(svg, id, color, points, series, dashed = false) {
     const path = smoothPath(points);
-    element(svg, "path", {class: "area", fill: "url(#" + id + ")", d: path + " V" + bottom + " H" + coord(points[0].x) + " Z"});
     const attrs = {class: "line", fill: "none", "stroke-linejoin": "round", "stroke-linecap": "round",
       style: "stroke:" + color, d: path};
+    if (dashed) attrs["stroke-dasharray"] = "6 4";
+    else element(svg, "path", {class: "area", fill: "url(#" + id + ")", d: path + " V" + bottom + " H" + coord(points[0].x) + " Z"});
     if (series !== undefined) attrs["data-series"] = series;
+    else if (points.length === 1) attrs["data-isolated"] = "true";
     element(svg, "path", attrs);
   }
 
@@ -480,7 +483,7 @@
     const visible = new Set(visibleNames);
     const selected = snapshot.series.filter(s => visible.has(s.name));
     if (!visible.size || selected.length !== visible.size || selected.some(s => !s.complete)) return null;
-    const series = snapshot.series.map(s => ({name: s.name, label: s.label, index: s.index, color: s.color, hidden: !visible.has(s.name),
+    const series = snapshot.series.map(s => ({name: s.name, label: s.label, index: s.index, color: s.color, dashed: s.dashed, hidden: !visible.has(s.name),
       points: visible.has(s.name) ? s.points.filter(p => p.time >= start && p.time <= end) : []}));
     const root = document.createElement("div");
     root.dataset.updatedAt = snapshot.updatedAt;
@@ -532,11 +535,11 @@
       hits.push(...vertices);
       if (columns) continue;
       const id = "area-" + panelID + "-" + s.index;
-      addLineGradient(svg, id, color, visible.size);
+      if (!s.dashed) addLineGradient(svg, id, color, visible.size);
       let first = 0;
       for (let end = 1; end <= vertices.length; end++) {
         if (end < vertices.length && !vertices[end].point.breakBefore) continue;
-        drawLineRun(svg, id, color, vertices.slice(first, end));
+        drawLineRun(svg, id, color, vertices.slice(first, end), undefined, s.dashed);
         first = end;
       }
     }

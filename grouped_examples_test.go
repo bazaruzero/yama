@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
 	webconfig "github.com/bazaruzero/yama/internal/web/config"
@@ -23,15 +24,20 @@ func TestGroupedSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tt := range []struct{ agent, path string }{
-		{"agent-prod", "config.yaml"},
-		{"agent-uat", "config_uat.yaml"},
+	for _, tt := range []struct{ agent, path, child string }{
+		{"agent-prod", "config.yaml", "yama-sandbox"},
+		{"agent-uat", "config_uat.yaml", "yama-agent-uat"},
 	} {
 		t.Run(tt.agent, func(t *testing.T) {
-			_, metrics, err := config.Load(tt.path, "metrics.yaml", nil)
+			agent, metrics, err := config.Load(tt.path, "metrics.yaml", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
+			wantPath, err := filepath.Abs(filepath.Join("data", tt.child))
+			if err != nil || agent.StorageDir() != wantPath {
+				t.Errorf("storage path %q, want %q (%v)", agent.StorageDir(), wantPath, err)
+			}
+			checkExamplePolicy(t, agent)
 			job := checkGroupExample(t, metrics, "postgres_activity", map[string]config.MetricType{
 				"connection_utilization": config.MetricTypeGauge,
 				"sessions_by_state":      config.MetricTypeMulti,
@@ -77,12 +83,21 @@ func TestGroupedSandbox(t *testing.T) {
 	}
 }
 
+func checkExamplePolicy(t *testing.T, agent *config.AgentConfig) {
+	t.Helper()
+	want := config.HousekeepingConfig{Enabled: true, Retention: 720 * time.Hour, RetentionMaxSize: 1_000_000_000, CheckInterval: 5 * time.Minute}
+	if agent.Housekeeping != want {
+		t.Errorf("housekeeping %+v, want %+v", agent.Housekeeping, want)
+	}
+}
+
 func TestGroupedTemplates(t *testing.T) {
 	const agent = "configs/config.yaml.example"
-	_, defaults, err := config.Load(agent, "configs/metrics.yaml.example", nil)
+	cfg, defaults, err := config.Load(agent, "configs/metrics.yaml.example", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkExamplePolicy(t, cfg)
 	for _, metric := range defaults.Metrics {
 		if metric.IsEnabled() && metric.Name != "select_1" {
 			t.Errorf("unexpected default query %q", metric.Name)

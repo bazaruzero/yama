@@ -54,6 +54,9 @@ func TestSelfCatalog(t *testing.T) {
 			t.Errorf("invalid graph: %+v", g)
 		}
 		names[g.Name] = true
+		if g.Name == "Housekeeping Space Reclaimed" && (g.Transparency == nil || *g.Transparency != 100) {
+			t.Error("thin reclaimed columns require opaque paint")
+		}
 		categories[g.Category]++
 		for _, key := range g.Metric {
 			if selfmon.SeriesID(key) == 0 && key != selfmon.StorageBySource || g.MetricLabels[key] == "" || series[key] {
@@ -65,7 +68,7 @@ func TestSelfCatalog(t *testing.T) {
 			lines = true
 		}
 	}
-	if !lines || len(names) != 30 || len(categories) != 8 || len(series) != int(selfmon.SeriesID("badger_other"))+1 || !names["Collection Throughput"] || categories["Process CPU"] != 2 {
+	if !lines || len(names) != 34 || len(categories) != 9 || len(series) != int(selfmon.SeriesID("hk_target"))+1 || !names["Collection Throughput"] || categories["Process CPU"] != 2 || categories["Housekeeping"] != 4 {
 		t.Fatalf("catalog: %v %d series", categories, len(series))
 	}
 }
@@ -76,9 +79,9 @@ func TestSelfStorageGraphs(t *testing.T) {
 		metrics   []string
 		describes []string
 	}{
-		"Badger Disk Usage":             {"KiB", []string{"lsm", "vlog", "memtable_wal", "badger_other", "size"}, []string{"allocated", ".sst", ".vlog", ".mem", "60 seconds", "sparse"}},
+		"Badger Disk Usage":             {"KiB", []string{"lsm", "vlog", "memtable_wal", "badger_other", "size", "hk_limit", "hk_target"}, []string{"allocated", ".sst", ".vlog", ".mem", "60 seconds", "sparse", "segments", "housekeeping", "agent directory", "pending removal", "retention limit", "cleanup target"}},
 		"Badger Storage Growth":         {"MiB/h", []string{"growth"}, []string{"allocated", "current reading", "baseline", "hour", "negative"}},
-		"Badger Logical Size by Source": {"MiB", []string{"storage_by_source"}, []string{"logical", "estimate", "keys", "values", "60 seconds", "disk", "source", "accounting", "checkpoint", "metadata", "unavailable", "disabled"}},
+		"Badger Logical Size by Source": {"MiB", []string{"storage_by_source"}, []string{"logical", "estimate", "keys", "values", "60 seconds", "disk", "source", "accounting", "checkpoint", "metadata", "unavailable", "disabled", "retained state"}},
 		"Filesystem Space":              {"GiB", []string{"fs_total", "fs_used", "fs_available"}, []string{"statfs", "reserved", "unprivileged"}},
 		"Filesystem Utilization":        {"%", []string{"fs_percent"}, []string{"statfs", "80%", "90%"}},
 	}
@@ -154,7 +157,7 @@ func TestSelfDashboard(t *testing.T) {
 	const root = "/agents/east/self-monitoring"
 	page := directoryRequest(handler, root)
 	body := page.Body.String()
-	if page.Code != 200 || !strings.Contains(body, "123abcd") || !strings.Contains(body, "&lt;script&gt;unsafe") || strings.Count(body, `<details class="category">`) != 8 || strings.Count(body, "data-panel=") != 30 || strings.Contains(body, "Ordinary") || reads.Load() != 0 {
+	if page.Code != 200 || !strings.Contains(body, "123abcd") || !strings.Contains(body, "&lt;script&gt;unsafe") || strings.Count(body, `<details class="category">`) != 9 || strings.Count(body, "data-panel=") != 34 || strings.Contains(body, "Ordinary") || strings.Contains(body, `class="self-housekeeping"`) || reads.Load() != 0 {
 		t.Fatalf("initial dashboard %d %d reads, %d bytes", page.Code, reads.Load(), len(body))
 	}
 	panel := func(name string) string {

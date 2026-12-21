@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"math"
 	"slices"
 	"testing"
@@ -60,18 +59,6 @@ func TestSelfHistory(t *testing.T) {
 	h := read()
 	if len(h.Times) != 2 || !h.Times[0].Equal(old) || !h.Times[1].Equal(now) || len(h.Launches) != 2 || *h.Series["cpu_total"][1] != 1.125 || *h.Series["growth"][0] != -5 || h.Series["iops_read"][1] != nil || len(h.Series) != 3 || len(h.Outages) != 1 {
 		t.Fatalf("history: %+v", h)
-	}
-	cancelled, stop := context.WithCancel(ctx)
-	stop()
-	if err = db.CleanSelf(cancelled, now); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancel: %v", err)
-	}
-	if err = db.CleanSelf(ctx, now); err != nil {
-		t.Fatal(err)
-	}
-	h = read()
-	if len(h.Launches) != 1 || len(h.Times) != 1 || !h.Times[0].Equal(now) {
-		t.Fatalf("retention: %+v", h)
 	}
 	normal, err = db.ForSource(a)
 	if err != nil {
@@ -158,27 +145,6 @@ func TestSelfOutageAcrossShutdown(t *testing.T) {
 	mid := start.Add(30 * time.Second)
 	check(start, mid, selfmon.Outage{From: start, To: mid})
 	check(mid, end, selfmon.Outage{From: mid, To: last})
-}
-
-func TestSelfSweepBatches(t *testing.T) {
-	db, err := OpenBadgerInMemory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	now := time.Now().UTC()
-	for i := range 520 {
-		if err := db.WriteSelfSample(now.Add(-time.Duration(i)*time.Second), map[string]float64{"connected": 1}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err = db.CleanSelf(context.Background(), now); err != nil {
-		t.Fatal(err)
-	}
-	h, err := db.SelfHistory(context.Background(), now.Add(-time.Hour), now, time.Time{}, []string{"connected"})
-	if err != nil || len(h.Times) != 1 || *h.Series["connected"][0] != 1 {
-		t.Fatalf("%+v %v", h, err)
-	}
 }
 
 func TestSelfClippedOutage(t *testing.T) {

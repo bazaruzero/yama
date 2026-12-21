@@ -164,9 +164,8 @@ func TestLogFilenameFallback(t *testing.T) {
 			t.Errorf("file = %s, instance = %s", got, cfg.InstanceName())
 		}
 	}
-	cfg, err := LoadAgent(writeTemp(t, loggingPostgres+"agent: {name: 'my instance'}\n"))
-	if err != nil || cfg.InstanceName() != "my instance" {
-		t.Errorf("stderr identity: %v", err)
+	if _, err := LoadAgent(writeTemp(t, loggingPostgres+"agent: {name: 'my instance'}\n")); err == nil {
+		t.Error("accepted unsafe storage identity with stderr logging")
 	}
 }
 

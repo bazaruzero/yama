@@ -62,7 +62,7 @@ and port in `webui.yaml` if using a dashboard.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `agent.name` | Local hostname and PostgreSQL port | Log instance label and filename identity |
+| `agent.name` | Local hostname and PostgreSQL port | Log instance label, filename identity and storage directory name |
 | `log` | INFO text on stderr | [Agent logging](logging.md) including statistics and rotation. The example selects file output. |
 | `log.dir` | Required for `file` and `both` | Log directory relative to the working directory, or an absolute path. The example uses `./logs`. |
 | `log.file_mask` | `yama-{agent.name}-{date}-{seq}.log` | [Filename template](logging.md#choose-a-destination) with the agent identity, UTC date and numeric sequence. |
@@ -82,7 +82,7 @@ and port in `webui.yaml` if using a dashboard.
 | `collector.interval` | `10s` | Default collection interval |
 | `collector.query_timeout` | `3s` | Default timeout per metric query |
 | `sql_dir` | Unset | Optional directory for query files, relative to the working directory if the path is relative |
-| `storage.data_dir` | `./data` | Writable Badger directory, relative to the working directory |
+| `storage.data_dir` | `./data` | Writable parent of `yama-{agent.name}`, relative to the working directory |
 | `api.listen` | `:19260` | HTTP listen address for the agent |
 
 Use positive durations such as `5s` or integer seconds. The global query
@@ -92,10 +92,83 @@ any overrides. For example, use `interval: 1s` and `query_timeout: 1s`
 together when the global timeout is `3s`. The [connection and retry timers](postgres-connections.md#retry-timing)
 are independent and can exceed the collection interval.
 
+### Storage and housekeeping
+
+Each agent opens one directory under `storage.data_dir`. With a common
+parent, two agents can use these settings in their respective files.
+
+```yaml
+agent:
+  name: production       # use a different name, such as uat, in the second file
+storage:
+  data_dir: /srv/yama/data
+housekeeping:
+  enabled: true
+  retention: 30d
+  retention_max_size: 1GB
+  check_interval: 5m
+```
+
+This creates or reopens `/srv/yama/data/yama-production`. The second
+agent would use `/srv/yama/data/yama-uat`. The limits apply independently
+to each child. Give the service account write access to the parent. Keep
+configuration, SQL, logs and unrelated files outside the managed children.
+Two processes cannot open the same child. Use distinct API ports.
+
+A blank name selects the local hostname, a hyphen and the effective
+PostgreSQL port. Choose an explicit stable name to keep history through
+host or port changes. Use a portable filename component of at most 250
+bytes using ASCII letters, digits, dots, underscores or hyphens. Avoid
+leading or trailing dots and reserved Windows device names. See the
+resolved path in the `storage_opened` event. Renaming the
+agent selects another store. Its former directory still consumes space.
+
+The example shows all four defaults. Restart the agent after editing YAML.
+
+| Field | Effect |
+| --- | --- |
+| `enabled` | Set to `false` to suspend new deletions and age filtering. Collection and segment rotation continue. |
+| `retention` | Keep the last 30 days by default. Accept positive durations such as `12h`, integer seconds, or whole 24-hour days. Use integer `0` to disable the age limit. |
+| `retention_max_size` | Target allocated bytes across all sources and self history. Use positive whole `B`, `KB`, `MB` or `GB` units. `1GB` is 1,000,000,000 bytes. Use integer `0` to disable the size limit. |
+| `check_interval` | Periodic check interval as a positive duration or integer seconds. Checks also run at startup and after rotation. |
+
+Both limits set to `0` have the same effect on new deletions as disabling
+housekeeping. Validation still applies. To keep 14 days with no size limit,
+set `retention: 14d` and `retention_max_size: 0`. For a size-only policy,
+set `retention: 0` and `retention_max_size: 2GB`. Log rotation has its own
+[retention settings](logging.md).
+
+The worker first removes closed Badger segments entirely older than the
+cutoff. Reads hide older records immediately and include the cutoff itself.
+A partially expired segment can remain on disk. Lengthening the window
+can reveal records that are still present. Once a segment retires, raw
+history through its last timestamp stays unavailable across all sources,
+including late writes. YAMA preserves the last scalar or dynamic value for
+change detection and current state. It never inserts a graph point for
+that value.
+
+On Linux YAMA measures allocated file blocks in the agent directory.
+At or above the size limit it removes the closed segment with the earliest
+last observation, remeasures and repeats down to 95% of the limit. Size
+pressure can therefore shorten the time window. This is a target with
+temporary overshoot. Leave headroom for bursts, in-flight requests, the
+active segment, compaction and retained state. No fixed percentage is
+guaranteed. A reader can delay physical removal. An interrupted deletion
+can finish even after disabling the policy. If the size limit stays the
+same, the agent remeasures after that deletion and resumes the previous
+size cleanup toward 95% while it can still reclaim space.
+
+If a scan fails, the platform lacks Linux allocation counters or no safe
+progress is possible, the agent reports the problem and keeps collecting.
+Age cleanup can still operate without disk measurements. See
+[housekeeping diagnostics](logging.md#diagnose-housekeeping) and
+[Badger Disk Usage](self-monitoring.md#compare-storage-with-linux).
+
 ### Self-monitoring settings
 
-Starting in 0.14.0, even existing configurations collect agent health
-every 5s and retain it for 7d in `storage.data_dir`. To opt out, add
+By default YAMA collects agent health every 5s. Housekeeping applies the
+same limits to all PostgreSQL and self-monitoring history. To opt out of
+self sampling, add
 `self_monitoring: {enabled: false}` at the top level of `config.yaml`
 and restart the agent. To hide just the storage breakdown and stop
 recording its samples, set `self_monitoring.storage_by_source.enabled`
@@ -338,19 +411,31 @@ counts as a successful poll even though the stored timestamp stays the same.
 
 ## Keep history across restarts
 
-Reuse the same `storage.data_dir`. Badger separates database readings by
+Reuse the same parent directory and agent identity. Badger separates readings by
 the exact effective PostgreSQL host, port and database. Even switching between
 `localhost` and `127.0.0.1` changes the source ID. Restoring the original
-settings brings its history back into view. Replacing a cluster behind an
-unchanged address continues the same history. Use a separate directory
-for each concurrent agent and assign distinct API ports on the same host.
-
-PostgreSQL samples have no automatic expiration. Self-monitoring has its
-own retention setting. Monitor free space on the data volume. For example,
-one series saved every ten seconds adds 8,640 points per full day
-of uninterrupted collection. A shorter chart window leaves stored data intact.
+settings brings the retained history back into view. Replacing a cluster
+behind an unchanged address continues the same history. For capacity
+planning, one series saved every ten seconds adds 8,640 points per full
+day. A shorter chart window leaves stored data intact.
 
 ## Upgrade and rollback
+
+**0.15.0 starts a new history.** There is no automatic migration. The
+old flat Badger files remain in place and use additional disk space.
+
+1. Stop the previous agent. Preserve its binary, YAML and original directory.
+2. Remove `self_monitoring.retention` and
+   `self_monitoring.retention_check_interval`. The new agent rejects both.
+   Use `housekeeping.retention` and `housekeeping.check_interval` for the
+   whole store. Check `retention_max_size` before starting.
+3. Choose a stable `agent.name` and a writable parent. The former path
+   can remain the parent. Start the agent, check `storage_opened` and
+   verify that fresh readings arrive under its `yama-` child.
+4. To roll back, stop 0.15.0 and restore the original agent, YAML and
+   flat store. Keep the new child intact for a later upgrade. Never point
+   the older process at that child or an individual segment.
+
 
 **Rolling back across the 0.14.0 boundary.** Agents older than
 0.14.0 can add series without registering them in the catalog.

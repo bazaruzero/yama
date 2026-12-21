@@ -91,24 +91,42 @@ func selfGraphs() []config.Graph {
 
 	category = "Storage"
 	add("Badger Disk Usage", "KiB",
-		"Disk space allocated to regular files directly in storage.data_dir. SST (.sst) holds sorted tables, Value log (.vlog) holds values, Memtable WAL (.mem) records pending writes and Other includes metadata and lock files. Total sums all four groups across all sources and self history. Linux counts allocated blocks like du, so a sparse 2 GiB file can use only 4 KiB. YAMA checks at startup and every 60 seconds. Samples repeat the last reading between checks."+displayUnit+"B to EiB in powers of 1024). If all readings are zero, the graph uses KiB.",
-		line{"lsm", "SST"}, line{"vlog", "Value log"}, line{"memtable_wal", "Memtable WAL"}, line{"badger_other", "Other"}, line{"size", "Total"})
+		"Disk space allocated to this agent directory under storage.data_dir. The measurement includes the catalog, active and closed Badger segments and files pending removal. SST (.sst) holds sorted tables, Value log (.vlog) holds values, Memtable WAL (.mem) records pending writes and Other includes metadata and lock files. Total sums all four groups across all sources and self history. Linux counts allocated blocks like du, so a sparse 2 GiB file can use only 4 KiB. YAMA checks at startup and every 60 seconds. Samples repeat the last reading between checks. Dashed guides show the size policy at each sample. Above the Retention limit, housekeeping aims to reduce allocation to the Cleanup target. Writes and pending removals can keep Total above either guide. Both guides disappear while the limit is off."+displayUnit+"B to EiB in powers of 1024). If all readings are zero, the graph uses KiB.",
+		line{"lsm", "SST"}, line{"vlog", "Value log"}, line{"memtable_wal", "Memtable WAL"}, line{"badger_other", "Other"}, line{"size", "Total"},
+		line{"hk_limit", "Retention limit"}, line{"hk_target", "Cleanup target"})
+	graphs[len(graphs)-1].MetricColors = map[string]string{"hk_limit": "#81365c", "hk_target": "#007577"}
 	add("Badger Storage Growth", "MiB/h",
 		"Net change in the allocated Total from Badger Disk Usage. Every 60 seconds YAMA subtracts the baseline at or just before one hour ago from the current reading and divides by elapsed hours. Both readings are required, so growth is unavailable for the first hour after each start. Compaction and file deletion can make growth negative. A flat line can coexist with ongoing writes."+displayUnit+"B/h to EiB/h in powers of 1024). If all readings are zero, the graph uses MiB/h.",
 		line{"growth", "Net growth"})
 	add("Badger Logical Size by Source", "MiB",
-		"Estimated logical size of live Badger keys and values. Self-monitoring includes samples, launch records and earlier size snapshots. Each host:port/database line includes metrics, mappings and registration for a current or previous PostgreSQL source. Unassigned covers records with no known owner. A clean restart reuses saved counts. Initializing means the first complete estimate is pending. After an interruption, YAMA reads only the records beyond each series checkpoint and applies corrections for earlier data. Unavailable means accounting metadata is missing or invalid, or recovery failed. Disabled means storage_by_source.enabled is off. Turning off this switch or self-monitoring stops size samples and panel access. Internal accounting and checkpoints continue. YAMA records the first complete estimate and updates it every 60 seconds. Recovery metadata is excluded. Shared files, compression, indexes and obsolete versions explain why the sum can differ from Badger Disk Usage. Select one line to inspect a small source."+displayUnit+"B to EiB in powers of 1024). If all readings are zero, the graph uses MiB.",
+		"Estimated logical size of live Badger keys and values across all segments, including retained state for unchanged readings. Self-monitoring includes samples, launch records and earlier size snapshots. Each host:port/database line includes metrics, mappings and registration for a current or previous PostgreSQL source. Unassigned covers records with no known owner. A clean restart reuses saved counts. Initializing means the first complete estimate is pending. After an interruption, YAMA reads only the records beyond each series checkpoint and applies corrections for earlier data. Unavailable means accounting metadata is missing or invalid, or recovery failed. Disabled means storage_by_source.enabled is off. Turning off this switch or self-monitoring stops size samples and panel access. Internal accounting and checkpoints continue. YAMA records the first complete estimate and updates it every 60 seconds. Recovery metadata is excluded. Shared files, compression, indexes and obsolete versions explain why the sum can differ from Badger Disk Usage. Select one line to inspect a small source."+displayUnit+"B to EiB in powers of 1024). If all readings are zero, the graph uses MiB.",
 		line{selfmon.StorageBySource, "Self-monitoring"})
 	add("Filesystem Space", "GiB",
-		"Linux statfs reports space for the entire filesystem containing storage.data_dir. Total is its capacity. Used is total minus free space and includes files from every application on the volume. Available is the space an unprivileged process can use. Reserved blocks can make Used plus Available smaller than Total. Compare Available with Badger Storage Growth when planning capacity."+displayUnit+"B to EiB in powers of 1024). If all readings are zero, the graph uses GiB.",
+		"Linux statfs reports space for the entire filesystem containing the agent directory. Total is its capacity. Used is total minus free space and includes files from every application on the volume. Available is the space an unprivileged process can use. Reserved blocks can make Used plus Available smaller than Total. Compare Available with Badger Storage Growth when planning capacity."+displayUnit+"B to EiB in powers of 1024). If all readings are zero, the graph uses GiB.",
 		line{"fs_total", "Total"}, line{"fs_used", "Used"}, line{"fs_available", "Available"})
 	add("Filesystem Utilization", "%",
-		"Share of the entire filesystem used by all applications on the volume containing storage.data_dir. YAMA takes total and free blocks from Linux statfs and calculates 100 × (total − free) / total. The dashed lines mark warning at 80% and critical at 90%. Reserved blocks can limit writes below 100%. Check Available on Filesystem Space for the space open to YAMA.",
+		"Share of the entire filesystem used by all applications on the volume containing the agent directory. YAMA takes total and free blocks from Linux statfs and calculates 100 × (total − free) / total. The dashed lines mark warning at 80% and critical at 90%. Reserved blocks can limit writes below 100%. Check Available on Filesystem Space for the space open to YAMA.",
 		line{"fs_percent", "Used"})
 	graphs[len(graphs)-1].Thresholds = []config.Threshold{
 		{Value: 80, Label: "Warning", ColorHex: "#aa6700", LineStyle: "dashed"},
 		{Value: 90, Label: "Critical", ColorHex: "#a12b36", LineStyle: "dashed"},
 	}
+
+	category = "Housekeeping"
+	add("Housekeeping Duration", "ms",
+		"Elapsed time for retention checks and Badger segment rotations. Each line shows the longest completed operation of its kind since the previous sample. A gap means no duration was recorded. Compare peaks with changes in segment counts. Dense intervals keep the maximum for each line. The largest visible duration sets the unit (ns, µs, ms or s).",
+		line{"hk_check_ms", "Check"}, line{"hk_rotation_ms", "Rotation"})
+	add("Housekeeping Space Reclaimed", "MiB",
+		"Net reduction in allocated disk space measured across cleanups. Age and Size show cleanups triggered by one limit. Age and size counts a cleanup triggered by both limits once. Each column sums the reductions for its reason over the displayed interval. Concurrent writes can offset removals. Zero means no measured reduction and a gap means the amount is unknown. The largest visible sample sets the unit (B to EiB in powers of 1024).",
+		line{"hk_freed_age", "Age"}, line{"hk_freed_size", "Size"}, line{"hk_freed_both", "Age and size"})
+	graphs[len(graphs)-1].ColumnChart = true
+	graphs[len(graphs)-1].Transparency = new(100)
+	add("Badger Segments", "segments",
+		"Segment counts from the agent's storage catalog at each sample. Active accepts writes. Closed segments still serve history. Segments pending removal have left history but can occupy disk until readers finish and deletion succeeds. Compare a persistent backlog with Badger Disk Usage.",
+		line{"hk_active", "Active"}, line{"hk_closed", "Closed"}, line{"hk_pending", "Pending removal"})
+	add("Badger Retention Depth", "days",
+		"Configured retention shows the age limit in days when enabled. Available history measures days since the oldest visible raw record across this agent, excluding preserved state and expired or retired records. New stores, sparse collection and size cleanup can shorten the observed span. Individual series may cover less time.",
+		line{"hk_retention_days", "Configured retention"}, line{"hk_history_days", "Available history"})
 
 	category = "Runtime Diagnostics"
 	add("Goroutines and OS Threads", "count",

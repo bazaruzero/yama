@@ -3,9 +3,9 @@ package store
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	badger "github.com/dgraph-io/badger/v4"
@@ -14,6 +14,10 @@ import (
 // VisitText visits stored strings in timestamp order within [from, to].
 // Discard earlier visits on error.
 func (s *ScopedStore) VisitText(ctx context.Context, name string, from, to time.Time, visit func(Point) error) error {
+	return s.visitScalars(ctx, name, textKind, from, to, visit)
+}
+
+func (s *ScopedStore) visitScalars(ctx context.Context, name string, kind byte, from, to time.Time, visit func(Point) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -23,7 +27,7 @@ func (s *ScopedStore) VisitText(ctx context.Context, name string, from, to time.
 	}
 	prefix := s.metricPrefix(name)
 	nameKey := scopedRecordKey(prefix, metricNameKind)
-	records := append(prefix, textKind)
+	records := append(prefix, kind)
 	err := s.store.db.View(func(txn *badger.Txn) error {
 		err := verifyMetricName(txn, nameKey, name)
 		missing := errors.Is(err, badger.ErrKeyNotFound)
@@ -49,12 +53,12 @@ func (s *ScopedStore) VisitText(ctx context.Context, name string, from, to time.
 			if missing {
 				return errors.New("point records have no registered metric name")
 			}
-			if len(key) != len(records)+8 {
-				return errors.New("corrupt timestamp key")
+			ts, err := scalarTime(key, len(records))
+			if err != nil {
+				return err
 			}
-			nanos := binary.BigEndian.Uint64(key[len(records):]) ^ signedTimeMask
-			p := Point{Name: name, Timestamp: time.Unix(0, int64(nanos)).UTC()}
-			if err := item.Value(func(v []byte) error { return decodeTextValue(v, &p) }); err != nil {
+			p := Point{Name: name, Timestamp: ts}
+			if err := readScalar(item, kind == textKind, &p, math.MaxInt); err != nil {
 				return err
 			}
 			if err := ctx.Err(); err != nil {
@@ -67,7 +71,7 @@ func (s *ScopedStore) VisitText(ctx context.Context, name string, from, to time.
 		return ctx.Err()
 	})
 	if err != nil {
-		return fmt.Errorf("visit text for metric %q: %w", name, err)
+		return fmt.Errorf("visit readings for metric %q: %w", name, err)
 	}
 	return nil
 }

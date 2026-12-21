@@ -22,6 +22,27 @@ a multi series. The group name identifies a collection job only. When
 comparing responses, check the source and match UTC timestamps. A new
 poll can finish between requests.
 
+## Retained ranges and state
+
+With agent 0.15.0 the [storage policy](agent.md#storage-and-housekeeping)
+covers numeric points, text, multi and grouped outputs, dynamic snapshots
+and agent history. A request reads one consistent view even if cleanup
+runs concurrently. Each range keeps its documented inclusive or exclusive
+bounds within that view. The age cutoff itself is included. A permanent
+retirement hides raw records through the last retired timestamp, inclusive.
+
+An in-range scalar state lookup can return an older unchanged reading
+with its original timestamp. A lookup through an excluded instant returns
+no value. The same rule applies to opening and closing values on a history
+page. The preserved state never adds a raw sample. A cursor referring to a
+record that has since expired or retired returns HTTP 400. Request the
+first page again.
+
+Numeric responses preserve all raw readings. The agent buffers the encoded
+array until the read succeeds, so a late storage error cannot return a
+partial success. The dashboard decodes into the result series as it reads.
+Long ranges still use memory proportional to the number of returned points.
+
 ## Read agent health and history
 
 Agent 0.14.0 adds the `Yama-Self-Monitoring` header to `GET /api/v1/source`
@@ -54,13 +75,38 @@ last row when that row is the latest sample. Older gaps can have no
 reason. See [measurement limits and units](self-monitoring.md).
 
 History reports allocated `lsm`, `vlog`, `memtable_wal`, `badger_other` and
-`size` in MiB, with net `growth` in MiB/h. The filesystem gauges `fs_total`,
+`size` in MiB, with net `growth` in MiB/h. The total includes the agent
+catalog and all its active, closed and pending segments. The filesystem gauges `fs_total`,
 `fs_used` and `fs_available` also use MiB. Memory and heap sizes use MiB,
 Go allocations use MiB/s and disk and logical throughput use KiB/s.
 Query, collection and queue wait times use ms. GC pauses use ms/s.
 These units stay fixed in storage and API responses. The dashboard
 [chooses a display unit](self-monitoring.md#read-display-units) for each
 graph based on the largest absolute visible reading in the selected period.
+
+Starting in 0.15.0, live status includes a `housekeeping` object with
+`enabled` and the current run's observations. `last_check` records a
+completed check. `last_cleanup` records the latest pass with removals.
+Its `reason` is `age`, `size` or `age_and_size`. The result includes
+`removed_segments`, `duration_ms` and, when measurable, `freed_bytes`
+(net reduction in bytes, floored at zero). A zero duration can be omitted.
+`last_error` and `last_error_at` describe the latest safe error, even after
+recovery. Absent timestamps mean no corresponding event in this run.
+Earlier agents omit the whole object.
+
+Request the following [housekeeping history](self-monitoring.md#check-housekeeping)
+through the same endpoint and series limit.
+
+| Series | Meaning per sample | Unit |
+| --- | --- | --- |
+| `hk_check_ms`, `hk_rotation_ms` | Longest check and rotation since the last successful sample, null when none finished | ms |
+| `hk_freed_age`, `hk_freed_size`, `hk_freed_both` | Total net decrease per reason since that sample, zero without a reduction and null for an unknown amount | MiB |
+| `hk_active`, `hk_closed`, `hk_pending` | Active, closed and pending removal counts | segments |
+| `hk_retention_days`, `hk_history_days` | Effective age limit and age of the oldest visible raw record across the agent | days |
+| `hk_limit`, `hk_target` | Effective size limit and cleanup target | MiB |
+
+Inactive limits and missing observations are null. Each guide follows
+the policy in effect at that sample. These fields require no extra SQL.
 
 Request `series=storage_by_source` alone to read [logical sizes](self-monitoring.md#compare-sources).
 This selector uses its own timestamps after restoration or initialization

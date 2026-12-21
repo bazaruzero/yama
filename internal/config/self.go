@@ -7,29 +7,30 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// SelfMonitoringConfig controls local sampling and history, independently of SQL and logs.
+// SelfMonitoringConfig controls local sampling and usage checkpoints.
 type SelfMonitoringConfig struct {
-	Enabled                bool
-	Interval               time.Duration
-	Retention              time.Duration
-	RetentionCheckInterval time.Duration
-	CgroupIO               string
-	StorageBySource        bool
-	CheckpointInterval     time.Duration
+	Enabled            bool
+	Interval           time.Duration
+	CgroupIO           string
+	StorageBySource    bool
+	CheckpointInterval time.Duration
 }
 
 func (s *SelfMonitoringConfig) load(node *yaml.Node) error {
 	*s = SelfMonitoringConfig{
-		Enabled: true, Interval: 5 * time.Second, Retention: 7 * 24 * time.Hour,
-		RetentionCheckInterval: time.Hour, CgroupIO: "auto", StorageBySource: true,
+		Enabled: true, Interval: 5 * time.Second, CgroupIO: "auto", StorageBySource: true,
 		CheckpointInterval: time.Minute,
 	}
 	fields := logFields{
-		"enabled":                  logBool(&s.Enabled),
-		"interval":                 logDuration(&s.Interval, false),
-		"retention":                logDuration(&s.Retention, true),
-		"retention_check_interval": logDuration(&s.RetentionCheckInterval, false),
-		"cgroup_io":                logString(&s.CgroupIO),
+		"enabled":  logBool(&s.Enabled),
+		"interval": logDuration(&s.Interval, false),
+		"retention": func(*yaml.Node, string) error {
+			return errors.New("move self_monitoring.retention to housekeeping.retention")
+		},
+		"retention_check_interval": func(*yaml.Node, string) error {
+			return errors.New("move self_monitoring.retention_check_interval to housekeeping.check_interval")
+		},
+		"cgroup_io": logString(&s.CgroupIO),
 		"storage_by_source": logFields{
 			"enabled":             logBool(&s.StorageBySource),
 			"checkpoint_interval": logDuration(&s.CheckpointInterval, false),

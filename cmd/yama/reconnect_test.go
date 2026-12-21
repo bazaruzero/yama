@@ -53,9 +53,11 @@ func (p *servicePeer) configure(t *testing.T, level, format, delay, interval str
 	})
 	t.Cleanup(func() { listener.Close(); wg.Wait() })
 	port := listener.Addr().(*net.TCPAddr).Port
-	var settings string
+	var settings, policy string
 	if p.param != "" {
 		settings = "  session_params: {" + p.param + ": secret_setting}\n"
+		// Keep login error counts independent of platform allocation support.
+		policy = "housekeeping: {retention_max_size: 0}\n"
 	}
 	writeFile(t, "config.yaml", fmt.Sprintf(`agent: {name: monitor}
 postgres:
@@ -70,7 +72,7 @@ postgres:
 collector: {interval: %s, query_timeout: 150ms}
 api: {listen: "127.0.0.1:0"}
 log: {level: %s, format: %s, stats: {report_interval: 20ms}}
-`, port, settings, delay, interval, level, format))
+`, port, settings, delay, interval, level, format)+policy)
 	writeFile(t, "metrics.yaml", "metrics: [{name: active, type: gauge, query: SELECT secret_value}]\n")
 	return port
 }

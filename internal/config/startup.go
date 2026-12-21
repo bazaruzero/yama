@@ -27,6 +27,9 @@ func Load(agentPath, metricsPath string, log *slog.Logger) (*AgentConfig, *Metri
 // ResolveMetrics validates the result of LoadMetrics against agent settings
 // and fills in the enabled file queries before any service starts.
 func (agent *AgentConfig) ResolveMetrics(agentPath, metricsPath string, metrics *MetricsConfig, log *slog.Logger) error {
+	if err := agent.ValidateStorageInputs(metricsPath, metrics); err != nil {
+		return err
+	}
 	var err error
 	var dir *sqlDirectory
 	if agent.SQLDir != "" {

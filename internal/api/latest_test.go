@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -165,7 +166,7 @@ func TestLatestSelection(t *testing.T) {
 
 type failedLatest struct{ *store.ScopedStore }
 
-func (failedLatest) Latest(string) (store.Point, bool, error) {
+func (failedLatest) LatestContext(context.Context, string, *time.Time) (store.Point, bool, error) {
 	return store.Point{}, false, errors.New("secret")
 }
 

@@ -10,6 +10,8 @@ import (
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/postgres"
+	"github.com/bazaruzero/yama/internal/source"
+	"github.com/bazaruzero/yama/internal/store"
 )
 
 func checkTelemetry(t *testing.T, got, want map[string]float64) {
@@ -98,7 +100,26 @@ func TestJobTelemetry(t *testing.T) {
 }
 
 func TestJobTelemetryWrites(t *testing.T) {
-	st := newDynamicCollectionStore(t)
+	t.Run("single", func(t *testing.T) { checkJobWrites(t, newDynamicCollectionStore(t)) })
+	t.Run("segmented", func(t *testing.T) {
+		db, err := store.OpenSegments(t.TempDir(), config.HousekeepingConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		d, err := source.New("db-a", 5432, "postgres")
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := db.ForSource(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkJobWrites(t, st)
+	})
+}
+
+func checkJobWrites(t *testing.T, st store.Store) {
 	ts := time.Unix(100, 0)
 	check := func(q Querier, m config.Metric, values, repeat int) {
 		t.Helper()

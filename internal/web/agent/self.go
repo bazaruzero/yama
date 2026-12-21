@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/selfmon"
@@ -17,6 +18,10 @@ func (c *Client) SelfStatus(ctx context.Context) (selfmon.Status, error) {
 	err := c.readSelf(ctx, "", &status, 4<<20)
 	if err == nil && (status.PID <= 0 || status.Interval < 1 || status.Started.IsZero() || status.Uptime < 0) {
 		err = errors.New("invalid self-monitoring status")
+	}
+	if hk := status.Housekeeping; err == nil && hk != nil &&
+		(hk.RemovedSegments < 0 || hk.DurationMS < 0 || hk.FreedBytes != nil && *hk.FreedBytes < 0) {
+		err = errors.New("invalid housekeeping status")
 	}
 	return status, err
 }
@@ -63,7 +68,7 @@ func (c *Client) SelfHistory(ctx context.Context, from, to time.Time, names []st
 		if h.Series[name] == nil || len(h.Series[name]) != len(h.Times) {
 			return selfmon.History{}, invalid
 		}
-		if usage {
+		if usage || strings.HasPrefix(name, "hk_") {
 			for _, value := range h.Series[name] {
 				if value != nil && *value < 0 {
 					return selfmon.History{}, invalid

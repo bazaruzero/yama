@@ -40,11 +40,15 @@ log:
     max_total_size: 1GB
     compress: true
 
+housekeeping:
+  enabled: true
+  retention: 30d
+  retention_max_size: 1GB
+  check_interval: 5m
+
 self_monitoring:
   enabled: true
   interval: 5s
-  retention: 7d
-  retention_check_interval: 1h
   cgroup_io: auto
   storage_by_source:
     enabled: true               # false stops size samples and panel access

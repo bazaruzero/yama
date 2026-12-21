@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,7 @@ import (
 	"github.com/bazaruzero/yama/internal/source"
 )
 
-func clientFor(t *testing.T, srvURL string, timeout time.Duration) *Client {
+func clientFor(t testing.TB, srvURL string, timeout time.Duration) *Client {
 	t.Helper()
 	u, err := url.Parse(srvURL)
 	if err != nil {
@@ -30,6 +31,33 @@ func clientFor(t *testing.T, srvURL string, timeout time.Duration) *Client {
 		t.Fatal(err)
 	}
 	return NewClient(u.Hostname(), port, timeout)
+}
+
+func BenchmarkSourcePoints(b *testing.B) {
+	id := strings.Repeat("a", 64)
+	end := time.Date(2026, 9, 15, 15, 0, 0, 0, time.UTC)
+	var payload strings.Builder
+	payload.WriteByte('[')
+	for i := range 10000 {
+		if i > 0 {
+			payload.WriteByte(',')
+		}
+		ts := end.Add(-time.Duration(9999-i) * time.Second)
+		fmt.Fprintf(&payload, `{"timestamp":"%s","value":%g}`, ts.Format(time.RFC3339Nano), float64(i)/10)
+	}
+	payload.WriteString("]\n")
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(source.IDHeader, id)
+		io.WriteString(w, payload.String())
+	}))
+	defer ts.Close()
+	c := clientFor(b, ts.URL, 10*time.Second)
+	for b.Loop() {
+		points, err := c.SourcePoints(b.Context(), id, "load", end.Add(-3*time.Hour), end)
+		if err != nil || len(points) != 10000 {
+			b.Fatalf("%d points, %v", len(points), err)
+		}
+	}
 }
 
 func TestSourcePointsSuccess(t *testing.T) {
@@ -125,6 +153,24 @@ func TestSourcePointsMalformedBody(t *testing.T) {
 	var aerr *Error
 	if !errors.As(err, &aerr) {
 		t.Fatalf("err = %v, want *agent.Error", err)
+	}
+}
+
+func TestSourcePointsRejectsBadPointBeforeEndOfArray(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(source.IDHeader, id)
+		io.WriteString(w, `[{"timestamp":"invalid","value":1},`)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer ts.Close()
+	c := clientFor(t, ts.URL, 2*time.Second)
+	now := time.Now()
+	got, err := c.SourcePoints(t.Context(), id, "load", now.Add(-time.Hour), now)
+	var parseErr *time.ParseError
+	if got != nil || !errors.As(err, &parseErr) {
+		t.Fatalf("points = %v, error = %v, want timestamp error before timeout", got, err)
 	}
 }
 
@@ -365,6 +411,7 @@ func TestVerifiedSourceRequestsRejectRedirects(t *testing.T) {
 
 func TestSourcePointsRequiresNumericValue(t *testing.T) {
 	id := strings.Repeat("a", 64)
+	const first = `[{"timestamp":"2026-10-02T12:00:00Z","value":1}`
 	for _, tc := range []struct {
 		name string
 		body string
@@ -373,6 +420,13 @@ func TestSourcePointsRequiresNumericValue(t *testing.T) {
 		{"missing", `[{"timestamp":"2026-10-02T12:00:00Z"}]`, false},
 		{"null", `[{"timestamp":"2026-10-02T12:00:00Z","value":null}]`, false},
 		{"zero", `[{"timestamp":"2026-10-02T12:00:00Z","value":0}]`, true},
+		{"missing second value", first + `,{"timestamp":"2026-10-02T12:00:01Z"}]`, false},
+		{"missing second timestamp", first + `,{"value":2}]`, false},
+		{"unterminated array", first, false},
+		{"truncated point", first + `,{"timestamp":`, false},
+		{"trailing comma", first + ",]", false},
+		{"trailing garbage", first + "] @", false},
+		{"trailing value", first + "] null", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

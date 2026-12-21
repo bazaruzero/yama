@@ -32,8 +32,12 @@ func (q collectionDynamicQuery) QueryDynamic(ctx context.Context, sql, keyColumn
 	return q.query(ctx, sql, keyColumn, valueColumn)
 }
 
+type snapshotTestStore interface {
+	store.Store
+	VisitSnapshots(context.Context, string, time.Time, time.Time, func(dynamic.Snapshot) error) error
+}
 type collectionDynamicStore struct {
-	*store.ScopedStore
+	snapshotTestStore
 	writeSnapshot func(context.Context, string, dynamic.Snapshot) error
 }
 
@@ -70,7 +74,7 @@ func dynamicCollectionMetric() config.Metric {
 	}
 }
 
-func collectHistory(t *testing.T, st *store.ScopedStore, family string, from, to time.Time) []dynamic.Snapshot {
+func collectHistory(t *testing.T, st snapshotTestStore, family string, from, to time.Time) []dynamic.Snapshot {
 	t.Helper()
 	var snapshots []dynamic.Snapshot
 	err := st.VisitSnapshots(context.Background(), family, from, to, func(snapshot dynamic.Snapshot) error {
@@ -151,7 +155,7 @@ func TestDynamicCollectionSkipsPublicationOnQueryErrorOrCancellation(t *testing.
 				}
 				return prefix, tc.err
 			}}
-			st := collectionDynamicStore{ScopedStore: newDynamicCollectionStore(t), writeSnapshot: func(context.Context, string, dynamic.Snapshot) error {
+			st := collectionDynamicStore{snapshotTestStore: newDynamicCollectionStore(t), writeSnapshot: func(context.Context, string, dynamic.Snapshot) error {
 				t.Error("attempted snapshot publication after failure")
 				return errors.New("unexpected write")
 			}}
@@ -161,7 +165,7 @@ func TestDynamicCollectionSkipsPublicationOnQueryErrorOrCancellation(t *testing.
 			if !errors.Is(err, tc.err) || !strings.Contains(err.Error(), m.Name) {
 				t.Errorf("collection error = %v, want %v scoped to %q", err, tc.err, m.Name)
 			}
-			snapshots := collectHistory(t, st.ScopedStore, m.Name, ts, ts)
+			snapshots := collectHistory(t, st, m.Name, ts, ts)
 			points, err := st.Query(m.Name, ts, ts)
 			if len(snapshots) != 0 || err != nil || len(points) != 0 {
 				t.Errorf("persisted after failure: snapshots=%v points=%v error=%v", snapshots, points, err)
@@ -213,7 +217,7 @@ func TestDynamicCollectionSchedulerContinuesAfterStorageFailure(t *testing.T) {
 	q := collectionDynamicQuery{fakeQuerier: &fakeQuerier{value: 11}, query: func(context.Context, string, string, string) ([]dynamic.Observation, error) {
 		return []dynamic.Observation{{Key: "CPU", Value: 3}}, nil
 	}}
-	writer := collectionDynamicStore{ScopedStore: st, writeSnapshot: func(ctx context.Context, family string, s dynamic.Snapshot) error {
+	writer := collectionDynamicStore{snapshotTestStore: st, writeSnapshot: func(ctx context.Context, family string, s dynamic.Snapshot) error {
 		attempts++
 		if attempts == 2 {
 			return failedWrite

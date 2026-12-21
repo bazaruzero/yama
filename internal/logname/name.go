@@ -24,7 +24,8 @@ var (
 	ambiguous = regexp.MustCompile(`\{(agent|ui)\.name\}[0-9]*\{seq\}|\{seq\}[0-9]*\{(agent|ui)\.name\}`)
 )
 
-func safe(name string) bool {
+// ValidComponent reports whether a name is portable as a single filename.
+func ValidComponent(name string) bool {
 	return portable.MatchString(name) && !strings.HasPrefix(name, ".") &&
 		!strings.HasSuffix(name, ".") && !device.MatchString(name)
 }
@@ -32,7 +33,7 @@ func safe(name string) bool {
 // ValidBasename checks a plain log name independently of the current
 // template. A marker may still refer to a previously configured mask.
 func ValidBasename(name string) bool {
-	return len(name)+len(".gz") <= 255 && safe(name) && !strings.HasSuffix(strings.ToLower(name), ".gz")
+	return len(name)+len(".gz") <= 255 && ValidComponent(name) && !strings.HasSuffix(strings.ToLower(name), ".gz")
 }
 
 // Key identifies a log by UTC day (YYYY-MM-DD) and positive sequence.
@@ -66,7 +67,7 @@ func CompileDashboard(mask, name string) (*Pattern, error) {
 }
 
 func compile(mask, name, field string) (*Pattern, error) {
-	if len(name) > 255 || !safe(name) {
+	if len(name) > 255 || !ValidComponent(name) {
 		return nil, fmt.Errorf("%s must be a portable filename using letters, digits, dots, hyphens or underscores", field)
 	}
 	placeholder := "{" + field + "}"

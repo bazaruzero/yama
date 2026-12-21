@@ -25,6 +25,28 @@
     <div><dt>Cause</dt><dd>{{or .Cause "—"}}</dd></div>
     {{end}}
   </dl>
+  {{with .Housekeeping}}
+  <section class="self-housekeeping" aria-label="Live housekeeping">
+    <div class="self-heading">
+      <h2>Housekeeping</h2>
+      <span class="self-housekeeping-state"{{if .Enabled}} data-enabled{{end}}>{{if .Enabled}}Enabled{{else}}Disabled{{end}}</span>
+    </div>
+    <dl class="self-stats">
+      <div><dt>Last check</dt><dd>{{template "self-time" .LastCheck}}</dd></div>
+      <div><dt>Last cleanup</dt><dd>{{template "self-time" .LastCleanup}}</dd></div>
+      <div><dt>Reason</dt><dd>{{or $.CleanupReason "—"}}</dd></div>
+      <div><dt>Space reclaimed</dt><dd>{{or $.Reclaimed "—"}}</dd></div>
+      <div><dt>Segments removed</dt><dd>{{if .LastCleanup.IsZero}}—{{else}}{{.RemovedSegments}}{{end}}</dd></div>
+      <div><dt>Duration</dt><dd>{{if .LastCleanup.IsZero}}—{{else}}{{printf "%.6g" .DurationMS}} ms{{end}}</dd></div>
+    </dl>
+    {{if .LastError}}
+    <p class="self-housekeeping-error">
+      <strong>Last error</strong> {{.LastError}}
+      {{if not .LastErrorAt.IsZero}}{{template "self-time" .LastErrorAt}}{{end}}
+    </p>
+    {{end}}
+  </section>
+  {{end}}
   <details class="self-failures"{{if .Failures}} data-failing{{end}}>
     <summary>Current failures ({{len .Failures}})</summary>
     {{if .Failures}}

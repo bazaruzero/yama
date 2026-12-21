@@ -200,18 +200,22 @@ func (s *BadgerStore) CheckpointUsage(at time.Time, sample bool) error {
 }
 
 func (s *BadgerStore) checkpointUsage(at time.Time, sample bool) error {
+	return s.checkpointSample(at, sample, s.logical.totals)
+}
+
+func (s *BadgerStore) checkpointSample(at time.Time, sample bool, visible map[string]int64) error {
 	u := &s.logical
 	if !u.ready {
 		return errUsageMetadata
 	}
 	totals := maps.Clone(u.totals)
 	ends := slices.Clone(u.high)
-	writer := writeTxn{owner: selfmon.SelfStorage, usage: u}
+	writer := writeTxn{owner: selfmon.SelfStorage, usage: u, segments: s.segments}
 	var next usageAdjustments
 	err := s.db.Update(func(tx *badger.Txn) error {
 		if sample {
 			writer.Txn = tx
-			data, err := json.Marshal(totals)
+			data, err := json.Marshal(visible)
 			if err != nil {
 				return err
 			}
@@ -241,6 +245,9 @@ func (s *BadgerStore) checkpointUsage(at time.Time, sample bool) error {
 	if err == nil {
 		if sample {
 			writer.apply()
+			if s.segments != nil {
+				s.segments.committed(writer.observed)
+			}
 		}
 		u.boundary, u.adjustments = ends, next
 	}

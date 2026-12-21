@@ -98,6 +98,53 @@ func (f *selfFixture) History(ctx context.Context, from, to time.Time, keys []st
 	return selfmon.History{Times: []time.Time{to}, Series: map[string][]*float64{"cpu_total": {nil}}}, nil
 }
 
+type housekeepingFixture struct{}
+
+func (housekeepingFixture) Status() selfmon.Status {
+	return selfmon.Status{Housekeeping: &selfmon.HousekeepingStatus{Enabled: true, LastCheck: fixedNow}}
+}
+
+func (housekeepingFixture) History(_ context.Context, from, to time.Time, keys []string) (selfmon.History, error) {
+	h := selfmon.History{Times: []time.Time{from, to}, Series: make(map[string][]*float64)}
+	for _, key := range keys {
+		v := 1.25
+		h.Series[key] = []*float64{nil, &v}
+	}
+	return h, nil
+}
+
+func TestHousekeepingAPI(t *testing.T) {
+	s := newTestServer(t, scope(t, newTestDB(t), "host"))
+	s.SetSelfMonitoring(housekeepingFixture{})
+	defer s.StopSelfMonitoring()
+	get := func(suffix string, target any) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/self-monitoring"+suffix, nil))
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), target) != nil {
+			t.Fatalf("%d %s", rec.Code, rec.Body.String())
+		}
+	}
+	var st selfmon.Status
+	get("", &st)
+	if hk := st.Housekeeping; hk == nil || !hk.Enabled || !hk.LastCheck.Equal(fixedNow) {
+		t.Errorf("housekeeping: %+v", hk)
+	}
+	for _, keys := range [][]string{
+		{"lsm", "vlog", "memtable_wal", "badger_other", "size", "hk_limit", "hk_target"},
+		{"hk_check_ms", "hk_rotation_ms", "hk_freed_age", "hk_freed_size", "hk_freed_both"},
+		{"hk_active", "hk_closed", "hk_pending", "hk_history_days", "hk_retention_days"},
+	} {
+		var h selfmon.History
+		get("/history?from=2026-09-15T14:59:00Z&to=2026-09-15T15:00:00Z&series="+strings.Join(keys, "&series="), &h)
+		for _, key := range keys {
+			if v := h.Series[key]; len(v) != 2 || v[0] != nil || v[1] == nil || *v[1] != 1.25 {
+				t.Errorf("%s: %v", key, v)
+			}
+		}
+	}
+}
+
 func TestSelfAPI(t *testing.T) {
 	s := newTestServer(t, scope(t, newTestDB(t), "host"))
 	const path = "/api/v1/self-monitoring"

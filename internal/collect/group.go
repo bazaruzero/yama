@@ -48,7 +48,7 @@ func (c *Collector) collectGroup(ctx context.Context, m config.Metric, ts time.T
 	for _, f := range group.Snapshots {
 		result.values += len(f.Snapshot.Observations)
 	}
-	if st, ok := c.st.(*store.ScopedStore); ok {
+	if st, ok := c.st.(countingWriter); ok {
 		result.stored, err = st.WriteGroupCount(ctx, group)
 	} else {
 		err = writer.WriteGroup(ctx, group)

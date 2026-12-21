@@ -354,16 +354,30 @@ The agent SHALL sample without external programs, SQL, privileges or system conf
 - **THEN** no rate spans that boundary and valid gauges remain available
 
 ### Requirement: Allocated Badger disk usage
-While monitoring is enabled on Linux, the agent SHALL measure allocated space in the data directory on startup and every 60 seconds independently of the self sampling interval. It SHALL read only metadata of direct regular files, without following symlinks or running external tools.
+
+While self-monitoring is enabled on Linux, the agent SHALL measure allocated
+space at startup and every 60 seconds independently of the self sampling
+interval. The measurement SHALL include the active segment, closed segments,
+pending removal and associated files in this agent's managed storage.
+Housekeeping SHALL use the same definition even with sampling disabled.
+Read file metadata only, without following symlinks or running external
+tools. Count each regular file once even through multiple hard links.
+Exclude siblings, the old flat database and unrelated subdirectories.
 
 #### Scenario: Sparse files
 - **WHEN** a value log has a logical length of nearly 2 GiB and occupies 4 KiB
 - **THEN** it contributes 4 KiB to value log and total usage
 - **AND** samples between scans reuse the last measurement
 
+#### Scenario: Multiple segments in a shared parent
+- **WHEN** two agents share a parent with a flat database, multiple segments and metadata
+- **THEN** each agent measures only its own allocation across SST, value logs, memtable logs and other files
+- **AND** closed files still awaiting removal count towards the total
+
 #### Scenario: Missing measurement
 - **WHEN** a complete scan cannot be obtained
 - **THEN** disk usage and growth have gaps while unrelated metrics continue
+- **AND** no partial or previous measurement triggers size-based retirement
 
 ### Requirement: Job and connection accounting
 The agent SHALL track successful jobs, collected values, stored values, failures, timeouts and skips independently of its reporting window. Track current health and safe failure details by parent, integrate worker and pending occupancy, preserve maxima, time successful queries and collection and observe queue waits, pool state and retries.
@@ -383,3 +397,15 @@ The agent SHALL track successful jobs, collected values, stored values, failures
 #### Scenario: Connection outage
 - **WHEN** PostgreSQL becomes unavailable during retries
 - **THEN** self sampling continues, paused jobs are suspended, reconnect attempts are counted and unscheduled jobs add no failures
+
+### Requirement: Low-impact housekeeping telemetry
+
+The agent SHALL expose housekeeping observations independently of logging,
+using the existing worker and sampling clock. Include the active, closed
+and pending segment counts, configured retention and actual history depth.
+Use no extra SQL, periodic disk scans or full history walks.
+
+#### Scenario: Earliest visible reading
+- **WHEN** a segment partly overlaps an age or permanent retirement cutoff
+- **THEN** measure elapsed days since the oldest still visible raw record across the agent directory, including late writes and excluding predecessor state
+- **AND** use catalog bounds and bounded index lookups or leave a gap when no reading can be determined

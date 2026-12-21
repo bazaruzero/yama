@@ -24,6 +24,34 @@
 .self-stats dt { color: var(--muted); font-size: .75rem; }
 .self-stats dd { margin: 2px 0 0; overflow-wrap: anywhere; font-weight: 500; }
 .self-stats code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.self-housekeeping { border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.self-housekeeping .self-heading { gap: var(--space-2); }
+.self-housekeeping h2 { margin: 0; font-size: .9rem; font-weight: 600; }
+.self-housekeeping-state {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 600;
+}
+.self-housekeeping-state[data-enabled] { background: #edf6f1; color: #1e694f; }
+.self-housekeeping .self-stats { margin-top: var(--space-2); }
+.self-housekeeping-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0 0 var(--space-3);
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+.self-housekeeping-error time { color: var(--muted); }
+/* Most checks and rotations are separated by many quiet sampling ticks. */
+.panel[data-panel="Housekeeping Duration"] .chart .line[data-isolated] { stroke-width: 6px; }
+.self-housekeeping time { display: inline-block; }
+@media (max-width: 44rem) {
+  .self-housekeeping .self-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .self-failures { border-top: 1px solid var(--border); padding-top: var(--space-2); }
 .self-failures > summary { cursor: pointer; font-weight: 600; }
 .self-table { overflow-x: auto; margin-top: var(--space-2); }

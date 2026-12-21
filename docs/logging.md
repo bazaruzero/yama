@@ -59,7 +59,8 @@ The 255-byte limit includes room for a 20-digit sequence and the archive's
 the local hostname and effective PostgreSQL port joined with a hyphen, such
 as `monitor-5432`. The `instance` field uses `monitor:5432` for that fallback.
 Set an explicit portable `agent.name` if the hostname produces an invalid
-filename identity. The label is independent of PostgreSQL `application_name`
+filename identity. The same portable identity selects the storage child
+regardless of the log destination. The label is independent of PostgreSQL `application_name`
 and the source ID used to read metric history.
 
 Restart to apply changes. Use positive durations like `30s` or integer
@@ -248,13 +249,59 @@ stay paired until the attempt finishes. A verified recovery closes the
 outage and resets the totals for the next one. If the next login returns
 `28P01`, expect `connection_failed` and exit 77.
 
+## Diagnose housekeeping
+
+Find `component=storage` and `event=storage_opened` to confirm the absolute
+agent directory. Check `component=housekeeping` separately. These events
+are independent of sampling and collector statistics.
+
+| Event | Level | Meaning |
+| --- | --- | --- |
+| `housekeeping_checked` | DEBUG | Duration in `elapsed_ms`, configured `limit_bytes`, `removed_segments` and the last successful `measured_bytes` for this pass when available |
+| `housekeeping_cleaned` | INFO | One summary per pass that removed at least one segment, including a pass that later encountered an error. |
+| `housekeeping_failed` | ERROR | A maintenance operation failed. The first occurrence and each changed cause appear immediately. An unchanged cause repeats at most once per minute per operation. |
+| `housekeeping_recovered` | INFO | The affected operation succeeded after a failure. |
+
+For example, this pass removed three segments and reduced the agent's
+disk allocation by 100 MiB.
+
+```text
+time=2026-12-21T08:00:00.000Z level=INFO event=housekeeping_cleaned instance=production component=housekeeping reason=age_and_size removed_segments=3 elapsed_ms=48 before_bytes=1048576000 after_bytes=943718400 freed_bytes=104857600
+```
+
+The `reason` is `age` for expired history, `size` for disk pressure or
+`age_and_size` when both caused removals in the same pass. A segment held
+by a reader counts in the pass that removes it, with its original reason.
+A check that removes nothing produces no cleanup summary.
+
+`before_bytes` and `after_bytes` measure allocated space in the agent
+directory, including during age-only cleanup. `freed_bytes` is the net
+decrease. Concurrent writes can offset part or all of the space released.
+If allocation grows, the summary reports zero freed bytes and shows the
+growth in the two measurements. When either reading is unavailable, the
+summary includes `measurement=unavailable` and omits the missing reading
+and `freed_bytes`.
+
+The [live housekeeping block and charts](self-monitoring.md#check-housekeeping)
+use worker observations at every log level. An age cleanup can measure
+space for self-monitoring even when the INFO event is filtered out.
+Sampling adds no periodic directory scan for housekeeping.
+
+For `operation=measurement`, check Linux allocation support, permissions and the
+contents of the managed directory. A failed scan suspends size deletion
+for this pass. For `rotation` or `removal`, check free space and permissions.
+A `segment_pinned` cause can clear when readers finish. For `capacity`
+with `no_progress`, check the active segment, protected state and remaining
+space. Raise the target if the files that must stay exceed it. Keep all
+segment files together and let YAMA retry pending operations. Avoid manual
+removal of individual files. See [storage and housekeeping](agent.md#storage-and-housekeeping).
+
 ## Diagnose self-monitoring
 
 For gaps across multiple charts, look for `component=self_monitoring`
 and `event=self_monitoring_failed` at ERROR. The `operation` identifies
 `launch`, `sample`, `usage` (size snapshots), `usage_checkpoint` (periodic
-checkpoints including any coincident snapshot), `cleanup`
-or `history`. Check free space and the
+checkpoints including any coincident snapshot) or `history`. Check free space and the
 agent's access to its data directory. Each operation logs at most once
 per minute during a continuous failure and emits `self_monitoring_recovered`
 at INFO on its next success. A single missing line can instead indicate
@@ -309,7 +356,8 @@ then `info`. Both configured levels must be valid.
 
 - `error` emits failures. Enabled INFO statistics still appear at every level.
 - `info` adds startup identity, configuration summaries, service state,
-  PostgreSQL retry starts, slow queries, recoveries and shutdown.
+  PostgreSQL retry starts, slow queries, cleanup summaries, recoveries
+  and shutdown.
 - `debug` adds `cycle_started`, skips and per-job details. Compare
   `query_ms` with `collection_ms` in `collection_completed` and check
   `query_source` for inline or file SQL.

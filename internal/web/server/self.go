@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 type selfOverview struct {
 	selfmon.Status
 	MetricsURL, Running, Downtime, UpdatedAt string
+	CleanupReason, Reclaimed                 string
 	Available                                bool
 }
 
@@ -35,6 +37,13 @@ func (s *Server) selfBanner(ctx context.Context) bannerView {
 		if !st.DownSince.IsZero() {
 			v.Downtime = max(0, s.now().Sub(st.DownSince)).Truncate(time.Second).String()
 		}
+		if hk := st.Housekeeping; hk != nil && !hk.LastCleanup.IsZero() {
+			v.CleanupReason = map[string]string{"age": "Age", "size": "Size", "age_and_size": "Age and size"}[hk.Reason]
+			v.Reclaimed = "Unknown"
+			if hk.FreedBytes != nil {
+				v.Reclaimed = reclaimedSpace(*hk.FreedBytes)
+			}
+		}
 	}
 	return bannerView{Self: v}
 }
@@ -42,6 +51,10 @@ func (s *Server) selfBanner(ctx context.Context) bannerView {
 type selfEvents struct {
 	Launches []selfmon.Launch `json:"launches"`
 	Outages  []selfmon.Outage `json:"outages"`
+}
+
+func diskGuide(name string) bool {
+	return name == "hk_limit" || name == "hk_target"
 }
 
 func (s *Server) fetchSelf(ctx context.Context, view panelView, window chart.Options, q url.Values, sourceID string) panelView {
@@ -54,10 +67,22 @@ func (s *Server) fetchSelf(ctx context.Context, view panelView, window chart.Opt
 			names = append(names, name)
 		}
 	}
-	finish := s.observe(ctx, "self_history", g.Name, g.Metric[0])
+	// The disk graph appends optional guides to the original measurements.
+	// Treat a retry on older agents as part of the same observed operation.
+	firstGuide := slices.IndexFunc(names, diskGuide)
+	metric := g.Metric[0]
+	if firstGuide == 0 {
+		metric = names[0]
+	}
+	finish := s.observe(ctx, "self_history", g.Name, metric)
 	h, err := s.client.SelfHistory(ctx, window.From, window.To, names)
+	if firstGuide > 0 && errors.Is(err, agent.HTTPStatusError(http.StatusBadRequest)) {
+		names = names[:firstGuide]
+		h, err = s.client.SelfHistory(ctx, window.From, window.To, names)
+	}
 	finish(err)
-	if err != nil {
+	unsupported := strings.HasPrefix(metric, "hk_") && errors.Is(err, agent.HTTPStatusError(http.StatusBadRequest))
+	if err != nil && !unsupported {
 		if usage && errors.Is(err, agent.HTTPStatusError(http.StatusBadRequest)) {
 			view.State = stateNoData
 			view.Message = "Unavailable · update the agent for logical storage history"
@@ -67,6 +92,15 @@ func (s *Server) fetchSelf(ctx context.Context, view panelView, window chart.Opt
 			view.Message = "Too many samples. Choose a shorter period."
 		}
 		return view
+	}
+	// Omit unused guides in the default view. An explicit filter needs
+	// every selected identity in the legend even if a guide has no data.
+	if firstGuide > 0 && len(q["p."+g.Name+".series"]) == 0 {
+		measured := func(v *float64) bool { return v != nil }
+		if !slices.ContainsFunc(h.Series["hk_limit"], measured) && !slices.ContainsFunc(h.Series["hk_target"], measured) {
+			g.Metric = g.Metric[:slices.IndexFunc(g.Metric, diskGuide)]
+			view.Graph = g
+		}
 	}
 	incompleteSelection := false
 	if usage {
@@ -110,12 +144,21 @@ func (s *Server) fetchSelf(ctx context.Context, view panelView, window chart.Opt
 		view.Graph = g
 	}
 	series := make([]chart.Series, len(g.Metric))
+	switch g.Metric[0] {
+	case "hk_check_ms":
+		window.Aggregation = "max"
+	case "hk_freed_age":
+		window.Aggregation = "sum"
+		window.StackColumns = false
+	}
 	var peak float64
 	anyData, hasGaps := false, false
 	var missing []string
 	for i, name := range g.Metric {
 		line := &series[i]
 		line.Name, line.Label, line.Hidden = name, g.MetricLabels[name], !visible[i]
+		line.ColorHex = g.MetricColors[name]
+		line.Dashed = diskGuide(name)
 		line.ThreeDecimals = g.Category == "Process CPU"
 		if !visible[i] {
 			continue
@@ -143,7 +186,9 @@ func (s *Server) fetchSelf(ctx context.Context, view panelView, window chart.Opt
 		if len(line.Points) > 0 {
 			anyData = true
 		}
-		if line.MissingCurrent {
+		// A quiet interval has no duration. Disabled policy limits also
+		// leave genuine gaps without indicating a measurement failure.
+		if line.MissingCurrent && window.Aggregation != "max" && !line.Dashed && name != "hk_retention_days" {
 			missing = append(missing, line.Label)
 		}
 	}
@@ -156,6 +201,11 @@ func (s *Server) fetchSelf(ctx context.Context, view panelView, window chart.Opt
 	view.Graph.Unit = scaleSelfSeries(g.Unit, peak, series)
 	view.AutoUnit = series[0].UnitScale != nil
 	view = s.renderSeries(ctx, view, window, series, sourceID)
+	if unsupported {
+		// Keep the legend available so a guide-only selection can be reset.
+		view.Message = "Unavailable · update the agent for housekeeping history"
+		view.ZoomData = ""
+	}
 	if len(missing) > 0 {
 		if !anyData {
 			view.Message = "Unavailable"
@@ -182,7 +232,7 @@ func (s *Server) fetchSelf(ctx context.Context, view panelView, window chart.Opt
 // before selecting the display unit for the visible range.
 func selfDisplayValue(name string, value float64) float64 {
 	switch name {
-	case "lsm", "vlog", "memtable_wal", "badger_other", "size":
+	case "lsm", "vlog", "memtable_wal", "badger_other", "size", "hk_limit", "hk_target":
 		return value * 1024 // KiB
 	case "fs_total", "fs_used", "fs_available":
 		return value / 1024 // GiB

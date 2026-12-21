@@ -1,7 +1,7 @@
 # Agent configuration. Copy to config.yaml and edit the PostgreSQL target.
 # Use spaces for YAML indentation. Restart yama after configuration changes.
 agent:
-  name: ""  # log instance, defaults to local hostname and PostgreSQL port
+  name: ""  # Portable storage and log identity. A blank name uses hostname-port for paths.
 
 # This example selects file output. Omitting output uses stderr.
 # Use distinct agent names in a shared log directory with OS locking.
@@ -29,13 +29,18 @@ log:
     max_total_size: 1GB
     compress: true
 
-# Agent self-monitoring defaults in 0.14.0 and later. See docs/self-monitoring.md.
-# Set enabled to false to stop sampling, history access and cleanup.
+# History limits apply to all sources and self samples in this agent's directory.
+# Set either limit to integer 0 to disable it. Log rotation is independent.
+housekeeping:
+  enabled: true
+  retention: 30d
+  retention_max_size: 1GB      # target allocated space, 1 GB = 1,000,000,000 bytes
+  check_interval: 5m
+
+# Set enabled to false to stop self sampling and history access. See docs/self-monitoring.md.
 self_monitoring:
   enabled: true
   interval: 5s                  # minimum 1s
-  retention: 7d                 # self history only
-  retention_check_interval: 1h
   cgroup_io: auto               # auto, enabled or disabled
   storage_by_source:
     enabled: true               # false stops size samples and panel access
@@ -100,7 +105,7 @@ collector:
 # sql_dir: "./sql"
 
 storage:
-  data_dir: "./data"   # writable Badger directory, relative to the process working directory
+  data_dir: "./data"   # writable parent of yama-{agent.name}, relative to the working directory
 
 # History is scoped to the effective postgres.host, port, and database above.
 # Use 127.0.0.1:19260 for loopback only.

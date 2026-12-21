@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"maps"
@@ -106,7 +107,7 @@ func TestLogicalUsage(t *testing.T) {
 	must(db.writeSelf(launchPrefix, at, []byte("one")))
 	must(db.writeSelf(launchPrefix, at, []byte("longer")))
 	checkLogical(t, db, a, b)
-	must(db.CleanSelf(t.Context(), p.Timestamp))
+	must(deleteTestRecords(db, p.Timestamp))
 	checkLogical(t, db, a, b)
 }
 
@@ -143,7 +144,7 @@ func TestLogicalReplayOverlap(t *testing.T) {
 		if db.LogicalUsage() != nil {
 			t.Fatal("exposed partial totals")
 		}
-		must(db.CleanSelf(t.Context(), at.Add(time.Minute)))
+		must(deleteTestRecords(db, at.Add(time.Minute)))
 		p.Text = "different"
 		must(a.Write(p))
 		must(a.Write(Point{Name: "new", Type: "counter", Timestamp: at}))
@@ -164,4 +165,31 @@ func TestLogicalReplayOverlap(t *testing.T) {
 	must(db.RestoreLogicalUsage())
 	must(db.StartLogicalUsage(t.Context()))
 	checkLogical(t, db, a)
+}
+
+// Exercise negative accounting corrections in legacy single-store fixtures.
+// Production housekeeping never deletes point keys.
+func deleteTestRecords(db *BadgerStore, before time.Time) error {
+	return db.update("self_monitoring", func(tx *writeTxn) error {
+		opts := badger.DefaultIteratorOptions
+		opts.PrefetchValues = false
+		for _, prefix := range []string{samplePrefix, launchPrefix, usagePrefix} {
+			stop := pointKey([]byte(prefix), before, signedTimeMask)
+			opts.Prefix = []byte(prefix)
+			it := tx.NewIterator(opts)
+			defer it.Close()
+			for it.Seek(opts.Prefix); it.ValidForPrefix(opts.Prefix) && bytes.Compare(it.Item().Key(), stop) < 0; it.Next() {
+				size, err := logicalBytes(it.Item())
+				if err != nil {
+					return err
+				}
+				key := it.Item().KeyCopy(nil)
+				tx.recordPoint(key, -size)
+				if err := tx.Delete(key); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }

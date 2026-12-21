@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"testing"
@@ -52,7 +53,8 @@ func TestUsageCadence(t *testing.T) {
 }
 
 func TestUsageStartup(t *testing.T) {
-	db, err := store.OpenBadgerInMemory()
+	dir := t.TempDir()
+	db, err := store.OpenSegments(dir, config.HousekeepingConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +67,8 @@ func TestUsageStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now().UTC()
-	cfg := config.SelfMonitoringConfig{Interval: time.Hour, Retention: 2 * time.Minute, RetentionCheckInterval: time.Hour, CgroupIO: "disabled"}
-	m := New(cfg, t.TempDir(), "agent", db, offline{}, selfmon.Launch{Started: start}, slog.Default())
+	cfg := config.SelfMonitoringConfig{Interval: time.Hour, CgroupIO: "disabled"}
+	m := New(cfg, dir, "agent", db, offline{}, selfmon.Launch{Started: start}, slog.Default())
 	if db.LogicalUsage()[d.ID] <= 0 {
 		t.Fatal("missing registration while disabled")
 	}
@@ -95,6 +97,46 @@ func TestUsageStartup(t *testing.T) {
 	}
 }
 
+// A healthy active store can keep tracking its own totals even when a
+// sealed segment has no trusted accounting metadata.
+type incompleteUsage struct{ *store.BadgerStore }
+
+func (db incompleteUsage) LogicalUsage() map[string]int64 { return nil }
+
+func (db incompleteUsage) CheckpointUsage(time.Time, bool) error {
+	return errors.New("unavailable totals")
+}
+
+func TestUnavailableUsageNeverWritesPartialHistory(t *testing.T) {
+	db, err := store.OpenBadgerInMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.RestoreLogicalUsage(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.SelfMonitoringConfig{Enabled: true, StorageBySource: true, CheckpointInterval: 2 * time.Minute}
+	m := New(cfg, t.TempDir(), "agent", incompleteUsage{db}, offline{}, selfmon.Launch{}, slog.Default())
+	now := time.Now().UTC()
+	m.saveUsage(now, true, true)
+	m.saveUsage(now.Add(time.Minute), false, true)
+	h, err := m.History(t.Context(), now, time.Now(), []string{selfmon.StorageBySource})
+	if err != nil || h.StorageState != selfmon.StorageUnavailable {
+		t.Fatalf("state = %q, err = %v", h.StorageState, err)
+	}
+	h, err = db.SelfHistory(t.Context(), now, now.Add(time.Minute), time.Time{}, []string{selfmon.StorageBySource})
+	if err != nil || len(h.Times) != 0 {
+		t.Fatalf("partial history: %+v, err = %v", h, err)
+	}
+	m.db = db
+	m.saveUsage(now, false, true)
+	h, err = m.History(t.Context(), now, time.Now(), []string{selfmon.StorageBySource})
+	if err != nil || len(h.Times) != 1 {
+		t.Fatalf("recovered history: %+v, err = %v", h, err)
+	}
+}
+
 func TestUsageStates(t *testing.T) {
 	db, err := store.OpenBadgerInMemory()
 	if err != nil {
@@ -108,7 +150,7 @@ func TestUsageStates(t *testing.T) {
 	if err := db.WriteUsageSample(now, map[string]int64{selfmon.SelfStorage: 512}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.SelfMonitoringConfig{Enabled: true, Interval: time.Hour, Retention: time.Hour, RetentionCheckInterval: time.Hour, CgroupIO: "disabled"}
+	cfg := config.SelfMonitoringConfig{Enabled: true, Interval: time.Hour, CgroupIO: "disabled"}
 	m := New(cfg, t.TempDir(), "agent", db, offline{}, selfmon.Launch{Started: now}, slog.Default())
 	assertState := func(want string) {
 		t.Helper()
@@ -154,6 +196,43 @@ func TestUsageStates(t *testing.T) {
 		t.Fatal("expected missing metadata")
 	}
 	m.db = broken
-	m.runUsage(t.Context())
 	assertState("unavailable")
+}
+
+func TestMonitorResumesAfterUntrustedActiveStore(t *testing.T) {
+	for _, replay := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			start := time.Now()
+			db := rotatingUsage{replay: replay, rotateAt: start.Add(90 * time.Second)}
+			cfg := config.SelfMonitoringConfig{CheckpointInterval: time.Minute}
+			m := &Monitor{cfg: cfg, db: &db, log: slog.New(slog.DiscardHandler)}
+			ctx, cancel := context.WithCancel(t.Context())
+			go m.runUsage(ctx)
+			time.Sleep(150 * time.Second)
+			cancel()
+			synctest.Wait()
+			if len(db.checkpoints) != 1 || db.checkpoints[0].Sub(start) != 2*time.Minute {
+				t.Fatalf("replay=%v: expected a checkpoint only for healthy successor, got %v", replay, db.checkpoints)
+			}
+		})
+	}
+}
+
+type rotatingUsage struct {
+	selfStore
+	replay      bool
+	rotateAt    time.Time
+	checkpoints []time.Time
+}
+
+func (db *rotatingUsage) TrackingLogicalUsage() bool {
+	return db.replay || !time.Now().Before(db.rotateAt)
+}
+func (db *rotatingUsage) StartLogicalUsage(context.Context) error {
+	db.replay = false
+	return errors.New("replay failed")
+}
+func (db *rotatingUsage) CheckpointUsage(at time.Time, _ bool) error {
+	db.checkpoints = append(db.checkpoints, at)
+	return nil
 }

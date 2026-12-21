@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -167,7 +168,7 @@ func (s *ScopedStore) stagePoint(txn *writeTxn, p Point, changesOnly bool, count
 		return err
 	}
 	if changesOnly {
-		last, found, err := latestPoint(txn.Txn, prefix, p.Name, missing, maxPointTime)
+		last, found, err := txn.lastPoint(prefix, p.Name, missing)
 		if err != nil {
 			return err
 		}
@@ -204,28 +205,32 @@ func pointRange(from, to time.Time) (time.Time, time.Time, bool) {
 	return from, to, !from.After(to)
 }
 
+// LatestContext reads current state or the state through an inclusive cutoff.
+func (s *ScopedStore) LatestContext(ctx context.Context, name string, cutoff *time.Time) (Point, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return Point{}, false, err
+	}
+	if cutoff == nil {
+		return s.Latest(name)
+	}
+	return s.LatestAt(name, *cutoff)
+}
+
+// VisitPoints visits numeric points in timestamp order within [from, to].
+// Discard earlier visits on error.
+func (s *ScopedStore) VisitPoints(ctx context.Context, name string, from, to time.Time, visit func(Point) error) error {
+	return s.visitScalars(ctx, name, pointKind, from, to, visit)
+}
+
 // Query retrieves this source's numeric points within the inclusive time range.
 func (s *ScopedStore) Query(name string, from, to time.Time) ([]Point, error) {
-	from, to, ok := pointRange(from, to)
-	if !ok {
-		return []Point{}, nil
-	}
-	prefix := s.metricPrefix(name)
-	nameKey := scopedRecordKey(prefix, metricNameKind)
 	points := []Point{}
-	err := s.store.db.View(func(txn *badger.Txn) error {
-		err := verifyMetricName(txn, nameKey, name)
-		if errors.Is(err, badger.ErrKeyNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		points, err = queryPoints(txn, name, append(prefix, pointKind), from, to, signedTimeMask)
-		return err
+	err := s.VisitPoints(context.Background(), name, from, to, func(p Point) error {
+		points = append(points, p)
+		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("query metric %q: %w", name, err)
+		return nil, err
 	}
 	return points, nil
 }

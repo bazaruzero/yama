@@ -40,6 +40,8 @@ type Options struct {
 	CompactYAxis bool
 	// Columns selects a column chart. Dynamic categories stack within each column.
 	Columns bool
+	// Aggregation selects "max" or "sum" for dense named plots. The default is the mean.
+	Aggregation string
 	// FamilyLines selects independent lines for a dynamic family.
 	FamilyLines bool
 	// StackColumns records the shared column mode for a named multi graph.
@@ -68,6 +70,8 @@ type Series struct {
 	Points []agent.Point
 	// ColorHex is an optional #RRGGBB override validated by the graph loader.
 	ColorHex string
+	// Dashed draws a historical guide without an area fill.
+	Dashed bool
 
 	// Breaks are ordered timestamps of resets, missing samples or restarts.
 	Breaks         []time.Time
@@ -196,11 +200,12 @@ func Render(series []Series, opts Options) View {
 		to = from.Add(time.Second)
 	}
 	plot := newPlotAccumulator[int](from, to)
+	plot.aggregation = opts.Aggregation
 	visitNamedFrames(in, func(at time.Time, readings []plotReading[int]) bool {
 		plot.addFrame(at, readings)
 		return true
 	})
-	frames, averaged, fits := plot.result()
+	frames, reduced, fits := plot.result()
 	if !fits {
 		return View{Legend: Legend(in), Message: plotSeriesLimitMessage}
 	}
@@ -216,7 +221,7 @@ func Render(series []Series, opts Options) View {
 			})
 			if first {
 				earliest, vmin, vmax = frame.at, value.value, value.value
-				if averaged {
+				if reduced {
 					earliest = frame.interval.from
 				}
 				first = false
@@ -231,12 +236,13 @@ func Render(series []Series, opts Options) View {
 	if opts.Columns {
 		vmin, vmax = min(vmin, 0), max(vmax, 0)
 	}
-	axis := plotValueAxis(vmin, vmax, opts, opts.Columns || averaged, in[0].ThreeDecimals)
+	axis := plotValueAxis(vmin, vmax, opts, opts.Columns || reduced, in[0].ThreeDecimals)
 	left := axis.left
 	span := to.Sub(from)
 	xOf, tickAt := timeScale(from, to, left)
 	var b strings.Builder
-	writeChartStart(&b, from, to, left, opts.CompactYAxis, "", averaged)
+	aggregation := intervalAggregation(reduced, opts.Aggregation)
+	writeChartStart(&b, from, to, left, opts.CompactYAxis, "", aggregation)
 	writeAxes(&b, axis, xOf, tickAt, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest, opts.Rate)
 
 	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
@@ -264,13 +270,15 @@ func Render(series []Series, opts Options) View {
 			continue
 		}
 		id := fmt.Sprintf("area-%s-%d", panelID, i)
-		writeLineGradient(&b, id, color, visible)
+		if !s.Dashed {
+			writeLineGradient(&b, id, color, visible)
+		}
 		// An empty interval or reset breaks both the fill and the line.
 		for start := 0; start < len(points); {
 			end := start + 1
 			for end < len(points) {
 				previous, next := points[end-1], points[end]
-				if (averaged && !previous.interval.to.Equal(next.interval.from)) || s.rateBreakBetween(previous, next) {
+				if (reduced && !previous.interval.to.Equal(next.interval.from)) || s.rateBreakBetween(previous, next) {
 					break
 				}
 				end++
@@ -279,18 +287,18 @@ func Render(series []Series, opts Options) View {
 			for j, p := range points[start:end] {
 				verts[j] = [2]float64{plotPosition(p.Timestamp, p.interval, xOf), axis.y(p.Value)}
 			}
-			writeLineRun(&b, id, color, "", verts)
+			writeLineRun(&b, id, color, "", verts, s.Dashed)
 			start = end
 		}
 	}
-	format := readingFormat(opts.Rate)
-	if averaged {
-		format = decimalValue
+	format := hitFormat{value: readingFormat(opts.Rate), aggregation: aggregation}
+	if reduced {
+		format.value = decimalValue
 	}
 	if in[0].ThreeDecimals {
-		format = formatThreeDecimals
+		format.value = formatThreeDecimals
 	} else if in[0].UnitScale != nil {
-		format = formatScaled
+		format.value = formatScaled
 	}
 	if opts.Columns {
 		writeMetricColumns(&b, hits, axis, xOf, format)
@@ -444,10 +452,15 @@ type hit struct {
 	color  string
 }
 
+type hitFormat struct {
+	value       func(float64) string
+	aggregation string
+}
+
 // writeHits partitions time at adjacent sample midpoints. At shared times,
 // vertical midpoints select the closest value. The browser uses native SVG
 // hit testing, including on the empty margins before and after the samples.
-func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64, x func(time.Time) float64, format func(float64) string) {
+func writeHits(b *strings.Builder, hits []hit, left, right, bottom float64, x func(time.Time) float64, format hitFormat) {
 	samePosition := func(a, b hit) bool {
 		if a.point.interval.present() {
 			return a.point.interval.from.Equal(b.point.interval.from)
@@ -518,21 +531,21 @@ func writePlotTime(b *strings.Builder, at time.Time, interval plotInterval) {
 	fmt.Fprintf(b, ` data-time="%s"`, utcTimestamp(at))
 }
 
-func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64, format func(float64) string) {
+func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64, format hitFormat) {
+	value := format.value(h.point.Value)
 	if h.point.interval.present() {
-		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, format(h.point.Value))
+		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, format.aggregation, value)
 		return
 	}
 	ts := utcTimestamp(h.point.Timestamp)
-	value := format(h.point.Value)
 	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`,
 		coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, value, h.label, ts, value)
 }
 
-func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, value string) {
+func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, aggregation, value string) {
 	start, end := utcTimestamp(interval.from), utcTimestamp(interval.to)
-	fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-interval-start="%s" data-interval-end="%s" data-value="%s" role="img" aria-label="%s mean %s, %s to %s"/>`,
-		left, top, right-left, bottom-top, coord(at), series, start, end, value, label, value, start, end)
+	fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-interval-start="%s" data-interval-end="%s" data-value="%s" role="img" aria-label="%s %s %s, %s to %s"/>`,
+		left, top, right-left, bottom-top, coord(at), series, start, end, value, label, aggregation, value, start, end)
 }
 
 // roundCoord rounds geometry to hundredths of a view-box unit for compact SVG.
@@ -552,14 +565,20 @@ func writeLineGradient(b *strings.Builder, id, color string, visible int) {
 	fmt.Fprintf(b, `<defs><linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="%s" stop-opacity="%s"/><stop offset="1" stop-color="%s" stop-opacity="0"/></linearGradient></defs>`, id, color, opacity, color)
 }
 
-func writeLineRun(b *strings.Builder, id, color, escapedSeries string, points [][2]float64) {
+func writeLineRun(b *strings.Builder, id, color, escapedSeries string, points [][2]float64, dashed bool) {
 	path := linePath(points)
-	fmt.Fprintf(b, `<path class="area" fill="url(#%s)" d="%s V%g H%s Z"/>`, id, path, plotBottom, coord(points[0][0]))
-	seriesAttribute := ""
-	if escapedSeries != "" {
-		seriesAttribute = ` data-series="` + escapedSeries + `"`
+	attributes := ""
+	if dashed {
+		attributes = ` stroke-dasharray="6 4"`
+	} else {
+		fmt.Fprintf(b, `<path class="area" fill="url(#%s)" d="%s V%g H%s Z"/>`, id, path, plotBottom, coord(points[0][0]))
 	}
-	fmt.Fprintf(b, `<path class="line"%s fill="none" stroke-linejoin="round" stroke-linecap="round" style="stroke:%s" d="%s"/>`, seriesAttribute, color, path)
+	if escapedSeries != "" {
+		attributes += ` data-series="` + escapedSeries + `"`
+	} else if len(points) == 1 {
+		attributes += ` data-isolated="true"`
+	}
+	fmt.Fprintf(b, `<path class="line"%s fill="none" stroke-linejoin="round" stroke-linecap="round" style="stroke:%s" d="%s"/>`, attributes, color, path)
 }
 
 func linePath(vertices [][2]float64) string {

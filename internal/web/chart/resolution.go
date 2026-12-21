@@ -22,17 +22,48 @@ type plotFrame[K comparable] struct {
 }
 
 type plotBucket[K comparable] struct {
-	from  time.Time
-	means map[K]valueMean
+	from   time.Time
+	values map[K]plotValue
+}
+
+type plotValue struct {
+	valueMean
+	maximum float64
+}
+
+func (v *plotValue) add(reading float64) {
+	if v.count == 0 || reading > v.maximum {
+		v.maximum = reading
+	}
+	v.valueMean.add(reading)
+}
+
+func (v *plotValue) merge(other plotValue) {
+	if v.count == 0 || other.maximum > v.maximum {
+		v.maximum = other.maximum
+	}
+	v.valueMean.merge(other.valueMean)
+}
+
+func (v plotValue) result(aggregation string) float64 {
+	switch aggregation {
+	case "max":
+		return v.maximum
+	case "sum":
+		return math.Ldexp(v.sum+v.correction, v.exponent)
+	default:
+		return v.average()
+	}
 }
 
 type plotAccumulator[K comparable] struct {
-	from, to time.Time
-	raw      []plotFrame[K]
-	buckets  []plotBucket[K]
-	bucket   int  // Interval containing the latest ordered input frame.
-	averaged bool // With no buckets, the selected identities cannot fit.
-	values   int  // Original values, or occupied interval/series pairs once averaged.
+	from, to    time.Time
+	aggregation string
+	raw         []plotFrame[K]
+	buckets     []plotBucket[K]
+	bucket      int  // Interval containing the latest ordered input frame.
+	reduced     bool // With no buckets, the selected identities cannot fit.
+	values      int  // Original values, or occupied interval/series pairs once reduced.
 }
 
 func newPlotAccumulator[K comparable](from, to time.Time) *plotAccumulator[K] {
@@ -45,14 +76,14 @@ func (p *plotAccumulator[K]) addFrame(at time.Time, readings []plotReading[K]) {
 	if at.Before(p.from) || at.After(p.to) {
 		return
 	}
-	if !p.averaged {
+	if !p.reduced {
 		if len(p.raw) < maxPlotTimes && len(readings) <= maxPlotValues-p.values {
 			owned := append([]plotReading[K](nil), readings...)
 			p.raw = append(p.raw, plotFrame[K]{at: at, readings: owned})
 			p.values += len(owned)
 			return
 		}
-		p.averaged = true
+		p.reduced = true
 		p.values = 0
 		width := initialPlotWidth(p.from, p.to)
 		p.buckets = append(p.buckets, plotBucket[K]{from: p.from})
@@ -105,20 +136,20 @@ func (p *plotAccumulator[K]) addIntervalFrame(at time.Time, readings []plotReadi
 		p.bucket++
 	}
 	bucket := &p.buckets[p.bucket]
-	if bucket.means == nil {
-		bucket.means = make(map[K]valueMean)
+	if bucket.values == nil {
+		bucket.values = make(map[K]plotValue)
 	}
 	for _, reading := range readings {
-		mean, present := bucket.means[reading.key]
+		value, present := bucket.values[reading.key]
 		if !present {
-			if len(bucket.means) == maxPlotValues {
+			if len(bucket.values) == maxPlotValues {
 				p.buckets = nil
 				return
 			}
 			p.values++
 		}
-		mean.add(reading.value)
-		bucket.means[reading.key] = mean
+		value.add(reading.value)
+		bucket.values[reading.key] = value
 	}
 	// Fold a full frame before coarsening to keep the same merge order for
 	// every series regardless of the order of readings within that frame.
@@ -139,26 +170,26 @@ func (p *plotAccumulator[K]) coarsen() {
 		lower := p.buckets[2*i]
 		if 2*i+1 < len(p.buckets) {
 			upper := p.buckets[2*i+1]
-			if lower.means == nil {
-				lower.means = upper.means
+			if lower.values == nil {
+				lower.values = upper.values
 			} else {
-				for key, mean := range upper.means {
-					earlier := lower.means[key]
-					earlier.merge(mean)
-					lower.means[key] = earlier
+				for key, value := range upper.values {
+					earlier := lower.values[key]
+					earlier.merge(value)
+					lower.values[key] = earlier
 				}
 			}
 		}
 		next[i] = lower
-		p.values += len(lower.means)
+		p.values += len(lower.values)
 	}
 	clear(p.buckets[len(next):])
 	p.buckets = next
 	p.bucket /= 2
 }
 
-func (p *plotAccumulator[K]) result() (frames []plotFrame[K], averaged bool, fits bool) {
-	if !p.averaged {
+func (p *plotAccumulator[K]) result() (frames []plotFrame[K], reduced bool, fits bool) {
+	if !p.reduced {
 		return p.raw, false, true
 	}
 	if len(p.buckets) == 0 {
@@ -171,10 +202,10 @@ func (p *plotAccumulator[K]) result() (frames []plotFrame[K], averaged bool, fit
 			interval.to = p.buckets[i+1].from
 		}
 		frame := plotFrame[K]{at: interval.midpoint(), interval: interval}
-		if len(bucket.means) > 0 {
-			frame.readings = make([]plotReading[K], 0, len(bucket.means))
-			for key, mean := range bucket.means {
-				frame.readings = append(frame.readings, plotReading[K]{key: key, value: mean.average()})
+		if len(bucket.values) > 0 {
+			frame.readings = make([]plotReading[K], 0, len(bucket.values))
+			for key, value := range bucket.values {
+				frame.readings = append(frame.readings, plotReading[K]{key: key, value: value.result(p.aggregation)})
 			}
 		}
 		frames[i] = frame

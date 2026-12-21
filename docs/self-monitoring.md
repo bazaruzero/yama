@@ -10,7 +10,7 @@ outside the process measurements.
 
 ## Configure sampling
 
-Agent 0.14.0 uses these defaults when the section is omitted. Edit the
+Agent 0.15.0 uses these defaults when the section is omitted. Edit the
 top level of [config.yaml](../configs/config.yaml.example) and restart
 `yama` to change them.
 
@@ -18,8 +18,6 @@ top level of [config.yaml](../configs/config.yaml.example) and restart
 self_monitoring:
   enabled: true
   interval: 5s
-  retention: 7d
-  retention_check_interval: 1h
   cgroup_io: auto
   storage_by_source:
     enabled: true
@@ -27,20 +25,21 @@ self_monitoring:
 ```
 
 Use positive duration strings or integer seconds. The minimum interval
-is 1s. Retention also accepts whole days such as `7d`. The sampler runs
+is 1s. The sampler runs
 independently of query schedules and statistics logs. It uses existing
 connection and retry observations without extra SQL, probes or connections.
 
-Set `enabled: false` to stop sampling, launch recording and cleanup.
+Set `self_monitoring.enabled: false` to stop sampling and launch recording.
 This hides existing self history and live status from both self endpoints.
-Stored records remain on disk. Normal database collection and dashboards
-continue. Re-enabling applies the current retention to earlier records.
+Normal database collection, dashboards and global housekeeping continue.
+To suspend automatic deletion, use `housekeeping.enabled: false`.
+Re-enabling sampling exposes the self history that is still retained.
 
 To disable only the [logical storage breakdown](#compare-sources), set
 `self_monitoring.storage_by_source.enabled` to `false` and restart. This
 stops new size measurements. The panel shows **Disabled** and the agent
-hides previous source labels and sizes on that route. Cleanup still
-expires old snapshots. Disk usage, growth, other charts and ordinary
+hides previous source labels and sizes on that route. The global policy
+still covers old snapshots. Disk usage, growth, other charts and ordinary
 collection continue. The parent switch takes precedence.
 
 Internal accounting stays active when either switch is off. Set
@@ -69,12 +68,12 @@ Sampling reads local counters and writes a snapshot to Badger each tick.
 The agent's own CPU and I/O include that work. Compare disabled, 5s and
 1s runs under the same workload using independent process CPU, memory,
 write volume and disk usage measurements. Allow for startup and compaction.
-Lengthen the interval to reduce sampling work, shorten retention to bound
-history, or close unused chart categories to reduce reads.
+Lengthen the interval to reduce sampling work, adjust [global retention](agent.md#storage-and-housekeeping)
+to bound all history, or close unused chart categories to reduce reads.
 
-For capacity planning, a full 0.14.0 snapshot holds 73 values of 8 bytes
-each. Seven uninterrupted days of full snapshots would produce about
-67.4 MiB of raw values at 5s or 336.8 MiB at 1s. Actual disk usage depends
+For capacity planning, a full snapshot holds 85 values of 8 bytes
+each. Thirty uninterrupted days of full snapshots would produce about
+336.2 MiB of raw values at 5s or 1,680.9 MiB at 1s. Actual disk usage depends
 on keys, launch records, minute size snapshots, compression, compaction
 and cleanup timing. Each size snapshot holds one count per source and
 the self count, plus an unassigned count when needed.
@@ -108,7 +107,7 @@ leave gaps. A measured zero indicates a known value.
 
 Each size, byte rate or duration graph uses one unit for all its lines.
 The largest absolute sample across visible series in the selected period
-sets the unit before the dashboard averages samples for display. Zooming
+sets the unit before the dashboard groups samples for display. Zooming
 or hiding a series can change the unit. Check the axis when comparing
 views. For example, a peak of −2048 MiB/h appears as −2 GiB/h even if
 every positive growth rate is smaller.
@@ -142,22 +141,58 @@ including a separate cancelled-write line. Logical bytes can involve
 cached data. Read and write system calls per second count calls. Neither
 bytes nor calls can establish the number of block operations.
 
+## Check housekeeping
+
+The live **Housekeeping** section follows the current agent process even
+when you select an earlier chart period. **Last check** includes passes
+that removed nothing. **Last cleanup** describes the most recent pass
+that actually removed segments, with its reason, net space reclaimed,
+segment count and duration. **Unknown** means a size measurement failed.
+**Last error** shows the latest safe operation and cause with its time.
+It can remain visible after recovery. Check the [housekeeping events](logging.md#diagnose-housekeeping)
+to follow retries and recovery. A restart clears the live observations.
+
+Open **Housekeeping** to inspect retained samples.
+
+| Chart | How to read it |
+| --- | --- |
+| Housekeeping Duration | Check and Rotation show the longest completed operation since the previous successful sample. A quiet interval has no duration. Dense views keep the maximum for each line. |
+| Housekeeping Space Reclaimed | Grouped columns sum net reductions by Age, Size and Age and size. A mixed pass counts once. Concurrent writes can offset a deletion. Zero means no measured reduction and a gap means the amount was unknown. |
+| Badger Segments | Active receives writes. Closed still serves history. Pending removal has left history and can occupy disk until readers finish or a deletion succeeds. |
+| Badger Retention Depth | Compare the configured age limit with days since the oldest visible raw record across the agent, including self history. Preserved state and expired records are excluded. A single metric can have less history. |
+
+Shorter history can result from a new installation, sparse data or
+size-based cleanup. Depth remains blank if the oldest record cannot be
+determined. With cleanup disabled, segment rotation and self sampling
+can continue. Inactive limits leave gaps. Older agents omit the live
+block and cannot supply the new charts. Existing storage charts still work.
+
 ## Compare storage with Linux
 
-**Badger Disk Usage** counts the blocks allocated to regular files directly
-in `storage.data_dir`, including database metrics and self history. Linux
-reports `st_blocks` in 512-byte units. A sparse value log can have a logical
-length of almost 2 GiB while occupying only 4 KiB. The agent reads directory
-entries and file metadata at startup and every 60 seconds. It skips symlinks
-and subdirectories and counts hard links once. Keep this directory dedicated
-to YAMA because unrelated regular files also contribute to the total.
+**Badger Disk Usage** counts regular files in the resolved agent directory
+and its numbered Badger segments. Active, closed and pending removal files
+all count, including the catalog, lock and retained state. A sibling agent
+and old flat files in the parent belong to different directories.
 
-In a typical flat Badger directory, compare the graph with `du -skc -- *`
-run inside that directory. The command excludes hidden files by default.
-The worker includes hidden regular files. The command reports KiB, so
-convert its output to the graph's unit. Allow for writes between checks.
-The graph repeats the last reading until the next scan, independently of
-`self_monitoring.interval`. An incomplete scan leaves a gap.
+Linux reports `st_blocks` in 512-byte units. A sparse value log can have a
+logical length of almost 2 GiB while occupying only 4 KiB. YAMA skips
+symlinks and counts each hard-linked file once. Keep the directory
+dedicated to the agent. The store can reject unexpected files and links
+to protect existing data.
+
+Run `du -sk /srv/yama/data/yama-production` for a rough comparison in KiB.
+Directory blocks and writes between checks can explain small differences.
+The chart scans at startup and every 60 seconds. It repeats a measurement
+between scans independently of `self_monitoring.interval`. An incomplete
+scan leaves a gap. [Housekeeping](agent.md#storage-and-housekeeping)
+uses the same definition on its own schedule even when sampling is off.
+
+Compare **Total** with the two dashed guides. **Retention limit** shows
+the configured size budget. **Cleanup target** is 95% of that budget.
+For example, a decimal 1 GB budget appears as about 953.7 MiB with a
+906.0 MiB target. Each sample preserves the settings in force at that time.
+The guides disappear while size cleanup is disabled. Writes, compaction
+and pinned segments can temporarily keep the total above the limit.
 
 | Series | Files | Example in KiB |
 | --- | --- | ---: |
@@ -199,16 +234,17 @@ beforehand. Upgrading does not reconstruct past sizes.
 
 ### How the counters recover
 
-Start with an empty Badger directory for this breakdown. YAMA initializes
-the counters before registering the first database. It records each new
-series in a persistent catalog and tracks committed size changes in memory.
-A checkpoint saves the totals and the last covered timestamp of each
-series. Checkpoints and the catalog use the same Badger directory and are
-excluded from the graph and from retention cleanup.
+YAMA registers each new series in the active Badger segment and tracks
+committed size changes in memory. A checkpoint saves the totals and the
+last covered timestamp of each series. At rotation the agent saves the
+closed segment's totals in its catalog. The graph combines active and
+closed segments with retained state. A retirement removes the old
+contribution once, even if a reader still needs the files. The logical
+totals exclude accounting metadata.
 
 Normal appends to a known series need no extra persistent counter write
-or disk sync. A new registration, a late point, an overwrite or a batch
-of retention deletes can affect data that a checkpoint already covers.
+or disk sync. A new registration, a late point or an
+overwrite can affect data that a checkpoint already covers.
 YAMA writes the combined correction in the same transaction. The next
 checkpoint absorbs those corrections. When its deadline coincides with
 a size measurement, both share one transaction. The snapshot itself
@@ -233,16 +269,15 @@ restore. A host power failure can lose recent writes.
 **Unavailable** means the recovery metadata is missing or invalid, or
 reading recent data failed. Check the [agent logs](logging.md#diagnose-self-monitoring).
 YAMA preserves the existing history and skips an automatic full scan.
-Directories created by older builds without this catalog can still serve
-ordinary metrics. To start a new breakdown, preserve that directory and
-configure a separate empty `storage.data_dir`. Previous history stays in
-the original directory. Do not mix writes from older agents with a
-directory that uses the new counters.
+A segment with untrusted totals leaves the graph unavailable until all
+remaining contributions can be trusted. A later segment can continue
+saving its own checkpoints. If necessary, preserve the existing child
+and use a new agent name for a fresh start.
 
 Badger shares files between sources.
 Compression, indexes, free blocks and older versions can move disk usage
 in either direction relative to the sum. For example, retention can lower
-the self line before compaction releases any space. Compare `du` with
+a source line before an active reader releases the retired files. Compare `du` with
 **Badger Disk Usage**.
 
 Access to this graph or its [history query](api.md#read-agent-health-and-history)
@@ -251,20 +286,15 @@ current target. Keep both endpoints within the trusted monitoring network.
 
 ## Manage history and rollback
 
-Self history follows `storage.data_dir` across launches and PostgreSQL
-target changes. Database readings remain source-specific. Reads exclude
-expired samples and launches immediately. Cleanup deletes expired self
-keys in batches at startup and then at `retention_check_interval`.
-Badger can reclaim space later. Shortening retention can permanently
-remove older self records.
+Self history follows the agent directory across launches and PostgreSQL
+target changes. Database readings remain source-specific. Global
+[housekeeping](agent.md#storage-and-housekeeping) controls all records,
+including launches and size snapshots. The default retention is 30 days
+with a 1 GB target. Size pressure can remove older records sooner.
+A narrower chart range only changes what you read.
 
-Upgrade either binary first. Use both at 0.14.0 or later for the page.
-No migration command or dashboard YAML is required.
-
-Before [rolling back the agent](agent.md#upgrade-and-rollback) to a version
-before 0.14.0, stop it and leave the original data directory untouched.
-Remove the entire `self_monitoring` section and point `storage.data_dir`
-to a separate empty directory. Older agents reject unknown fields and
-can add series without updating the catalog, silently skewing storage totals.
-When upgrading again, stop the older agent and restore the original path
-and configuration. History collected during rollback stays separate.
+Version 0.15.0 starts a fresh child directory. Remove the obsolete
+`self_monitoring.retention` and `self_monitoring.retention_check_interval`
+keys before starting. Keep old flat files and the former YAML for
+[rollback](agent.md#upgrade-and-rollback). These files still consume space
+outside the new agent budget. The dashboard requires no YAML change.

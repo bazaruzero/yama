@@ -14,6 +14,39 @@ import (
 	"github.com/bazaruzero/yama/internal/store"
 )
 
+type cancelPointWriter struct {
+	*store.ScopedStore
+	cancel context.CancelFunc
+}
+
+func (s cancelPointWriter) WriteGroupCount(ctx context.Context, group store.Group) (int, error) {
+	s.cancel()
+	return s.ScopedStore.WriteGroupCount(ctx, group)
+}
+
+func TestCanceledPointComparison(t *testing.T) {
+	for _, typ := range []config.MetricType{config.MetricTypeGauge, config.MetricTypeMulti} {
+		t.Run(string(typ), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			st := cancelPointWriter{newDynamicCollectionStore(t), cancel}
+			q := &fakeQuerier{value: 1, rowResult: map[string]float64{"a": 1}}
+			m := metric("state", typ)
+			m.ChangesOnly = true
+			name := m.Name
+			if typ == config.MetricTypeMulti {
+				m.Columns = map[string]config.MetricType{"a": "gauge"}
+				name += ".a"
+			}
+			result := NewCollector(q, st, time.Second).collect(ctx, m, time.Unix(1, 0))
+			_, found, err := st.Latest(name)
+			if !errors.Is(result.err, context.Canceled) || result.stored != 0 || err != nil || found {
+				t.Errorf("canceled write: result=%+v found=%v err=%v", result, found, err)
+			}
+		})
+	}
+}
+
 func TestChangesOnlyScalar(t *testing.T) {
 	st := newDynamicCollectionStore(t)
 	start := time.Unix(100, 0).UTC()
@@ -114,8 +147,14 @@ func (q *textQuery) QueryText(ctx context.Context, sql string) (string, error) {
 	return q.text, q.err
 }
 
+type changeTestWriter interface {
+	store.Store
+	changeWriter
+	Latest(string) (store.Point, bool, error)
+}
+
 type failingChangeStore struct {
-	*store.ScopedStore
+	changeTestWriter
 	err error
 }
 
@@ -123,11 +162,11 @@ func (st *failingChangeStore) WriteIfChanged(p store.Point) error {
 	if st.err != nil {
 		return st.err
 	}
-	return st.ScopedStore.WriteIfChanged(p)
+	return st.changeTestWriter.WriteIfChanged(p)
 }
 
 func TestTextChangesOnlyRecoveryAndRetry(t *testing.T) {
-	st := &failingChangeStore{ScopedStore: newDynamicCollectionStore(t)}
+	st := &failingChangeStore{changeTestWriter: newDynamicCollectionStore(t)}
 	q := &textQuery{fakeQuerier: &fakeQuerier{}}
 	c := NewCollector(q, st, time.Second)
 	m := metric("state", config.MetricTypeText)

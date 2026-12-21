@@ -104,14 +104,32 @@ func makeValueAxis(low, high float64, compact, fit, threeDecimals bool) valueAxi
 	return valueAxis{ticks: ticks, full: full, captions: captions, left: left, y: y}
 }
 
-func writeChartStart(b *strings.Builder, from, to time.Time, left float64, compact bool, family string, averaged bool) {
+func intervalAggregation(reduced bool, mode string) string {
+	if !reduced {
+		return ""
+	}
+	if mode == "max" || mode == "sum" {
+		return mode
+	}
+	return "mean"
+}
+
+func writeChartStart(b *strings.Builder, from, to time.Time, left float64, compact bool, family, aggregation string) {
 	label := "Metric chart, UTC"
-	if averaged {
+	switch aggregation {
+	case "max":
+		label = "Metric chart, interval maxima, UTC"
+	case "sum":
+		label = "Metric chart, interval sums, UTC"
+	case "mean":
 		label = "Metric chart, interval means, UTC"
 	}
 	fmt.Fprintf(b, `<svg class="chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="%s" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g" data-compact="%t"`, width, height, label, utcTimestamp(from), utcTimestamp(to), left, plotRight, padTop, plotBottom, compact)
-	if averaged {
+	if aggregation != "" {
 		b.WriteString(` data-resolution="interval"`)
+		if aggregation != "mean" {
+			fmt.Fprintf(b, ` data-aggregation="%s"`, aggregation)
+		}
 	}
 	if family != "" {
 		b.WriteByte(' ')

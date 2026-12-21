@@ -43,7 +43,7 @@ collector:
 sql_dir: "./sql"
 
 storage:
-  data_dir: "./data_uat"
+  data_dir: "./data"   # housekeeping defaults apply independently to yama-agent-uat
 
 api:
   listen: ":19261"

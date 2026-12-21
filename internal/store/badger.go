@@ -21,6 +21,7 @@ type BadgerStore struct {
 	db             *badger.DB
 	registrationMu sync.Mutex
 	logical        logicalUsage
+	segments       *Segments
 }
 
 var _ Store = (*BadgerStore)(nil)

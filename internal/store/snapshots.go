@@ -66,6 +66,13 @@ func (s *ScopedStore) stageSnapshot(txn *writeTxn, family string, snapshot dynam
 	nameKey := scopedRecordKey(prefix, dynamicFamilyNameKind)
 	recordPrefix := append(prefix, dynamicSnapshotKind)
 	key := pointKey(recordPrefix, snapshot.Timestamp, signedTimeMask)
+	if txn.segments != nil {
+		skip, err := txn.skipSnapshot(family, recordPrefix, snapshot, value, changesOnly)
+		if err != nil || skip {
+			return err
+		}
+		changesOnly = false
+	}
 	err = verifyMetricName(txn.Txn, nameKey, family)
 	if errors.Is(err, badger.ErrKeyNotFound) {
 		if hasSnapshotRecords(txn.Txn, recordPrefix) {

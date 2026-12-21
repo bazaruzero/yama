@@ -339,7 +339,7 @@ When the agent cannot be reached, the system SHALL keep serving the dashboard an
 - **THEN** panels resume showing current data and the indication clears without restarting or reloading an already established view
 
 ### Requirement: Chart presentation and inspection
-Named-series graphs in standard mode and dynamic family graphs configured for lines SHALL render smooth lines with translucent gradient fills. Each fill SHALL follow its series' line within each continuous run. Charts SHALL use rounded value ticks and a horizontal grid. Legend chips SHALL retain each series' identity and color. In raw mode a pointer over the plot SHALL reveal the nearest plotted sample timestamp with a crosshair and list the visible readings recorded at that exact timestamp. In interval mode inspection SHALL identify the interval under the pointer, label each displayed value as its series' mean and show the interval's start and end in browser-local time with UTC fallback. The accessible description SHALL distinguish an interval mean from a raw timestamp and reading. An empty interval SHALL offer no observed values. The chart SHALL highlight the matching legend entries. A single reading SHALL use the existing series and value format. Readings SHALL remain accessible to assistive technology.
+Named-series graphs in standard mode and dynamic family graphs configured for lines SHALL render smooth lines with translucent gradient fills. Dashed size guides in Badger Disk Usage SHALL have no area fill. Each fill SHALL follow its series' line within each continuous run. Charts SHALL use rounded value ticks and a horizontal grid. Legend chips SHALL retain each series' identity and color. In raw mode a pointer over the plot SHALL reveal the nearest plotted sample timestamp with a crosshair and list the visible readings recorded at that exact timestamp. In interval mode inspection SHALL identify the interval under the pointer, label each displayed value with the series' interval statistic (mean by default, max for Housekeeping Duration and sum for Housekeeping Space Reclaimed) and show the interval's start and end in browser-local time with UTC fallback. The accessible description SHALL distinguish an interval statistic from a raw timestamp and reading. An empty interval SHALL offer no observed values. The chart SHALL highlight the matching legend entries. A single reading SHALL use the existing series and value format. Readings SHALL remain accessible to assistive technology.
 
 On the dashboard and standalone chart, hovering over an inspectable sample or interval SHALL show a horizontal guide across the plotting area at the pointer's actual height. The guide SHALL match the vertical guide's color, stroke width and dash pattern. The vertical guide SHALL align with the sample timestamp or interval midpoint. Both guides SHALL end at the plot boundaries and clear when the pointer leaves plot inspection, enters an empty interval or begins drag zoom. Both guides SHALL use the current plot geometry after resize, refresh and redraw. The guides SHALL allow the existing inspection of readings and configured thresholds.
 
@@ -484,9 +484,9 @@ The global range selector SHALL display a clock and the selected preset duration
 - **AND** the entry remains available in the same position after Apply and preset changes, and panel range selectors retain their existing options
 
 ### Requirement: Dense and long-range chart display
-For every dashboard or standalone time-series panel the web frontend SHALL choose raw or averaged detail automatically for the effective inclusive bounds and current visibility. This SHALL apply to named lines, single and adjacent columns, named stacked columns, named stacked areas, dynamic lines, dynamic stacked areas and dynamic stacked columns. The raw limits SHALL be 3,000 distinct time positions and 48,000 observed values per panel. Named series SHALL share the union of visible sample times. Dynamic series SHALL share the source snapshot times, including successful empty snapshots. Each present visible value, including zero, counts once. Hidden values and absent readings SHALL consume no value slots.
+For every dashboard or standalone time-series panel the web frontend SHALL choose raw or interval detail automatically for the effective inclusive bounds and current visibility. This SHALL apply to named lines, single and adjacent columns, named stacked columns, named stacked areas, dynamic lines, dynamic stacked areas and dynamic stacked columns. The raw limits SHALL be 3,000 distinct time positions and 48,000 observed values per panel. Named series SHALL share the union of visible sample times. Dynamic series SHALL share the source snapshot times, including successful empty snapshots. Each present visible value, including zero, counts once. Hidden values and absent readings SHALL consume no value slots.
 
-A nonempty valid range within both inclusive limits SHALL retain every original value at its recorded time. Crossing either limit SHALL use interval means within both limits. Stacked areas MAY smooth the displayed profile at that resolution as defined below. The chart type, series identities, colors, order or dynamic ranking, threshold lines and opacity settings SHALL apply at both resolutions. The axis SHALL fit the displayed values or visible stack totals with the usual baseline, headroom and thresholds. Range legends SHALL use original observations over the effective window. Windows of twelve hours or longer SHALL include the local calendar date on axis labels. A range with more than 48,000 distinct visible identities with readings, even after combining all times, SHALL offer a selection-size message and usable series controls.
+A nonempty valid range within both inclusive limits SHALL retain every original value at its recorded time. Crossing either limit SHALL use interval means within both limits except for Housekeeping Duration and Housekeeping Space Reclaimed, which preserve maxima and sums respectively. Stacked areas MAY smooth the displayed profile at that resolution as defined below. The chart type, series identities, colors, order or dynamic ranking, threshold lines and opacity settings SHALL apply at both resolutions. The axis SHALL fit the displayed values or visible stack totals with the usual baseline, headroom and thresholds. Range legends SHALL use original observations over the effective window. Windows of twelve hours or longer SHALL include the local calendar date on axis labels. A range with more than 48,000 distinct visible identities with readings, even after combining all times, SHALL offer a selection-size message and usable series controls.
 
 #### Scenario: The original three-hour wait chart fits
 
@@ -495,14 +495,14 @@ A nonempty valid range within both inclusive limits SHALL retain every original 
 
 #### Scenario: Full day of second-resolution readings
 
-- **WHEN** a viewer selects a full day containing 86,400 readings on a named line
+- **WHEN** a viewer selects a full day containing 86,400 readings on an ordinary named line
 - **THEN** the line plots interval means across the day within both limits with date-aware ticks and interval inspection, and its range legend uses all original readings
 
 #### Scenario: Exact limits and the first extra timestamp
 
 - **WHEN** 16 visible series each have one reading at the same 3,000 timestamps
 - **THEN** all 48,000 readings are drawn raw
-- **AND** a single visible series with 3,001 distinct timestamps selects interval means even though it contains only 3,001 values
+- **AND** a single ordinary visible series with 3,001 distinct timestamps selects interval means even though it contains only 3,001 values
 
 #### Scenario: First extra value at an existing time
 
@@ -518,7 +518,7 @@ A nonempty valid range within both inclusive limits SHALL retain every original 
 ### Requirement: Interval means on time-series charts
 In interval mode the web frontend SHALL divide the selected period into consecutive equal-duration intervals shared by all visible series, with a final interval clipped to the selection. It SHALL choose a width that fits both the time-position and plotted-value limits, and widen it when needed. On fixed bounds the same input SHALL produce the same intervals. Every original observation SHALL contribute to exactly one interval. An observation on an internal boundary SHALL belong to the following interval and one at the inclusive selection end SHALL belong to the last interval.
 
-For each series or category the base interval value SHALL be the arithmetic mean of its own recorded values in that interval, including measured zeros. Missing series or snapshots SHALL NOT insert a zero or disqualify observations from their peers. A rate graph SHALL average valid calculated rates. Other counter graphs SHALL average cumulative readings in their original displayed unit. The data marks and inspection SHALL use those per-series means and interval bounds alongside configured threshold inspection, subject to the stacked area display filter. Each occupied interval SHALL have one base line, column or stack value per observed visible series. A wholly unobserved interval SHALL remain a gap. Lines SHALL NOT interpolate across missing series intervals. Areas SHALL join adjacent occupied interval centers linearly. In the base profile a missing layer SHALL taper to zero thickness without adding a reading. A stack SHALL NOT bridge a wholly unobserved interval. Range statistics SHALL weight original observations independently of interval sizes and sample counts.
+For each series or category the base interval value SHALL be the arithmetic mean of its own recorded values in that interval, including measured zeros, except that Housekeeping Duration SHALL use the maximum and Housekeeping Space Reclaimed SHALL sum observed reductions for each reason. Missing series or snapshots SHALL NOT insert a zero or disqualify observations from their peers. A rate graph SHALL average valid calculated rates. Other counter graphs SHALL average cumulative readings in their original displayed unit. The data marks and inspection SHALL use those per-series values and interval bounds alongside configured threshold inspection, subject to the stacked area display filter. Each occupied interval SHALL have one base line, column or stack value per observed visible series. A wholly unobserved interval SHALL remain a gap. Lines SHALL NOT interpolate across missing series intervals. Areas SHALL join adjacent occupied interval centers linearly. In the base profile a missing layer SHALL taper to zero thickness without adding a reading. A stack SHALL NOT bridge a wholly unobserved interval. Range statistics SHALL weight original observations independently of interval sizes and sample counts.
 
 #### Scenario: Six hours of five-second collection
 
@@ -547,6 +547,12 @@ For each series or category the base interval value SHALL be the arithmetic mean
 - **WHEN** the initial grid fits the time-position limit and contains more than 48,000 occupied series-interval pairs
 - **THEN** wider common intervals reduce the plotted values to at most 48,000, and the resulting means reflect original sample counts across merged intervals
 
+#### Scenario: Summarize housekeeping events
+
+- **WHEN** an interval includes checks lasting 2 and 6 ms and recorded reductions of 2 and 6 MiB for age
+- **THEN** show and identify a maximum of 6 ms and a sum of 8 MiB in interval inspection and accessible labels
+- **AND** retain the original sample statistics in the legend
+
 ### Requirement: Visible data freshness
 The dashboard SHALL derive the local update timestamp from the oldest last success among displayed panels, excluding collapsed categories. With no displayed panels it SHALL show no successful time. Opening a cached result SHALL preserve its original timestamp. Failed requests SHALL NOT advance the last successful update indicator.
 
@@ -555,9 +561,9 @@ The dashboard SHALL derive the local update timestamp from the oldest last succe
 - **THEN** the last successful timestamp stays visible
 
 ### Requirement: Panel-local drag zoom
-A desktop mouse drag starting inside a chart plot SHALL select a fixed sub-period. On the dashboard it SHALL initiate shared zoom. On a standalone chart it SHALL remain local to that chart. Each displayed chart SHALL independently reuse loaded original samples without a request when every visible series has explicit complete coverage of the selected inclusive period. Completeness SHALL identify the interval for which all original samples were loaded; the first and last sample timestamps alone SHALL NOT establish it. Averaged intervals SHALL NOT establish original coverage. If any visible series lacks verified complete originals for the selected bounds, including when only interval means are available, the panel SHALL fetch the exact inclusive period through the existing frontend path.
+A desktop mouse drag starting inside a chart plot SHALL select a fixed sub-period. On the dashboard it SHALL initiate shared zoom. On a standalone chart it SHALL remain local to that chart. Each displayed chart SHALL independently reuse loaded original samples without a request when every visible series has explicit complete coverage of the selected inclusive period. Completeness SHALL identify the interval for which all original samples were loaded; the first and last sample timestamps alone SHALL NOT establish it. Summarized intervals SHALL NOT establish original coverage. If any visible series lacks verified complete originals for the selected bounds, including when only interval summaries are available, the panel SHALL fetch the exact inclusive period through the existing frontend path.
 
-Each local or fetched zoom SHALL re-evaluate both drawing limits on the original data in its own selected bounds. A selection within both limits SHALL use raw timestamp and value inspection. A still-dense selection SHALL compute means from its own original observations at the appropriate interval width. The scale SHALL fit the displayed values and the legend SHALL use original measurements. A completely covered period with zero readings SHALL show the usual no-data state without fetching. A local redraw SHALL preserve the last successful fetch timestamp. Reset SHALL restore the original range and fetch it unless a dynamic panel can restore a fixed period from complete verified original coverage. Manual and automatic refresh SHALL continue retrieving data for the currently selected bounds.
+Each local or fetched zoom SHALL re-evaluate both drawing limits on the original data in its own selected bounds. A selection within both limits SHALL use raw timestamp and value inspection. A still-dense selection SHALL compute the applicable means, maxima or sums from its own original observations at the appropriate interval width. The scale SHALL fit the displayed values and the legend SHALL use original measurements. A completely covered period with zero readings SHALL show the usual no-data state without fetching. A local redraw SHALL preserve the last successful fetch timestamp. Reset SHALL restore the original range and fetch it unless a dynamic panel can restore a fixed period from complete verified original coverage. Manual and automatic refresh SHALL continue retrieving data for the currently selected bounds.
 
 While a drag is active the selection SHALL extend from its fixed starting point to the current horizontal pointer position, limited to the left and right edges of the plot. Vertical movement SHALL have no effect. The endpoint SHALL follow the pointer again as soon as its horizontal position returns within the plot. Releasing the mouse button anywhere during a valid drag SHALL apply the indicated period once. A release beyond an edge SHALL use the exact start or end of the displayed time range.
 
@@ -573,7 +579,7 @@ The selected bounds SHALL persist in the URL and browser history. The underlying
 - **AND** the selected bounds create one history entry while underlying range preferences and series selections remain intact
 
 #### Scenario: Incomplete visible series
-- **WHEN** any visible series offers only interval means or has partial, unknown, missing or invalid original coverage for the selection
+- **WHEN** any visible series offers only interval summaries or has partial, unknown, missing or invalid original coverage for the selection
 - **THEN** the panel fetches the selected period instead of inventing missing observations or mixing local and fetched series
 
 #### Scenario: Covered empty period
@@ -626,8 +632,13 @@ The selected bounds SHALL persist in the URL and browser history. The underlying
 #### Scenario: Wide, narrower and raw on the same graph
 
 - **WHEN** an operator with refresh Off selects successively smaller periods of a dense chart, then resets it
-- **THEN** each still-dense selection uses interval means, the first selection within both limits shows every original timestamp and value, and Reset fetches the prior range at its own resolution
+- **THEN** each still-dense selection uses interval summaries, the first selection within both limits shows every original timestamp and value, and Reset fetches the prior range at its own resolution
 - **AND** selection, source, chart type and paused polling are preserved on the dashboard and in the standalone view
+
+#### Scenario: Zoom with disk guides
+
+- **WHEN** the browser has complete original Badger Disk Usage readings and size guides for a narrower selection
+- **THEN** zoom locally and preserve the dashed lines, series colors and gaps between launches
 
 ### Requirement: Series visibility selection
 On panels configured with multiple named metric series, a plain legend-chip click SHALL isolate that series, and Ctrl or Cmd click SHALL toggle its visibility. Clicking the sole visible series SHALL restore all series. Hidden series SHALL remain as dimmed readable controls. Selection SHALL persist in the URL across refresh, sharing, history and zoom. Invalid selection SHALL show all series.
@@ -1838,13 +1849,18 @@ An enabled agent SHALL offer an icon link to /agents/{id}/self-monitoring with a
 - **WHEN** a check returns an enabled header, a disabled header, fails, or returns no header
 - **THEN** the directory respectively offers View, Disabled, Unavailable or Unsupported without an extra agent call
 
+#### Scenario: Live housekeeping
+- **WHEN** a user views an agent with housekeeping status
+- **THEN** show enabled state, last check and cleanup times, reason, space reclaimed, removed segment count, duration and last safe error independent of the selected chart period
+- **AND** missing status on earlier agents leaves the rest of the overview usable
+
 #### Scenario: Inspect a running agent
 - **WHEN** the page opens
 - **THEN** it shows identity, version, commit, PID, start time, uptime, configured jobs, sampling interval, last success, connection and retry details, and a collapsible table of current failed jobs
-- **AND** all eight categories are closed and no chart history is loaded
+- **AND** all nine categories are closed and no chart history is loaded
 
 ### Requirement: Fixed self-monitoring charts
-The page SHALL provide exactly 30 charts in eight categories with English descriptions covering sources, units, calculations, relationships and limitations. Preserve normal dashboard controls, default range and refresh, standalone charts, visibility, legend and zoom. Only open categories request history. Indicate unavailable measurements and plot launch markers with local time and build identity and PostgreSQL outage bands.
+The page SHALL provide exactly 34 charts in nine categories with English descriptions covering sources, units, calculations, relationships and limitations. Preserve normal dashboard controls, default range and refresh, standalone charts, visibility, legend and zoom. Only open categories request history. Indicate unavailable measurements and plot launch markers with local time and build identity and PostgreSQL outage bands.
 
 #### Scenario: Inspect resources
 - **WHEN** resource categories open
@@ -1860,12 +1876,18 @@ The page SHALL provide exactly 30 charts in eight categories with English descri
 
 #### Scenario: Investigate capacity
 - **WHEN** Storage and Runtime Diagnostics open
-- **THEN** Badger Disk Usage shows allocated SST, Value log, Memtable WAL, Other and Total
+- **THEN** Badger Disk Usage shows allocated SST, Value log, Memtable WAL, Other and Total plus dashed Retention limit and Cleanup target guides for the effective size policy
 - **AND** Badger Storage Growth shows net change per hour after one hour of measurements in the current run
 - **AND** Badger Logical Size by Source separately plots self-monitoring, each recorded PostgreSQL target labeled by host, port and database, and any unassigned legacy data, with automatic byte units and an explanation of the difference from disk usage
 - **AND** Filesystem Space shows volume total, used and available and Filesystem Utilization shows percent used with 80% and 90% thresholds
 - **AND** each description explains the scope, units, calculation and how to interpret the readings
 - **AND** runtime shows goroutines and OS threads, automatic and forced GC rates, pause time per second, context switches, page faults and open descriptors with soft limit
+
+#### Scenario: Inspect housekeeping
+- **WHEN** the Housekeeping category opens
+- **THEN** Housekeeping Duration shows Check and Rotation in time units, Housekeeping Space Reclaimed shows grouped Age, Size and Age and size columns in byte units, Badger Segments shows Active, Closed and Pending removal, and Badger Retention Depth compares Configured retention and Available history in days
+- **AND** when reducing plot detail, take the maximum duration and sum reclaimed values for each displayed interval
+- **AND** keep launch and outage context, unit selection, zoom, filters and correct no-data states and preserve original disk measurements on older agents
 
 ### Requirement: Readable self-monitoring units
 The dashboard SHALL choose one shared display unit per size, byte-rate or duration graph using the largest absolute visible sample inside the selected period. Use binary byte units and decimal time units, preserving rate denominators. Apply the same scale to the axis, legend, tooltips, standalone charts and zoom. Leave other panels and stored values unchanged.

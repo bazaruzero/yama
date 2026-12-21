@@ -132,7 +132,9 @@
           continue;
         }
         const intervals = chart.dataset.resolution === "interval";
-        chart.setAttribute("aria-label", "Metric chart, " + (intervals ? "interval means, " : "") + zone +
+        const aggregation = chart.dataset.aggregation || "mean";
+        const detail = aggregation === "max" ? "maxima" : aggregation === "sum" ? "sums" : "means";
+        chart.setAttribute("aria-label", "Metric chart, " + (intervals ? "interval " + detail + ", " : "") + zone +
           " time axis." + (intervals ? "" : " Sample descriptions in UTC."));
         if (intervals && !localizedIntervals.has(chart)) {
           const labels = new Map(Array.from(root.querySelectorAll(".legend-chip[data-series]"),
@@ -141,7 +143,7 @@
           for (const hit of chart.querySelectorAll("rect.hit[data-interval-start]")) {
             const {series, value, intervalStart, intervalEnd} = hit.dataset;
             if (!descriptions.has(intervalStart)) descriptions.set(intervalStart, intervalTime(intervalStart, intervalEnd));
-            hit.setAttribute("aria-label", (labels.get(series) || series) + " mean " + value + ", " + descriptions.get(intervalStart));
+            hit.setAttribute("aria-label", (labels.get(series) || series) + " " + aggregation + " " + value + ", " + descriptions.get(intervalStart));
           }
           localizedIntervals.add(chart);
         }
@@ -237,7 +239,8 @@
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
       const value = inspectionValue(sample, rate);
-      row.textContent = label + " · " + (intervalStart ? "mean " : "") + value + (unit ? " " + unit : "");
+      const summary = intervalStart ? (chart.dataset.aggregation || "mean") + " " : "";
+      row.textContent = label + " · " + summary + value + (unit ? " " + unit : "");
       rows.append(row);
     }
     for (const chip of panel.querySelectorAll(".legend-chip[data-series]")) {
