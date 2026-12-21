@@ -62,7 +62,7 @@ func (v *segmentView) readUsageHistory(ctx context.Context, from, to time.Time, 
 		return err
 	}
 	for id := range h.Series {
-		if id == selfmon.SelfStorage || id == selfmon.UnassignedStorage {
+		if id == selfmon.SelfStorage || id == selfmon.OSStorage || id == selfmon.UnassignedStorage {
 			continue
 		}
 		if err := ctx.Err(); err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/bazaruzero/yama/internal/source"
@@ -14,6 +15,7 @@ type sourceView struct {
 	ID, Endpoint    string
 	Follow, Blocked bool
 	Banner          bannerView
+	Host            *hostView
 	requestedID     string
 }
 
@@ -26,12 +28,17 @@ type bannerView struct {
 func (s *Server) loadDashboardSource(r *http.Request, q url.Values, focused *panelView) sourceView {
 	expected, pinned, err := source.ParseSelector(r.URL.RawQuery)
 	view := sourceView{Follow: !pinned, Endpoint: "Unavailable", requestedID: expected}
+	// Parse host pins even if discovery fails. Recovery must not turn a
+	// malformed or repeated selector into an unpinned OS view.
+	if s.hasOS && (focused == nil || focused.Graph.OS) {
+		view.Host = dashboardHost(r.URL, agent.OSState{State: "unavailable"})
+	}
 	if err != nil {
 		view.Blocked = true
 		view.Banner.SourceError = "Invalid metrics source selection."
 	} else {
-		for range 2 {
-			desc, err := s.discoverSource(r.Context())
+		for attempt := range 2 {
+			desc, os, err := s.discoverSource(r.Context())
 			if err != nil {
 				break
 			}
@@ -40,16 +47,37 @@ func (s *Server) loadDashboardSource(r *http.Request, q url.Values, focused *pan
 				view.Banner.SourceError = "The selected metrics source does not match the agent’s current source."
 				break
 			}
-			if focused != nil {
+			if view.Host != nil {
+				previous := view.Host
+				view.Host = dashboardHost(r.URL, os)
+				view.Host.Changed = attempt > 0 && view.Host.Follow && previous.ID != view.Host.ID
+			}
+			if focused != nil && view.Host != nil {
+				focused.HostID = view.Host.ID
+				focused.Message = view.Host.Message
+			}
+			switch {
+			case focused == nil:
+				view.Banner.BackendDown = s.conn.failed(desc.ID)
+			case focused.Message != "":
+				focused.State = stateDynamicUnavailable
+				focused.from, focused.to = focused.selected.bounds(s.now().UTC())
+			default:
 				panel, conflict := s.fetchPanel(r.Context(), *focused, q, desc.ID)
 				if conflict != nil {
 					continue
 				}
+				if panel.hostConflict != nil {
+					if attempt == 0 {
+						continue
+					}
+					view.Host = dashboardHost(r.URL, panel.hostConflict.Current)
+				}
 				*focused = panel
-				view.Banner.BackendDown = panel.State == stateError
-				s.conn.set(r.Context(), desc.ID, !view.Banner.BackendDown)
-			} else {
-				view.Banner.BackendDown = s.conn.failed(desc.ID)
+				if !panel.Graph.OS {
+					view.Banner.BackendDown = panel.State == stateError
+					s.conn.set(r.Context(), desc.ID, !view.Banner.BackendDown)
+				}
 			}
 			view.ID = desc.ID
 			view.Endpoint = agent.FormatEndpoint(desc.Host, desc.Port) + "/" + desc.Database
@@ -58,7 +86,7 @@ func (s *Server) loadDashboardSource(r *http.Request, q url.Values, focused *pan
 		}
 	}
 	if view.Blocked {
-		view.Banner.UseCurrentSourceURL = useCurrentSourceURL(r.URL)
+		view.Banner.UseCurrentSourceURL = withoutSelection(r.URL, "source", "source-changed")
 	} else {
 		view.Banner.SourceUnavailable = true
 	}
@@ -69,14 +97,14 @@ func (s *Server) loadDashboardSource(r *http.Request, q url.Values, focused *pan
 	return view
 }
 
-// useCurrentSourceURL preserves all other query fields verbatim, including
+// withoutSelection preserves all other query fields verbatim, including
 // repeated parameters and escaped values used by the view controls.
-func useCurrentSourceURL(requestURL *url.URL) string {
+func withoutSelection(requestURL *url.URL, keys ...string) string {
 	var kept []string
 	for field := range strings.SplitSeq(requestURL.RawQuery, "&") {
 		key, _, _ := strings.Cut(field, "=")
 		decoded, _ := url.QueryUnescape(key)
-		if decoded != "source" && decoded != "source-changed" {
+		if !slices.Contains(keys, decoded) {
 			kept = append(kept, field)
 		}
 	}
@@ -84,11 +112,18 @@ func useCurrentSourceURL(requestURL *url.URL) string {
 	return target.RequestURI()
 }
 
-func (s *Server) discoverSource(ctx context.Context) (source.Descriptor, error) {
+func (s *Server) discoverSource(ctx context.Context) (source.Descriptor, agent.OSState, error) {
 	finish := s.observe(ctx, "source", "", "")
-	desc, err := s.client.CurrentSource(ctx)
+	var desc source.Descriptor
+	var os agent.OSState
+	var err error
+	if s.hasOS {
+		desc, os, err = s.client.SourceWithOS(ctx)
+	} else {
+		desc, err = s.client.CurrentSource(ctx)
+	}
 	finish(err)
-	return desc, err
+	return desc, os, err
 }
 
 // fragmentSource handles discovery for the banner and for any document that
@@ -102,7 +137,7 @@ func (s *Server) fragmentSource(w http.ResponseWriter, r *http.Request, banner b
 	if bound && !banner {
 		return id, true
 	}
-	desc, err := s.discoverSource(r.Context())
+	desc, os, err := s.discoverSource(r.Context())
 	if err != nil {
 		status := http.StatusServiceUnavailable
 		if bound {
@@ -116,6 +151,9 @@ func (s *Server) fragmentSource(w http.ResponseWriter, r *http.Request, banner b
 	if desc.ID != id {
 		writeSourceConflict(w, desc.ID)
 		return "", false
+	}
+	if banner && s.hasOS {
+		setHostHeaders(w, os)
 	}
 	return id, true
 }

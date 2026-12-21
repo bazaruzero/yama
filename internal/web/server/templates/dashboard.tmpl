@@ -28,7 +28,7 @@
       </filter>
     </defs>
   </svg>
-  <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}" data-prefix="{{.Prefix}}"{{if .ZoomFrom}} data-zoom-from="{{.ZoomFrom}}" data-zoom-to="{{.ZoomTo}}"{{end}}>
+  <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}" {{with .Source.Host}}data-host-id="{{.ID}}" data-host-state="{{.State}}" data-follow-host="{{.Follow}}"{{if .UseCurrentURL}} data-host-blocked="true"{{end}} {{end}}data-prefix="{{.Prefix}}"{{if .ZoomFrom}} data-zoom-from="{{.ZoomFrom}}" data-zoom-to="{{.ZoomTo}}"{{end}}>
   {{$initialUpdate := "Awaiting data"}}
   {{if and .Categories (not .Ungrouped)}}{{$initialUpdate = "—"}}{{end}}
   <header class="dashboard-header">
@@ -120,6 +120,12 @@
     <div id="absolute-feedback" role="status"></div>
   </form>
   <div id="banner" hx-get="{{.Prefix}}/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
+  {{with .Source.Host}}
+  <div id="host-notice" role="status">
+    {{if .UseCurrentURL}}<div class="banner-down">{{.Message}} <a {{localHref .UseCurrentURL}}>Use current host</a></div>
+    {{else if .Changed}}<div class="banner-notice">OS host changed</div>{{end}}
+  </div>
+  {{end}}
   {{with .SingleChart}}
   <main class="grid grid-single-chart">
     {{template "panel" .}}
@@ -181,7 +187,7 @@
 </html>
 
 {{define "panel"}}
-    <section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.Table}} data-table{{end}}{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.FamilyLines}} data-family-lines{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}{{with .Graph.Transparency}} data-plot-opacity="{{.}}" style="--plot-opacity:calc({{.}} / 100)"{{end}}{{if .Graph.StackedArea}} data-stacked-area{{end}}{{with .Graph.SmoothingPx}} data-smoothing-px="{{.}}"{{end}}{{if eq .Graph.SmoothingMissing "zero"}} data-smoothing-missing="zero"{{end}}>
+    <section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.OS}} data-os{{end}}{{if .Graph.Table}} data-table{{end}}{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.FamilyLines}} data-family-lines{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}{{with .Graph.Transparency}} data-plot-opacity="{{.}}" style="--plot-opacity:calc({{.}} / 100)"{{end}}{{if .Graph.StackedArea}} data-stacked-area{{end}}{{with .Graph.SmoothingPx}} data-smoothing-px="{{.}}"{{end}}{{if eq .Graph.SmoothingMissing "zero"}} data-smoothing-missing="zero"{{end}}>
       <header class="panel-header">
         <div class="panel-title">
           <h2>{{.Graph.Name}}</h2>

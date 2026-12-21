@@ -27,6 +27,8 @@ type stackCategory struct {
 	visible                   bool
 	mean                      valueMean
 	min, max                  float64
+	lastSeen                  time.Time
+	gaps                      []plotInterval
 }
 
 type familyGroup struct {
@@ -61,6 +63,7 @@ type DynamicPlot struct {
 	readings    []plotReading[*stackCategory]
 	latest      []dynamic.Observation
 	baseType    dynamic.ValueType
+	previous    time.Time
 
 	seen, selected, mixed, negative, overflow bool
 	originals                                 []dynamic.Snapshot
@@ -129,11 +132,18 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 		category.min = math.Min(category.min, observation.Value)
 		category.max = math.Max(category.max, observation.Value)
 		if category.visible {
+			if p.opts.Sparse {
+				if !category.lastSeen.IsZero() && !category.lastSeen.Equal(p.previous) {
+					category.gaps = append(category.gaps, plotInterval{from: category.lastSeen, to: snapshot.Timestamp})
+				}
+				category.lastSeen = snapshot.Timestamp
+			}
 			p.negative = p.negative || !p.opts.FamilyLines && observation.Value < 0
 			p.readings = append(p.readings, plotReading[*stackCategory]{key: category, value: observation.Value})
 		}
 	}
 	p.selected = p.selected || len(p.readings) != 0
+	p.previous = snapshot.Timestamp
 	p.orderReadings(p.readings)
 	if !p.opts.FamilyLines {
 		p.overflow = p.overflow || !finiteStackTotal(p.readings)
@@ -147,7 +157,7 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 
 	if p.originals != nil {
 		p.observed += len(snapshot.Observations)
-		if len(p.originals) == maxPlotTimes || p.observed > maxPlotValues || len(p.categories) > dynamic.MaxCategories {
+		if len(p.originals) == maxPlotTimes || p.observed > maxPlotValues || len(p.categories) > dynamic.MaxCategories || len(snapshot.Observations) > dynamic.MaxRows {
 			p.originals = nil
 		} else {
 			p.originals = append(p.originals, snapshot)
@@ -197,7 +207,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		}
 	}
 	stacks, earliest, high := p.prepareColors(ctx, palette, sourceID, frames)
-	view.Legend = stackedLegend(ctx, p.ordered, p.latest)
+	view.Legend = stackedLegend(ctx, p.ordered, p.latest, p.opts.Sparse || p.opts.UnitScale != nil)
 	if ctx.Err() != nil {
 		return View{}
 	}
@@ -350,7 +360,11 @@ func FamilyDataAttributes(family string) string {
 		`" data-family-identity="` + escapedIdentity(string(exact)) + `"`
 }
 
-func stackedLegend(ctx context.Context, categories []*stackCategory, latest []dynamic.Observation) string {
+func stackedLegend(ctx context.Context, categories []*stackCategory, latest []dynamic.Observation, scaled bool) string {
+	format, mean := decimalValue, formatTwoDecimals
+	if scaled {
+		format, mean = formatScaled, formatScaled
+	}
 	current := make(map[string]float64, len(latest))
 	for _, observation := range latest {
 		current[observation.Key] = observation.Value
@@ -364,16 +378,17 @@ func stackedLegend(ctx context.Context, categories []*stackCategory, latest []dy
 		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span>`,
 			category.escapedName, i, category.color, category.escapedName, category.visible, category.escapedLabel)
 		if value, found := current[category.key]; found {
-			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, decimalValue(value))
+			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, format(value))
 		}
 		fmt.Fprintf(&b, ` <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
-			decimalValue(category.min), decimalValue(category.max), formatTwoDecimals(category.mean.average()))
+			format(category.min), format(category.max), mean(category.mean.average()))
 	}
 	b.WriteString(`</ul>`)
 	return b.String()
 }
 
 type stackedCoverage struct {
+	UnitScale      *UnitScale         `json:"unitScale,omitempty"`
 	Version        int                `json:"version"`
 	SourceID       string             `json:"sourceId"`
 	Panel          string             `json:"panel"`
@@ -402,7 +417,8 @@ func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic
 		return nil, nil
 	}
 	coverage := stackedCoverage{
-		Version: 1, SourceID: sourceID, Panel: opts.Panel, Family: family,
+		UnitScale: opts.UnitScale,
+		Version:   1, SourceID: sourceID, Panel: opts.Panel, Family: family,
 		From: opts.From.UTC(), To: opts.To.UTC(), Snapshots: make([]dynamic.Snapshot, 0, len(snapshots)),
 	}
 	observations := 0

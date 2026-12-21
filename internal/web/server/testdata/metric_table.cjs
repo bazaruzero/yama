@@ -1,12 +1,6 @@
 const assert = require('node:assert/strict');
-const {spawn} = require('node:child_process');
-const {once} = require('node:events');
-const {mkdtemp, rmdir, unlink, writeFile} = require('node:fs/promises');
-const http = require('node:http');
-const {tmpdir} = require('node:os');
-const path = require('node:path');
+const {launch} = require('./web_fixture.cjs');
 const {before, beforeEach, test} = require('node:test');
-const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const {dragChart} = require('./dashboard_fixture.cjs');
 const {descriptor, fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
@@ -35,7 +29,7 @@ const graphs = [
   {name: 'Closed', category: 'Secondary', format: 'table', metric: inactive},
 ];
 
-let browser, defaultOrigin, source, unavailable, historyFailure;
+let browser, defaultOrigin, source, unavailable, historyFailure, osHost;
 const requests = [];
 const reading = (timestamp, value, type = 'text') => ({timestamp, value, type});
 function latest(name, cutoff) {
@@ -62,6 +56,15 @@ function history(name, query) {
 
 function agentRequest(req, res) {
   const url = new URL(req.url, 'http://' + host);
+  if (osHost) {
+    res.setHeader('Yama-OS-Metrics', 'enabled');
+    res.setHeader('Yama-OS-Host-ID', osHost);
+    if (url.pathname === '/api/v1/os/info') {
+      const requested = url.searchParams.get('host_id');
+      requests.push({kind: 'info', requested});
+      return res.writeHead(requested === osHost ? 404 : 409, pointHeaders(source)).end('{}');
+    }
+  }
   if (serveSource(url, res, source)) return;
   const [, metric, kind] = /^\/api\/v1\/metrics\/([^/]+)\/(\w+)$/.exec(url.pathname) || [];
   if (!kind) return res.writeHead(404).end();
@@ -81,56 +84,15 @@ function agentRequest(req, res) {
   send(200, latest(name, query.to));
 }
 
-async function listen(server) {
-  server.listen(0, host);
-  await once(server, 'listening');
-  return server.address().port;
-}
-
-async function launch(t, graphs) {
-  const agent = http.createServer(agentRequest);
-  const scratch = await mkdtemp(path.join(tmpdir(), 'yama-table-browser-'));
-  const config = path.join(scratch, 'webui.yaml'), panels = path.join(scratch, 'graphs.yaml');
-  let web;
-  t.after(async () => {
-    if (web?.pid && web.exitCode === null) {
-      const ended = once(web, 'exit');
-      web.kill();
-      await ended;
-    }
-    await new Promise(resolve => agent.close(resolve));
-    for (const file of [config, panels]) await unlink(file);
-    await rmdir(scratch);
-  });
-  const agentPort = await listen(agent);
-  const reservation = http.createServer();
-  const port = await listen(reservation);
-  await new Promise(resolve => reservation.close(resolve));
-  await writeFile(config, JSON.stringify({agent: {host, port: agentPort}, ui: {listen: host + ':' + port}}));
-  await writeFile(panels, JSON.stringify({graphs}));
-  const binary = process.env.YAMA_WEB_BINARY || path.resolve(__dirname, '../../../../bin',
-    process.platform === 'win32' ? 'yama-web.exe' : 'yama-web');
-  web = spawn(binary, ['--config', config, '--graphs', panels], {windowsHide: true});
-  let stderr = '', startupError;
-  web.stderr.on('data', bytes => { stderr += bytes; });
-  web.on('error', err => { startupError = err; });
-  const deadline = Date.now() + 5000;
-  while (!stderr.includes('dashboard listening')) {
-    if (startupError) throw startupError;
-    if (web.exitCode !== null || Date.now() > deadline) throw new Error(stderr || 'Startup timeout');
-    await delay(30);
-  }
-  return 'http://' + host + ':' + port;
-}
-
 before(async t => {
-  defaultOrigin = await launch(t, graphs);
+  defaultOrigin = await launch(t, graphs, agentRequest);
   browser = await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true});
   t.after(() => browser.close());
 });
 
 beforeEach(() => {
   source = fixtureSource;
+  osHost = undefined;
   unavailable = undefined;
   historyFailure = undefined;
   requests.length = 0;
@@ -140,7 +102,7 @@ const panel = '[data-panel=State]';
 const settled = page => page.waitForFunction(() => !document.querySelector('.htmx-request, .htmx-settling, .loading'));
 const historyRequests = () => requests.filter(r => r.kind === 'history');
 async function open(t, {standalone = false, query = fixed, width = 1500, panels = graphs, ...options} = {}) {
-  const origin = panels === graphs ? defaultOrigin : await launch(t, panels);
+  const origin = panels === graphs ? defaultOrigin : await launch(t, panels, agentRequest);
   const page = await browser.newPage({timezoneId: 'Europe/Moscow', viewport: {width, height: 900}, ...options});
   page.setDefaultTimeout(4000);
   const errors = [];
@@ -162,6 +124,158 @@ async function open(t, {standalone = false, query = fixed, width = 1500, panels 
   await settled(page);
   return page;
 }
+
+const mixedPanels = [{name: 'State', format: 'table', metric: role},
+  {name: 'Machine', source: 'os', format: 'table', metric: 'host.kernel'}];
+const refreshMachine = page => page.locator('[data-panel=Machine] .panel-body').evaluate(el => htmx.trigger(el, 'refreshTick'));
+
+test('OS host switch preserves visible SQL freshness with the OS category closed', async t => {
+  osHost = 'a'.repeat(64);
+  const panels = [{...mixedPanels[0], category: false}, {...mixedPanels[1], category: 'OS'},
+    {name: 'Connectivity', category: 'Activity', metric: 'select_1'}];
+  const page = await open(t, {panels});
+  const categories = page.locator('details.category > summary');
+  assert.match(await categories.first().textContent(), /\bOS\b/);
+  assert.match(await categories.nth(1).textContent(), /\bActivity\b/);
+  assert.ok((await page.locator(panel).boundingBox()).y < (await categories.first().boundingBox()).y);
+  const stamp = () => page.locator('#last-updated time').getAttribute('datetime');
+  const first = await stamp();
+  assert.ok(first);
+  osHost = 'b'.repeat(64);
+  await page.locator('#banner').evaluate(el => htmx.trigger(el, 'refreshTick'));
+  await page.waitForFunction(id => new URL(location.href).searchParams.get('host_id') === id, osHost);
+  await settled(page);
+  assert.equal(await stamp(), first);
+  assert.ok(!requests.some(r => r.kind === 'info'));
+});
+
+test('OS host switch cannot suppress a delayed source conflict', async t => {
+  osHost = 'a'.repeat(64);
+  const page = await open(t, {panels: mixedPanels});
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route('**/banner?*', async route => {
+    const response = await route.fetch();
+    held.resolve(response.status());
+    await release.promise;
+    await route.fulfill({response});
+  }, {times: 1});
+  source = second;
+  await page.locator('#banner').evaluate(el => htmx.trigger(el, 'refreshTick'));
+  assert.equal(await held.promise, 409);
+  source = fixtureSource;
+  osHost = 'b'.repeat(64);
+  await refreshMachine(page);
+  await page.waitForFunction(id => new URL(location.href).searchParams.get('host_id') === id, osHost);
+  await page.locator('[data-panel=Machine] .state.error').waitFor();
+  source = second;
+  release.resolve();
+  await page.waitForFunction(id => document.querySelector('#dashboard')?.dataset.sourceId === id, second.source_id);
+  assert.equal(await page.getByText('Replica', {exact: true}).count(), 0);
+});
+
+for (const alternating of [false, true]) {
+  test('OS conflicts stop after one retry with ' + (alternating ? 'alternating hosts' : 'the same host'), async t => {
+    const first = osHost = 'a'.repeat(64);
+    const page = await open(t, {panels: mixedPanels});
+    let calls = 0;
+    await page.route('**/panels/Machine?*', async route => {
+      calls++;
+      const next = alternating && calls % 2 ? 'b'.repeat(64) : first;
+      await route.fulfill({status: 409, headers: {...pointHeaders(source),
+        'Yama-OS-Metrics': 'enabled', 'Yama-OS-Host-ID': next}});
+    }, {times: 4});
+    await refreshMachine(page);
+    await settled(page);
+    assert.equal(calls, 2);
+    assert.match(await page.locator('[data-panel=Machine] .state.error').innerText(), /unavailable/i);
+    assert.equal(await page.getByText('Replica', {exact: true}).count(), 1);
+    await refreshMachine(page);
+    await settled(page);
+    assert.equal(calls, 4);
+  });
+}
+
+test('OS malformed host pin stays blocked after initial discovery failure', async t => {
+  osHost = 'a'.repeat(64);
+  const page = await open(t, {panels: mixedPanels});
+  const path = new URL(page.url()).pathname;
+  source = null;
+  await page.goto(new URL(path + '?' + fixed + '&host_id=%zz', page.url()).href);
+  await page.getByText(/Metrics source unavailable/).waitFor();
+  source = fixtureSource;
+  requests.length = 0;
+  await page.click('#refresh-now');
+  await page.waitForFunction(id => document.querySelector('#dashboard')?.dataset.sourceId === id, source.source_id);
+  await page.locator('summary').first().click();
+  await page.locator(panel + ' .metric-table').waitFor();
+  await settled(page);
+  assert.ok(!requests.some(r => r.kind === 'info'), 'an invalid pin must not become a live view');
+  assert.equal(await page.getByText('Use current host').count(), 1);
+});
+
+test('live OS switch discards a delayed fragment and restored links require consent', async t => {
+  const first = osHost = 'a'.repeat(64), second = 'b'.repeat(64);
+  const panels = mixedPanels;
+  const page = await open(t, {panels});
+  const link = page.locator('[data-panel=Machine] .chart-open');
+  const saved = page.url();
+  assert.equal(new URL(saved).searchParams.get('host_id'), first);
+  const held = Promise.withResolvers(), release = Promise.withResolvers(), done = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await page.route('**/panels/Machine?*', async route => {
+    const response = await route.fetch();
+    held.resolve();
+    await release.promise;
+    try {
+      await route.fulfill({response, body: '<div>previous machine</div>'});
+    } finally {
+      done.resolve();
+    }
+  }, {times: 1});
+  await page.locator('[data-panel=Machine] .panel-body').evaluate(el => htmx.trigger(el, 'refreshTick'));
+  await held.promise;
+  osHost = second;
+  await page.locator('#banner').evaluate(el => htmx.trigger(el, 'refreshTick'));
+  await page.waitForFunction(id => new URL(location.href).searchParams.get('host_id') === id, second);
+  release.resolve();
+  await done.promise;
+  await settled(page);
+  assert.equal(new URL(await link.getAttribute('href'), saved).searchParams.get('host_id'), second);
+  assert.equal(await page.getByText('previous machine').count(), 0);
+  assert.equal(await page.getByText('Use current host').count(), 0);
+  assert.equal(await page.getByText('OS host changed', {exact: true}).count(), 1);
+  assert.ok(requests.some(r => r.requested === second));
+  assert.equal(await page.getByText('Replica', {exact: true}).count(), 1);
+  const machine = page.locator('[data-panel=Machine] .panel-body');
+  assert.equal(new URL(await machine.getAttribute('hx-get'), saved).searchParams.get('host_id'), second);
+  osHost = 'c'.repeat(64);
+  await machine.evaluate(el => htmx.trigger(el, 'refreshTick'));
+  await page.waitForFunction(id => new URL(location.href).searchParams.get('host_id') === id, osHost);
+  await settled(page);
+  assert.ok(requests.some(r => r.requested === osHost), 'a host conflict alone retries with the new host');
+  osHost = second;
+  requests.length = 0;
+  await page.goto(saved);
+  await page.locator('summary').first().click();
+  await page.locator(panel + ' .metric-table').waitFor();
+  assert.ok(!requests.some(r => r.kind === 'info'));
+  await page.getByText('Use current host').click();
+  await page.waitForFunction(id => new URL(location.href).searchParams.get('host_id') === id, second);
+  assert.equal(new URL(page.url()).searchParams.get('source'), source.source_id);
+  await page.locator('summary').first().click();
+  await settled(page);
+  await page.reload();
+  await page.locator('summary').first().click();
+  await settled(page);
+  requests.length = 0;
+  osHost = first;
+  await machine.evaluate(el => htmx.trigger(el, 'refreshTick'));
+  await page.getByText('Use current host').waitFor();
+  assert.ok(!requests.some(r => r.requested === first));
+  assert.equal(new URL(page.url()).searchParams.get('host_id'), second);
+  assert.equal(await page.getByText('Replica', {exact: true}).count(), 1);
+});
 
 async function resize(page, width) {
   await page.setViewportSize({width, height: 900});

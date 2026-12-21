@@ -29,6 +29,7 @@ func TestSelfStorageBySource(t *testing.T) {
 		to, _ := time.Parse(time.RFC3339Nano, q.Get("to"))
 		h := selfmon.History{Times: []time.Time{to.Add(-time.Minute), to}, Sources: []source.Descriptor{desc, previous}, Series: map[string][]*float64{
 			"self_monitoring": {&one, &two}, previous.ID: {&large, &large}, desc.ID: {nil, &one}, "unassigned": {&one, &one},
+			"os_metrics": {&large, &two},
 		}}
 		json.NewEncoder(w).Encode(h)
 	})
@@ -44,6 +45,12 @@ func TestSelfStorageBySource(t *testing.T) {
 	}
 	if strings.Contains(body, "<archive>") || strings.Contains(body, `class="zoom-data"`) {
 		t.Error("unsafe label or missing source history became a real point")
+	}
+	query.Set("p."+panel+".series", "os_metrics")
+	body = directoryRequest(handler, path+query.Encode()).Body.String()
+	if !strings.Contains(body, "Operating System") || !strings.Contains(body, `data-display-unit="GiB"`) ||
+		!strings.Contains(body, `data-value="3"`) {
+		t.Error("missing OS storage series")
 	}
 	query.Set("p."+panel+".series", "self_monitoring")
 	body = directoryRequest(handler, path+query.Encode()).Body.String()

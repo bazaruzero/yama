@@ -8,6 +8,9 @@ Use the endpoint for the process that collected your data.
 | GET path | Result |
 | --- | --- |
 | `/api/v1/source` | Configured PostgreSQL target |
+| `/api/v1/os/history` | [Linux host samples](#read-linux-host-metrics) for named series or one family (0.16.0+) |
+| `/api/v1/os/info` | Available host fields through a cutoff |
+| `/api/v1/os/info/{name}/history` | Opening and closing values and one page of changes to a host field |
 | `/api/v1/self-monitoring` | Live agent and collector status |
 | `/api/v1/self-monitoring/history` | Selected agent series, launches and outages |
 | `/api/v1/metrics/{name}/data` | Numeric history for a gauge, counter or named multi child |
@@ -26,7 +29,8 @@ poll can finish between requests.
 
 With agent 0.15.0 the [storage policy](agent.md#storage-and-housekeeping)
 covers numeric points, text, multi and grouped outputs, dynamic snapshots
-and agent history. A request reads one consistent view even if cleanup
+and agent history. In 0.16.0 it covers OS history too.
+A request reads one consistent view even if cleanup
 runs concurrently. Each range keeps its documented inclusive or exclusive
 bounds within that view. The age cutoff itself is included. A permanent
 retirement hides raw records through the last retired timestamp, inclusive.
@@ -111,7 +115,9 @@ the policy in effect at that sample. These fields require no extra SQL.
 Request `series=storage_by_source` alone to read [logical sizes](self-monitoring.md#compare-sources).
 This selector uses its own timestamps after restoration or initialization
 and every 60 seconds. The `series` object contains `self_monitoring`, one column per
-source ID and optionally `unassigned`, all in MiB. A source has `null`
+source ID and optionally `unassigned` and `os_metrics`, all in MiB.
+The `os_metrics` column combines OS storage for all hosts without a
+source descriptor. A source has `null`
 before its first measurement. The optional `sources` array maps each ID
 to a descriptor with `source_id`, `host`, `port` and `database`. This query
 includes names and sizes for previous targets. Ordinary metric values stay
@@ -362,6 +368,100 @@ A dashboard agent ID such as `local` selects an API endpoint in
 [webui.yaml](dashboard.md). Supplying `source` guards against a target
 change. Database history routes expose only the current target's readings.
 Self history spans all targets monitored in the same data directory.
+
+## Read Linux host metrics
+
+[Enable the groups you need](os-metrics.md#enable-one-group). First check
+the headers and JSON of one discovery response.
+
+```sh
+base=http://127.0.0.1:19260/api/v1
+curl -siS "$base/source"
+```
+
+Agent 0.16.0 adds `Yama-OS-Metrics`. An absent header indicates an older
+agent. Expect `disabled` with all groups off, `unsupported` when configured
+on another platform or `unavailable` while the agent lacks a usable identity.
+Only `enabled` includes `Yama-OS-Host-ID`. Copy that ID and the JSON
+`source_id` from the same response. Both are 64 lowercase hexadecimal
+characters. They guard against changes of host or database. Restrict
+access to the listeners independently.
+
+For example, use GNU date and the CPU group for the last ten minutes.
+
+```sh
+source_id='paste the JSON source_id here'
+host_id='paste the Yama-OS-Host-ID header value here'
+from=$(date -u -d '10 minutes ago' +%FT%TZ)
+to=$(date -u +%FT%TZ)
+curl -sS -i --get "$base/os/history" \
+  --data-urlencode "source=$source_id" --data-urlencode "host_id=$host_id" \
+  --data-urlencode "from=$from" --data-urlencode "to=$to" \
+  --data-urlencode series=cpu.total --data-urlencode series=cpu.user
+```
+
+Every OS request requires one `source` and one `host_id` for the current
+agent view. Check `Yama-Source-ID` and `Yama-OS-Host-ID` against them
+before using a result. Responses include `Cache-Control: no-store` and
+the capability header. Use RFC3339 bounds and [exact catalog names](os-metrics.md#read-the-panels).
+
+- **`/os/history`** includes both `from` and `to` and allows equal bounds.
+  Repeat `series` for distinct names in one performance group, or replace
+  all `series` arguments with a single `family` such as `network.traffic`.
+  Each UTC sample contains available values. Missing members are absent.
+  An empty object marks a gap, `0` is a measurement and `[]` means there
+  are no samples. Both network directions use nonnegative rates.
+
+```json
+[
+  {"timestamp":"2026-12-21T10:00:00Z","values":{}},
+  {"timestamp":"2026-12-21T10:00:10Z","values":{"cpu.total":10,"cpu.user":7.5}}
+]
+```
+
+Request `cpu.total` alone or alongside individual modes. The agent adds
+the seven stored non-idle percentages, including IOWait and Steal, when
+reading history. A fully idle sample returns zero. If any mode is missing,
+the response omits `cpu.total` and still reports available requested modes.
+
+With `host_info` enabled, inspect the last recorded state and the boot
+time changes for the same period.
+
+```sh
+curl -sS -i --get "$base/os/info" \
+  --data-urlencode "source=$source_id" --data-urlencode "host_id=$host_id" \
+  --data-urlencode "to=$to"
+curl -sS -i --get "$base/os/info/host.boot_time/history" \
+  --data-urlencode "source=$source_id" --data-urlencode "host_id=$host_id" \
+  --data-urlencode "from=$from" --data-urlencode "to=$to"
+```
+
+- **`/os/info`** takes only `to` besides the IDs. It returns a JSON object
+  keyed by field name. Each available field holds `timestamp`, `type` and
+  `value` at or before that cutoff. CPU and memory are gauges, the other
+  five fields are text. Boot time is an RFC3339 UTC value separate from
+  the time the agent observed it.
+- **`/os/info/{name}/history`** requires `from` before `to`. Each
+  [scalar page](#page-through-metric-history) has nullable `at_start` and
+  `at_end`, up to 25 `records` in `(from, to]` newest first and a `next`
+  string. When nonempty, pass it as `cursor` with the same IDs, field
+  and bounds. Restart at page one if a record expires.
+
+All three routes allow 30 seconds and 32 MiB of encoded JSON. Performance
+history also allows up to 100,000 samples, 500,000 values and 512 distinct
+family keys per request. The two history routes share two concurrent slots.
+The cutoff lookup runs independently. Discard incomplete responses.
+
+| HTTP error | Action |
+| --- | --- |
+| 400 | Check names, bounds, IDs, cursor, duplicate or unknown parameters and remove any request body. |
+| 404 | Check the platform, capability and individual group switch. |
+| 405 | Use GET to read data. Only GET and HEAD are allowed. |
+| 408 | A read timed out or was canceled. Shorten the period. |
+| 409 | The host or source changed. Repeat discovery and confirm the new target before reading again. |
+| 422 | A result exceeds the limits. Request a shorter range or fewer named series. |
+| 500 | Check the [agent log](logging.md#diagnose-linux-host-sampling) for a read failure. |
+| 503 | Wait for a usable host identity or a free history slot before retrying. |
 
 ## Read a dynamic family
 

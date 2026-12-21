@@ -36,6 +36,7 @@ type metricReader interface {
 
 // Server serves the metric data REST API.
 type Server struct {
+	os           *osService
 	self         selfReader
 	selfSlots    chan struct{}
 	selfCtx      context.Context
@@ -65,6 +66,9 @@ func NewServer(st metricReader, log *slog.Logger) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/source", s.handleSource)
+	mux.HandleFunc("/api/v1/os/history", s.handleOS)
+	mux.HandleFunc("/api/v1/os/info", s.handleOS)
+	mux.HandleFunc("/api/v1/os/info/{name}/history", s.handleOS)
 	mux.HandleFunc("GET /api/v1/self-monitoring", s.handleSelf)
 	mux.HandleFunc("GET /api/v1/self-monitoring/history", s.handleSelfHistory)
 	mux.HandleFunc("GET /api/v1/metrics/{name}/data", s.handleMetricData)
@@ -83,6 +87,7 @@ func (s *Server) handleSource(w http.ResponseWriter, _ *http.Request) {
 		state = "enabled"
 	}
 	w.Header().Set("Yama-Self-Monitoring", state)
+	s.osHeaders(w)
 	writeJSON(w, http.StatusOK, s.store.Source())
 }
 

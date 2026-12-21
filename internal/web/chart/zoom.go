@@ -42,6 +42,7 @@ type zoomSeries struct {
 
 type zoomPoint struct {
 	BreakBefore bool      `json:"breakBefore,omitempty"`
+	MissingAt   time.Time `json:"missingAt,omitzero"`
 	Timestamp   time.Time `json:"timestamp"`
 	Value       float64   `json:"value"`
 }
@@ -79,8 +80,18 @@ func ZoomSnapshot(series []Series, opts Options, sourceID string) ([]byte, error
 		entry := zoomSeries{Index: i, Name: s.Name, Color: s.colorAt(i), Hidden: s.Hidden, Dashed: s.Dashed}
 		if !s.Hidden {
 			points := make([]zoomPoint, len(s.Points))
+			gap := 0
 			for j, p := range s.Points {
 				points[j] = zoomPoint{Timestamp: p.Timestamp.UTC(), Value: p.Value}
+				if opts.Sparse {
+					// A zoom may end inside the gap, before the next point.
+					for gap < len(s.Breaks) && !s.Breaks[gap].After(p.Timestamp) {
+						gap++
+					}
+					if gap < len(s.Breaks) && (j+1 == len(s.Points) || s.Breaks[gap].Before(s.Points[j+1].Timestamp)) {
+						points[j].MissingAt = s.Breaks[gap].UTC()
+					}
+				}
 				if j > 0 && len(s.Breaks) > 0 {
 					points[j].BreakBefore = s.rateBreakBetween(plottedPoint{Point: s.Points[j-1]}, plottedPoint{Point: p})
 				}

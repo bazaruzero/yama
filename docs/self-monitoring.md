@@ -6,7 +6,10 @@ Open [Agents → Self monitor → View](dashboard.md#inspect-agent-health)
 to investigate the selected `yama` process, its collector and its data
 directory. Each agent has its own history even when several agents
 watch the same database. The web server and PostgreSQL processes are
-outside the process measurements.
+outside the process measurements. To compare these readings with the
+whole Linux host, enable [OS metrics](os-metrics.md) separately and open
+**OS** on the main dashboard. Each sampler works even with
+the other disabled.
 
 ## Configure sampling
 
@@ -76,7 +79,7 @@ each. Thirty uninterrupted days of full snapshots would produce about
 336.2 MiB of raw values at 5s or 1,680.9 MiB at 1s. Actual disk usage depends
 on keys, launch records, minute size snapshots, compression, compaction
 and cleanup timing. Each size snapshot holds one count per source and
-the self count, plus an unassigned count when needed.
+the self count, plus OS and unassigned counts when present.
 
 ## Interpret the charts
 
@@ -224,6 +227,7 @@ keys and values. Each line describes data held by this agent.
 | Line | What the estimate covers |
 | --- | --- |
 | Self-monitoring | Retained samples, launches and earlier size snapshots |
+| Operating System | OS history across all agent hosts in this directory, combined without host labels when present (0.16.0+) |
 | `host:port/database` | One current or previous PostgreSQL target, including metric records, mappings and its source registration |
 | Unassigned | Legacy or other records without an identifiable source, when present |
 

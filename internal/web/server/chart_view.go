@@ -20,7 +20,7 @@ func panelViewQuery(name string, q url.Values, filter string, zoom *timeRange) u
 	selected := url.Values{}
 	prefix := "p." + name + "."
 	for _, key := range []string{
-		"range", "from", "to", "refresh", "source",
+		"range", "from", "to", "refresh", "source", "host_id",
 		prefix + "range", prefix + "from", prefix + "to", prefix + "series", prefix + "zoomBack",
 		prefix + "compact",
 	} {

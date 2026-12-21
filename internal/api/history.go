@@ -110,6 +110,10 @@ func decodeHistoryCursor(value string) (*store.HistoryCursor, error) {
 }
 
 func encodeScalarHistory(ctx context.Context, page store.HistoryPage) ([]byte, error) {
+	return encodeScalarPage(ctx, page, encodeHistoryCursor(page.Next))
+}
+
+func encodeScalarPage(ctx context.Context, page store.HistoryPage, next string) ([]byte, error) {
 	b := historyBuffer{limit: dynamic.MaxHistoryBytes}
 	if err := b.appendScalar(ctx, `{"at_start":`, page.AtStart); err != nil {
 		return nil, err
@@ -127,7 +131,7 @@ func encodeScalarHistory(ctx context.Context, page store.HistoryPage) ([]byte, e
 		}
 		separator = ","
 	}
-	if err := b.append([]byte(`],"next":"` + encodeHistoryCursor(page.Next) + `"}`)); err != nil {
+	if err := b.append([]byte(`],"next":"` + next + `"}`)); err != nil {
 		return nil, err
 	}
 	return b.body, ctx.Err()

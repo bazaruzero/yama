@@ -12,6 +12,12 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+**New in 0.16.0.** Compare PostgreSQL activity with [Linux host metrics](docs/os-metrics.md)
+over the same period. The **OS** panels show the machine
+running `yama`, which can be separate from PostgreSQL. Collection is off
+by default. [Back up the closed store](docs/os-metrics.md#upgrade-and-rollback)
+before enabling it on an existing agent.
+
 **New in agent 0.11.0.** [Collect related metrics in one query](docs/metrics.md#grouped-queries)
 to compare wait totals and individual events from the same PostgreSQL rows.
 The [sandbox example](docs/metrics.md#sandbox-activity-query) uses PostgreSQL 12+
@@ -102,11 +108,15 @@ to `"127.0.0.1"`. Keep `agents.local.port` at `19260`.
 ```
 
 Open [the dashboard](http://127.0.0.1:19269), expand **Default** and select
-**local**. Expand **Default** again to see **Connectivity** plot `select_1`.
+**local**. Expand **Activity** to see **Connectivity** plot `select_1`.
 Select the colored `select_1` key below the plot to see its
 [current value and range statistics](docs/charts.md#series-visibility).
 Select the **Refresh** arrows to load the latest readings. They stay
 highlighted until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
+
+On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
+try **OS → CPU Utilization** and **Load Average**. The other
+OS panels explain which data is unavailable until you enable more groups.
 
 With `yama-web` 0.13.0, press **/** in [Agents](docs/dashboard.md#find-an-agent)
 to find a database. Sort by **Agent status** to see failed checks first

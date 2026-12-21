@@ -133,6 +133,10 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 		return view
 	}
 
+	return s.renderDynamic(ctx, view, plot, rendered, snapshot, zoomErr)
+}
+
+func (s *Server) renderDynamic(ctx context.Context, view panelView, plot *chart.DynamicPlot, rendered chart.View, snapshot []byte, zoomErr error) panelView {
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	view.State = stateNoData
 	view.Message = rendered.Message
@@ -140,7 +144,7 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	if rendered.Chart != "" {
 		view.State = stateChart
 		view.Chart = template.HTML(rendered.Chart)
-	} else if filter.value != "" {
+	} else if view.filter.value != "" {
 		view.ShowAllDynamicSeries = !plot.HasSelectedReadings()
 	}
 	if zoomErr != nil {

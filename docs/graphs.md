@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-[Fields](#graph-fields) · [Placement](#panel-placement) · [Tables](#metric-tables) ·
+[Fields](#graph-fields) · [OS panels](#os-panels) · [Placement](#panel-placement) · [Tables](#metric-tables) ·
 [Colors](#colors-and-transparency) · [Thresholds](#thresholds) ·
 [Smoothing](#area-smoothing) · [Rates](#counter-rates) · [Sparse history](#plot-sparse-history) ·
 [Families](#dynamic-families) · [Group colors](#inherit-group-colors) · [Upgrade](#upgrade-stacked-areas)
@@ -44,12 +44,15 @@ graphs:
 ## Graph fields
 
 Charts use the fields below. [Tables](#metric-tables) use only `name`,
-`format`, `category`, `description` and `metric`.
+`format`, `source`, `category`, `description` and `metric`. The chart and unit
+rules below describe SQL panels. [OS panels](#os-panels)
+use a fixed set of names, units and chart types.
 
 | Field | Rule |
 | --- | --- |
 | `name` | Required panel title, unique across the file |
 | `format` | `chart` (default) or `table` |
+| `source` | Omit for PostgreSQL. Use `os` for the Linux agent host (0.16.0+). |
 | `category` | Optional category name or Boolean `false` for an [ungrouped panel](#panel-placement). Omit for `Default`. |
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. Tables also show the **As of** cutoff there, even without a description. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
@@ -70,6 +73,51 @@ Upgrade `yama-web` to 0.12.0 or later before adding `unit` to a chart. Reload th
 configuration by restarting `yama-web`. Remove the field before downgrading
 to an older version. The agent needs no changes.
 
+## OS panels
+
+Use `yama-web` 0.16.0 or later. The [graph template](../configs/graphs.yaml.example)
+places **OS** first among categories, with Host Information followed by
+14 charts. Find Connectivity under **Activity**. Copy the OS entries under
+your existing `graphs` key or start with this pair for [CPU sampling](os-metrics.md#enable-one-group).
+
+```yaml
+graphs:
+  - name: CPU Utilization
+    category: OS
+    source: os
+    metric: [cpu.total, cpu.user, cpu.nice, cpu.system, cpu.iowait, cpu.irq, cpu.softirq, cpu.steal]
+    description: "Total includes all seven non-idle shares even when you hide individual lines."
+  - name: Load Average
+    category: OS
+    source: os
+    metric: [load.avg1, load.avg5, load.avg15, load.cpu_count]
+    description: "Select CPU Count in the legend to compare runnable and waiting tasks with logical processors."
+```
+
+Restart `yama-web`. Each OS panel reads the [host catalog](os-metrics.md#read-the-panels)
+directly from the selected agent. Leave `metrics.yaml` alone. The same
+names remain available for SQL panels when `source` is omitted.
+
+- Use `format: table` with `host.*` fields and optional `display_name`
+  labels. All rows share one cutoff. Select a row for its change history.
+- Use `metric` with one group and unit per chart. Omit `chart` for named
+  lines. To stack individual CPU modes, remove `cpu.total` and set
+  `chart: stacked_area`. Stacking Total would count those shares twice.
+  Other OS charts use lines. CPU Count starts hidden with the load averages.
+- Use one `family` such as `network.traffic` or `io.latency` for independent
+  lines. `chart: line` is the OS family default. Interface and device
+  membership can change without a configuration edit.
+- Omit `unit` for automatic units. An explicit unit must match the catalog.
+  Enter thresholds in the base unit, such as bytes or milliseconds.
+  The chart rescales them along with the data. OS charts reject column
+  plots, stacked bars and `rate: true`. The agent already computes rates.
+
+Panels load when you open the category. Inspect help with the **i** beside
+each title. [Zoom and series controls](charts.md) also work in a standalone
+chart. A saved link can pin the [agent host](os-metrics.md#identify-the-host)
+as well as the database. To remove OS panels from an older deployment,
+delete the complete `source: os` entries before downgrading `yama-web`.
+
 ## Panel placement
 
 In `yama-web` 0.7.0 or later, set `category: false` on a named chart, a
@@ -86,7 +134,7 @@ Omit `category`, use a blank string or set `category: Default` for **Default**.
 It appears first among populated categories. Other categories follow their
 first appearance in the file. The dashboard trims surrounding whitespace
 and preserves case and internal spaces. Each category keeps its panels
-in file order. In the example above, **Default** contains Active Sessions and
+in file order. In the first example on this page, **Default** contains Active Sessions and
 **Waits** contains Wait Event Types and Wait Activity. Grouping leaves the
 series in a dynamic family unchanged.
 
@@ -116,8 +164,8 @@ graphs:
 ```
 
 Restart `yama-web` and reload the dashboard. If you enabled **Server State**
-in your copy of `graphs.yaml.example`, it appears above **Default**.
-In the [sandbox](../sandbox/graphs.yaml) it appears above **Activity**.
+in your copy of `graphs.yaml.example`, it appears above **OS**, just
+as it does in the [sandbox](../sandbox/graphs.yaml).
 Select **Role** or **Version** to
 [inspect its history](charts.md#inspect-metric-history).
 

@@ -97,7 +97,7 @@ func (r timeRange) setFields(q url.Values, prefix string) {
 	q.Set(prefix+"to", r.to.Format(time.RFC3339Nano))
 }
 
-func (r timeRange) panelURL(name, sourceID, filter string) string {
+func (r timeRange) panelURL(name, sourceID, hostID, filter string) string {
 	path := "/panels/" + url.PathEscape(name)
 	q := url.Values{}
 	if r.preset != defaultRangePreset {
@@ -105,6 +105,9 @@ func (r timeRange) panelURL(name, sourceID, filter string) string {
 	}
 	if sourceID != "" {
 		q.Set("source", sourceID)
+	}
+	if hostID != "" {
+		q.Set("host_id", hostID)
 	}
 	if filter != "" {
 		q.Set(dynamicFilterKey(name), filter)

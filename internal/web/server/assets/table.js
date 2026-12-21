@@ -1,5 +1,5 @@
 // Table headers survive htmx swaps. The scrollport and its buttons do not.
-window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict}) {
+window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, transitionHost}) {
   const positions = new WeakMap();
   const dialog = document.getElementById("metric-history");
   const label = dialog.querySelector("#history-label");
@@ -121,6 +121,10 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
     let focus;
     for (const button of snapshot.querySelectorAll(".table-history")) {
       button.title = metricName(button);
+      if (button.title === "host.boot_time" && button.closest("[data-os]")) {
+        const boot = button.closest("tr").querySelector(".table-value[data-type=text]");
+        if (boot) boot.textContent = readingTime(boot.textContent);
+      }
       if (current?.panel.contains(button) && current.metric === button.title) button.setAttribute("aria-expanded", "true");
       if (button.dataset.metric === position?.metric) focus = button;
     }
@@ -142,6 +146,24 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
     return localize(document.createElement("time"), timestamp, "history");
   }
 
+  function readingValue(value) {
+    if (!current.query.host_id) return String(value);
+    switch (current.metric) {
+      case "host.boot_time": return readingTime(value);
+      case "host.fqdn": return value.includes(".") ? value : value + " (short hostname)";
+      case "host.memory": {
+        const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+        let i = 0;
+        while (value >= 1024 && i < units.length - 1) {
+          value /= 1024;
+          i++;
+        }
+        return Math.round(value * 100) / 100 + " " + units[i];
+      }
+      default: return String(value);
+    }
+  }
+
   function historyValue(reading) {
     const text = document.createElement("span");
     text.className = "history-value";
@@ -152,7 +174,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
       text.textContent = "Empty string";
       text.classList.add("table-empty");
     } else {
-      text.textContent = String(reading.value);
+      text.textContent = readingValue(reading.value);
       if (text.textContent.length > 16) text.classList.add("history-long");
     }
     return text;
@@ -194,6 +216,16 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
       const source = response.headers.get("Yama-Source-ID");
       sourceConflict(response.status, source);
       if (current !== owner) return;
+      if (owner.query.host_id && source === sourceId) {
+        const state = response.headers.get("Yama-OS-Metrics");
+        const id = response.headers.get("Yama-OS-Host-ID") || "";
+        if (response.status === 409) transitionHost(state, id, true);
+        if (current !== owner) return;
+        if (state !== "enabled" || owner.query.host_id !== id) {
+          status.textContent = "History unavailable.";
+          return;
+        }
+      }
       if (response.status === 501) {
         status.textContent = "This agent does not support metric history.";
         return;
@@ -227,6 +259,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
     const {from, to} = button.closest(".table-window").dataset;
     const metric = metricName(button);
     current = {panel, metric, cursors: [], query: {panel: panel.dataset.panel, source: sourceId, metric, from, to}};
+    if (panel.hasAttribute("data-os")) current.query.host_id = dashboard.dataset.hostId;
     button.setAttribute("aria-expanded", "true");
     label.textContent = button.querySelector(".table-label").textContent;
     label.title = hint.title = identifier.textContent = metric;
@@ -276,5 +309,9 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict})
   });
   window.addEventListener("pagehide", dismiss);
 
-  return {layout, remember, restore, updateDetails, dismiss};
+  function dismissOS() {
+    if (current?.query.host_id) dismiss();
+  }
+
+  return {layout, remember, restore, updateDetails, dismiss, dismissOS};
 };

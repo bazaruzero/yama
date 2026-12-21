@@ -63,9 +63,17 @@ func TestGroupedSandbox(t *testing.T) {
 			seen := checkPanelSources(t, metrics, panels[tt.agent])
 			want := []string{"connection_utilization", "autovacuum_workers.current", "autovacuum_workers.max", "dead_tuples"}
 			if tt.agent == "agent-prod" {
+				os := agent.OSMetrics
+				if !os.HostInfo || !os.CPU || !os.Memory || !os.Network || !os.IO || os.Interval != 5*time.Second {
+					t.Errorf("expected all OS groups at 5s in the primary sandbox, got %+v", os)
+				}
+				checkOSPanels(t, panels[tt.agent], true)
 				want = append(want, "server_role", "server_version", "transactions.total",
 					"sessions_by_state.active", "sessions_by_user", "wait_events")
 			} else {
+				if agent.OSMetrics.Enabled() || slices.ContainsFunc(panels[tt.agent], func(g webconfig.Graph) bool { return g.OS }) {
+					t.Error("UAT should remain SQL-only")
+				}
 				override, err := webconfig.LoadGraphs("graphs_uat.yaml")
 				if err != nil {
 					t.Fatal(err)
@@ -98,6 +106,17 @@ func TestGroupedTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkExamplePolicy(t, cfg)
+	if cfg.OSMetrics.Enabled() {
+		t.Error("the agent template must leave OS sampling disabled")
+	}
+	template, err := webconfig.LoadGraphs("configs/graphs.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOSPanels(t, template.Graphs, false)
+	if g := template.Graphs[len(template.Graphs)-1]; g.Name != "Connectivity" || g.Category != "Activity" {
+		t.Errorf("expected Connectivity under Activity after OS, got %q under %q", g.Name, g.Category)
+	}
 	for _, metric := range defaults.Metrics {
 		if metric.IsEnabled() && metric.Name != "select_1" {
 			t.Errorf("unexpected default query %q", metric.Name)
@@ -115,6 +134,7 @@ func TestGroupedTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkOSPanels(t, graphs.Graphs, true)
 	if !checkPanelSources(t, metrics, graphs.Graphs)["wait_events"] {
 		t.Error("no panel for wait_events")
 	}
@@ -194,6 +214,71 @@ func checkGroupExample(t *testing.T, metrics *config.MetricsConfig, name string,
 	return config.Metric{}
 }
 
+func checkOSPanels(t *testing.T, panels []webconfig.Graph, serverState bool) {
+	t.Helper()
+	if serverState {
+		if len(panels) == 0 || panels[0].Name != "Server State" || !panels[0].Table || !panels[0].Ungrouped {
+			t.Fatal("expected ungrouped Server State first")
+		}
+		panels = panels[1:]
+	}
+	if len(panels) == 0 || panels[0].Category != "OS" {
+		t.Fatal("expected OS as first category")
+	}
+	var osPanels []webconfig.Graph
+	for _, panel := range panels {
+		if panel.Ungrouped || panel.Category == "" || panel.Category == "Default" || panel.OS != (panel.Category == "OS") {
+			t.Errorf("unexpected source or category for %q", panel.Name)
+		}
+		if panel.OS {
+			osPanels = append(osPanels, panel)
+		}
+	}
+	want := []struct{ name, metrics, family string }{
+		{"Host Information", "host.fqdn host.ip_addresses host.os host.kernel host.boot_time host.cpu host.memory", ""},
+		{"CPU Utilization", "cpu.total cpu.user cpu.nice cpu.system cpu.iowait cpu.irq cpu.softirq cpu.steal", ""},
+		{"Load Average", "load.avg1 load.avg5 load.avg15 load.cpu_count", ""},
+		{"Memory Utilization", "memory.utilization", ""},
+		{"Memory Usage", "memory.total memory.used memory.available memory.free memory.cached memory.buffers", ""},
+		{"Memory Writeback", "memory.dirty memory.writeback", ""},
+		{"Swap Usage", "swap.total swap.used swap.free", ""},
+		{"Swap Activity", "swap.in swap.out", ""},
+		{"Network Interface Traffic", "", "network.traffic"},
+		{"Network Interface Packets", "", "network.packets"},
+		{"Network Interface Errors/Drops", "", "network.errors_drops"},
+		{"IO Latency", "", "io.latency"},
+		{"IOPS", "", "io.iops"},
+		{"IO Traffic", "", "io.traffic"},
+		{"IO Utilization", "", "io.utilization"},
+	}
+	if len(osPanels) != len(want) {
+		t.Fatalf("found %d OS panels, want %d", len(osPanels), len(want))
+	}
+	help := make(map[string]bool)
+	for i, panel := range osPanels {
+		w := want[i]
+		if panel.Name != w.name || !slices.Equal(panel.Metric, strings.Fields(w.metrics)) || panel.Family != w.family {
+			t.Errorf("OS panel %d has name %q, metrics %v, family %q, want %+v", i, panel.Name, panel.Metric, panel.Family, w)
+		}
+		if panel.Table != (i == 0) || panel.StackedArea || panel.FamilyLines != (w.family != "") {
+			t.Errorf("incorrect display mode for %q", panel.Name)
+		}
+		description := strings.TrimSpace(panel.Description)
+		if description == "" || help[description] {
+			t.Errorf("missing or repeated help for %q", panel.Name)
+		}
+		help[description] = true
+	}
+	table := osPanels[0]
+	var labels []string
+	for _, name := range table.Metric {
+		labels = append(labels, table.MetricLabels[name])
+	}
+	if !slices.Equal(labels, []string{"FQDN", "IP Addresses", "Operating System", "Kernel Version", "System Boot Time", "CPU", "Memory"}) {
+		t.Errorf("unexpected host table labels %v", labels)
+	}
+}
+
 func checkPanelSources(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) map[string]bool {
 	t.Helper()
 	series := make(map[string]config.MetricType)
@@ -219,6 +304,9 @@ func checkPanelSources(t *testing.T, metrics *config.MetricsConfig, panels []web
 	}
 	seen := make(map[string]bool)
 	for _, panel := range panels {
+		if panel.OS {
+			continue
+		}
 		for _, name := range panel.Metric {
 			kind := series[name]
 			if kind == "" || kind == config.MetricTypeDynamic || (panel.Rate && kind != config.MetricTypeCounter) {

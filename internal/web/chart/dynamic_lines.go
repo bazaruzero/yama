@@ -54,7 +54,11 @@ func renderDynamicLineSVG(ctx context.Context, family string, frames []plotFrame
 		return ""
 	}
 	b.WriteString(`<g>`)
-	writeFrameHits(ctx, &b, hitFrames, axis, x, familyLineHits, decimalValue)
+	format := decimalValue
+	if opts.Sparse || opts.UnitScale != nil {
+		format = formatScaled
+	}
+	writeFrameHits(ctx, &b, hitFrames, axis, x, familyLineHits, format)
 	if ctx.Err() != nil {
 		return ""
 	}
@@ -134,10 +138,23 @@ func writeDynamicLinePaths(ctx context.Context, b *strings.Builder, panel string
 			// Collapsed time coordinates cannot form a curve segment. Start a
 			// new run so both readings keep a visible stroke.
 			if i+1 == len(vertices) || vertices[i+1].frame != vertex.frame+1 ||
+				category.gapAcross(frames[vertex.frame].interval) ||
 				vertices[i+1].point[0] == vertex.point[0] {
 				writeLineRun(b, id, category.color, category.escapedName, run, false)
 				run = run[:0]
 			}
 		}
 	}
+}
+
+// A gap interrupts adjacent bucket means only when the last observation
+// before the gap and the next one straddle their shared boundary.
+func (c *stackCategory) gapAcross(left plotInterval) bool {
+	if !left.present() || len(c.gaps) == 0 {
+		return false
+	}
+	i, _ := slices.BinarySearchFunc(c.gaps, left.to, func(gap plotInterval, boundary time.Time) int {
+		return gap.to.Compare(boundary)
+	})
+	return i < len(c.gaps) && c.gaps[i].from.Before(left.to)
 }

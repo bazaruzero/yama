@@ -29,7 +29,7 @@ log:
     max_total_size: 1GB
     compress: true
 
-# History limits apply to all sources and self samples in this agent's directory.
+# History limits apply to SQL, self and OS samples in this agent's directory.
 # Set either limit to integer 0 to disable it. Log rotation is independent.
 housekeeping:
   enabled: true
@@ -45,6 +45,19 @@ self_monitoring:
   storage_by_source:
     enabled: true               # false stops size samples and panel access
     checkpoint_interval: 60s    # minimum 10s. Accounting continues even if either switch is off.
+
+# Linux host running yama (0.16.0+). Set only the groups you need to true.
+# Restrict API and dashboard access before exposing host details. See docs/os-metrics.md.
+os_metrics:
+  host_info: false  # Includes all local IP addresses. Checks every minute.
+  cpu: false
+  memory: false
+  network: false
+  io: false
+  # interval: 5s  # Performance groups inherit collector.interval (10s here). Minimum 1s.
+  # Literal lists replace automatic selection.
+  # network_interfaces: [bond0, lo]
+  # io_devices: [nvme0n1, vg_pg-data]
 
 postgres:
   host: "localhost"    # required
@@ -107,7 +120,7 @@ collector:
 storage:
   data_dir: "./data"   # writable parent of yama-{agent.name}, relative to the working directory
 
-# History is scoped to the effective postgres.host, port, and database above.
+# SQL history uses postgres.host, port and database. OS history uses the local host identity.
 # Use 127.0.0.1:19260 for loopback only.
 # Suggested ports for more agents are 19261–19268. The dashboard uses 19269.
 api:

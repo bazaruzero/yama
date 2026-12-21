@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/osmetrics"
 	"github.com/bazaruzero/yama/internal/selfmon"
 	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/config"
@@ -26,7 +27,7 @@ type agentRequests struct {
 	operations map[requestKey]*incident
 }
 
-type requestKey struct{ operation, name string }
+type requestKey struct{ operation, name, graph string }
 
 type requestFailure struct {
 	cause      string
@@ -53,6 +54,15 @@ func (s *Server) observe(ctx context.Context, operation, graph, name string) fun
 	return func(err error) {
 		end := s.now()
 		result, failure := requestResult(ctx, err)
+		osRequest := operation == "os_history" || operation == "os_info" || operation == "os_info_history"
+		if osRequest {
+			switch failure.status {
+			case http.StatusNotFound:
+				result = "unavailable"
+			case http.StatusUnprocessableEntity:
+				result = "range_limit"
+			}
+		}
 		if s.self && (operation == "self_history" || operation == "self_status") {
 			// Open tabs can outlive an agent upgrade or a configuration change.
 			switch failure.status {
@@ -73,7 +83,7 @@ func (s *Server) observe(ctx context.Context, operation, graph, name string) fun
 			}
 			if config.SafeLogName(name) {
 				key := "metric"
-				if operation == "family" {
+				if operation == "family" || operation == "os_history" && osmetrics.IsFamily(name) {
 					key = "family"
 				}
 				log = log.With(key, name)
@@ -103,7 +113,10 @@ func (s *Server) observe(ctx context.Context, operation, graph, name string) fun
 			if d.operations == nil {
 				d.operations = make(map[requestKey]*incident)
 			}
-			key := requestKey{operation, name}
+			key := requestKey{operation: operation, name: name}
+			if osRequest {
+				key.graph = graph
+			}
 			if d.operations[key] == nil {
 				d.operations[key] = &incident{}
 			}
@@ -161,6 +174,12 @@ func requestResult(ctx context.Context, err error) (string, requestFailure) {
 	}
 	if _, ok := errors.AsType[*agent.SourceConflict](err); ok {
 		return "source_changed", requestFailure{}
+	}
+	if _, ok := errors.AsType[*agent.HostConflict](err); ok {
+		return "host_changed", requestFailure{}
+	}
+	if errors.Is(err, agent.ErrOSQueue) {
+		return "queued", requestFailure{}
 	}
 	if errors.Is(err, agent.ErrDynamicRange) {
 		return "range_limit", requestFailure{}

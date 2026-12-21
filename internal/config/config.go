@@ -94,6 +94,7 @@ type APIConfig struct {
 type AgentConfig struct {
 	Housekeeping   HousekeepingConfig   `yaml:"-"`
 	SelfMonitoring SelfMonitoringConfig `yaml:"-"`
+	OSMetrics      OSMetricsConfig      `yaml:"-"`
 	Postgres       PostgresConfig       `yaml:"-"`
 	Collector      CollectorConfig      `yaml:"collector"`
 	Storage        StorageConfig        `yaml:"-"`
@@ -131,6 +132,7 @@ func LoadAgent(path string) (*AgentConfig, error) {
 		Identity    yaml.Node `yaml:"agent"`
 		Logging     yaml.Node `yaml:"log"`
 		Self        yaml.Node `yaml:"self_monitoring"`
+		OS          yaml.Node `yaml:"os_metrics"`
 		Policy      yaml.Node `yaml:"housekeeping"`
 		StorageNode yaml.Node `yaml:"storage"`
 		// Keep nodes to distinguish null from omission and retain session parameter order.
@@ -214,6 +216,9 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	}
 	if cfg.Collector.QueryTimeout.Duration > cfg.Collector.Interval.Duration {
 		return nil, fmt.Errorf("agent config %q: collector.query_timeout %s exceeds collector.interval %s", path, cfg.Collector.QueryTimeout.Duration, cfg.Collector.Interval.Duration)
+	}
+	if err := cfg.OSMetrics.load(&file.OS, cfg.Collector.Interval.Duration); err != nil {
+		return nil, fmt.Errorf("agent config %q: %w", path, err)
 	}
 	if cfg.API.Listen == "" {
 		cfg.API.Listen = defaultListen

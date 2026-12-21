@@ -60,7 +60,7 @@ func visitSeries(tx *badger.Txn, visit func([]byte, time.Time) error) error {
 		item := it.Item()
 		p := item.KeyCopy(nil)[len(seriesPrefix):]
 		owner := seriesOwner(string(p))
-		if owner != selfmon.SelfStorage && !source.ValidID(owner) {
+		if owner != selfmon.SelfStorage && owner != selfmon.OSStorage && !source.ValidID(owner) {
 			return errOwnership
 		}
 		var started time.Time

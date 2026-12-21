@@ -18,6 +18,9 @@ func seriesOwner(prefix string) string {
 	if strings.HasSuffix(prefix, "\x00") {
 		return selfmon.UnassignedStorage
 	}
+	if strings.HasPrefix(prefix, osNamespace) && osSeriesName(prefix) != "" {
+		return selfmon.OSStorage
+	}
 	const end = len(scopedNamespace) + 64
 	if len(prefix) == end+32+1 && strings.HasPrefix(prefix, scopedNamespace) {
 		id := prefix[len(scopedNamespace):end]

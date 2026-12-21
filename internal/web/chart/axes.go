@@ -3,6 +3,7 @@ package chart
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +24,7 @@ type valueAxis struct {
 
 func plotValueAxis(low, high float64, opts Options, fit, threeDecimals bool) valueAxis {
 	low, high = thresholdBounds(low, high, opts.Thresholds)
-	return makeValueAxis(low, high, opts.CompactYAxis, fit || len(opts.Thresholds) > 0, threeDecimals)
+	return makeValueAxis(low, high, opts, fit || len(opts.Thresholds) > 0, threeDecimals)
 }
 
 func thresholdBounds(low, high float64, thresholds []config.Threshold) (float64, float64) {
@@ -34,7 +35,7 @@ func thresholdBounds(low, high float64, thresholds []config.Threshold) (float64,
 	return low, high
 }
 
-func makeValueAxis(low, high float64, compact, fit, threeDecimals bool) valueAxis {
+func makeValueAxis(low, high float64, opts Options, fit, threeDecimals bool) valueAxis {
 	// Scale before subtracting extrema so large signed and subnormal values
 	// can share the same tick and projection arithmetic.
 	magnitude := math.Max(math.Abs(low), math.Abs(high))
@@ -69,6 +70,12 @@ func makeValueAxis(low, high float64, compact, fit, threeDecimals bool) valueAxi
 		value := (first + float64(i)) * step * scale
 		if threeDecimals {
 			value = math.Round(value*1000) / 1000
+		} else if opts.Sparse {
+			// Suppress multiplication noise (3 × 0.05). The minimum
+			// relative span above keeps distinct ticks well separated.
+			if rounded, err := strconv.ParseFloat(strconv.FormatFloat(value, 'g', 14, 64), 64); err == nil {
+				value = rounded
+			}
 		}
 		if !math.IsInf(value, 0) {
 			ticks = append(ticks, value)
@@ -91,7 +98,7 @@ func makeValueAxis(low, high float64, compact, fit, threeDecimals bool) valueAxi
 		left = math.Max(left, math.Ceil(12.5*float64(len(label))+8))
 	}
 	captions := wide
-	if compact {
+	if opts.CompactYAxis {
 		captions = axisLabels(ticks, true)
 		if fit {
 			for i, caption := range captions {

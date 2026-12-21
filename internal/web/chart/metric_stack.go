@@ -46,7 +46,7 @@ func RenderMetricStack(series []Series, opts Options) View {
 		return chartState(View{Legend: Legend(series)}, invalid, opts)
 	}
 	frames, averaged, fits := plot.result()
-	view := View{Legend: namedLegend(series, fits && len(frames) == 0)}
+	view := View{Legend: namedLegend(series, fits && len(frames) == 0, opts.Sparse)}
 	if !fits {
 		return chartState(view, plotSeriesLimitMessage, opts)
 	}
@@ -73,10 +73,14 @@ func RenderMetricStack(series []Series, opts Options) View {
 		return chartState(view, nonFiniteStackMessage, opts)
 	}
 	opts.Columns = !opts.StackedArea
-	if opts.StackedArea && opts.Rate {
+	if opts.StackedArea && (opts.Rate || opts.Sparse) {
 		markRateBreaks(stacks, series)
 	}
-	view.Chart = renderStackSVG(ctx, "", stacks, earliest, high, opts, readingFormat(opts.Rate))
+	format := readingFormat(opts.Rate)
+	if opts.Sparse {
+		format = formatScaled
+	}
+	view.Chart = renderStackSVG(ctx, "", stacks, earliest, high, opts, format)
 	return view
 }
 

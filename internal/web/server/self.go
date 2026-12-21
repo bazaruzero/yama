@@ -120,6 +120,10 @@ func (s *Server) fetchSelf(ctx context.Context, view panelView, window chart.Opt
 		// these labels local to this request and the catalog immutable.
 		g.Metric = []string{selfmon.SelfStorage}
 		g.MetricLabels = map[string]string{selfmon.SelfStorage: g.MetricLabels[selfmon.StorageBySource]}
+		if _, ok := h.Series[selfmon.OSStorage]; ok {
+			g.Metric = append(g.Metric, selfmon.OSStorage)
+			g.MetricLabels[selfmon.OSStorage] = "Operating System"
+		}
 		for _, d := range h.Sources {
 			g.Metric = append(g.Metric, d.ID)
 			g.MetricLabels[d.ID] = agent.FormatEndpoint(d.Host, d.Port) + "/" + d.Database

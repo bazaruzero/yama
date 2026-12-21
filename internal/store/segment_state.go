@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/bazaruzero/yama/internal/source"
+	"github.com/bazaruzero/yama/internal/selfmon"
 	badger "github.com/dgraph-io/badger/v4"
 )
 
@@ -54,7 +54,8 @@ func (s *Segments) predecessors(ctx context.Context, id uint64, prior []savedRea
 			if count%64 == 0 {
 				runtime.Gosched()
 			}
-			if !source.ValidID(seriesOwner(string(prefix))) {
+			owner := seriesOwner(string(prefix))
+			if owner == selfmon.SelfStorage || owner == selfmon.OSStorage && prefix[len(prefix)-1] == osFrameKind {
 				return nil
 			}
 			key, stamp, version, err := latestKey(tx, prefix, maxPointTime)
@@ -70,18 +71,22 @@ func (s *Segments) predecessors(ctx context.Context, id uint64, prior []savedRea
 			if found && !r.newerThan(state[i]) {
 				return nil
 			}
-			nameKind := byte(metricNameKind)
-			if prefix[len(prefix)-1] == dynamicSnapshotKind {
-				nameKind = dynamicFamilyNameKind
+			if owner == selfmon.OSStorage {
+				r.Name = osSeriesName(string(prefix))
+			} else {
+				nameKind := byte(metricNameKind)
+				if prefix[len(prefix)-1] == dynamicSnapshotKind {
+					nameKind = dynamicFamilyNameKind
+				}
+				item, err := tx.Get(scopedRecordKey(prefix[:len(prefix)-1], nameKind))
+				if err != nil {
+					return err
+				}
+				if err := item.Value(func(data []byte) error { r.Name = string(data); return nil }); err != nil {
+					return err
+				}
 			}
-			item, err := tx.Get(scopedRecordKey(prefix[:len(prefix)-1], nameKind))
-			if err != nil {
-				return err
-			}
-			if err := item.Value(func(data []byte) error { r.Name = string(data); return nil }); err != nil {
-				return err
-			}
-			item, err = tx.Get(key)
+			item, err := tx.Get(key)
 			if err != nil {
 				return err
 			}

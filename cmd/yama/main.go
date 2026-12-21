@@ -24,6 +24,7 @@ import (
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/logging"
 	"github.com/bazaruzero/yama/internal/monitor"
+	"github.com/bazaruzero/yama/internal/osmetrics"
 	"github.com/bazaruzero/yama/internal/postgres"
 	"github.com/bazaruzero/yama/internal/selfmon"
 	"github.com/bazaruzero/yama/internal/source"
@@ -260,6 +261,12 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 		handler.SetSelfMonitoring(m)
 		defer handler.StopSelfMonitoring()
 	}
+	var local *monitor.OSMonitor
+	if cfg.OSMetrics.Enabled() {
+		local = monitor.NewOS(cfg.OSMetrics, db, events)
+		handler.SetOSMetrics(local, db)
+		defer handler.StopOSMetrics()
+	}
 	server := &http.Server{
 		Handler:  handler.Handler(),
 		ErrorLog: log.New(serverDiagnostics{apiLog}, "", 0),
@@ -267,6 +274,9 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 	ready = true
 	return a.serve(ctx, listener, server, func(ctx context.Context) int {
 		workers.Go(func() { m.Run(ctx) })
+		if local != nil && osmetrics.Supported() {
+			workers.Go(func() { local.Run(ctx) })
+		}
 		workers.Go(func() { db.Run(ctx, events) })
 		return scheduler.RunManaged(ctx, cfg.Postgres, pool, openErr)
 	})

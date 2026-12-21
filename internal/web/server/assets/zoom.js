@@ -6,6 +6,14 @@
   const maxTimes = 3000, maxObservations = 48000;
   const {decimal, labels, setCaption} = window.YamaAxis;
 
+  function validScale(scale, root) {
+    if (scale === undefined) return !root.hasAttribute("data-display-unit");
+    return scale && [1000, 1024].includes(scale.step) && Array.isArray(scale.units) &&
+      scale.units.length && scale.units.length <= 7 && scale.units.every(u => typeof u === "string" && u) &&
+      [scale.index, scale.base].every(i => Number.isInteger(i) && i >= 0 && i < scale.units.length) &&
+      scale.units[scale.index] === root.dataset.displayUnit;
+  }
+
   function read(body, panelName, parseInstant, sourceId) {
     const root = body.firstElementChild;
     const payload = root?.querySelector(':scope > script.zoom-data[type="application/json"]');
@@ -58,6 +66,10 @@
         if (!p || !Number.isFinite(p.value)) return null;
         p.time = instant(p.timestamp);
         if (p.time === null || p.time < previous || p.time > end) return null;
+        if (p.missingAt !== undefined) {
+          p.missingAt = instant(p.missingAt);
+          if (p.missingAt === null || p.missingAt <= p.time || p.missingAt > end) return null;
+        }
         times.add(p.time);
         if (times.size > maxTimes) return null;
         previous = p.time;
@@ -65,13 +77,9 @@
     }
     const events = root.querySelector("script.self-events");
     const {unitScale} = data;
-    if (unitScale !== undefined || root.hasAttribute("data-display-unit")) {
-      if (!unitScale || ![1000, 1024].includes(unitScale.step) || !Array.isArray(unitScale.units) ||
-          !unitScale.units.length || unitScale.units.length > 7 || unitScale.units.some(u => typeof u !== "string" || !u) ||
-          ![unitScale.index, unitScale.base].every(i => Number.isInteger(i) && i >= 0 && i < unitScale.units.length) ||
-          unitScale.units[unitScale.index] !== root.dataset.displayUnit) return null;
-    }
+    if (!validScale(unitScale, root)) return null;
     return {sourceId, panel: data.panel, series: data.series, unitScale, stackColumns, stackedArea, rate, start, end,
+      sparse: owner?.hasAttribute("data-os"),
       events: events?.cloneNode(true), threeDecimals: data.threeDecimals === true, updatedAt: root.dataset.updatedAt};
   }
 
@@ -153,12 +161,12 @@
     return decimal(Number(fixedHalfEven(value, places)));
   }
 
-  function legend(root, series, visible) {
+  function legend(root, series, visible, sparse) {
     const list = element(root, "ul", {class: "legend", "aria-label": "Series"});
     const rate = root.hasAttribute("data-rate");
     const suffix = rate ? "/s" : "";
     const precise = root.hasAttribute("data-three-decimals");
-    const scaled = root.hasAttribute("data-display-unit");
+    const scaled = sparse || root.hasAttribute("data-display-unit");
     const format = scaled ? scaledReading : precise ? v => fixedHalfEven(v, 3) : rate ? formatTwoDecimals : decimal;
     for (const s of series) {
       const chip = element(list, "li", {class: "legend-chip", "data-series": s.name,
@@ -203,7 +211,7 @@
     return [low, high];
   }
 
-  function valueAxis(low, high, fit, threeDecimals = false) {
+  function valueAxis(low, high, fit, threeDecimals = false, sparse = false) {
     const magnitude = Math.max(Math.abs(low), Math.abs(high));
     let scale = magnitude ? 2 ** Math.min(1023, Math.floor(Math.log2(magnitude))) : 1;
     if (magnitude && scale > magnitude) scale /= 2;
@@ -219,7 +227,8 @@
     const ticks = [];
     for (let k = 0; k <= round(last - first); k++) {
       const raw = (first + k) * step * scale;
-      const value = threeDecimals ? Math.round(raw * 1000) / 1000 : raw;
+      const rounded = sparse ? Number(raw.toPrecision(14)) : raw;
+      const value = threeDecimals ? Math.round(raw * 1000) / 1000 : Number.isFinite(rounded) ? rounded : raw;
       if (!Number.isFinite(value)) continue;
       const full = decimal(value || 0);
       ticks.push({value, full, y: round(y(value))});
@@ -458,9 +467,7 @@
 
   // Only the filtered series are rescaled. Cached points also serve later
   // selections and must stay in the unit of the original response.
-  function rescaleSelection(series, {units, step, base, index}) {
-    let peak = 0;
-    for (const s of series) for (const p of s.points) peak = Math.max(peak, Math.abs(p.value));
+  function selectionScale(peak, {units, step, base, index}, thresholds) {
     let selected = peak ? index : base;
     while (peak >= step && selected + 1 < units.length) {
       peak /= step;
@@ -470,11 +477,8 @@
       peak *= step;
       selected--;
     }
-    if (selected !== index) {
-      const factor = step ** (index - selected);
-      for (const s of series) s.points = s.points.map(p => ({...p, value: p.value * factor}));
-    }
-    return units[selected];
+    return {unit: units[selected], factor: step ** (index - selected),
+      thresholds: thresholds.map(t => ({...t, value: t.value * step ** (base - selected)}))};
   }
 
   function render(snapshot, from, to, visibleNames, parseInstant, compact = false, columns = false) {
@@ -485,21 +489,34 @@
     if (!visible.size || selected.length !== visible.size || selected.some(s => !s.complete)) return null;
     const series = snapshot.series.map(s => ({name: s.name, label: s.label, index: s.index, color: s.color, dashed: s.dashed, hidden: !visible.has(s.name),
       points: visible.has(s.name) ? s.points.filter(p => p.time >= start && p.time <= end) : []}));
+    for (const s of series) {
+      const missingAt = s.points.at(-1)?.missingAt;
+      if (missingAt !== undefined && missingAt <= end) s.currentRateMissing = true;
+    }
     const root = document.createElement("div");
     root.dataset.updatedAt = snapshot.updatedAt;
     if (snapshot.events) root.append(snapshot.events.cloneNode(true));
-    if (snapshot.unitScale) root.dataset.displayUnit = rescaleSelection(series, snapshot.unitScale);
+    let thresholds = snapshot.thresholds ?? [];
+    if (snapshot.unitScale) {
+      let peak = 0;
+      for (const s of series) for (const p of s.points) peak = Math.max(peak, Math.abs(p.value));
+      const scale = selectionScale(peak, snapshot.unitScale, thresholds);
+      root.dataset.displayUnit = scale.unit;
+      thresholds = scale.thresholds;
+      if (scale.factor !== 1) {
+        for (const s of series) s.points = s.points.map(p => ({...p, value: p.value * scale.factor}));
+      }
+    }
     if (snapshot.threeDecimals) root.setAttribute("data-three-decimals", "");
     if (snapshot.rate) {
       root.setAttribute("data-rate", "");
       for (const s of series) deriveRates(s);
     }
-    const thresholds = snapshot.thresholds ?? [];
     if (snapshot.stackColumns || snapshot.stackedArea) {
-      const format = snapshot.rate ? decimal : reading;
+      const format = snapshot.sparse ? scaledReading : snapshot.rate ? decimal : reading;
       if (!window.YamaStacked.drawNamedStack(root, series, from, to, start, end,
-        {compact, columns: snapshot.stackColumns, thresholds, format})) return null;
-      legend(root, series, visible.size);
+        {compact, columns: snapshot.stackColumns, thresholds, format, sparse: snapshot.sparse})) return null;
+      legend(root, series, visible.size, snapshot.sparse);
       return root;
     }
     let low = Infinity, high = -Infinity, earliest = end;
@@ -510,7 +527,7 @@
     }
     if (low === Infinity) {
       emptyPlot(root, start, end, "No data in the selected period");
-      legend(root, series, visible.size);
+      legend(root, series, visible.size, snapshot.sparse);
       return root;
     }
     if (columns) {
@@ -518,7 +535,7 @@
       high = Math.max(high, 0);
     }
     const [axisLow, axisHigh] = thresholdBounds(low, high, thresholds);
-    const axis = valueAxis(axisLow, axisHigh, columns || thresholds.length > 0, snapshot.threeDecimals);
+    const axis = valueAxis(axisLow, axisHigh, columns || thresholds.length > 0, snapshot.threeDecimals, snapshot.sparse);
     const span = end - start;
     const x = time => axis.left + Number(time - start) / Number(span) * (right - axis.left);
     const svg = chartElement(root, from, to, axis.left, compact);
@@ -530,7 +547,7 @@
       const {color} = s;
       const vertices = s.points.map(point => ({
         x: x(point.time), y: axis.y(point.value), name: s.name, label: s.label, point, color, rate: snapshot.rate,
-        threeDecimals: snapshot.threeDecimals, scaled: Boolean(snapshot.unitScale)
+        threeDecimals: snapshot.threeDecimals, scaled: snapshot.sparse || Boolean(snapshot.unitScale)
       }));
       hits.push(...vertices);
       if (columns) continue;
@@ -547,12 +564,13 @@
     else hitAreas(svg, hits, axis.left);
     drawThresholds(svg, axis, thresholds);
     crosshair(svg);
-    legend(root, series, visible.size);
+    legend(root, series, visible.size, snapshot.sparse);
     return root;
   }
 
   window.YamaZoom = {read, render};
   window.YamaPlot = {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading, formatTwoDecimals,
+    validScale, selectionScale, scaledReading, scaledMean,
     columnBounds, thresholdBounds, valueAxis, valueTicks, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
     linePanelID, addLineGradient, drawLineRun};
 })();

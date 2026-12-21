@@ -29,6 +29,10 @@ PostgreSQL sample and check it with curl.
 
 ## Display and investigate readings
 
+- [Monitor the Linux host](os-metrics.md) — [enable one group](os-metrics.md#enable-one-group),
+  [select interfaces and devices](os-metrics.md#select-interfaces-and-devices),
+  [configure OS panels](graphs.md#os-panels) and
+  [read OS history](api.md#read-linux-host-metrics).
 - [Monitor the agent](self-monitoring.md) — inspect collector health,
   [diagnose missing IOPS](self-monitoring.md#diagnose-missing-iops) and
   [query self history](api.md#read-agent-health-and-history).
@@ -51,7 +55,7 @@ Restart the listed process after editing its files.
 
 | Template | Purpose | Process |
 | --- | --- | --- |
-| [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, collection, logging, storage and API | `yama` |
+| [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, optional Linux metrics, collection, logging, storage and API | `yama` |
 | [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries and metric types | `yama` |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
 | [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` |

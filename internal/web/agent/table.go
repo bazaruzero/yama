@@ -63,7 +63,7 @@ func (c *Client) SourceHistory(ctx context.Context, sourceID, name string, from,
 	if err != nil {
 		return nil, err
 	}
-	valid := validScalarPage(ctx, body, from, to, cursor)
+	valid := validScalarPage(ctx, body, from, to, cursor, nil)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -201,7 +201,7 @@ func decodeScalar(body []byte) (*Scalar, error) {
 
 const scalarPageSize = 25
 
-func validScalarPage(ctx context.Context, body []byte, from, to time.Time, cursor string) bool {
+func validScalarPage(ctx context.Context, body []byte, from, to time.Time, cursor string, valid func(*Scalar) bool) bool {
 	d := json.NewDecoder(bytes.NewReader(body))
 	var start, end *Scalar
 	var records []Scalar
@@ -236,6 +236,16 @@ func validScalarPage(ctx context.Context, body []byte, from, to time.Time, curso
 	}
 	if next != "" && (len(records) != scalarPageSize || next == cursor) {
 		return false
+	}
+	if valid != nil {
+		if start != nil && !valid(start) || end != nil && !valid(end) {
+			return false
+		}
+		for i := range records {
+			if !valid(&records[i]) {
+				return false
+			}
+		}
 	}
 	if len(records) == 0 {
 		return (start == nil && end == nil) || (start != nil && end != nil && *start == *end)

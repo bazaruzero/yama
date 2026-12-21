@@ -54,6 +54,14 @@ self_monitoring:
     enabled: true               # false stops size samples and panel access
     checkpoint_interval: 60s    # minimum 10s. Accounting continues even if either switch is off.
 
+# Linux agent host. Performance groups inherit the 5s collector interval.
+os_metrics:
+  host_info: true
+  cpu: true
+  memory: true
+  network: true
+  io: true
+
 collector:
   interval: 5s
   query_timeout: 3s

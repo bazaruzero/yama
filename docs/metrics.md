@@ -45,7 +45,7 @@ or unexpected result shape fails that collection and later cycles continue.
 
 Uncomment **Active Sessions** in your copy of
 [graphs.yaml.example](../configs/graphs.yaml.example), including
-`metric: active_sessions`. Restart `yama-web` and open **Default** on the
+`metric: active_sessions`. Restart `yama-web` and open **Activity** on the
 [dashboard](dashboard.md). The [graph settings](graphs.md) control the
 panel title, thresholds and appearance.
 

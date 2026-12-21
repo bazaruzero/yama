@@ -44,6 +44,10 @@ type Options struct {
 	Aggregation string
 	// FamilyLines selects independent lines for a dynamic family.
 	FamilyLines bool
+	// Sparse observations preserve explicit gaps across display intervals.
+	Sparse bool
+	// UnitScale describes the display values of a scaled line family.
+	UnitScale *UnitScale
 	// StackColumns records the shared column mode for a named multi graph.
 	StackColumns bool
 	// StackedArea selects an area stack for named series.
@@ -78,7 +82,7 @@ type Series struct {
 	MissingCurrent bool
 	// ThreeDecimals is shared by the series of a high-precision panel.
 	ThreeDecimals bool
-	// UnitScale is shared by self-monitoring series converted to a common unit.
+	// UnitScale is shared by series converted to a common unit.
 	UnitScale *UnitScale
 	rate      bool
 }
@@ -230,7 +234,7 @@ func Render(series []Series, opts Options) View {
 		}
 	}
 	if first {
-		return View{Legend: namedLegend(in, true)}
+		return View{Legend: namedLegend(in, true, opts.Sparse)}
 	}
 
 	if opts.Columns {
@@ -297,7 +301,7 @@ func Render(series []Series, opts Options) View {
 	}
 	if in[0].ThreeDecimals {
 		format.value = formatThreeDecimals
-	} else if in[0].UnitScale != nil {
+	} else if opts.Sparse || in[0].UnitScale != nil {
 		format.value = formatScaled
 	}
 	if opts.Columns {
@@ -309,17 +313,17 @@ func Render(series []Series, opts Options) View {
 	}
 	writeThresholds(&b, axis, opts)
 	writeChartEnd(&b)
-	return View{Chart: b.String(), Legend: Legend(in)}
+	return View{Chart: b.String(), Legend: namedLegend(in, false, opts.Sparse)}
 }
 
 // Legend returns the configured chips and the visible series' summaries.
 // Pass the same window-clipped points used to render the chart. A multi-series
 // panel can also use this legend to change selection while it has no data.
 func Legend(series []Series) string {
-	return namedLegend(series, false)
+	return namedLegend(series, false, false)
 }
 
-func namedLegend(series []Series, emptyWindow bool) string {
+func namedLegend(series []Series, emptyWindow, sparse bool) string {
 	if len(series) == 0 {
 		return ""
 	}
@@ -347,7 +351,7 @@ func namedLegend(series []Series, emptyWindow bool) string {
 			format := decimalValue
 			if s.ThreeDecimals {
 				format = formatThreeDecimals
-			} else if s.UnitScale != nil {
+			} else if sparse || s.UnitScale != nil {
 				format = formatScaled
 			}
 			if s.rate {
@@ -370,7 +374,7 @@ func namedLegend(series []Series, emptyWindow bool) string {
 				}
 				fmt.Fprintf(&b, ` <span class="legend-min">min %s%s</span> <span class="legend-max">max %s%s</span>`,
 					format(low), suffix, format(high), suffix)
-				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s), suffix)
+				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s, sparse), suffix)
 			}
 		}
 		if interactive {
@@ -387,7 +391,7 @@ func decimalValue(value float64) string {
 }
 
 // meanValue uses all selected-window readings before display averaging.
-func meanValue(s Series) string {
+func meanValue(s Series, sparse bool) string {
 	var mean valueMean
 	for _, point := range s.Points {
 		mean.add(point.Value)
@@ -395,7 +399,7 @@ func meanValue(s Series) string {
 	if s.ThreeDecimals {
 		return formatThreeDecimals(mean.average())
 	}
-	if s.UnitScale != nil {
+	if sparse || s.UnitScale != nil {
 		return formatScaled(mean.average())
 	}
 	return formatTwoDecimals(mean.average())

@@ -10,10 +10,11 @@ import (
 )
 
 // StorageBySource selects a separate, variable-width minute history.
-// Its columns are SelfStorage, optional UnassignedStorage and registered source IDs.
+// Its columns are SelfStorage, optional OSStorage and UnassignedStorage, and registered source IDs.
 const (
 	StorageBySource   = "storage_by_source"
 	SelfStorage       = "self_monitoring"
+	OSStorage         = "os_metrics"
 	UnassignedStorage = "unassigned"
 
 	// StorageState is omitted once the first complete estimate is available.

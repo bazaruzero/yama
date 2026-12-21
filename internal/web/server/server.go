@@ -67,6 +67,7 @@ func (c *connectivity) failed(sourceID string) bool {
 // Server renders the dashboard and proxies metric data from the agent.
 type Server struct {
 	*frontend
+	hasOS      bool
 	self       bool
 	id, prefix string
 	cfg        config.SystemConfig
@@ -136,12 +137,15 @@ func (f frontend) dashboard(id string, cfg config.SystemConfig, graphs []config.
 	f.log = f.log.With("agent_id", cmp.Or(id, "default"))
 	// Allocate per configured graph only. No request can create a partition.
 	palettes := make(map[string]*chart.DynamicPalette)
+	hasOS := false
 	for _, graph := range graphs {
+		hasOS = hasOS || graph.OS
 		if graph.Family != "" {
 			palettes[graph.Name] = &chart.DynamicPalette{}
 		}
 	}
 	return &Server{
+		hasOS:     hasOS,
 		frontend:  &f,
 		requests:  new(agentRequests),
 		id:        id,
@@ -187,6 +191,9 @@ func (f *frontend) endpoint(r *http.Request) string {
 }
 
 type panelView struct {
+	HostID                  string
+	hostConflict            *agent.HostConflict
+	sourceConflict          *agent.SourceConflict
 	Index                   int
 	UpdatedAt               string
 	Legend                  template.HTML
@@ -305,6 +312,13 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 	}
 	for i := range views {
 		panel := &views[i]
+		q.Del("host_id")
+		if panel.Graph.OS && scope.Host != nil {
+			panel.HostID = scope.Host.ID
+			if panel.HostID != "" {
+				q.Set("host_id", panel.HostID)
+			}
+		}
 		panel.ChartAvailable = scope.ID != ""
 		panel.ChartURL = s.prefix + chartViewURL(panel.Graph.Name, q, panel.filter.value, zoom)
 		switch panel.Graph.Name {
@@ -312,7 +326,7 @@ func (s *Server) renderDashboard(w http.ResponseWriter, r *http.Request, graphs 
 			// These names can be normalized away as path segments.
 			panel.PanelURL = panel.ChartURL
 		default:
-			panel.PanelURL = s.prefix + panel.selected.panelURL(panel.Graph.Name, scope.ID, panel.filter.value)
+			panel.PanelURL = s.prefix + panel.selected.panelURL(panel.Graph.Name, scope.ID, panel.HostID, panel.filter.value)
 		}
 	}
 
@@ -382,12 +396,25 @@ func (s *Server) renderPanel(w http.ResponseWriter, r *http.Request, g config.Gr
 	}
 	q := r.URL.Query()
 	panel := panelMetadata(g, q, r.URL.RawQuery, dashboardRange(q), dashboardZoom(q, r.URL.RawQuery))
+	if g.OS {
+		panel.HostID, _ = hostSelector(r.URL.RawQuery)
+		if !source.ValidID(panel.HostID) {
+			http.Error(w, "invalid OS host selection", http.StatusBadRequest)
+			return
+		}
+	}
 	view, conflict := s.fetchPanel(r.Context(), panel, q, id)
 	if conflict != nil {
 		writeSourceConflict(w, conflict.CurrentID)
 		return
 	}
-	if view.State != stateDynamicUnavailable {
+	if g.OS {
+		if view.hostConflict != nil {
+			writeHostConflict(w, id, view.hostConflict)
+			return
+		}
+		setHostHeaders(w, agent.OSState{State: "enabled", HostID: panel.HostID})
+	} else if view.State != stateDynamicUnavailable {
 		s.conn.set(r.Context(), id, view.State != stateError)
 	}
 	w.Header().Set(source.IDHeader, id)
@@ -411,6 +438,9 @@ func (s *Server) handleBanner(w http.ResponseWriter, r *http.Request) {
 }
 
 func panelMetadata(g config.Graph, q url.Values, rawQuery string, selected timeRange, zoom *timeRange) panelView {
+	if g.OS && !g.Table {
+		g.Unit = osUnit(g)
+	}
 	dashboardRange := selected.value()
 	value := "inherit"
 	if override, ok := readRange(q, "p."+g.Name+"."); ok {
@@ -452,7 +482,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 	view.State = stateError
 	g := view.Graph
 	view.from, view.to = view.selected.bounds(s.now().UTC())
-	if g.Table {
+	if g.Table && !g.OS {
 		return s.fetchTable(ctx, cancel, view, sourceID)
 	}
 	prefix := g.SharedMetricPrefix()
@@ -462,6 +492,13 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		StackedArea: g.StackedArea, StackOrder: g.StackOrder, StackGroups: g.StackGroups,
 		AreaSmoothing: g.SmoothingPx != nil && *g.SmoothingPx > 0,
 		FamilyLines:   g.FamilyLines, Rate: g.Rate, Thresholds: g.Thresholds,
+	}
+	if g.OS {
+		view = s.fetchOS(ctx, view, window, q, sourceID)
+		if view.sourceConflict != nil {
+			cancel(view.sourceConflict)
+		}
+		return view
 	}
 	if g.Family != "" {
 		return s.fetchDynamicPanel(ctx, cancel, view, view.filter, window, sourceID)

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/source"
 )
 
@@ -54,6 +55,7 @@ func (e *SourceConflict) Error() string {
 
 // Client talks to a YAMA agent's metric API. It is safe for concurrent use.
 type Client struct {
+	osSlots chan struct{}
 	baseURL string
 	hc      *http.Client
 }
@@ -71,6 +73,7 @@ func FormatEndpoint(host string, port int) string {
 func NewClient(host string, port int, timeout time.Duration) *Client {
 	base := url.URL{Scheme: "http", Host: FormatEndpoint(host, port)}
 	return &Client{
+		osSlots: make(chan struct{}, dynamic.MaxConcurrentHistories),
 		baseURL: base.String(),
 		hc: &http.Client{
 			Timeout: timeout,
@@ -94,31 +97,43 @@ func (c *Client) CurrentSource(ctx context.Context) (source.Descriptor, error) {
 
 // CheckSource also reports self-monitoring support from the same source response.
 func (c *Client) CheckSource(ctx context.Context) (source.Descriptor, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/source", nil)
+	descriptor, header, err := c.discover(ctx)
 	if err != nil {
-		return source.Descriptor{}, "", fmt.Errorf("request agent source: %w", err)
-	}
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		return source.Descriptor{}, "", fmt.Errorf("request agent source: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return source.Descriptor{}, "", HTTPStatusError(resp.StatusCode)
-	}
-	var descriptor source.Descriptor
-	if err := decodeResponse(resp.Body, &descriptor); err != nil {
-		return source.Descriptor{}, "", fmt.Errorf("decode agent source: %w", err)
-	}
-	if err := descriptor.Validate(); err != nil {
-		return source.Descriptor{}, "", fmt.Errorf("invalid agent source descriptor: %w", err)
+		return source.Descriptor{}, "", err
 	}
 	state := "unsupported"
-	values := resp.Header.Values("Yama-Self-Monitoring")
+	values := header.Values("Yama-Self-Monitoring")
 	if len(values) == 1 && (values[0] == "enabled" || values[0] == "disabled") {
 		state = values[0]
 	}
 	return descriptor, state, nil
+}
+
+func (c *Client) discover(ctx context.Context) (source.Descriptor, http.Header, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/source", nil)
+	if err != nil {
+		return source.Descriptor{}, nil, fmt.Errorf("request agent source: %w", err)
+	}
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return source.Descriptor{}, nil, fmt.Errorf("request agent source: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return source.Descriptor{}, nil, HTTPStatusError(resp.StatusCode)
+	}
+	var descriptor source.Descriptor
+	body := &io.LimitedReader{R: resp.Body, N: dynamic.MaxHistoryBytes + 1}
+	if err := decodeResponse(body, &descriptor); err != nil {
+		return source.Descriptor{}, nil, fmt.Errorf("decode agent source: %w", err)
+	}
+	if body.N == 0 {
+		return source.Descriptor{}, nil, errors.New("oversized source response")
+	}
+	if err := descriptor.Validate(); err != nil {
+		return source.Descriptor{}, nil, fmt.Errorf("invalid agent source descriptor: %w", err)
+	}
+	return descriptor, resp.Header, nil
 }
 
 // SourcePoints fetches an ascending point array for the inclusive bounds and

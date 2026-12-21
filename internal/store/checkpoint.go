@@ -40,7 +40,7 @@ type usageAdjustments struct {
 }
 
 func validOwner(id string) bool {
-	return id == selfmon.SelfStorage || id == selfmon.UnassignedStorage || source.ValidID(id)
+	return id == selfmon.SelfStorage || id == selfmon.OSStorage || id == selfmon.UnassignedStorage || source.ValidID(id)
 }
 
 func sealed(key, data []byte) []byte {

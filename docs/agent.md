@@ -81,6 +81,7 @@ and port in `webui.yaml` if using a dashboard.
 | `postgres.reconnect.jitter` | `true` | Randomize each wait between half and all of the current delay |
 | `collector.interval` | `10s` | Default collection interval |
 | `collector.query_timeout` | `3s` | Default timeout per metric query |
+| `os_metrics` | All groups off | [Linux host information and performance](os-metrics.md) on the machine running `yama` |
 | `sql_dir` | Unset | Optional directory for query files, relative to the working directory if the path is relative |
 | `storage.data_dir` | `./data` | Writable parent of `yama-{agent.name}`, relative to the working directory |
 | `api.listen` | `:19260` | HTTP listen address for the agent |
@@ -129,7 +130,7 @@ The example shows all four defaults. Restart the agent after editing YAML.
 | --- | --- |
 | `enabled` | Set to `false` to suspend new deletions and age filtering. Collection and segment rotation continue. |
 | `retention` | Keep the last 30 days by default. Accept positive durations such as `12h`, integer seconds, or whole 24-hour days. Use integer `0` to disable the age limit. |
-| `retention_max_size` | Target allocated bytes across all sources and self history. Use positive whole `B`, `KB`, `MB` or `GB` units. `1GB` is 1,000,000,000 bytes. Use integer `0` to disable the size limit. |
+| `retention_max_size` | Target allocated bytes across SQL, self and OS history. Use positive whole `B`, `KB`, `MB` or `GB` units. `1GB` is 1,000,000,000 bytes. Use integer `0` to disable the size limit. |
 | `check_interval` | Periodic check interval as a positive duration or integer seconds. Checks also run at startup and after rotation. |
 
 Both limits set to `0` have the same effect on new deletions as disabling
@@ -167,7 +168,7 @@ Age cleanup can still operate without disk measurements. See
 ### Self-monitoring settings
 
 By default YAMA collects agent health every 5s. Housekeeping applies the
-same limits to all PostgreSQL and self-monitoring history. To opt out of
+same limits to PostgreSQL, self-monitoring and OS history. To opt out of
 self sampling, add
 `self_monitoring: {enabled: false}` at the top level of `config.yaml`
 and restart the agent. To hide just the storage breakdown and stop
@@ -177,6 +178,16 @@ to `false`. Internal accounting continues with either setting. Use
 often counters are saved (default 60s, minimum 10s). See
 [self-monitoring](self-monitoring.md) for recovery requirements, visibility,
 Linux permissions and cleanup behavior.
+
+### Linux host settings
+
+With agent 0.16.0 or later, set `cpu: true` inside the example's
+`os_metrics` section and restart `yama` to record CPU time and load.
+Performance groups inherit `collector.interval` (10s by default) unless
+you set `os_metrics.interval`. The minimum is 1s. The separate `host_info`
+switch includes all visible IP addresses and checks every minute.
+Review [access, filters and collection costs](os-metrics.md) before enabling
+more groups. SQL collection and self-monitoring run independently.
 
 ## PostgreSQL session parameters
 
@@ -411,7 +422,7 @@ counts as a successful poll even though the stored timestamp stays the same.
 
 ## Keep history across restarts
 
-Reuse the same parent directory and agent identity. Badger separates readings by
+Reuse the same parent directory and agent identity. Badger separates SQL readings by
 the exact effective PostgreSQL host, port and database. Even switching between
 `localhost` and `127.0.0.1` changes the source ID. Restoring the original
 settings brings the retained history back into view. Replacing a cluster
@@ -419,7 +430,17 @@ behind an unchanged address continues the same history. For capacity
 planning, one series saved every ten seconds adds 8,640 points per full
 day. A shorter chart window leaves stored data intact.
 
+[OS history](os-metrics.md#identify-the-host) follows the agent host within
+that directory. Set a stable `agent.name` before changing the PostgreSQL
+port to keep the same directory. Self history spans the entire directory.
+
 ## Upgrade and rollback
+
+**0.16.0 adds optional Linux metrics.** Existing 0.15.0 files still work.
+Before enabling OS collection, stop the agent and back up its complete
+closed directory and YAML. Older agents may reject stores containing OS
+series. Follow the [upgrade and rollback steps](os-metrics.md#upgrade-and-rollback)
+to preserve a compatible copy.
 
 **0.15.0 starts a new history.** There is no automatic migration. The
 old flat Badger files remain in place and use additional disk space.

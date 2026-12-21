@@ -187,6 +187,7 @@ func SafeLogName(name string) bool {
 }
 
 // Graph is a single panel definition from the graphs configuration file.
+// OS selects the agent's host instead of the PostgreSQL metric namespace.
 // Ungrouped places the panel above categories for an explicit category: false.
 // Metric lists stored series names in configuration order.
 // MetricColors holds explicit color overrides by full series name.
@@ -203,6 +204,7 @@ func SafeLogName(name string) bool {
 // A nil Transparency uses the chart type's default appearance.
 // Thresholds define reference levels on the shared Y axis.
 type Graph struct {
+	OS               bool              `yaml:"-"`
 	Name             string            `yaml:"name"`
 	Category         string            `yaml:"category,omitempty"`
 	Ungrouped        bool              `yaml:"-"`
@@ -279,6 +281,7 @@ type GraphsConfig struct {
 
 // Nodes distinguish omissions from explicit null and prevent YAML coercion.
 type graphDefinition struct {
+	Source           yaml.Node `yaml:"source"`
 	Name             string    `yaml:"name"`
 	Format           yaml.Node `yaml:"format"`
 	Category         yaml.Node `yaml:"category"`
@@ -330,6 +333,9 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 			return nil, fmt.Errorf("graphs config %q: duplicate graph name %q", path, definition.Name)
 		}
 		graph, err := definition.graph()
+		if err == nil && graph.OS {
+			err = graph.validateOS()
+		}
 		if err != nil {
 			return nil, graphConfigError(path, definition.Name, i, err)
 		}
@@ -382,6 +388,12 @@ func graphYAMLDiagnostic(data []byte, err error) error {
 
 func (d graphDefinition) graph() (Graph, error) {
 	graph := Graph{Name: d.Name, Description: d.Description}
+	if d.Source.Kind != 0 {
+		if source, ok := graphString(&d.Source); !ok || source != "os" {
+			return Graph{}, fmt.Errorf("source must be os or omitted")
+		}
+		graph.OS = true
+	}
 	if d.Format.Kind != 0 {
 		format, ok := graphString(&d.Format)
 		if !ok || (format != "chart" && format != "table") {
@@ -472,6 +484,7 @@ func (d graphDefinition) graph() (Graph, error) {
 		if !ok || strings.TrimSpace(graph.Family) == "" {
 			return Graph{}, fmt.Errorf("family must be a nonempty string")
 		}
+		graph.FamilyLines = graph.OS && d.Chart.Kind == 0
 		if d.Chart.Kind != 0 {
 			mode, ok := graphString(&d.Chart)
 			if !ok || (mode != "line" && mode != previewStackedArea && mode != previewStackedBar) {

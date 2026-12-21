@@ -296,6 +296,28 @@ space. Raise the target if the files that must stay exceed it. Keep all
 segment files together and let YAMA retry pending operations. Avoid manual
 removal of individual files. See [storage and housekeeping](agent.md#storage-and-housekeeping).
 
+## Diagnose Linux host sampling
+
+For [OS metrics](os-metrics.md), look for `component=os_metrics` in the
+agent log. INFO `os_metrics_identity` reports `kind=fqdn` or `kind=short`
+when a usable identity first appears or changes. A switch between kinds
+opens a different history. Check the local hostname and `/etc/hosts` if
+you expected a qualified name.
+
+ERROR `os_metrics_failed` identifies the affected `operation` and `cause`.
+For `identity` check the hostname. For `host_info`, `cpu`, `memory`,
+`network` or `io` inspect what the service can read in its namespace.
+`unavailable` means an input could not be read, `invalid_data` flags
+unexpected content, `limit` indicates a size or count bound and `timeout`
+means the cycle ran out of time. For `persist` or `history` with `storage`,
+check disk space, access and [storage diagnostics](#diagnose-housekeeping).
+
+An unchanged failure repeats at most once per minute per operation.
+A changed cause appears immediately. A later successful operation logs
+INFO `os_metrics_recovered` once. OS events omit host readings, addresses
+and raw errors. Counter resets and quiet disks can produce gaps without
+errors. OS sampling does not contribute to SQL statistics.
+
 ## Diagnose self-monitoring
 
 For gaps across multiple charts, look for `component=self_monitoring`
@@ -465,7 +487,7 @@ time=2026-12-15T09:10:20.456Z level=INFO event=agent_recovered instance=ops agen
 | `agent_request_failed` (ERROR) | First failure or changed cause, including a changed HTTP status. |
 | `agent_failure_repeated` (ERROR) | The next identical failure after at least one minute reports `repeats` since the previous notice. No timer sends idle notices. |
 | `agent_recovered` (INFO) | A matching operation started after the last failure and succeeded. `failed_attempts` includes grouped failures. |
-| `agent_request` (DEBUG) | Each attempt with `duration_ms` and `result` of `success`, `failure`, `canceled`, `source_changed` or `range_limit`. |
+| `agent_request` (DEBUG) | Each attempt with `duration_ms` and `result` of `success`, `failure`, `canceled`, `source_changed`, `host_changed`, `queued`, `unavailable` or `range_limit`. |
 
 - For `scope=connection`, check the agent's listener and network.
   `connection_refused` and `connection_failed` affect one agent across all
@@ -482,7 +504,15 @@ time=2026-12-15T09:10:20.456Z level=INFO event=agent_recovered instance=ops agen
   waiting for a local slot do not open incidents. Late completions cannot
   reverse newer transitions.
 
-For a [metric table](charts.md#inspect-metric-history), look for
+For [OS panels](graphs.md#os-panels), `os_history` reads a
+chart, `os_info` reads the table and `os_info_history` reads a drawer page.
+Operation failures are tracked per agent, graph and applicable metric
+or family. Only a later complete success for that operation clears one.
+Host changes, disabled groups, missing capability, local queue waits and
+range limits do not open incidents. Check the [agent's OS events](#diagnose-linux-host-sampling)
+if a reading is missing despite a successful request.
+
+For a SQL [metric table](charts.md#inspect-metric-history), look for
 `component=agent` with `operation=latest` for a row or `operation=history`
 for a drawer page. A confirmed missing value or empty page counts as a
 successful read. A plain 404 on `/latest` cannot confirm absence. A 404

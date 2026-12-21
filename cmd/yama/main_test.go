@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,7 +16,89 @@ import (
 
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/logging"
+	"github.com/bazaruzero/yama/internal/osmetrics"
+	"github.com/bazaruzero/yama/internal/source"
 )
+
+func TestOSDuringLoginRetry(t *testing.T) {
+	peer := servicePeer{login: func(int) string { return "57P03" }}
+	peer.configure(t, "info", "text", "1s", "1h")
+	cfg, err := os.ReadFile("config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, "config.yaml", string(cfg)+`self_monitoring: {enabled: false}
+os_metrics: {memory: true, interval: 1s}
+`)
+	ctx, stop := context.WithTimeout(t.Context(), 6*time.Second)
+	address := make(chan string, 1)
+	sink := &eventSink{trigger: "listening"}
+	sink.onEvent = func() {
+		_, addr, _ := strings.Cut(sink.String(), "address=")
+		address <- strings.TrimSpace(addr)
+	}
+	done := make(chan int, 1)
+	go func() { done <- runAgent(ctx, sink) }()
+	defer func() {
+		stop()
+		if status := <-done; status != 0 || peer.queries.Load() != 0 || strings.Contains(sink.String(), "storage_close_failed") {
+			t.Errorf("shutdown status %d, SQL queries %d", status, peer.queries.Load())
+		}
+	}()
+	var base string
+	select {
+	case addr := <-address:
+		base = "http://" + addr + "/api/v1/"
+	case status := <-done:
+		done <- status
+		t.Fatalf("early exit %d", status)
+	case <-ctx.Done():
+		t.Fatal("no listener")
+	}
+	client := http.Client{Timeout: time.Second}
+	for ctx.Err() == nil {
+		r, err := client.Get(base + "source")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var desc source.Descriptor
+		err = json.NewDecoder(r.Body).Decode(&desc)
+		r.Body.Close()
+		state := r.Header.Get("Yama-OS-Metrics")
+		if err != nil || r.Header.Get("Yama-Self-Monitoring") != "disabled" {
+			t.Fatalf("discovery %v %v", r.Header, err)
+		}
+		if runtime.GOOS != "linux" {
+			if state != "unsupported" {
+				t.Errorf("state %q", state)
+			}
+			return
+		}
+		if state == "unavailable" {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		host := r.Header.Get("Yama-OS-Host-ID")
+		if state != "enabled" || !source.ValidID(host) {
+			t.Fatalf("missing OS capability %q", state)
+		}
+		r, err = client.Get(base + "os/history?series=memory.total&from=2020-01-01T00:00:00Z&to=2090-01-01T00:00:00Z&source=" + desc.ID + "&host_id=" + host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var samples []osmetrics.Sample
+		err = json.NewDecoder(r.Body).Decode(&samples)
+		r.Body.Close()
+		if err != nil || r.StatusCode != 200 {
+			t.Fatalf("OS read %d %v", r.StatusCode, err)
+		}
+		if len(samples) >= 2 && samples[1].Values["memory.total"] > 0 && peer.logins.Load() >= 2 {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("no OS progress alongside repeated login attempts")
+}
 
 func runAgent(ctx context.Context, stderr io.Writer) int {
 	return run(ctx, "config.yaml", "metrics.yaml", stderr)

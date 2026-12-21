@@ -18,6 +18,7 @@
   const dynamicShareWarning = new WeakSet();
   const chartLayout = window.YamaChartLayout;
   const dashboard = document.getElementById("dashboard");
+  const bodies = dashboard?.querySelectorAll(".panel-body") || [];
   const dashboardReset = document.getElementById("dashboard-reset");
   let dashboardZoom = dashboard?.dataset.zoomFrom ?
     {from: dashboard.dataset.zoomFrom, to: dashboard.dataset.zoomTo} : null;
@@ -25,8 +26,11 @@
   const chartPath = dashboardPath + "chart";
   const dashboardLink = document.getElementById("dashboard-link");
   const sourceId = dashboard?.dataset.sourceId || "";
+  const hostNotice = document.getElementById("host-notice");
+  const hostRequests = new WeakMap();
+  let hostGeneration = 0;
   const tables = document.querySelector(".panel[data-table]") ?
-    window.YamaTable({dashboard, sourceId, readingTime, sourceConflict}) : null;
+    window.YamaTable({dashboard, sourceId, readingTime, sourceConflict, transitionHost}) : null;
   let suspended = dashboard?.dataset.sourceBlocked === "true";
   let stopRefresh = () => {};
 
@@ -70,6 +74,79 @@
 
   function sourceConflict(status, id) {
     if (status === 409 && /^[0-9a-f]{64}$/.test(id || "") && id !== sourceId) transitionSource();
+  }
+
+  function hostMessage() {
+    if (dashboard.dataset.hostBlocked) return "The selected OS host does not match the current host.";
+    const state = dashboard.dataset.hostState;
+    return state && state !== "enabled" ? "OS metrics " + state + "." : "";
+  }
+
+  function hostFields(fields, id) {
+    const kept = fields.filter(field => queryFieldName(field) !== "host_id");
+    if (id) kept.push("host_id=" + id);
+    return kept;
+  }
+
+  // The address bar records the current selection for sharing. Only a host
+  // selector present on entry pins this live document to that selection.
+  function transitionHost(state, id, conflict = false, retried = false) {
+    if (!hostNotice || suspended || !["enabled", "disabled", "unsupported", "unavailable"].includes(state)) return;
+    if (state === "enabled" ? !/^[0-9a-f]{64}$/.test(id) : id) return;
+    const data = dashboard.dataset;
+    const follow = data.followHost === "true";
+    const blocked = !follow && (data.hostId === "invalid" || (state === "enabled" && id !== data.hostId));
+    if (!conflict && state === data.hostState && blocked === Boolean(data.hostBlocked) &&
+        (!follow || id === data.hostId)) return;
+    hostGeneration++;
+    tables?.dismissOS();
+    for (const body of dashboard.querySelectorAll("[data-os] .panel-body")) {
+      closePanel(body);
+      discardSelection(body);
+      const tip = body.closest(".panel").querySelector(".chart-tooltip");
+      if (tip) {
+        tip.querySelector(".reading").replaceChildren();
+        tip.querySelector("time").replaceChildren();
+      }
+    }
+    updateStatus();
+    data.hostState = state;
+    if (follow) {
+      data.hostId = id;
+      const url = new URL(location.href);
+      url.search = hostFields(viewQueryFields(), id).join("&");
+      history.replaceState(history.state, "", url);
+    }
+    hostNotice.replaceChildren();
+    if (blocked) {
+      data.hostBlocked = "true";
+      const warning = document.createElement("div");
+      warning.className = "banner-down";
+      const link = document.createElement("a");
+      link.textContent = "Use current host";
+      warning.append(hostMessage() + " ", link);
+      hostNotice.append(warning);
+    } else {
+      delete data.hostBlocked;
+      if (state === "enabled" && follow) {
+        const notice = document.createElement("div");
+        notice.className = "banner-notice";
+        notice.textContent = "OS host changed";
+        hostNotice.append(notice);
+      }
+    }
+    updateChartLinks();
+    for (const body of dashboard.querySelectorAll("[data-os] .panel-body")) {
+      const target = new URL(body.getAttribute("hx-get"), location.href);
+      if (data.hostId) target.searchParams.set("host_id", data.hostId);
+      else target.searchParams.delete("host_id");
+      body.setAttribute("hx-get", target.pathname + target.search);
+      if (!displayed(body)) continue;
+      // One automatic retry per transition chain, even when consecutive
+      // conflicts alternate host IDs. A later user action or poll may retry.
+      if (retried) panelMessage(body, false);
+      else htmx.trigger(body, "refreshTick", {hostRetry: true});
+    }
   }
 
   // The server stores range durations in a signed 64-bit count of nanoseconds.
@@ -183,7 +260,8 @@
   function describeAreaHit(hit, {value, category}, rate, family) {
     const {time, intervalStart, intervalEnd} = hit.dataset;
     const {formatTwoDecimals, reading} = window.YamaPlot;
-    if (rate) hit.dataset.smoothed = formatTwoDecimals(value) + "/s";
+    if (hit.closest("[data-os]")) hit.dataset.smoothed = window.YamaPlot.scaledReading(value);
+    else if (rate) hit.dataset.smoothed = formatTwoDecimals(value) + "/s";
     else if (!family && !intervalStart) hit.dataset.smoothed = reading(value);
     else {
       // Keep fractional family values concise without displaying a small
@@ -232,7 +310,8 @@
     }
     const rows = document.createDocumentFragment();
     const rate = chart.closest("[data-rate]") !== null;
-    const unit = chart.closest("[data-display-unit]")?.dataset.displayUnit;
+    const unit = chart.closest("[data-display-unit]")?.dataset.displayUnit ??
+      (panel.hasAttribute("data-os") ? panel.querySelector(".chart-unit")?.textContent : undefined);
     function addReading(sample, label = sample.dataset.series, color) {
       const row = document.createElement("span");
       row.className = "reading-row";
@@ -492,6 +571,7 @@
 
   document.addEventListener("htmx:beforeSend", event => {
     const {target, xhr} = event.detail;
+    if (hostNotice && (target.id === "banner" || target.closest("[data-os]"))) hostRequests.set(xhr, hostGeneration);
     for (const pending of manualLoads.values()) {
       if (pending.delete(target)) pending.add(xhr);
     }
@@ -521,8 +601,11 @@
     else discardSelection(body);
   }
 
-  function selectedSeries(url, key, names) {
+  function selectedSeries(url, key, names, panel) {
     const requested = url.searchParams.getAll(key);
+    if (!requested.length && panel.hasAttribute("data-os") && names.length > 1) {
+      return new Set(names.filter(name => name !== "load.cpu_count"));
+    }
     const selected = new Set(requested);
     if (!selected.size || selected.size !== requested.length || requested.some(name => !names.includes(name))) {
       return new Set(names);
@@ -542,6 +625,7 @@
     const snapshot = family === undefined ? window.YamaZoom?.read(body, panel, epochNanos, sourceId) :
       window.YamaStacked?.read(body, panel, family, epochNanos, sourceId);
     if (snapshot) {
+      if (owner.hasAttribute("data-os")) snapshot.hostId = dashboard.dataset.hostId;
       snapshot.thresholds = graphThresholds(owner);
       if (family !== undefined) {
         snapshot.viewFrom = window.YamaPlot.timestamp(snapshot.start);
@@ -813,6 +897,7 @@
     const name = panel.dataset.panel;
     const prefix = "p." + name + ".";
     const keys = [...rangeKeys, "refresh", "source", prefix + "series", compactKey(name)];
+    if (panel.hasAttribute("data-os")) keys.push("host_id");
     const fields = [];
     if (path === chartPath) fields.push(new URLSearchParams({panel: name}).toString());
     if (dashboardZoom) {
@@ -842,6 +927,8 @@
   function updateChartLinks() {
     if (!sourceId || suspended) return;
     const current = viewQueryFields();
+    const useHost = hostNotice?.querySelector("a");
+    if (useHost) useHost.href = location.pathname + "?" + hostFields(current, "").join("&");
     for (const panel of document.querySelectorAll(".panel[data-panel]")) {
       panel.querySelector(".chart-open").href = panelViewLink(chartPath, panel, current);
       if (dashboardLink) dashboardLink.href = panelViewLink(dashboardPath, panel, current);
@@ -887,7 +974,7 @@
     const names = Array.from(legend.querySelectorAll("button[data-series]"), chip => chip.dataset.series);
     // Read selection from the current URL: several clicks can arrive before
     // the first server-rendered replacement. The DOM supplies identities only.
-    let visible = selectedSeries(url, key, names);
+    let visible = selectedSeries(url, key, names, panel);
     const name = button.dataset.series;
     if (event.ctrlKey || event.metaKey) {
       if (visible.has(name)) visible.delete(name);
@@ -898,7 +985,7 @@
       visible = new Set([name]);
     }
     url.searchParams.delete(key);
-    if (visible.size < names.length) {
+    if (visible.size < names.length || (panel.hasAttribute("data-os") && names.includes("load.cpu_count"))) {
       for (const member of names) {
         if (visible.has(member)) url.searchParams.append(key, member);
       }
@@ -1026,6 +1113,7 @@
     const name = panel.dataset.panel;
     const family = window.YamaStacked.familyIdentity(panel);
     if (!snapshot || snapshot.sourceId !== sourceId || snapshot.panel !== name || snapshot.family !== family) return false;
+    if (panel.hasAttribute("data-os") && snapshot.hostId !== dashboard.dataset.hostId) return false;
     from ??= snapshot.viewFrom;
     to ??= snapshot.viewTo;
     const start = epochNanos(from), end = epochNanos(to);
@@ -1036,8 +1124,8 @@
       colors: snapshot.colors, from, to,
       visible: key => dynamicVisible(filter, key), parseInstant: epochNanos,
       compact: compactMode(readViewURL(), name), columns: panel.hasAttribute("data-column-chart"),
-      familyLines: panel.hasAttribute("data-family-lines"),
-      updatedAt: snapshot.updatedAt, thresholds: snapshot.thresholds});
+      familyLines: panel.hasAttribute("data-family-lines"), sparse: panel.hasAttribute("data-os"),
+      updatedAt: snapshot.updatedAt, thresholds: snapshot.thresholds, unitScale: snapshot.unitScale});
     if (!root) return false;
     if (filter && !root.querySelector('.legend button[aria-pressed="true"]')) addDynamicShowAll(root);
     // Later zoom, Reset and filter edits still use this response's original coverage.
@@ -1079,9 +1167,9 @@
     if (panel.hasAttribute("data-family")) return renderDynamic(panel, from, to);
     const body = panel.querySelector(".panel-body");
     const snapshot = zoomSnapshots.get(body);
-    if (snapshot?.sourceId === sourceId) {
+    if (snapshot?.sourceId === sourceId && (!panel.hasAttribute("data-os") || snapshot.hostId === dashboard.dataset.hostId)) {
       const names = Array.from(body.querySelectorAll(".legend-chip"), chip => chip.dataset.series);
-      const visible = selectedSeries(url, "p." + panel.dataset.panel + ".series", names);
+      const visible = selectedSeries(url, "p." + panel.dataset.panel + ".series", names, panel);
       const root = window.YamaZoom.render(snapshot, from, to, visible, epochNanos,
         compactMode(url, panel.dataset.panel), panel.hasAttribute("data-column-chart"));
       if (root) {
@@ -1263,7 +1351,27 @@
     if (!body.matches(".panel-body, #banner")) return;
     const xhr = event.detail.xhr;
     const responseSource = xhr.getResponseHeader("Yama-Source-ID");
+    // A verified SQL change supersedes every host generation.
     sourceConflict(xhr.status, responseSource);
+    if (hostRequests.has(xhr) && hostRequests.get(xhr) !== hostGeneration) {
+      event.preventDefault();
+      return;
+    }
+    if (hostNotice && !suspended && responseSource === sourceId) {
+      const state = xhr.getResponseHeader("Yama-OS-Metrics");
+      const id = xhr.getResponseHeader("Yama-OS-Host-ID") || "";
+      if (body.id === "banner" && xhr.status === 200) transitionHost(state, id);
+      if (body.closest("[data-os]")) {
+        if (xhr.status === 409) {
+          const retry = event.detail.requestConfig.triggeringEvent?.detail?.hostRetry;
+          transitionHost(state, id, true, retry);
+        }
+        if (xhr.status !== 200 || state !== "enabled" || id !== dashboard.dataset.hostId || hostMessage()) {
+          event.preventDefault();
+          return;
+        }
+      }
+    }
     if (suspended || (xhr.status >= 200 && xhr.status < 300 && (!sourceId || responseSource !== sourceId))) {
       zoomSnapshots.delete(body);
       event.detail.shouldSwap = false;
@@ -1342,7 +1450,7 @@
       start = end - BigInt(minutes) * 60000000000n;
     }
     const root = document.createElement("div");
-    const text = loading ? "Loading…" : "Data unavailable";
+    const text = (panel.hasAttribute("data-os") && hostMessage()) || (loading ? "Loading…" : "Data unavailable");
     const state = loading ? "loading" : "error";
     const message = !table && start !== null && end !== null && start < end
       ? window.YamaPlot.emptyPlot(root, start, end, text, state)
@@ -1401,7 +1509,7 @@
     }
   }
 
-  function setupCategories(updateStatus) {
+  function setupCategories() {
     const button = document.getElementById("toggle-categories");
     const categories = Array.from(document.querySelectorAll("details.category"));
     const allOpen = () => categories.every(category => category.open);
@@ -1476,6 +1584,19 @@
     }
   }
 
+  function updateStatus() {
+    // The oldest successful panel gives a conservative dashboard freshness.
+    // A failed response leaves that panel's previous success in place.
+    let earliest;
+    for (const body of bodies) {
+      if (!displayed(body)) continue;
+      const time = body.dataset.lastSuccess;
+      if (!time) return showUpdate(null, "Awaiting data");
+      if (!earliest || epochNanos(time) < epochNanos(earliest)) earliest = time;
+    }
+    showUpdate(earliest, bodies.length ? "—" : "No panels");
+  }
+
   function setupRefresh() {
     const dashboard = document.getElementById("dashboard");
     if (!dashboard) return;
@@ -1484,7 +1605,6 @@
     const form = document.getElementById("custom-refresh");
     const input = document.getElementById("custom-cadence");
     const feedback = document.getElementById("refresh-feedback");
-    const bodies = Array.from(dashboard.querySelectorAll(".panel-body"));
     const defaultValue = dashboard.dataset.defaultRefresh;
     const defaultSeconds = Number(dashboard.dataset.defaultSeconds);
     const presetSeconds = {off: 0, "5s": 5, "10s": 10, "30s": 30, "1m": 60, "5m": 300};
@@ -1515,21 +1635,9 @@
         body.dataset.lastSuccess = time;
       }
     }
-    function updateStatus() {
-      // The oldest successful panel gives a conservative dashboard freshness.
-      // A failed response leaves that panel's previous success in place.
-      let earliest;
-      for (const body of bodies) {
-        if (!displayed(body)) continue;
-        const time = body.dataset.lastSuccess;
-        if (!time) return showUpdate(null, "Awaiting data");
-        if (!earliest || epochNanos(time) < epochNanos(earliest)) earliest = time;
-      }
-      showUpdate(earliest, bodies.length ? "—" : "No panels");
-    }
     bodies.forEach(recordSuccess);
     updateStatus();
-    document.addEventListener("DOMContentLoaded", () => setupCategories(updateStatus));
+    document.addEventListener("DOMContentLoaded", setupCategories);
     document.addEventListener("htmx:afterSwap", event => {
       const body = event.detail.target;
       if (body.matches(".panel-body")) {
@@ -1871,10 +1979,12 @@
   }
   setupHeader();
   const calendar = setupAbsoluteRange(setupRefresh());
-  if (sourceId) {
+  if (sourceId || hostNotice && dashboard.dataset.hostId === "invalid") {
     const url = new URL(location.href);
-    const fields = viewQueryFields().filter(field => queryFieldName(field) !== "source-changed");
-    if (!fields.some(field => queryFieldName(field) === "source")) fields.push("source=" + sourceId);
+    let fields = sourceId ? viewQueryFields().filter(field => queryFieldName(field) !== "source-changed") :
+      url.search.slice(1).split("&");
+    if (hostNotice) fields = hostFields(fields, dashboard.dataset.hostId);
+    if (sourceId && !fields.some(field => queryFieldName(field) === "source")) fields.push("source=" + sourceId);
     url.search = "?" + fields.join("&");
     history.replaceState(history.state, "", url);
   }
@@ -1916,6 +2026,15 @@
       }
       const endpoint = new URL(event.detail.path, location.href);
       let fields = sourceFields(viewQueryFields(), sourceId);
+      if (hostNotice) {
+        const os = event.detail.elt.closest("[data-os]");
+        if (os && hostMessage()) {
+          panelMessage(event.detail.elt, false);
+          event.preventDefault();
+          return;
+        }
+        if (!os && event.detail.elt.id !== "banner") fields = hostFields(fields, "");
+      }
       if (endpoint.pathname === chartPath && event.detail.elt.closest(".categories")) {
         // Only the panel's own link selects a graph for this dashboard fragment.
         fields = fields.filter(field => queryFieldName(field) !== "panel");

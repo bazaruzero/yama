@@ -61,6 +61,10 @@ func (s *Server) fetchTable(ctx context.Context, cancel context.CancelCauseFunc,
 	if ctx.Err() != nil {
 		return view
 	}
+	return s.renderTable(view, rows)
+}
+
+func (s *Server) renderTable(view panelView, rows []tableRow) panelView {
 	view.Table = &tableWindow{
 		From: view.from.UTC().Format(time.RFC3339Nano),
 		To:   view.to.UTC().Format(time.RFC3339Nano),
@@ -84,7 +88,7 @@ func tableQuery(q url.Values) (timeRange, bool) {
 			return timeRange{}, false
 		}
 		switch field {
-		case "panel", "metric", "source", "from", "to", "cursor":
+		case "panel", "metric", "source", "host_id", "from", "to", "cursor":
 		default:
 			return timeRange{}, false
 		}
@@ -108,12 +112,38 @@ func (s *Server) handleTableHistory(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown table or metric", http.StatusNotFound)
 		return
 	}
-	finish := s.observe(r.Context(), "history", g.Name, name)
-	page, err := s.client.SourceHistory(r.Context(), id, name, window.from, window.to, q.Get("cursor"))
+	hostID := q.Get("host_id")
+	if g.OS != q.Has("host_id") || g.OS && !source.ValidID(hostID) {
+		http.Error(w, "invalid host selection", http.StatusBadRequest)
+		return
+	}
+	operation := "history"
+	if g.OS {
+		operation = "os_info_history"
+	}
+	finish := s.observe(r.Context(), operation, g.Name, name)
+	var page []byte
+	if g.OS {
+		page, err = s.client.OSInfoHistory(r.Context(), id, hostID, name, window.from, window.to, q.Get("cursor"))
+	} else {
+		page, err = s.client.SourceHistory(r.Context(), id, name, window.from, window.to, q.Get("cursor"))
+	}
 	finish(err)
 	if conflict, ok := errors.AsType[*agent.SourceConflict](err); ok {
 		writeSourceConflict(w, conflict.CurrentID)
 		return
+	}
+	if conflict, ok := errors.AsType[*agent.HostConflict](err); ok {
+		writeHostConflict(w, id, conflict)
+		return
+	}
+	if g.OS {
+		setHostHeaders(w, agent.OSState{State: "enabled", HostID: hostID})
+		if errors.Is(err, agent.HTTPStatusError(http.StatusNotFound)) {
+			w.Header().Set(source.IDHeader, id)
+			http.Error(w, "OS host information disabled", http.StatusNotFound)
+			return
+		}
 	}
 	if err != nil {
 		switch {

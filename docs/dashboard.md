@@ -50,7 +50,7 @@ select an agent to view its dashboard. The YAMA logo highlights on
 hover and keyboard focus. Activate it on any page to return to the list.
 
 With the shipped examples open **Default** in the directory, select
-**local**, then expand **Default** on the dashboard to see **Connectivity**.
+**local**, then expand **Activity** on the dashboard to see **Connectivity**.
 It plots `select_1`. See [chart controls](charts.md) for ranges and refresh.
 
 The example uses managed files in `./logs`. Look for `ready` in the

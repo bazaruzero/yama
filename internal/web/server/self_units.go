@@ -14,7 +14,10 @@ func binaryUnits() []string {
 }
 
 func reclaimedSpace(bytes int64) string {
-	value := float64(bytes)
+	return binarySize(float64(bytes))
+}
+
+func binarySize(value float64) string {
 	units := binaryUnits()
 	for value >= 1024 && len(units) > 1 {
 		value /= 1024
@@ -23,13 +26,12 @@ func reclaimedSpace(bytes int64) string {
 	return strconv.FormatFloat(math.Round(value*100)/100, 'f', -1, 64) + " " + units[0]
 }
 
-// The agent client validates the request bounds and fetchSelf includes only
-// visible samples in peak. Choose one unit before the renderer aggregates them.
-func scaleSelfSeries(unit string, peak float64, series []chart.Series) string {
+// Choose one unit from the visible original samples before aggregating them.
+func displayScale(unit string, peak float64) (*chart.UnitScale, float64) {
 	name, period, _ := strings.Cut(unit, "/")
 	var scale chart.UnitScale
 	switch name {
-	case "KiB", "MiB", "GiB":
+	case "B", "KiB", "MiB", "GiB":
 		scale.Step = 1024
 		scale.Units = binaryUnits()
 	case "ms":
@@ -45,7 +47,7 @@ func scaleSelfSeries(unit string, peak float64, series []chart.Series) string {
 		scale.Step = 1000
 		scale.Units = []string{"days"}
 	default:
-		return unit
+		return nil, 1
 	}
 	scale.Base = slices.Index(scale.Units, name)
 	if period != "" {
@@ -63,9 +65,16 @@ func scaleSelfSeries(unit string, peak float64, series []chart.Series) string {
 		peak *= step
 		scale.Index--
 	}
-	factor := math.Pow(step, float64(scale.Base-scale.Index))
+	return &scale, math.Pow(step, float64(scale.Base-scale.Index))
+}
+
+func scaleSelfSeries(unit string, peak float64, series []chart.Series) string {
+	scale, factor := displayScale(unit, peak)
+	if scale == nil {
+		return unit
+	}
 	for i := range series {
-		series[i].UnitScale = &scale
+		series[i].UnitScale = scale
 		if factor != 1 {
 			for j := range series[i].Points {
 				series[i].Points[j].Value *= factor

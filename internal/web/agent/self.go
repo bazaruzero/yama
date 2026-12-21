@@ -58,6 +58,9 @@ func (c *Client) SelfHistory(ctx context.Context, from, to time.Time, names []st
 		if _, ok := h.Series[selfmon.UnassignedStorage]; ok {
 			names = append(names, selfmon.UnassignedStorage)
 		}
+		if _, ok := h.Series[selfmon.OSStorage]; ok {
+			names = append(names, selfmon.OSStorage)
+		}
 	} else if len(h.Sources) != 0 {
 		return selfmon.History{}, invalid
 	}

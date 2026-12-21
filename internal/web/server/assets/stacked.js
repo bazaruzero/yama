@@ -4,6 +4,7 @@
     columnBounds, thresholdBounds, valueAxis, valueTicks, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
     linePanelID, addLineGradient, drawLineRun} = window.YamaPlot;
   const {decimal} = window.YamaAxis;
+  const {validScale, selectionScale, scaledReading, scaledMean} = window.YamaPlot;
   const {compareKeys, compareStackOrder} = window.YamaAreaSmoothing;
   const areaViews = new WeakMap();
   const maxRows = 256, maxCategories = 512;
@@ -62,7 +63,9 @@
         utc(root.dataset.updatedAt, parseInstant) === null || root.querySelector(".state.error")) return null;
     let data;
     try { data = JSON.parse(payloads[0].textContent); } catch { return null; }
-    if (!fields(data, ["version", "sourceId", "panel", "family", "from", "to", "stackOrder", "categoryColors", "snapshots"]) || data.version !== 1 ||
+    const expected = ["version", "sourceId", "panel", "family", "from", "to", "stackOrder", "categoryColors", "snapshots"];
+    if (body.closest(".panel[data-os]") && root.hasAttribute("data-display-unit")) expected.push("unitScale");
+    if (!fields(data, expected) || !validScale(data.unitScale, root) || data.version !== 1 ||
         typeof sourceId !== "string" || !/^[a-f0-9]{64}$/.test(sourceId) || data.sourceId !== sourceId ||
         typeof panel !== "string" || !panel || data.panel !== panel || typeof family !== "string" || !family || data.family !== family) return null;
     const start = utc(data.from, parseInstant), end = utc(data.to, parseInstant);
@@ -90,7 +93,7 @@
     if (chart && (chart.dataset.resolution === "interval" ||
         familyIdentity(chart) !== family || utc(chart.dataset.from, parseInstant) !== start ||
         utc(chart.dataset.to, parseInstant) !== end)) return null;
-    return {sourceId, panel, family, start, end, stackOrder, colors, snapshots: data.snapshots, updatedAt: root.dataset.updatedAt};
+    return {sourceId, panel, family, start, end, stackOrder, colors, snapshots: data.snapshots, unitScale: data.unitScale, updatedAt: root.dataset.updatedAt};
   }
 
   // Mirror Go's contact and divider checks. The server supplies every base color.
@@ -115,7 +118,9 @@
     }
   }
 
-  function legend(root, categories) {
+  function legend(root, categories, sparse) {
+    const scaled = sparse || root.hasAttribute("data-display-unit");
+    const format = scaled ? scaledReading : decimal;
     const list = element(root, "ul", {class: "legend", "aria-label": "Series"});
     categories.forEach((category, index) => {
       const {key, color, visible, latest, values} = category;
@@ -125,12 +130,12 @@
       element(button, "span", {class: "legend-name"}, key);
       if (latest !== undefined) {
         button.append(" ");
-        element(button, "strong", {class: "legend-current"}, decimal(latest));
+        element(button, "strong", {class: "legend-current"}, format(latest));
       }
       for (const [name, text] of [
-        ["min", "min " + decimal(Math.min(...values))],
-        ["max", "max " + decimal(Math.max(...values))],
-        ["mean", "mean " + mean(values)],
+        ["min", "min " + format(Math.min(...values))],
+        ["max", "max " + format(Math.max(...values))],
+        ["mean", "mean " + (scaled ? format(scaledMean(values)) : mean(values))],
       ]) {
         button.append(" ");
         element(button, "span", {class: "legend-" + name}, text);
@@ -291,7 +296,7 @@
     return positions;
   }
 
-  function drawArea(plot, frames, axis, x, family) {
+  function drawArea(plot, frames, axis, x, family, sparse) {
     const positions = areaPositions(frames, x);
     const vertices = new Map(), edges = family ? {white: [], dark: []} : null;
     // Mirror walkAreaSpans. Raw empties taper to zero. An unobserved
@@ -302,6 +307,12 @@
       const prior = occupied(frames[i - 1]) && !frame.breakBefore;
       const next = occupied(frames[i + 1]) && !frames[i + 1].breakBefore;
       const {left, at, right} = positions[i];
+      if (sparse && !frame.interval && !prior && !next) {
+        for (const {category, low, hi} of frame.samples) {
+          if (low === hi) drawZero(plot, category, x(frame.time), axis.y(hi));
+          else drawMark(plot, category, x(frame.time), axis.y(low), axis.y(hi));
+        }
+      }
       if (frame.interval && !prior) {
         appendAreaSpan(vertices, frame.samples, frame.samples, left, at, false, edges, axis);
       }
@@ -358,10 +369,10 @@
     };
   }
 
-  function stackAxis(low, high, thresholds, familyLines) {
+  function stackAxis(low, high, thresholds, familyLines, sparse) {
     const [axisLow, axisHigh] = thresholdBounds(low, high, thresholds);
     const peak = !familyLines && axisLow === 0 && axisHigh === 0 ? 1 : axisHigh;
-    return valueAxis(axisLow, peak, true);
+    return valueAxis(axisLow, peak, true, false, sparse);
   }
 
   function timeScale(start, end, left) {
@@ -519,8 +530,8 @@
   }
 
   function draw(root, family, frames, categories, from, to, start, end,
-    {panel, low = 0, high, compact, columns, familyLines = false, thresholds, format = decimal}) {
-    const axis = stackAxis(low, high, thresholds, familyLines), span = end - start;
+    {panel, low = 0, high, compact, columns, familyLines = false, thresholds, format = decimal, sparse}) {
+    const axis = stackAxis(low, high, thresholds, familyLines, sparse), span = end - start;
     const x = timeScale(start, end, axis.left);
     const svg = chartElement(root, from, to, axis.left, compact, family.replaceAll("\0", "\uFFFD"));
     if (family.includes("\0")) svg.dataset.familyIdentity = JSON.stringify(family);
@@ -530,7 +541,7 @@
     if (!familyLines) {
       if (columns) drawBars(plot, frames, axis, x, family);
       else {
-        drawArea(plot, frames, axis, x, family);
+        drawArea(plot, frames, axis, x, family, sparse);
         areaViews.set(plot, {frames, axis, x, spanSeconds: Number(span) / 1e9});
       }
     }
@@ -550,7 +561,7 @@
     crosshair(svg);
   }
 
-  function drawNamedStack(root, series, from, to, start, end, {columns, compact, thresholds, format = reading}) {
+  function drawNamedStack(root, series, from, to, start, end, {columns, compact, thresholds, format = reading, sparse}) {
     const byTime = new Map();
     const state = message => emptyPlot(root, start, end, message);
     const invalid = reason => state(`Cannot stack ${reason}. Change the series selection or time range (${timestamp(start)} – ${timestamp(end)})`);
@@ -599,16 +610,31 @@
       }
       high = Math.max(high, total);
     }
-    draw(root, "", frames, [], from, to, start, end, {high, compact, columns, thresholds, format});
+    draw(root, "", frames, [], from, to, start, end, {high, compact, columns, thresholds, format, sparse});
     return true;
   }
 
   function render({family, panel, snapshots, from, to, visible = () => true, parseInstant, compact = false,
-    columns = false, familyLines = false, stackOrder, colors, updatedAt, thresholds = []}) {
+    columns = false, familyLines = false, stackOrder, colors, updatedAt, thresholds = [], unitScale, sparse}) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || !family || !panel || !Array.isArray(snapshots)) return null;
     const root = document.createElement("div");
     if (updatedAt) root.dataset.updatedAt = updatedAt;
+    if (unitScale) {
+      let peak = 0;
+      snapshots = snapshots.filter(snapshot => {
+        const time = utc(snapshot.timestamp, parseInstant);
+        return time !== null && time >= start && time <= end;
+      });
+      for (const {observations} of snapshots) {
+        for (const {key, value} of observations) if (visible(key)) peak = Math.max(peak, Math.abs(value));
+      }
+      const scale = selectionScale(peak, unitScale, thresholds);
+      root.dataset.displayUnit = scale.unit;
+      thresholds = scale.thresholds;
+      if (scale.factor !== 1) snapshots = snapshots.map(snapshot => ({...snapshot,
+        observations: snapshot.observations.map(({key, value}) => ({key, value: value * scale.factor}))}));
+    }
     from = timestamp(start);
     to = timestamp(end);
     const state = message => emptyPlot(root, start, end, `${message} (${from} – ${to})`);
@@ -670,8 +696,9 @@
     else if (mixed) state("Cannot stack mixed value types. Select a shorter range");
     else if (negative) state("Cannot stack negative values. Change the category selection or time range");
     else if (overflow) state("Cannot stack a non-finite total. Change the series selection or time range");
-    else draw(root, family, frames, sorted, from, to, start, end, {panel, low, high, compact, columns, familyLines, thresholds});
-    if (sorted.length) legend(root, sorted);
+    else draw(root, family, frames, sorted, from, to, start, end, {panel, low, high, compact, columns, familyLines, thresholds,
+      format: sparse || unitScale ? scaledReading : decimal, sparse});
+    if (sorted.length) legend(root, sorted, sparse);
     return root;
   }
 

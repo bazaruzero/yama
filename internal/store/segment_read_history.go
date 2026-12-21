@@ -86,8 +86,11 @@ func (v *segmentView) lookup(ctx context.Context, name string, prefixes [][]byte
 }
 
 func (s *SegmentSource) ScalarHistory(ctx context.Context, name string, from, to time.Time, cursor *HistoryCursor) (HistoryPage, error) {
-	prefixes := s.scalarPrefixes(name)
-	v, err := s.store.snapshotFor(ctx, prefixes, minPointTime, to, true)
+	return s.store.scalarHistory(ctx, name, s.scalarPrefixes(name), from, to, cursor)
+}
+
+func (s *Segments) scalarHistory(ctx context.Context, name string, prefixes [][]byte, from, to time.Time, cursor *HistoryCursor) (HistoryPage, error) {
+	v, err := s.snapshotFor(ctx, prefixes, minPointTime, to, true)
 	if err != nil {
 		return HistoryPage{}, err
 	}
