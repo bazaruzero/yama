@@ -82,8 +82,12 @@ type CollectorConfig struct {
 
 // StorageConfig holds local storage settings.
 type StorageConfig struct {
-	DataDir string `yaml:"data_dir"`
+	DataDir           string `yaml:"data_dir"`
+	CompressionMethod string `yaml:"compression_method"`
 }
+
+// DefaultCompressionMethod is used when storage.compression_method is omitted.
+const DefaultCompressionMethod = "snappy"
 
 // APIConfig holds HTTP API settings.
 type APIConfig struct {

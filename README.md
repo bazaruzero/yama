@@ -165,6 +165,10 @@ The agent records self history by default. Review
 [access, retention and how to disable sampling](docs/self-monitoring.md)
 before exposing either service.
 
+From agent 0.17.0, you can choose how new storage tables are compressed.
+Compare [disk allocation, write latency and read costs](docs/storage-compression.md)
+before changing the default Snappy setting.
+
 **Upgrading to 0.15.0 starts fresh history.** YAMA now creates
 `yama-{agent.name}` under the shared `storage.data_dir` parent. The old
 flat files stay on disk. Global [housekeeping](docs/agent.md#storage-and-housekeeping)

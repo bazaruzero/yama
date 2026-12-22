@@ -183,7 +183,7 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 		}
 	}()
 	dir := cfg.StorageDir()
-	db, err := store.OpenSegments(dir, cfg.Housekeeping)
+	db, err := store.OpenSegmentsWithCompression(dir, cfg.Housekeeping, cfg.Storage.CompressionMethod)
 	if err != nil {
 		startup.Error("startup_failed", "component", "storage", "data_dir", dir, "cause", "cannot open storage")
 		return 1
@@ -199,7 +199,7 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 			}
 		}
 	}()
-	// OpenSegments restores the checkpoint before registration. Close saves
+	// Opening storage restores the checkpoint before registration. Close saves
 	// the last checkpoint after all writers and maintenance have stopped.
 	monitor.ReportCheckpoint(events, "usage_restore", db.RestoreLogicalUsage())
 	st, err := db.ForSource(desc)
@@ -207,7 +207,7 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 		startup.Error("startup_failed", "component", "storage", "data_dir", dir, "cause", "cannot register source")
 		return 1
 	}
-	events.Info("storage_opened", "component", "storage", "data_dir", dir)
+	events.Info("storage_opened", "component", "storage", "compression_method", cfg.Storage.CompressionMethod, "data_dir", dir)
 	if out.Err() != nil {
 		return 1
 	}

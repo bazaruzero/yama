@@ -15,6 +15,7 @@ import (
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/source"
 	badger "github.com/dgraph-io/badger/v4"
+	"github.com/dgraph-io/badger/v4/options"
 )
 
 var errSegmentPinned = errors.New("segment in use")
@@ -32,6 +33,7 @@ type Segments struct {
 	syncRoot       func(string) error
 	needsSync      bool
 	policy         config.HousekeepingConfig
+	compression    tableCompression
 	observations   *housekeepingMonitor
 	now            func() time.Time
 	cat            segmentCatalog
@@ -50,7 +52,32 @@ type Segments struct {
 
 // OpenSegments owns one isolated agent directory until Close.
 func OpenSegments(dir string, policy config.HousekeepingConfig) (*Segments, error) {
-	db := &Segments{dir: dir, policy: policy, now: time.Now, pins: make(map[uint64]int), released: make(chan struct{}), wake: make(chan struct{}, 1)}
+	return OpenSegmentsWithCompression(dir, policy, config.DefaultCompressionMethod)
+}
+
+type tableCompression struct {
+	codec options.CompressionType
+	level int
+}
+
+var tableMethods = map[string]tableCompression{
+	"none":    {codec: options.None},
+	"snappy":  {codec: options.Snappy},
+	"zstd-1":  {options.ZSTD, 1},
+	"zstd-3":  {options.ZSTD, 3},
+	"zstd-6":  {options.ZSTD, 6},
+	"zstd-10": {options.ZSTD, 10},
+}
+
+// OpenSegmentsWithCompression selects the codec for newly built tables.
+// The pinned Badger version initializes one Zstd encoder on first use, so
+// changing the Zstd level requires a fresh process.
+func OpenSegmentsWithCompression(dir string, policy config.HousekeepingConfig, method string) (*Segments, error) {
+	compression, ok := tableMethods[method]
+	if !ok {
+		return nil, errors.New("unsupported storage compression method")
+	}
+	db := &Segments{dir: dir, policy: policy, compression: compression, now: time.Now, pins: make(map[uint64]int), released: make(chan struct{}), wake: make(chan struct{}, 1)}
 	fresh, err := db.acquire()
 	if err == nil {
 		if fresh {
@@ -80,11 +107,12 @@ func OpenSegments(dir string, policy config.HousekeepingConfig) (*Segments, erro
 	return db, nil
 }
 
-func segmentOptions(dir string) badger.Options {
+func (db *Segments) segmentOptions(dir string) badger.Options {
 	// Preserve Badger's transaction size limit for large groups.
 	// Move large text and snapshot payloads to the value log. A seal then
 	// flushes just their small index entries instead of rewriting full values.
 	return badger.DefaultOptions(dir).WithLogger(nil).WithMetricsEnabled(false).
+		WithCompression(db.compression.codec).WithZSTDCompressionLevel(db.compression.level).
 		WithBlockCacheSize(4 << 20).WithNumMemtables(2).WithNumCompactors(2).
 		WithValueThreshold(32 << 10)
 }
@@ -93,7 +121,7 @@ func (db *Segments) openActive() (*BadgerStore, error) {
 	if _, err := db.files(db.cat.Active, false); err != nil {
 		return nil, err
 	}
-	store, err := badger.Open(segmentOptions(db.segmentDir(db.cat.Active)))
+	store, err := badger.Open(db.segmentOptions(db.segmentDir(db.cat.Active)))
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +137,7 @@ func (db *Segments) openHistorical(id uint64) (*badger.DB, error) {
 	// Badger's Windows directory guard cannot acquire a shared lock.
 	// The agent still holds its exclusive root lock for the entire life
 	// of every sealed, read-only handle. Writable stores keep both locks.
-	opts := segmentOptions(db.segmentDir(id)).WithBlockCacheSize(1 << 20).WithReadOnly(true)
+	opts := db.segmentOptions(db.segmentDir(id)).WithBlockCacheSize(1 << 20).WithReadOnly(true)
 	return badger.Open(opts.WithBypassLockGuard(runtime.GOOS == "windows"))
 }
 
@@ -121,7 +149,7 @@ func (db *Segments) prepare(id uint64) (*BadgerStore, error) {
 	if err := db.stageDirectory(id); err != nil {
 		return nil, err
 	}
-	handle, err := badger.Open(segmentOptions(dir))
+	handle, err := badger.Open(db.segmentOptions(dir))
 	if err != nil {
 		return nil, err
 	}

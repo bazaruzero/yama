@@ -251,8 +251,10 @@ outage and resets the totals for the next one. If the next login returns
 
 ## Diagnose housekeeping
 
-Find `component=storage` and `event=storage_opened` to confirm the absolute
-agent directory. Check `component=housekeeping` separately. These events
+At INFO or DEBUG, find `component=storage` and `event=storage_opened` once
+per successful storage open at startup. Check `data_dir` for the absolute
+agent directory and `compression_method` for the selected [table compression](storage-compression.md).
+ERROR filtering hides this INFO event. Check `component=housekeeping` separately. These events
 are independent of sampling and collector statistics.
 
 | Event | Level | Meaning |

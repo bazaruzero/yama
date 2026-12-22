@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,8 +55,19 @@ func optionalLimit[T ~int64](dst *T, positive func(*yaml.Node, string) error) fu
 }
 
 func (cfg *AgentConfig) loadStorage(node *yaml.Node, agentPath string) error {
-	cfg.Storage.DataDir = defaultDataDir
-	fields := logFields{"data_dir": logString(&cfg.Storage.DataDir)}
+	cfg.Storage = StorageConfig{DataDir: defaultDataDir, CompressionMethod: DefaultCompressionMethod}
+	fields := logFields{
+		"data_dir": logString(&cfg.Storage.DataDir),
+		"compression_method": func(node *yaml.Node, field string) error {
+			choices := []string{"none", "snappy", "zstd-1", "zstd-3", "zstd-6", "zstd-10"}
+			method, ok := yamlString(node)
+			if !ok || !slices.Contains(choices, method) {
+				return fmt.Errorf("%s must be one of %s", field, strings.Join(choices, ", "))
+			}
+			cfg.Storage.CompressionMethod = method
+			return nil
+		},
+	}
 	if err := fields.read(node, "storage"); err != nil {
 		return err
 	}

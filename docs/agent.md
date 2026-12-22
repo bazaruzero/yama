@@ -84,6 +84,7 @@ and port in `webui.yaml` if using a dashboard.
 | `os_metrics` | All groups off | [Linux host information and performance](os-metrics.md) on the machine running `yama` |
 | `sql_dir` | Unset | Optional directory for query files, relative to the working directory if the path is relative |
 | `storage.data_dir` | `./data` | Writable parent of `yama-{agent.name}`, relative to the working directory |
+| `storage.compression_method` | `snappy` | Compression for new Badger tables. Choose `none`, `snappy`, `zstd-1`, `zstd-3`, `zstd-6` or `zstd-10` and restart the agent. |
 | `api.listen` | `:19260` | HTTP listen address for the agent |
 
 Use positive durations such as `5s` or integer seconds. The global query
@@ -435,6 +436,12 @@ that directory. Set a stable `agent.name` before changing the PostgreSQL
 port to keep the same directory. Self history spans the entire directory.
 
 ## Upgrade and rollback
+
+**0.17.0 adds optional storage compression.** Omit the key to keep Snappy.
+To change methods, keep the existing directory, restart the agent and check
+`compression_method` in the INFO `storage_opened` event. Earlier tables
+remain readable. Remove the key before switching back to 0.16.0.
+See [disk, write and read measurements](storage-compression.md).
 
 **0.16.0 adds optional Linux metrics.** Existing 0.15.0 files still work.
 Before enabling OS collection, stop the agent and back up its complete

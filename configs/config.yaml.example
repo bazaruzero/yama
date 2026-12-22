@@ -119,6 +119,9 @@ collector:
 
 storage:
   data_dir: "./data"   # writable parent of yama-{agent.name}, relative to the working directory
+  # Agent 0.17.0+. Restart after changing. Omission selects snappy.
+  # Choices: none, snappy, zstd-1, zstd-3, zstd-6, zstd-10. See docs/storage-compression.md.
+  # compression_method: snappy
 
 # SQL history uses postgres.host, port and database. OS history uses the local host identity.
 # Use 127.0.0.1:19260 for loopback only.
