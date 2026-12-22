@@ -33,6 +33,30 @@ type pageStream struct {
 	done      bool
 }
 
+const (
+	pageByteLimit    = 128 << 10
+	firstReserveRows = 32
+)
+
+// Exclude the narrowest and widest rows from the average so one outlier
+// does not determine the reservation for the rest of the page.
+func (p *pageStream) reserveValues(limit, next int) {
+	small, large := len(p.values), 0
+	for _, row := range p.page {
+		small = min(small, len(row.data))
+		large = max(large, len(row.data))
+	}
+	width := (len(p.values) - small - large) / (len(p.page) - 2)
+	remaining := limit - len(p.page)
+	size := pageByteLimit
+	if width <= (pageByteLimit-len(p.values))/remaining {
+		size = len(p.values) + width*remaining
+	}
+	if size > cap(p.values) && next <= size-len(p.values) {
+		p.values = append(make([]byte, 0, size), p.values...)
+	}
+}
+
 type rangeQueue struct {
 	streams []*pageStream
 	reverse bool
@@ -85,6 +109,7 @@ func (p *pageStream) load(ctx context.Context, v *segmentView, name string, reve
 		opts.PrefetchValues = false
 		it := tx.NewIterator(opts)
 		defer it.Close()
+		firstPage := p.page == nil
 		p.page = p.page[:0]
 		p.values = p.values[:0]
 		defer func() { p.rows = p.page }()
@@ -103,13 +128,26 @@ func (p *pageStream) load(ctx context.Context, v *segmentView, name string, reve
 			if missing {
 				return errors.New("missing series name mapping")
 			}
-			if len(p.page) >= limit || len(p.values) >= 128<<10 {
+			if len(p.page) >= limit || len(p.values) >= pageByteLimit {
 				return nil
 			}
 			// Reuse the page across seeks. No reference to Badger's own
 			// buffers can escape the transaction.
 			start := len(p.values)
 			if err := item.Value(func(data []byte) error {
+				if firstPage {
+					// Defer a full reservation until the scan outgrows a short page.
+					switch len(p.page) {
+					case 8:
+						p.reserveValues(min(limit, firstReserveRows), len(data))
+					case firstReserveRows:
+						// Earlier rows still reference the first reservation.
+						// Keep using it until the next value no longer fits.
+						if len(data) > cap(p.values)-start {
+							p.reserveValues(limit, len(data))
+						}
+					}
+				}
 				p.values = append(p.values, data...)
 				return nil
 			}); err != nil {
