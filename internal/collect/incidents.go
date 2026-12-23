@@ -140,6 +140,9 @@ func (i *incident) attrs(key incidentKey) []any {
 		}
 		return append(attrs, "affected_metrics", max(i.suspended, len(i.affected)))
 	}
+	if key.event == "role_check_failed" {
+		return attrs
+	}
 	return append(attrs, "metric", key.metric)
 }
 
@@ -162,6 +165,8 @@ func (i *incident) remind(key incidentKey, now time.Time, out []notice) []notice
 		}
 	} else if i.slowAttrs != nil {
 		event, level = "slow_query", slog.LevelInfo
+	} else if key.event == "role_check_failed" {
+		event = key.event
 	}
 	if i.reason.Timeout && i.retryAt.IsZero() {
 		attrs = append(attrs, "query_timeout_ms", millis(i.timeout))
@@ -186,6 +191,8 @@ func (r *reporter) recover(key incidentKey, now time.Time, out []notice) []notic
 	if key.event == "connection_lost" {
 		event = "connection_restored"
 		attrs = append(attrs, "affected_metrics", max(i.suspended, len(i.affected)))
+	} else if key.event == "role_check_failed" {
+		event = "role_check_recovered"
 	} else {
 		attrs = append(attrs, "metric", key.metric)
 	}
@@ -218,24 +225,34 @@ func (r *reporter) reminders() {
 // Preserve incident order across workers without holding the state lock
 // during synchronous writes. No log records are queued in the reporter.
 func (r *reporter) unlockAndEmit(out []notice) {
+	r.prepareWrite(out)()
+}
+
+// Reserve the write order before dropping the dispatch lock. The caller
+// invokes the returned function after releasing any other locks.
+func (r *reporter) prepareWrite(out []notice) func() {
 	if len(out) == 0 {
 		r.mu.Unlock()
-		return
+		return func() {}
 	}
 	previous := r.lastWrite
 	done := make(chan struct{})
 	r.lastWrite = done
 	r.mu.Unlock()
-	defer close(done)
-	if previous != nil {
-		<-previous
-	}
-	for _, n := range out {
-		logger := r.events
-		switch n.event {
-		case "connection_lost", "connection_unavailable", "connection_restored":
-			logger = r.postgres
+	return func() {
+		defer close(done)
+		if previous != nil {
+			<-previous
 		}
-		logger.Log(context.Background(), n.level, n.event, n.attrs...)
+		for _, n := range out {
+			logger := r.events
+			switch n.event {
+			case "connection_lost", "connection_unavailable", "connection_restored", "role_check_failed", "role_check_recovered", "role_selected":
+				logger = r.postgres
+			case "collection_skipped":
+				logger = r.scheduler
+			}
+			logger.Log(context.Background(), n.level, n.event, n.attrs...)
+		}
 	}
 }

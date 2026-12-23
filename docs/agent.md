@@ -43,7 +43,8 @@ are rejected.
 | `graphs.yaml` | [Panel definitions](../configs/graphs.yaml.example) | `yama-web` |
 
 On a new checkout, run `make build` and copy the two agent examples
-from the repository root. Preserve any existing local configuration.
+from the repository root. The metrics template uses [version selection](metrics.md#select-sql-by-version-and-role)
+and requires agent 0.18.0+. Preserve any existing local configuration.
 
 ```sh
 cp configs/config.yaml.example ./config.yaml
@@ -84,7 +85,7 @@ and port in `webui.yaml` if using a dashboard.
 | `os_metrics` | All groups off | [Linux host information and performance](os-metrics.md) on the machine running `yama` |
 | `sql_dir` | Unset | Optional directory for query files, relative to the working directory if the path is relative |
 | `storage.data_dir` | `./data` | Writable parent of `yama-{agent.name}`, relative to the working directory |
-| `storage.compression_method` | `snappy` | Compression for new Badger tables. Choose `none`, `snappy`, `zstd-1`, `zstd-3`, `zstd-6` or `zstd-10` and restart the agent. |
+| `storage.compression_method` | `snappy` | Compression for new Badger tables. The template selects `zstd-1`. Choose `none`, `snappy`, `zstd-1`, `zstd-3`, `zstd-6` or `zstd-10` and restart the agent. |
 | `api.listen` | `:19260` | HTTP listen address for the agent |
 
 Use positive durations such as `5s` or integer seconds. The global query
@@ -389,9 +390,22 @@ settings. Remove the test metric and restart when finished.
 ## How collection is scheduled
 
 The first cycle starts immediately after PostgreSQL verification. On each
-wake the scheduler queues all enabled metrics that are due. Each inherits
+wake the scheduler queues eligible jobs that are due. Each inherits
 `collector.interval` unless it sets its own `interval`. Every sample in a cycle carries the
 same UTC wake time, even if some queries finish later.
+
+With [version and role selection](metrics.md#select-sql-by-version-and-role),
+the scheduler first excludes incompatible versions. A cycle with restricted
+jobs due starts or joins one shared role check. With only unrestricted
+jobs there is no role check SQL. The check uses the existing pool and
+`collector.query_timeout`, including the wait for a connection. A physical
+session still unverified at first restricted use needs an additional check
+within the job's own timeout, on the same connection as its query.
+
+Waiting for the shared check holds no worker. Unrestricted jobs can run
+as capacity permits. During a slow check the scheduler keeps only the first
+pending wake time per job. Excluded jobs keep their normal due times.
+Reconnection starts a fresh cycle without replaying missed polls.
 
 A [group](metrics.md#grouped-queries) occupies one worker and one connection
 slot for one query. Its `interval` and `query_timeout` each inherit the
@@ -408,7 +422,7 @@ limit if PostgreSQL has capacity.
 Budget for up to `postgres.max_db_connections` connections per agent
 alongside the application's normal load and other monitoring clients.
 
-- The scheduler sets its timer for the earliest due metric. A metric with
+- The scheduler wakes when the next version-compatible job is due. A job with
   `interval: 1s` and a timeout of at most `1s` is due about every second,
   even when other metrics inherit a longer global interval.
 - A **longer** per-metric interval (e.g. 30s inside a 5s global) collects
@@ -436,6 +450,13 @@ that directory. Set a stable `agent.name` before changing the PostgreSQL
 port to keep the same directory. Self history spans the entire directory.
 
 ## Upgrade and rollback
+
+**0.18.0 adds optional [version and role selection](metrics.md#select-sql-by-version-and-role).**
+Existing single-query jobs still run on either role. Upgrade each agent
+before deploying `role` or `pg_version`. To roll back, restore the previous
+metrics file or remove both selectors and keep one compatible `query` per
+job. Disable or remove SQL unsafe for either role before restarting the
+older agent. History needs no conversion.
 
 **0.17.0 adds optional storage compression.** Omit the key to keep Snappy.
 To change methods, keep the existing directory, restart the agent and check

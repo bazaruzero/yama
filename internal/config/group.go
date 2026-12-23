@@ -81,34 +81,95 @@ func (out *MetricOutput) readColumns(node *yaml.Node, path string) error {
 			return fmt.Errorf("%s keys must be nonblank strings", path)
 		}
 		if _, exists := out.Columns[name]; exists {
-			return fmt.Errorf("%s: duplicate column %q", path, safeFieldName(key))
+			return fmt.Errorf("%s: duplicate column %q", path, safeColumnField(key))
 		}
 		kind, _ := yamlString(node.Content[i+1])
 		if MetricType(kind) != MetricTypeGauge && MetricType(kind) != MetricTypeCounter {
-			return fmt.Errorf("%s: column %q must be gauge or counter", path, safeFieldName(key))
+			return fmt.Errorf("%s: column %q must be gauge or counter", path, safeColumnField(key))
 		}
 		out.Columns[name] = MetricType(kind)
 	}
 	return nil
 }
 
+// The anchor itself can be a column key or type referenced by a later query.
+func safeColumnField(node *yaml.Node) string {
+	if node.Anchor != "" {
+		return "<invalid>"
+	}
+	return safeFieldName(node)
+}
+
 // Track the owning job for every declared and derived name, even when disabled.
 type metricNames struct {
 	owners      map[string]string
-	anchoredSQL map[string]bool
+	anchoredSQL map[string]bool // value indicates use by a job with selectors
 }
 
 // YAML resolves aliases in job names before validation. Index inline query
-// anchors so they cannot become group identifiers in diagnostics or logs.
+// anchors so they cannot become job identifiers in diagnostics or logs.
 func newMetricNames(definitions []metricDefinition) metricNames {
 	names := metricNames{owners: make(map[string]string), anchoredSQL: make(map[string]bool)}
-	for i := range definitions {
-		query := resolveYAMLAlias(&definitions[i].Query)
+	index := func(node *yaml.Node, selected bool) {
+		query := resolveYAMLAlias(node)
 		if query.Anchor != "" && query.Kind == yaml.ScalarNode && query.Value != "" {
-			names.anchoredSQL[query.Value] = true
+			names.anchoredSQL[query.Value] = selected || names.anchoredSQL[query.Value]
+		}
+	}
+	indexVariant := func(entry *yaml.Node) {
+		if entry.Kind != yaml.MappingNode {
+			return
+		}
+		for j := 0; j < len(entry.Content); j += 2 {
+			if key, _ := yamlString(entry.Content[j]); key == "query" {
+				index(entry.Content[j+1], true)
+			}
+		}
+	}
+	for i := range definitions {
+		index(&definitions[i].Query, definitions[i].hasSelector())
+		versions := resolveYAMLAlias(&definitions[i].PGVersion)
+		// A single mapping is invalid but its SQL still needs redaction.
+		indexVariant(versions)
+		for _, item := range versions.Content {
+			indexVariant(resolveYAMLAlias(item))
 		}
 	}
 	return names
+}
+
+// Preserve legacy scalar aliases while keeping selector SQL out of names
+// and file metadata, including references from a different parent.
+func (names metricNames) privateSQL(value string, restricted bool) bool {
+	selected, anchored := names.anchoredSQL[value]
+	return anchored && (selected || restricted)
+}
+
+// Check decoded identifiers so YAML merges cannot bypass the check. These
+// names may appear in diagnostics for mismatched result shapes.
+func (names metricNames) privateResultField(m Metric, selected bool) string {
+	if names.privateSQL(m.KeyColumn, selected) {
+		return "key_column"
+	}
+	if names.privateSQL(m.ValueColumn, selected) {
+		return "value_column"
+	}
+	for column := range m.Columns {
+		if names.privateSQL(column, selected) {
+			return "columns"
+		}
+	}
+	for i, out := range m.Outputs {
+		if names.privateSQL(out.Name, selected) {
+			return fmt.Sprintf("outputs[%d].name", i)
+		}
+		for column := range out.Columns {
+			if names.privateSQL(column, selected) {
+				return fmt.Sprintf("outputs[%d].columns", i)
+			}
+		}
+	}
+	return ""
 }
 
 // An output name or child key in a collision can also alias an inline query.

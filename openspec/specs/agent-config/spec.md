@@ -64,7 +64,7 @@ The optional top-level `sql_dir` SHALL be a nonblank string when present. An omi
 - **THEN** the agent exits with a non-zero status and reports the configuration file, `postgres.session_params.application_name` and the cause before opening storage or connecting to PostgreSQL
 
 ### Requirement: Metrics configuration file
-The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, a `query`, and a type of `counter`, `gauge`, `text`, `multi`, `dynamic`, or `group`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Every standalone metric and every group output MAY set `changes_only` to a YAML boolean (default false). All definitions, even disabled ones, SHALL reject explicit null or non-boolean values with a startup error naming the file, metric and field. Unknown fields SHALL be rejected.
+The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, exactly one of `query` or `pg_version`, and a type of `counter`, `gauge`, `text`, `multi`, `dynamic`, or `group`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Every standalone metric and every group output MAY set `changes_only` to a YAML boolean (default false). All definitions, even disabled ones, SHALL reject explicit null or non-boolean values with a startup error naming the file, metric and field. Unknown fields SHALL be rejected.
 
 A `query` SHALL be either an inline SQL string or a mapping with exactly one `file` key and a nonblank string value. A string SHALL always be treated as inline SQL, including block scalars and strings ending in `.sql`. A file reference SHALL name a single entry ending in `.sql` inside the configured directory. Absolute paths, volume-qualified names, path separators, colons and parent traversal SHALL be rejected on all platforms. The structure and filename SHALL be validated for all metrics, including those with `enabled: false`.
 
@@ -125,7 +125,7 @@ The system SHALL reject duplicate definition names and collisions between a decl
 - **THEN** the agent reads `we.sql` for the file form only, including when an inline string has the value `we.sql`
 
 #### Scenario: Invalid file declaration in a disabled definition
-- **WHEN** a disabled metric declares a missing or null `query`, an empty mapping, a duplicate or unknown key, a non-string file value or an invalid filename
+- **WHEN** a disabled metric declares a missing `query` without `pg_version`, a null `query`, an empty mapping, a duplicate or unknown key, a non-string file value or an invalid filename
 - **THEN** the agent exits with non-zero status and an error identifying the metrics configuration and the offending query field
 
 #### Scenario: Text with optional change filtering
@@ -442,7 +442,7 @@ startup if it cannot bind.
 - **THEN** startup fails without trying a neighboring port
 
 ### Requirement: Group output declarations
-A top-level `group` SHALL have a query, optionally enabled, interval and query_timeout, and a nonempty `outputs` sequence. It SHALL reject changes_only and all fields specific to other types. Only groups SHALL accept outputs. Validate disabled groups and the effective timeout and SQL file policy as for other jobs.
+A top-level `group` SHALL have exactly one of `query` and `pg_version`, optionally role, enabled, interval and query_timeout, and a nonempty `outputs` sequence. It SHALL reject changes_only and all fields specific to other types. Only groups SHALL accept outputs. Validate disabled groups and the effective timeout and SQL file policy as for other jobs.
 
 Each output MUST have a nonblank name, a type of gauge, counter, text, multi or dynamic and MAY set changes_only. Only multi outputs MUST declare a nonempty map of columns to gauge or counter. Only dynamic outputs MUST declare value_type of gauge or counter. Reject any other field including query, enabled, timing, key_column, value_column or outputs, explicit nulls, invalid shapes and duplicate keys. Group names, output names, standalone names and all multi child names MUST share one collision-free namespace. Startup errors SHALL identify the metrics file and offending definition and field or collision.
 
@@ -603,3 +603,55 @@ mapping rules SHALL still apply.
 #### Scenario: Repeated setting
 - **WHEN** the mapping contains the compression key twice
 - **THEN** startup rejects the duplicate and identifies the field and file
+
+### Requirement: Top-level metric role selector
+
+Each top-level SQL definition SHALL accept an optional `role` with the exact
+string `master`, `replica` or `any`. Omission SHALL mean `any`. The restriction
+SHALL cover the complete query and all its outputs. Invalid, duplicate and
+misplaced selectors SHALL fail startup with the file, parent and field,
+including on disabled definitions. Existing timeout, query and file checks
+SHALL apply independently of eligibility.
+
+#### Scenario: Scalar, multi, dynamic and grouped SQL
+- **WHEN** the operator sets a valid role on a top-level job
+- **THEN** all values from that job follow one selection and schedule
+- **AND** omission and explicit `any` allow either server role
+
+#### Scenario: Invalid selector
+- **WHEN** a job sets `primary`, `Master`, a blank or padded value, null, a non-string, a duplicate role or a selector inside a query or group output
+- **THEN** startup rejects the definition, identifying its file, parent and field even if disabled
+
+#### Scenario: A job initially excluded can become eligible
+- **WHEN** an enabled restricted job references a missing SQL file
+- **THEN** startup fails before opening storage or PostgreSQL even on a host where the role would exclude it
+- **AND** a file referenced exclusively by disabled jobs remains unopened
+
+#### Scenario: A selector job exposes SQL through a YAML alias
+- **WHEN** a job with `role` or `pg_version` uses a YAML alias to share inline SQL with a job name, result identifier or enabled SQL file reference, even across jobs
+- **THEN** startup rejects the definition without disclosing the SQL
+
+### Requirement: Version-specific SQL variants
+
+A top-level job SHALL accept a nonempty `pg_version` sequence instead of
+`query`. Each item SHALL have one `query`, with the same inline and file
+rules, and MAY have `min` and `max` as positive integer major versions.
+Bounds SHALL be inclusive and open when absent. Gaps SHALL be valid.
+Invalid ranges, overlap in any order, duplicate fields, unknown fields,
+nulls, invalid types and job attributes inside a variant SHALL fail
+startup, including on disabled jobs. Identify the metrics file, parent
+and offending field without disclosing SQL. Apply existing startup file
+loading, logging and path isolation rules to every enabled variant.
+
+#### Scenario: Adjacent ranges with different query sources
+- **WHEN** one variant covers 12 through 16 and the next starts at 17
+- **THEN** the job accepts one SQL file and one inline variant with shared output definitions, role, timing and history
+
+#### Scenario: Ambiguous or malformed version definition
+- **WHEN** a job sets both query forms, gives an empty list, intersects at one endpoint, reverses bounds, quotes a number, omits a variant query or sets a nested role
+- **THEN** startup fails with the parent and field even if the job is disabled
+
+#### Scenario: Future SQL files
+- **WHEN** an enabled variant for a different major version references a missing, inaccessible or conflicting SQL file
+- **THEN** startup fails before the source or storage opens
+- **AND** shared files are read once and disabled-only references are never opened

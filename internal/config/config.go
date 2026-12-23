@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -242,11 +243,21 @@ const (
 	MetricTypeGroup   MetricType = "group"
 )
 
+// MetricRole restricts a SQL job to one PostgreSQL server role.
+type MetricRole string
+
+const (
+	RoleAny     MetricRole = ""
+	RoleMaster  MetricRole = "master"
+	RoleReplica MetricRole = "replica"
+)
+
 // Metric is a single metric definition from the metrics configuration file.
 type Metric struct {
 	Name         string                `yaml:"name"`
 	Query        string                `yaml:"query"`
 	Type         MetricType            `yaml:"type"`
+	Role         MetricRole            `yaml:"role,omitempty"`
 	Columns      map[string]MetricType `yaml:"columns"`
 	ValueType    dynamic.ValueType     `yaml:"value_type"`
 	KeyColumn    string                `yaml:"key_column"`
@@ -257,6 +268,7 @@ type Metric struct {
 	Interval     Duration              `yaml:"interval"`
 	QueryTimeout Duration              `yaml:"query_timeout"`
 	queryFile    string
+	variants     []versionQuery
 }
 
 // QueryFile returns the configured SQL filename, or "" for an inline query.
@@ -295,7 +307,9 @@ type MetricsConfig struct {
 type metricDefinition struct {
 	Name         string     `yaml:"name"`
 	Query        yaml.Node  `yaml:"query"`
+	PGVersion    yaml.Node  `yaml:"pg_version"`
 	Type         MetricType `yaml:"type"`
+	Role         yaml.Node  `yaml:"role"`
 	Enabled      *bool      `yaml:"enabled"`
 	ChangesOnly  yaml.Node  `yaml:"changes_only"`
 	Interval     Duration   `yaml:"interval"`
@@ -305,6 +319,10 @@ type metricDefinition struct {
 	KeyColumn    yaml.Node  `yaml:"key_column"`
 	ValueColumn  yaml.Node  `yaml:"value_column"`
 	Outputs      yaml.Node  `yaml:"outputs"`
+}
+
+func (raw *metricDefinition) hasSelector() bool {
+	return !raw.Role.IsZero() || !raw.PGVersion.IsZero()
 }
 
 // effectiveWithSource resolves a metric duration against its global fallback,
@@ -360,15 +378,30 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		if m.Name == "" {
 			return nil, fmt.Errorf("metrics config %q: metric #%d is missing a name", path, i+1)
 		}
-		if m.Type == MetricTypeGroup && names.anchoredSQL[m.Name] {
-			return nil, fmt.Errorf("metrics config %q: metric #%d: group name must not reuse an anchored SQL query", path, i+1)
+		if names.privateSQL(m.Name, m.Type == MetricTypeGroup || raw.hasSelector()) {
+			return nil, fmt.Errorf("metrics config %q: metric #%d: name must not reuse an anchored SQL query", path, i+1)
 		}
 		// Only a top-level definition owns its own name.
 		if names.owners[m.Name] == m.Name {
 			return nil, fmt.Errorf("metrics config %q: duplicate metric name %q", path, names.display(m.Name))
 		}
+		if node := &raw.Role; !node.IsZero() {
+			value, _ := yamlString(node)
+			switch MetricRole(value) {
+			case RoleMaster, RoleReplica:
+				m.Role = MetricRole(value)
+			case "any":
+			default:
+				return nil, fmt.Errorf("metrics config %q: metric %q: role must be master, replica or any", path, names.display(m.Name))
+			}
+		}
 		if err := raw.applyQuerySource(&m); err != nil {
-			return nil, fmt.Errorf("metrics config %q: metric %q: %w", path, m.Name, err)
+			return nil, fmt.Errorf("metrics config %q: metric %q: %w", path, names.display(m.Name), err)
+		}
+		for file := range m.EnabledQueries() {
+			if names.privateSQL(file, raw.hasSelector()) {
+				return nil, fmt.Errorf("metrics config %q: metric %q: query.file must not reuse an anchored SQL query", path, names.display(m.Name))
+			}
 		}
 		if !raw.ChangesOnly.IsZero() {
 			if m.Type == MetricTypeGroup {
@@ -381,6 +414,9 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		}
 		if err := raw.applyTypeFields(&m); err != nil {
 			return nil, fmt.Errorf("metrics config %q: %w", path, err)
+		}
+		if field := names.privateResultField(m, raw.hasSelector()); field != "" {
+			return nil, fmt.Errorf("metrics config %q: metric %q: %s must not reuse an anchored SQL query", path, names.display(m.Name), field)
 		}
 		if m.QueryTimeout.Duration < 0 {
 			return nil, fmt.Errorf("metrics config %q: metric %q has negative query_timeout %s", path, m.Name, m.QueryTimeout.Duration)
@@ -413,19 +449,19 @@ func yamlString(node *yaml.Node) (string, bool) {
 	return node.Value, true
 }
 
-func (raw *metricDefinition) applyQuerySource(m *Metric) error {
-	if raw.Query.IsZero() {
+func readQuery(node *yaml.Node, sql, filename *string) error {
+	if node.IsZero() {
 		return fmt.Errorf("missing a query")
 	}
-	if query, ok := yamlString(&raw.Query); ok {
+	if query, ok := yamlString(node); ok {
 		if query == "" {
 			return fmt.Errorf("query must not be empty")
 		}
-		m.Query = query
+		*sql = query
 		return nil
 	}
 
-	query := resolveYAMLAlias(&raw.Query)
+	query := resolveYAMLAlias(node)
 	if query.Kind != yaml.MappingNode || query.ShortTag() != "!!map" {
 		return fmt.Errorf("query must be an inline SQL string or a mapping with a file key")
 	}
@@ -455,7 +491,7 @@ func (raw *metricDefinition) applyQuerySource(m *Metric) error {
 	if strings.ContainsAny(name, "/\\:\x00") || !strings.HasSuffix(name, ".sql") {
 		return fmt.Errorf("query.file must be a single filename ending in .sql")
 	}
-	m.queryFile = name
+	*filename = name
 	return nil
 }
 
@@ -509,7 +545,7 @@ func (raw *metricDefinition) applyTypeFields(m *Metric) error {
 				for i := 0; i < len(raw.Columns.Content); i += 2 {
 					key, value := raw.Columns.Content[i], raw.Columns.Content[i+1]
 					if key.Kind == yaml.ScalarNode && key.Value == col {
-						return fmt.Errorf("metric %q column %q has unknown type %q (must be counter or gauge)", m.Name, safeFieldName(key), safeFieldName(value))
+						return fmt.Errorf("metric %q column %q has unknown type %q (must be counter or gauge)", m.Name, safeColumnField(key), safeColumnField(value))
 					}
 				}
 				return fmt.Errorf("metric %q: columns: unknown type (must be counter or gauge)", m.Name)
@@ -578,6 +614,13 @@ var fieldName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9-]*$`)
 // Show ordinary misspellings from the original node. Resolving aliases here
 // could copy a password or inline query into a diagnostic.
 func safeFieldName(node *yaml.Node) string {
+	// A known selector can be named safely even when its key is aliased.
+	if node.Kind == yaml.AliasNode && node.Alias.ShortTag() == "!!str" {
+		switch node.Alias.Value {
+		case "role", "pg_version":
+			return node.Alias.Value
+		}
+	}
 	if node.Kind != yaml.ScalarNode || !fieldName.MatchString(node.Value) {
 		return "<invalid>"
 	}
@@ -586,6 +629,22 @@ func safeFieldName(node *yaml.Node) string {
 
 func yamlDiagnostic(data []byte, err error) error {
 	return yamlDiagnosticFor(data, err, false)
+}
+
+// An anchored literal name is safe unless it doubles as an inline query.
+// Inspect the original mappings, including mappings used in YAML merges.
+func usedAsQuery(root, name *yaml.Node) bool {
+	for i, child := range root.Content {
+		if root.Kind == yaml.MappingNode && i%2 == 0 {
+			if key, _ := yamlString(child); key == "query" && resolveYAMLAlias(root.Content[i+1]) == name {
+				return true
+			}
+		}
+		if usedAsQuery(child, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // DashboardYAMLDiagnostic reports a system or graphs decoder error without
@@ -639,7 +698,17 @@ func yamlDiagnosticFor(data []byte, err error, dashboard bool) error {
 					// Only a literal name can identify the failing job safely.
 					for i := 0; i < len(metric.Content); i += 2 {
 						if metric.Content[i].Value == "name" {
-							fields = append(fields, "metric "+safeFieldName(metric.Content[i+1]))
+							name := metric.Content[i+1]
+							display := safeFieldName(name)
+							selector := slices.Contains(fields[before:], "role") || slices.Contains(fields[before:], "pg_version")
+							if selector && name.Kind == yaml.ScalarNode && name.ShortTag() == "!!str" {
+								if name.Anchor != "" && usedAsQuery(&root, name) {
+									display = "<aliased name>"
+								} else {
+									display = strconv.Quote(name.Value)
+								}
+							}
+							fields = append(fields, "metric "+display)
 							break
 						}
 					}

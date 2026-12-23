@@ -61,7 +61,7 @@ func selfGraphs() []config.Graph {
 		"Scheduler failures, timeouts and skipped runs per elapsed second. Timeouts are a subset of failures. A skip means a job was already pending or running when due. A grouped failure counts once under its parent. A retry pause suspends scheduling, so a quiet chart alone does not prove database health.",
 		line{"failed", "Failed"}, line{"timeouts", "Timeouts"}, line{"skipped", "Skipped"})
 	add("Metric Health", "jobs",
-		"Current state of enabled parent jobs. Healthy means the last attempt succeeded, failing means it failed and untested means no attempt has finished in this run. While PostgreSQL is down, jobs move to suspended. Earlier incidents stay in the live failure table until recovery. Counts describe jobs regardless of their output cardinality.",
+		"Each enabled job counts once, including a group with several outputs. Healthy means the last attempt succeeded, Failing means it failed and Untested means no attempt has finished in this run. Suspended covers source outages, jobs with no matching SQL for the server version and restricted jobs on a server with an excluded role or an unknown role. Earlier incidents stay in the live failure table until recovery.",
 		line{"healthy", "Healthy"}, line{"failing", "Failing"}, line{"untested", "Untested"}, line{"suspended", "Suspended"})
 
 	category = "Collection Performance"

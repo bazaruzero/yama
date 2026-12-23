@@ -73,6 +73,21 @@ func TestSelfCatalog(t *testing.T) {
 	}
 }
 
+func TestMetricHealthExplainsSuspension(t *testing.T) {
+	for _, g := range selfGraphs() {
+		if g.Name != "Metric Health" {
+			continue
+		}
+		for _, reason := range []string{"Suspended", "source outage", "server version", "excluded role", "unknown role"} {
+			if !strings.Contains(g.Description, reason) {
+				t.Errorf("Metric Health help missing %q", reason)
+			}
+		}
+		return
+	}
+	t.Fatal("missing Metric Health panel")
+}
+
 func TestSelfStorageGraphs(t *testing.T) {
 	want := map[string]struct {
 		unit      string

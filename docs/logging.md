@@ -104,6 +104,8 @@ reflect an unchanged result. A successful unchanged poll counts once in
 `stats` and can clear a collection failure. Check job statistics and
 failure, skip and recovery events for polling health. A failed comparison
 or write follows the usual `collection_failed` reporting and retry rules.
+For a job with `pg_version` or `role`, [check selection](#check-version-and-role-selection)
+before looking for a failed query.
 
 For a [group](metrics.md#grouped-queries), search the agent log for the
 parent, such as `metric=postgres_activity`. A failure in one output leaves
@@ -144,7 +146,8 @@ time=2026-12-15T09:10:00.123Z level=ERROR event=collection_failed instance=monit
 | `skipped` above zero in `stats` | A previous job was still queued or running when due. Use DEBUG to find `collection_skipped` and its metric. Review [intervals and concurrency](agent.md#how-collection-is-scheduled). |
 | `slow_query` | The job succeeded. Client query time reached the configured percentage of its effective timeout, excluding storage. At 80%, 800 ms qualifies with a 1 s timeout. Set `slow_query_threshold_pct` to an integer from 0 to 100. Zero disables detection. |
 
-The first failure and each changed cause appear immediately. At INFO and
+For metric failures and source outages, the first failure and each changed
+cause appear immediately. At INFO and
 ERROR, identical failures accumulate into one-minute notices with `repeats`
 (`collection_failure_repeated` or `connection_unavailable`). INFO also
 reports the first slow success and groups further slow successes by minute.
@@ -153,6 +156,25 @@ DEBUG shows each occurrence. These rules work independently of statistics.
 At INFO and DEBUG, a later successful job emits `collection_recovered`
 for that metric with `failed_attempts` and `outage_ms`. A faster success
 emits `query_performance_recovered` after a slow period.
+
+### Check version and role selection
+
+In the agent log, filter for `component=postgres`. Compare the job's
+[version and role](metrics.md#select-sql-by-version-and-role) with the
+latest decisions. Each group counts once, regardless of output count.
+
+| Event | What it means |
+| --- | --- |
+| `version_selected` (INFO) | When any enabled job uses variants, each verified pool reports `major` and counts of `eligible` and `excluded` enabled jobs before role filtering. |
+| `version_unavailable` (ERROR) | The major is unknown (`major=0` in the selection event). Reported once per affected pool. Only jobs with a single parent `query` can run. |
+| `role_selected` (INFO) | The first successful check and subsequent role changes report `role`, `eligible` and `excluded`. These counts cover only version-compatible jobs and include `any` jobs in `eligible`. |
+| `role_check_failed` (ERROR) | The role is unknown. Check the safe `cause`, available `sqlstate` and `query_timeout_ms` on timeout. All affected jobs share one incident with at most one reminder per minute, even at DEBUG. |
+| `role_check_recovered` (INFO) | The next successful check closes the check incident once, with `failed_attempts` and `outage_ms`. A failed metric still needs its own successful poll to recover. |
+
+There is no per-cycle exclusion log. Checks and exclusions add no successes,
+failures or skips to [statistics](#read-a-report). A restricted query that
+actually fails with `sqlstate=55000` still counts as a failure and prompts
+a role recheck. For lost connectivity follow the source outage below.
 
 ## Follow a PostgreSQL outage
 
@@ -389,8 +411,9 @@ then `info`. Both configured levels must be valid.
 Keep `include_sql: false` and restart with
 `YAMA_LOG_LEVEL=debug ./bin/yama` for a diagnostic run. Normal records
 and errors exclude credentials, DSNs, result values and SQL. Only DEBUG
-with `include_sql: true` prints escaped inline SQL once per enabled inline
-metric at startup. Literals and comments can expose secrets in logs and
+with `include_sql: true` prints escaped inline SQL once per enabled query
+at startup, including each inline version variant even if excluded on
+this host. Literals and comments can expose secrets in logs and
 archives. [File queries](metrics.md#queries-in-sql-files) expose metadata
 only, even with this option enabled.
 

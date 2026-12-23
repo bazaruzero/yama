@@ -95,9 +95,11 @@ func run(ctx context.Context, configPath, metricsPath string, stderr io.Writer) 
 			return 78
 		}
 		for _, m := range mcfg.Metrics {
-			if m.IsEnabled() && m.QueryFile() != "" {
-				// Joining would collapse a symlink followed by "..".
-				inputs = append(inputs, cfg.SQLDir+string(os.PathSeparator)+m.QueryFile())
+			for file := range m.EnabledQueries() {
+				if file != "" {
+					// Joining would collapse a symlink followed by "..".
+					inputs = append(inputs, cfg.SQLDir+string(os.PathSeparator)+file)
+				}
 			}
 		}
 	}

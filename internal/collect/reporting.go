@@ -80,7 +80,7 @@ func (r *reporter) run(ctx context.Context) {
 func (r *reporter) skip(m config.Metric) {
 	r.mu.Lock()
 	r.window.skipped++
-	r.telemetry.skip()
+	r.telemetry.skip(1)
 	r.mu.Unlock()
 	r.scheduler.Debug("collection_skipped", "metric", m.Name, "cause", "previous job in flight")
 }
@@ -151,4 +151,51 @@ func (r *reporter) report(final bool) {
 			"slowest_metric", w.slowest, "collection_avg_ms", meanMillis(w.totalSum, w.success))
 	}
 	r.stats.Info("stats", attrs...)
+}
+
+// roleResult is independent of job outcomes. Even at DEBUG, multiple
+// parents and changing causes share one reminder clock.
+func (r *reporter) roleResult(role config.MetricRole, err error, selection bool, enabled []config.Metric, skips map[string]int, timeout time.Duration) func() {
+	r.mu.Lock()
+	now := time.Now()
+	var out []notice
+	key := incidentKey{event: "role_check_failed"}
+	if err != nil {
+		d := postgres.Diagnose(err)
+		if d.Connection && r.sourceErr != nil {
+			return r.prepareWrite(nil)
+		}
+		if i := r.active[key]; i != nil {
+			i.reason, i.timeout = d, timeout
+			i.attempts++
+			out = r.repeat(key, i, now, out)
+		} else {
+			i, _, _ := r.recordFailure(key, d, timeout, now)
+			attrs := i.attrs(key)
+			if d.Timeout {
+				attrs = append(attrs, "query_timeout_ms", millis(timeout))
+			}
+			out = append(out, notice{slog.LevelError, key.event, attrs})
+		}
+		return r.prepareWrite(out)
+	}
+	out = r.recover(key, now, out)
+	if selection || len(skips) > 0 {
+		eligible := 0
+		for _, m := range enabled {
+			if m.Role != config.RoleAny && m.Role != role {
+				continue
+			}
+			eligible++
+			if n := skips[m.Name]; n > 0 {
+				r.window.skipped += int64(n)
+				r.telemetry.skip(n)
+				out = append(out, notice{slog.LevelDebug, "collection_skipped", []any{"metric", m.Name, "cause", "previous job in flight"}})
+			}
+		}
+		if selection {
+			out = append(out, notice{slog.LevelInfo, "role_selected", []any{"role", role, "eligible", eligible, "excluded", len(enabled) - eligible}})
+		}
+	}
+	return r.prepareWrite(out)
 }

@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/bazaruzero/yama/internal/config"
@@ -10,6 +12,20 @@ import (
 )
 
 var errUnregistered = errors.New("PostgreSQL session parameter is not registered")
+
+var serverVersion = regexp.MustCompile(`^([1-9][0-9]*)(\.[0-9]+)*(beta[0-9]+|rc[0-9]+|devel)?($|[ -])`)
+
+func serverMajor(value string) int {
+	match := serverVersion.FindStringSubmatch(value)
+	if match == nil {
+		return 0
+	}
+	major, err := strconv.Atoi(match[1])
+	if err != nil {
+		return 0
+	}
+	return major
+}
 
 // Preserve the phase through pgconn.ConnectError without putting driver
 // messages or parameter values in the error text.
@@ -34,13 +50,21 @@ func (e sessionError) rejected() bool {
 // pgconn runs this hook under the login guard and its single deadline.
 // Any error closes the socket before pgxpool can admit the session.
 func (p *Pool) afterConnect(ctx context.Context, conn *pgconn.PgConn) error {
+	major := serverMajor(conn.ParameterStatus("server_version"))
+	if p.verified && major != p.major {
+		// TraceConnectEnd will fail the period before the session is used.
+		return errors.New("PostgreSQL major version changed")
+	}
 	for _, param := range p.sessionParams {
 		if err := setSessionParam(ctx, conn, param); err != nil {
 			return sessionError{file: p.configFile, field: "postgres.session_params." + param.Name, cause: err}
 		}
 	}
 	if !p.verified {
-		return conn.Ping(ctx)
+		if err := conn.Ping(ctx); err != nil {
+			return err
+		}
+		p.major = major
 	}
 	return nil
 }

@@ -71,6 +71,7 @@ sql_dir: "./sql"
 
 storage:
   data_dir: "./data"
+  compression_method: zstd-1
 
 api:
   listen: ":19260"

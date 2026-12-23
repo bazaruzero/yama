@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Keep driver details available to errors.As without putting them in
@@ -208,11 +209,19 @@ func (p *Pool) query(ctx context.Context, sql string) (pgx.Rows, error) {
 	if err := p.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := p.pool.Query(ctx, sql)
+	query := p.pool.Query
+	if lease, ok := ctx.Value(roleLeaseKey{p}).(*pgxpool.Conn); ok {
+		query = lease.Query
+	}
+	rows, err := query(ctx, sql)
 	if err != nil {
-		pg, server := errors.AsType[*pgconn.PgError](err)
-		partial := server && pg.Code == "53300" && p.Err() == nil
-		return nil, connectionError{cause: err, partial: partial}
+		return nil, p.connectionError(err)
 	}
 	return rows, nil
+}
+
+func (p *Pool) connectionError(err error) error {
+	pg, server := errors.AsType[*pgconn.PgError](err)
+	partial := server && pg.Code == "53300" && p.Err() == nil
+	return connectionError{cause: err, partial: partial}
 }

@@ -360,7 +360,9 @@ on every configured agent. Upgrade an agent first if it lacks a required
 capability. See the [HTTP API guide](api.md).
 
 For [grouped queries](metrics.md#grouped-queries), only the collecting
-agent needs 0.11.0 or later. When adopting the [new sandbox names](metrics.md#keep-or-rename-existing-series),
+agent needs 0.11.0 or later. The current template and sandbox also use
+[version and role selection](metrics.md#select-sql-by-version-and-role),
+which requires agent 0.18.0+. When adopting the [new sandbox names](metrics.md#keep-or-rename-existing-series),
 update the shared graph file and each relevant agent override. Keep the
 previous files for rollback and restart `yama-web` after any graph changes.
 

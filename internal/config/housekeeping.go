@@ -121,8 +121,10 @@ func (cfg *AgentConfig) ValidateStorageInputs(metricsPath string, metrics *Metri
 	}
 	if cfg.SQLDir != "" && metrics != nil {
 		for _, metric := range metrics.Metrics {
-			if metric.IsEnabled() && metric.queryFile != "" && cfg.conflictsWithStorage(cfg.SQLDir+string(os.PathSeparator)+metric.queryFile) {
-				return fmt.Errorf("agent config %q: storage.data_dir conflicts with query.file in metrics config %q", cfg.Postgres.ConfigFile, metricsPath)
+			for file := range metric.EnabledQueries() {
+				if file != "" && cfg.conflictsWithStorage(cfg.SQLDir+string(os.PathSeparator)+file) {
+					return fmt.Errorf("agent config %q: storage.data_dir conflicts with query.file in metrics config %q", cfg.Postgres.ConfigFile, metricsPath)
+				}
 			}
 		}
 	}

@@ -332,6 +332,19 @@ func TestRunProtectsSQLInputs(t *testing.T) {
 	}
 }
 
+func TestVersionVariantLogConflict(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "config.yaml", testAgent+"log: {output: file, dir: future.sql/logs}\n")
+	writeFile(t, "metrics.yaml", "metrics: [{name: job, type: gauge, pg_version: [{max: 16, query: simple}, {min: 17, query: {file: future.sql}}]}]")
+	var stderr bytes.Buffer
+	if status := runAgent(t.Context(), &stderr); status != 1 || !strings.Contains(stderr.String(), "event=logging_failed") {
+		t.Errorf("status=%d stderr=%s", status, &stderr)
+	}
+	if _, err := os.Lstat("future.sql"); !os.IsNotExist(err) {
+		t.Errorf("created missing query path: %v", err)
+	}
+}
+
 func TestRunDoesNotCreateMissingSQLAsDirectory(t *testing.T) {
 	t.Setenv("YAMA_LOG_LEVEL", "")
 	for _, dir := range []string{"sample.sql", "sample.sql/logs", "subdir/sample.sql/logs", "missing/query.sql/logs", "link/../sample.sql/logs", "missing/../queries/sample.sql/logs"} {

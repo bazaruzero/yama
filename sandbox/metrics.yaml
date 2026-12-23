@@ -2,17 +2,49 @@ metrics:
   - name: server_role
     type: text
     changes_only: true
-    query: "SELECT CASE WHEN pg_is_in_recovery() THEN 'Replica' ELSE 'Master' END"
+    pg_version:
+      - min: 9
+        query: "SELECT CASE WHEN pg_is_in_recovery() THEN 'Replica' ELSE 'Master' END"
 
   - name: server_version
     type: text
     changes_only: true
-    query: "SELECT version()"
+    pg_version:
+      - min: 1
+        query: "SELECT version()"
+
+  # Only the WAL jobs depend on the server role. A gauge of 1 means
+  # a replay pause was requested. See docs/metrics.md.
+  - name: current_wal_lsn
+    type: text
+    role: master
+    pg_version:
+      - min: 10
+        query: "SELECT pg_catalog.pg_current_wal_lsn()::text"
+
+  - name: wal_replay_pause_requested
+    type: gauge
+    role: replica
+    pg_version:
+      - min: 10
+        query: "SELECT pg_catalog.pg_is_wal_replay_paused()::int"
+
+  - name: checkpoint_write_time_ms
+    type: counter
+    role: any
+    pg_version:
+      - min: 12
+        max: 16
+        query: "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"
+      - min: 17
+        query: "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"
 
   # PostgreSQL 12+. Keep every poll so totals and detail share the same samples.
   - name: postgres_activity
     type: group
-    query: {file: activity.sql}
+    pg_version:
+      - min: 12
+        query: {file: activity.sql}
     outputs:
       - name: connection_utilization
         type: gauge
@@ -57,11 +89,15 @@ metrics:
       commits: counter
       rollbacks: counter
       total: counter
-    query: |
-      SELECT sum(xact_commit) AS commits, sum(xact_rollback) AS rollbacks, sum(xact_commit+xact_rollback) AS total
-      FROM pg_stat_database
-      WHERE datid IN (SELECT oid FROM pg_database WHERE datallowconn)
+    pg_version:
+      - min: 9
+        query: |
+          SELECT sum(xact_commit) AS commits, sum(xact_rollback) AS rollbacks, sum(xact_commit+xact_rollback) AS total
+          FROM pg_stat_database
+          WHERE datid IN (SELECT oid FROM pg_database WHERE datallowconn)
 
   - name: dead_tuples
     type: gauge
-    query: SELECT sum(n_dead_tup) AS dead_tuples FROM pg_stat_user_tables;
+    pg_version:
+      - min: 9
+        query: SELECT sum(n_dead_tup) AS dead_tuples FROM pg_stat_user_tables;

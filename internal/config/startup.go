@@ -48,24 +48,30 @@ func (agent *AgentConfig) ResolveMetrics(agentPath, metricsPath string, metrics 
 	fileMetrics := 0
 	for i := range metrics.Metrics {
 		metric := &metrics.Metrics[i]
-		if !metric.IsEnabled() || metric.queryFile == "" {
-			continue
-		}
-		if dir == nil {
-			return fmt.Errorf("metrics config %q: metric %q: query.file %q requires sql_dir in %q",
-				metricsPath, metric.Name, metric.queryFile, agentPath)
-		}
-		query, ok := cache[metric.queryFile]
-		if !ok {
-			query, err = dir.read(metric.queryFile)
-			if err != nil {
-				return fmt.Errorf("metrics config %q: metric %q: query.file %q: %w",
-					metricsPath, metric.Name, filepath.Join(dir.path, metric.queryFile), err)
+		hasFile := false
+		for file, sql := range metric.EnabledQueries() {
+			if file == "" {
+				continue
 			}
-			cache[metric.queryFile] = query
+			if dir == nil {
+				return fmt.Errorf("metrics config %q: metric %q: query.file %q requires sql_dir in %q",
+					metricsPath, metric.Name, file, agentPath)
+			}
+			query, ok := cache[file]
+			if !ok {
+				query, err = dir.read(file)
+				if err != nil {
+					return fmt.Errorf("metrics config %q: metric %q: query.file %q: %w",
+						metricsPath, metric.Name, filepath.Join(dir.path, file), err)
+				}
+				cache[file] = query
+			}
+			*sql = query.text
+			hasFile = true
 		}
-		metric.Query = query.text
-		fileMetrics++
+		if hasFile {
+			fileMetrics++
+		}
 	}
 
 	if log == nil {
@@ -75,13 +81,12 @@ func (agent *AgentConfig) ResolveMetrics(agentPath, metricsPath string, metrics 
 		log.Info("sql_files_loaded", "sql_dir", dir.path, "files", len(cache), "metrics", fileMetrics)
 	}
 	for _, metric := range metrics.Metrics {
-		if !metric.IsEnabled() {
-			continue
-		}
-		if metric.queryFile != "" {
-			log.Debug("sql_file_loaded", "metric", metric.Name, "file", metric.queryFile, "size_bytes", cache[metric.queryFile].size)
-		} else if agent.Log.IncludeSQL {
-			log.Debug("inline_sql", "metric", metric.Name, "sql", metric.Query)
+		for file, sql := range metric.EnabledQueries() {
+			if file != "" {
+				log.Debug("sql_file_loaded", "metric", metric.Name, "file", file, "size_bytes", cache[file].size)
+			} else if agent.Log.IncludeSQL {
+				log.Debug("inline_sql", "metric", metric.Name, "sql", *sql)
+			}
 		}
 	}
 	return nil

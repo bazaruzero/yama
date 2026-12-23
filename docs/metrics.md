@@ -2,18 +2,22 @@
 
 [Documentation](README.md)
 
-[SQL files](#queries-in-sql-files) · [Types](#metric-types) · [Grouped queries](#grouped-queries) ·
+[Version and role](#select-sql-by-version-and-role) · [SQL files](#queries-in-sql-files) ·
+[Types](#metric-types) · [Grouped queries](#grouped-queries) ·
 [Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
 [Changes only](#save-only-changes) · [Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
 
 Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
-[agent settings](agent.md#agent-settings). Only `select_1` runs in the
-copied example. Optional queries and matching panels are commented out.
+[agent settings](agent.md#agent-settings). The template requires **agent
+0.18.0 or later**. Only `select_1` runs by default. To enable an optional
+query, remove the first `# ` from each line of the item, including its
+version ranges, SQL and any outputs. Restart `yama` after editing.
 
 ## Show active sessions
 
 Edit `metrics.yaml` to add queries. Each definition needs a unique `name`,
-a SQL `query`, and a `type`. Collection defaults to enabled. Set `enabled: false` to skip collection.
+a `type` and either a single `query` or a [`pg_version` list](#select-sql-by-version-and-role).
+Collection defaults to enabled. Set `enabled: false` to skip collection.
 Omit `interval` and `query_timeout` to use the agent defaults. Overrides use
 the same duration syntax as the agent config and are validated even for
 disabled metrics. Restart `yama` to apply the file.
@@ -30,9 +34,10 @@ metrics:
         AND pid <> pg_backend_pid()
 ```
 
-In an existing `metrics` list, uncomment the `active_sessions` entry
-or append the item above once. The example here adds optional timing
-overrides. After restarting `yama`, check the result from another terminal.
+On PostgreSQL 10 or later, uncomment the `active_sessions` entry in the
+template or append the item above once. This example adds timing overrides
+and assumes the server supports the SQL. The template checks the major
+version first. After restarting `yama`, check the result from another terminal.
 
 ```sh
 curl -i http://127.0.0.1:19260/api/v1/metrics/active_sessions/data
@@ -48,6 +53,91 @@ Uncomment **Active Sessions** in your copy of
 `metric: active_sessions`. Restart `yama-web` and open **Activity** on the
 [dashboard](dashboard.md). The [graph settings](graphs.md) control the
 panel title, thresholds and appearance.
+
+## Select SQL by version and role
+
+With **agent 0.18.0 or later**, use one `metrics.yaml` on both hosts.
+Point each agent at its local PostgreSQL instance. For example, add these
+items under `metrics` to track the primary's WAL position and checkpoint
+write time on either host.
+
+```yaml
+metrics:
+  - name: current_wal_lsn
+    type: text
+    role: master
+    pg_version:
+      - min: 10
+        query: "SELECT pg_catalog.pg_current_wal_lsn()::text"
+
+  - name: checkpoint_write_time_ms
+    type: counter
+    role: any
+    pg_version:
+      - min: 12
+        max: 16
+        query: "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"
+      - min: 17
+        query: "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"
+```
+
+**Version comes first.** Use a single parent `query` for SQL that needs no
+version check. Alternatively, give `pg_version` a nonempty list. Each item
+requires a `query` and accepts only two other fields, `min` and `max`.
+Use positive YAML integers for PostgreSQL major versions. Both ends are
+inclusive. Omit either bound to leave that end open. Keep ranges disjoint
+and `min` at or below `max`. Order is immaterial. Gaps are allowed.
+All variants share the parent's role, result shape, schedule and storage
+settings. For a group, set `role` and the query source only on the parent.
+The supplied metrics files specify `min` on every variant. They use `min: 1`
+to match any known major for queries such as `SELECT 1`.
+
+The agent reads the major from the connection's `server_version` metadata
+without an extra SQL query. A missing major or a gap suspends the versioned
+job. Plain `query` jobs remain available. If no job matches, the agent
+checks connectivity every `collector.interval` to detect a restart.
+On reconnect or a change of major, selection starts fresh. After an upgrade
+from PostgreSQL 16 to 17 the counter switches views under the same name.
+
+**Role comes second.** Use one exact lowercase string on a standalone
+metric or group. The check reads `pg_catalog.pg_is_in_recovery()`.
+
+| `role` | When SQL can run |
+| --- | --- |
+| `any` (default when omitted) | Regardless of recovery state, even if the role is unknown |
+| `master` | Outside recovery (false) |
+| `replica` | In recovery (true) |
+
+Duplicate selectors, `role: primary`, `role: Master` and `role: null` fail
+startup even on disabled jobs. Keep SQL out of diagnostic identifiers.
+When either job uses a selector, the agent rejects YAML aliases that reuse
+inline SQL as a job name, output name, column or enabled SQL file reference.
+
+The template also offers `wal_replay_pause_requested` on PostgreSQL 10+
+replicas. A value of 1 means a pause was requested. Both WAL examples
+are active in the [sandbox](../sandbox/metrics.yaml). Read-only session
+settings and [stored role history](#record-server-role-and-version) play
+no part in selection.
+
+To display these WAL readings and the checkpoint counter, enable the
+matching [WAL and Checkpoints panels](graphs.md#wal-and-checkpoints).
+
+**During a switchover**, the next cycle with a compatible restricted job
+due checks the role, even if the previous check excluded every such job.
+A failed check discards pending restricted work. The agent checks again
+when restricted work is next due. Jobs resume on their own due cycles
+without backfilling missed polls. [Checks share the pool](agent.md#how-collection-is-scheduled).
+
+The server can change role after SQL has started. A restricted statement
+returning SQLSTATE `55000` counts as a failure. The agent pauses further
+restricted dispatch for one shared recheck per affected cycle. Other
+state errors can return the same code, so the role may be unchanged.
+Only eligible pending work proceeds. The failed job waits until next due.
+
+Suspended jobs leave gaps. They add no zero, empty snapshot or job outcome.
+Existing readings and open failures remain. Check sample
+timestamps, [Metric Health](self-monitoring.md#interpret-the-charts) and
+[selection events](logging.md#check-version-and-role-selection).
 
 ## Queries in SQL files
 
@@ -84,8 +174,10 @@ mapping to load a file.
 - Give the operating system account that runs `yama` access to open and
   search the configured directory and read the required files. Keep write
   access with trusted operators.
-- A configured `sql_dir` must be accessible at startup. All definitions
-  are validated, and only enabled metrics require their files. If a file
+- A configured `sql_dir` must be accessible at startup. The agent validates
+  selectors and file names even on disabled metrics. It reads files for
+  **every variant of every enabled job**, including versions and roles
+  that do not match the current host. Deploy them on both hosts. If a file
   goes missing, set its metric to `enabled: false` to resume collecting
   other metrics on restart.
 
@@ -134,8 +226,8 @@ input. YAMA runs the query as supplied.
 
 This example uses [`backend_type` from PostgreSQL 10 or later](https://www.postgresql.org/docs/10/release-10.html).
 Add the item under `metrics` in `metrics.yaml` and restart `yama`.
-The [agent template](../configs/config.yaml.example) shows it as a
-comment. Leave the definitions in the separate metrics file.
+The [agent template](../configs/config.yaml.example) shows the same query
+with a version check for agent 0.18.0+. Keep it in the separate metrics file.
 
 ```yaml
 metrics:
@@ -184,9 +276,10 @@ It creates no series or prefix.
 
 ### Group result contract
 
-Set `name`, `type: group`, `query` and a nonempty `outputs` list on the
-parent. The query can use inline SQL or a [file](#queries-in-sql-files).
-Only the parent accepts `enabled`, `interval` and `query_timeout`. One
+Set `name`, `type: group`, a nonempty `outputs` list and either `query`
+or [`pg_version`](#select-sql-by-version-and-role) on the parent. Each
+query can use inline SQL or a [file](#queries-in-sql-files).
+Only the parent accepts `role`, `enabled`, `interval` and `query_timeout`. One
 poll uses one connection slot and one deadline. Omitted durations inherit
 `collector.interval` and `collector.query_timeout` independently. Keep
 the effective timeout within the interval. The [scheduler](agent.md#how-collection-is-scheduled)
@@ -244,8 +337,8 @@ even when the event breakdown changes.
 
 The [main agent](../sandbox/config.yaml) and [UAT agent](../sandbox/config_uat.yaml)
 share [metrics.yaml](../sandbox/metrics.yaml) and [activity.sql](../sandbox/sql/activity.sql).
-Each runs its own `postgres_activity` query every five seconds with a
-three-second timeout. To use the full example, replace the inline group
+On PostgreSQL 12+, each runs its own `postgres_activity` query every five
+seconds with a three-second timeout. To use the full example, replace the inline group
 with the sandbox group, put `activity.sql` under your configured
 [`sql_dir`](#queries-in-sql-files) and restart the agent. Keep your existing
 connection, data directory and access settings.
@@ -341,10 +434,12 @@ leave the previous timestamp intact.
 In your copy of [metrics.yaml.example](../configs/metrics.yaml.example),
 find `server_role` and `server_version` under `metrics:`. For each item
 you want to enable, remove `# ` from every line from `- name` through
-`query`. Keep the two spaces before `- name` and four before its fields.
+the nested `query`, preserving the indentation under `pg_version`.
 Restart `yama` and let it collect at least once. `server_role` reports
 `Replica` during recovery and `Master` otherwise. `server_version` reports
-the string from `version()`.
+the string from `version()`. Leave both jobs unrestricted so they can
+record changes on either host. These optional observations can lag a
+switchover and never control [live selection](#select-sql-by-version-and-role).
 
 ```sh
 curl -fsS http://127.0.0.1:19260/api/v1/metrics/server_role/latest

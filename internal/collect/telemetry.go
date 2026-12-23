@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/postgres"
 	"github.com/bazaruzero/yama/internal/selfmon"
 )
@@ -16,6 +17,9 @@ type Telemetry struct {
 	mu                sync.Mutex
 	status            selfmon.Collection
 	health            map[string]selfmon.Failure
+	required          map[string]config.MetricRole
+	excluded          map[string]bool // versioned jobs only
+	role              config.MetricRole
 	pool              *postgres.Pool
 	workers, maxConns int
 	start, last       time.Time
@@ -63,8 +67,14 @@ func (s *Scheduler) SetTelemetry(t *Telemetry) {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.required = make(map[string]config.MetricRole)
+	t.excluded = make(map[string]bool)
 	for _, m := range s.metrics {
 		if m.IsEnabled() {
+			if m.HasVariants() {
+				t.excluded[m.Name] = true
+			}
+			t.required[m.Name] = m.Role
 			t.health[m.Name] = selfmon.Failure{Metric: m.Name}
 		}
 	}
@@ -128,13 +138,36 @@ func (t *Telemetry) discard() {
 	t.advance(time.Now(), 0, -t.pending.current)
 }
 
-func (t *Telemetry) skip() {
+func (t *Telemetry) selectVersion(selected []config.Metric) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.window.skipped++
+	t.workers = min(t.maxConns, len(selected))
+	for _, m := range selected {
+		if m.HasVariants() {
+			t.excluded[m.Name] = false
+		}
+	}
+}
+
+func (t *Telemetry) selectRole(role config.MetricRole) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	t.role = role
+	t.mu.Unlock()
+}
+
+func (t *Telemetry) skip(n int) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.window.skipped += n
 }
 
 func (t *Telemetry) observe(name string, r jobResult, d postgres.Diagnostic, now time.Time) {
@@ -177,6 +210,10 @@ func (t *Telemetry) connected(pool *postgres.Pool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pool = pool
+	for name := range t.excluded {
+		t.excluded[name] = true
+	}
+	t.role = config.RoleAny
 	t.status = selfmon.Collection{Enabled: t.status.Enabled, LastSuccess: t.status.LastSuccess, Connection: "Connected", LastConnected: time.Now().UTC()}
 }
 
@@ -230,8 +267,10 @@ func (t *Telemetry) Sample(now time.Time) map[string]float64 {
 	out := map[string]float64{"workers": float64(t.workers), "max_connections": float64(t.maxConns), "healthy": 0, "failing": 0, "untested": 0, "suspended": 0, "connected": 0}
 	if t.status.Connection == "Connected" {
 		out["connected"] = 1
-		for _, f := range t.health {
-			switch {
+		for name, f := range t.health {
+			switch required := t.required[name]; {
+			case t.excluded[name] || required != config.RoleAny && required != t.role:
+				out["suspended"]++
 			case f.Consecutive > 0:
 				out["failing"]++
 			case f.LastSuccess.IsZero():
@@ -278,4 +317,14 @@ func (t *Telemetry) Sample(now time.Time) map[string]float64 {
 	t.start = now
 	t.window = observations{}
 	return out
+}
+
+// withdraw removes queued jobs invalidated before execution.
+func (t *Telemetry) withdraw(n int) {
+	if t == nil || n == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.advance(time.Now(), 0, -n)
 }

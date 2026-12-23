@@ -130,6 +130,11 @@ detect the lost connection when a query next uses the idle session.
 The agent then logs `connection_lost` and follows the usual retry schedule,
 even if PostgreSQL is already accepting connections again.
 
+After reconnecting, the agent selects [SQL for the new major and role](metrics.md#select-sql-by-version-and-role)
+before running restricted jobs. A failed role check with a working connection
+pauses only restricted jobs. Check [selection events](logging.md#check-version-and-role-selection)
+if a metric stays quiet after a switchover.
+
 | Condition | Decision | Operator action |
 | --- | --- | --- |
 | DNS or network failure, refused TCP connection, lost connection or unanswered attempt | Retry. A timeout alone gives no proof of rejected access. | Check the configured host, port, name resolution and network path. A lost rejection reply can result in another attempt. |
@@ -139,7 +144,7 @@ even if PostgreSQL is already accepting connections again.
 | No usable session and no free connection slots (`53300`) | Retry. | Check server capacity and connection use by other clients. |
 | An extra login hits `53300` while sessions remain usable | Existing sessions continue. Further expansion waits at least `initial_delay` after a refusal, without exponential backoff or jitter. | Individual jobs can fail or time out. Check `collection_failed` and the connection budget before raising concurrency. |
 | Password rotates while sessions are open | Existing sessions can keep working. The next new login uses the credentials read at startup. | Update the protected credential and restart in coordination with the change. An access denial on a replacement or additional login stops the whole agent. |
-| A statement on an established session returns class `28` (including `28P01` or `28000`) or `42501` | Only that job fails. `collection_failed` names the metric. Scheduling continues. | Check the SQL and the role's privileges for the referenced objects. |
+| A metric query on an established session returns class `28` (including `28P01` or `28000`) or `42501` | Only that job fails. `collection_failed` names the metric. Scheduling continues. | Check the SQL and the role's privileges for the referenced objects. |
 | Query timeout, other ordinary SQL error, invalid result or sample write failure | The failed job leaves a gap. The metric runs again when due. | Check `query_timeout_ms`, result shape and storage health. A metric timeout alone does not trigger reconnect. |
 
 Only one login and its session setup can be in progress, including for

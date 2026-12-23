@@ -12,6 +12,11 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+**New in agent 0.18.0.** [Select SQL by PostgreSQL version and role](docs/metrics.md#select-sql-by-version-and-role)
+to share a metrics file between primary and replica. The agent checks
+the role when restricted queries are due, including after a switchover.
+The current metrics template and sandbox require agent 0.18.0 or later.
+
 **New in 0.16.0.** Compare PostgreSQL activity with [Linux host metrics](docs/os-metrics.md)
 over the same period. The **OS** panels show the machine
 running `yama`, which can be separate from PostgreSQL. Collection is off
@@ -87,7 +92,7 @@ and [check for failures and skips](docs/logging.md#investigate-a-missing-sample)
 The example writes numbered files in `./logs`. Omit `log.output` to use stderr.
 Check terminal 1 for early startup or log file errors.
 
-With agent 0.6.0 or later, try the optional
+Try the optional
 [server role and version metrics](docs/metrics.md#record-server-role-and-version)
 to save only changes. Read the [latest value](docs/api.md#read-the-latest-value)
 with `/latest`, add `?to=<end>` for a historical cutoff, or list
@@ -165,9 +170,10 @@ The agent records self history by default. Review
 [access, retention and how to disable sampling](docs/self-monitoring.md)
 before exposing either service.
 
-From agent 0.17.0, you can choose how new storage tables are compressed.
+The agent template sets `storage.compression_method` to `zstd-1` for new
+tables. Omitting the setting selects Snappy.
 Compare [disk allocation, write latency and read costs](docs/storage-compression.md)
-before changing the default Snappy setting.
+before changing methods.
 
 **Upgrading to 0.15.0 starts fresh history.** YAMA now creates
 `yama-{agent.name}` under the shared `storage.data_dir` parent. The old

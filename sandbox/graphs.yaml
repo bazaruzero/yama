@@ -309,3 +309,30 @@ graphs:
   - name: "Dead Tuples"
     category: "Vacuum"
     metric: dead_tuples
+
+  - name: "Last Master WAL Position"
+    category: WAL and Checkpoints
+    format: table
+    metric:
+      - name: current_wal_lsn
+        display_name: WAL LSN
+    description: >-
+      Last WAL position saved while this server was the master.
+      Check Last updated because the server may have changed role since that reading.
+
+  - name: "Replica WAL Replay Pause Request"
+    category: WAL and Checkpoints
+    metric: wal_replay_pause_requested
+    column_chart: true
+    description: >-
+      On a replica, 1 means a pause was requested and 0 means no pause was requested.
+      A missing sample leaves the request state unknown. The master produces no samples.
+
+  - name: "Checkpoint Write Time"
+    category: WAL and Checkpoints
+    metric: checkpoint_write_time_ms
+    rate: true
+    unit: ms/s
+    description: >-
+      Milliseconds spent writing checkpoints per elapsed second.
+      PostgreSQL 12–16 reports the counter in pg_stat_bgwriter and 17+ in pg_stat_checkpointer.

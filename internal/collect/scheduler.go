@@ -13,48 +13,47 @@ import (
 // collectJob is one due metric plus the timestamp of the cycle that
 // enqueued it. Every job from the same cycle carries the identical ts.
 type collectJob struct {
-	metric config.Metric
-	ts     time.Time
-	queued time.Time
+	metric     config.Metric
+	ts         time.Time
+	queued     time.Time
+	cycle      *roleCycle
+	generation uint64
 }
 
-// dispatch is a FIFO job queue with per-metric dedup: a metric whose
-// collection is already queued or running is not enqueued again. Because of
-// this rule the number of in-flight jobs never exceeds the number of enabled
-// metrics, so a buffered channel of that capacity never blocks the producer.
+// dispatch owns one connected period. A name stays reserved from its first
+// outstanding wake through role selection, queueing and execution.
 type dispatch struct {
-	telemetry *Telemetry
-	ch        chan collectJob
 	mu        sync.Mutex
-	pending   map[string]bool
+	available *sync.Cond
+	pending   map[string]bool // false while waiting for a role, true once queued
+	ready     []collectJob
+	telemetry *Telemetry
+	stopped   func() bool
+	roles     roleSelection
 }
 
-func newDispatch(capacity int) *dispatch {
-	if capacity < 1 {
-		capacity = 1
-	}
-	return &dispatch{
-		ch:      make(chan collectJob, capacity),
-		pending: make(map[string]bool),
-	}
-}
-
-// tryEnqueue adds the job unless one for the same metric is in flight.
-// It reports whether the job was enqueued.
-func (d *dispatch) tryEnqueue(job collectJob) bool {
-	d.mu.Lock()
-	if d.pending[job.metric.Name] {
-		d.mu.Unlock()
-		return false
-	}
+func (d *dispatch) enqueue(job collectJob) {
 	d.pending[job.metric.Name] = true
-	d.mu.Unlock()
 	job.queued = d.telemetry.enqueue()
-	d.ch <- job
-	return true
+	d.ready = append(d.ready, job)
+	d.available.Signal()
 }
 
-// finish marks the metric's job as complete, allowing future enqueues.
+func (d *dispatch) take() (collectJob, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for len(d.ready) == 0 && !d.stopped() {
+		d.available.Wait()
+	}
+	if d.stopped() {
+		return collectJob{}, false
+	}
+	job := d.ready[0]
+	job.generation = d.roles.generation
+	d.ready = d.ready[1:]
+	return job, true
+}
+
 func (d *dispatch) finish(name string) {
 	d.mu.Lock()
 	delete(d.pending, name)
@@ -154,10 +153,13 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 		}
 		return
 	}
+	enabled = s.selectVersion(enabled, r)
+	if len(enabled) == 0 {
+		s.waitForRestart(ctx, failed)
+		return
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
-	defer s.telemetry.discard()
-	defer cancel()
 	stopped := func() bool {
 		select {
 		case <-failed:
@@ -166,8 +168,17 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 			return ctx.Err() != nil
 		}
 	}
-	d := newDispatch(len(enabled))
-	d.telemetry = s.telemetry
+	d := &dispatch{pending: make(map[string]bool), telemetry: s.telemetry, stopped: stopped}
+	d.available = sync.NewCond(&d.mu)
+	pool, _ := s.collector.q.(rolePool)
+	d.roles = roleSelection{checks: &workerWG, reporter: r, enabled: enabled, pool: pool, ctx: ctx, timeout: s.collector.globalTimeout}
+	defer func() {
+		cancel()
+		d.mu.Lock()
+		d.available.Broadcast()
+		s.telemetry.discard()
+		d.mu.Unlock()
+	}()
 
 	workers := s.maxConns
 	if workers > len(enabled) {
@@ -175,29 +186,30 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 	}
 
 	for i := 0; i < workers; i++ {
-		workerWG.Add(1)
-		go func() {
-			defer workerWG.Done()
+		workerWG.Go(func() {
 			for {
-				select {
-				case <-ctx.Done():
+				job, ok := d.take()
+				if !ok {
 					return
-				case job := <-d.ch:
-					if !s.telemetry.begin(job.queued, stopped) {
-						return
-					}
-					s.collectAndLog(ctx, job, r)
-					s.telemetry.end()
-					d.finish(job.metric.Name)
 				}
+				if job.metric.Role != config.RoleAny {
+					s.runRestricted(ctx, d, job, r)
+					continue
+				}
+				if !s.telemetry.begin(job.queued, stopped) {
+					return
+				}
+				s.collectAndLog(ctx, job, r)
+				s.telemetry.end()
+				d.finish(job.metric.Name)
 			}
-		}()
+		})
 	}
 
 	last := make(map[string]time.Time, len(enabled))
 	runCycle := func() {
 		x := time.Now().UTC()
-		enqueued, skipped := 0, 0
+		var due []config.Metric
 		for _, m := range enabled {
 			if stopped() {
 				return
@@ -209,13 +221,9 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 			// Phase-align at enqueue time even if dedup drops the job:
 			// prevents unbounded catch-up bursts under sustained backlog.
 			last[m.Name] = x
-			if d.tryEnqueue(collectJob{metric: m, ts: x}) {
-				enqueued++
-			} else {
-				skipped++ // previous collection still in flight
-				r.skip(m)
-			}
+			due = append(due, m)
 		}
+		enqueued, skipped := d.schedule(due, x, r)
 		r.scheduler.Debug("cycle_started", "wake", x, "enqueued", enqueued, "skipped_in_flight", skipped)
 	}
 
@@ -259,6 +267,10 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 
 func (s *Scheduler) collectAndLog(ctx context.Context, job collectJob, r *reporter) {
 	result := s.collector.collect(ctx, job.metric, job.ts)
+	logResult(ctx, job, r, result)
+}
+
+func logResult(ctx context.Context, job collectJob, r *reporter, result jobResult) {
 	if ctx.Err() != nil && errors.Is(result.err, ctx.Err()) {
 		return
 	}

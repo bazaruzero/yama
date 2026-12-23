@@ -1,8 +1,9 @@
 # Choose storage compression
 
 Agent 0.17.0 and later can compress the blocks in newly built Badger sorted
-tables (SSTs). Omitting the setting selects Snappy. For a different
-method, set the key in the agent configuration and restart.
+tables (SSTs). Omitting the setting selects Snappy. The [agent template](../configs/config.yaml.example)
+and [main sandbox agent](../sandbox/config.yaml) explicitly select `zstd-1`.
+To change methods, edit the agent configuration and restart.
 
 ```yaml
 storage:

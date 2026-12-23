@@ -17,6 +17,8 @@ PostgreSQL sample and check it with curl.
 - [Define metrics](metrics.md) — [add an active sessions query and panel](metrics.md#show-active-sessions),
   [load SQL files](metrics.md#queries-in-sql-files), [choose a result shape](metrics.md#metric-types)
   or [record changes to server role and version](metrics.md#record-server-role-and-version).
+- [Select SQL by PostgreSQL version and role](metrics.md#select-sql-by-version-and-role) —
+  share a metrics file across hosts and [diagnose missing readings after a switchover](logging.md#check-version-and-role-selection).
 - [Collect related metrics in one query](metrics.md#grouped-queries) — [compare wait totals and events](metrics.md#compare-wait-totals-and-events),
   [read six activity outputs](metrics.md#sandbox-activity-query) or
   [preserve existing history](metrics.md#keep-or-rename-existing-series).
@@ -56,7 +58,7 @@ Restart the listed process after editing its files.
 | Template | Purpose | Process |
 | --- | --- | --- |
 | [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, optional Linux metrics, collection, logging, storage and API | `yama` |
-| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries and metric types | `yama` |
+| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges and server roles | `yama` 0.18.0+ |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
 | [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` |
 

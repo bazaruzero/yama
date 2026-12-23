@@ -24,8 +24,10 @@ import (
 // CancelRequests. A callback can hold a login past the acquiring job's deadline.
 type loginPeer struct {
 	startup func(int) string
+	version func(int) string
 	setup   func(int, string, []string) string
 	query   func() string
+	role    func(int) (bool, string)
 	ping    func(net.Conn)
 	cancel  func(uint32)
 	tls     *tls.Config
@@ -104,6 +106,11 @@ func (s *loginPeer) handle(c net.Conn) {
 		}
 	}
 	b.Send(&pgproto3.AuthenticationOk{})
+	if s.version != nil {
+		if version := s.version(n); version != "" {
+			b.Send(&pgproto3.ParameterStatus{Name: "server_version", Value: version})
+		}
+	}
 	b.Send(&pgproto3.BackendKeyData{ProcessID: uint32(n), SecretKey: []byte{1, 2, 3, 4}})
 	b.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
 	if b.Flush() != nil {
@@ -131,6 +138,23 @@ func (s *loginPeer) handle(c net.Conn) {
 			}
 			continue
 		case *pgproto3.Sync: // End of extended query or prepare
+			if sql == "SELECT pg_catalog.pg_is_in_recovery()" && s.role != nil {
+				replica, code := s.role(n)
+				if code != "" {
+					b.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: code, Message: "secret role response"})
+					break
+				}
+				value := "f"
+				if replica {
+					value = "t"
+				}
+				b.Send(&pgproto3.ParseComplete{})
+				b.Send(&pgproto3.BindComplete{})
+				b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("pg_is_in_recovery"), DataTypeOID: 16, DataTypeSize: 1}}})
+				b.Send(&pgproto3.DataRow{Values: [][]byte{[]byte(value)}})
+				b.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
+				break
+			}
 			if len(params) > 0 && s.setup != nil {
 				code := s.setup(n, sql, params)
 				params = nil

@@ -38,6 +38,9 @@ func TestGroupedSandbox(t *testing.T) {
 				t.Errorf("storage path %q, want %q (%v)", agent.StorageDir(), wantPath, err)
 			}
 			checkExamplePolicy(t, agent)
+			if tt.agent == "agent-prod" {
+				checkSQLExamples(t, agent, metrics)
+			}
 			job := checkGroupExample(t, metrics, "postgres_activity", map[string]config.MetricType{
 				"connection_utilization": config.MetricTypeGauge,
 				"sessions_by_state":      config.MetricTypeMulti,
@@ -52,8 +55,8 @@ func TestGroupedSandbox(t *testing.T) {
 			}
 			reads := 0
 			for _, metric := range metrics.Metrics {
-				if metric.IsEnabled() {
-					reads += strings.Count(strings.ToLower(metric.Query), "pg_stat_activity")
+				if selected, ok := metric.ForVersion(17); ok && metric.IsEnabled() {
+					reads += strings.Count(strings.ToLower(selected.Query), "pg_stat_activity")
 				}
 			}
 			if reads != 1 {
@@ -68,6 +71,7 @@ func TestGroupedSandbox(t *testing.T) {
 					t.Errorf("expected all OS groups at 5s in the primary sandbox, got %+v", os)
 				}
 				checkOSPanels(t, panels[tt.agent], true)
+				checkWALPanels(t, panels[tt.agent], true)
 				want = append(want, "server_role", "server_version", "transactions.total",
 					"sessions_by_state.active", "sessions_by_user", "wait_events")
 			} else {
@@ -114,17 +118,32 @@ func TestGroupedTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkOSPanels(t, template.Graphs, false)
+	checkWALPanels(t, template.Graphs, false)
 	if g := template.Graphs[len(template.Graphs)-1]; g.Name != "Connectivity" || g.Category != "Activity" {
 		t.Errorf("expected Connectivity under Activity after OS, got %q under %q", g.Name, g.Category)
 	}
-	for _, metric := range defaults.Metrics {
-		if metric.IsEnabled() && metric.Name != "select_1" {
-			t.Errorf("unexpected default query %q", metric.Name)
+	if len(defaults.Metrics) != 1 || defaults.Metrics[0].Name != "select_1" || !defaults.Metrics[0].IsEnabled() {
+		t.Fatal("the default template should enable only select_1")
+	}
+	for _, major := range []int{1, 12, 17, 18} {
+		if job, ok := defaults.Metrics[0].ForVersion(major); !ok || job.Query != "SELECT 1" || job.Role != config.RoleAny {
+			t.Errorf("missing unrestricted SELECT 1 for PostgreSQL %d", major)
 		}
 	}
 	_, metrics, err := config.Load(agent, enableExampleItems(t, "metrics"), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	checkSQLExamples(t, cfg, metrics)
+	i := slices.IndexFunc(metrics.Metrics, func(m config.Metric) bool { return m.Name == "active_sessions" })
+	if i < 0 {
+		t.Fatal("missing active_sessions template")
+	}
+	if _, ok := metrics.Metrics[i].ForVersion(9); ok {
+		t.Error("active_sessions uses backend_type and must exclude PostgreSQL 9")
+	}
+	if m, ok := metrics.Metrics[i].ForVersion(10); !ok || m.Query == "" {
+		t.Error("missing active_sessions SQL for PostgreSQL 10")
 	}
 	checkGroupExample(t, metrics, "postgres_activity", map[string]config.MetricType{
 		"wait_event_types": config.MetricTypeMulti,
@@ -135,8 +154,50 @@ func TestGroupedTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkOSPanels(t, graphs.Graphs, true)
+	checkWALPanels(t, graphs.Graphs, true)
 	if !checkPanelSources(t, metrics, graphs.Graphs)["wait_events"] {
 		t.Error("no panel for wait_events")
+	}
+}
+
+func checkSQLExamples(t *testing.T, agent *config.AgentConfig, metrics *config.MetricsConfig) {
+	t.Helper()
+	if got := agent.Storage.CompressionMethod; got != "zstd-1" {
+		t.Errorf("storage.compression_method = %q, want zstd-1", got)
+	}
+	jobs := make(map[string]config.Metric)
+	for _, m := range metrics.Metrics {
+		if !m.IsEnabled() || !m.HasVariants() {
+			t.Errorf("%s needs enabled pg_version examples", m.Name)
+		}
+		if m.Name != "current_wal_lsn" && m.Name != "wal_replay_pause_requested" && m.Role != config.RoleAny {
+			t.Errorf("%s should work on both roles", m.Name)
+		}
+		jobs[m.Name] = m
+	}
+	for _, tt := range []struct {
+		name  string
+		major int
+		role  config.MetricRole
+		kind  config.MetricType
+		query string
+	}{
+		{"current_wal_lsn", 10, config.RoleMaster, config.MetricTypeText, "SELECT pg_catalog.pg_current_wal_lsn()::text"},
+		{"wal_replay_pause_requested", 10, config.RoleReplica, config.MetricTypeGauge, "SELECT pg_catalog.pg_is_wal_replay_paused()::int"},
+		{"checkpoint_write_time_ms", 12, config.RoleAny, config.MetricTypeCounter, "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"},
+		{"checkpoint_write_time_ms", 16, config.RoleAny, config.MetricTypeCounter, "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"},
+		{"checkpoint_write_time_ms", 17, config.RoleAny, config.MetricTypeCounter, "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"},
+		{"checkpoint_write_time_ms", 18, config.RoleAny, config.MetricTypeCounter, "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"},
+	} {
+		m, ok := jobs[tt.name].ForVersion(tt.major)
+		if !ok || m.Role != tt.role || m.Type != tt.kind || m.Query != tt.query {
+			t.Errorf("missing or incorrect %s for PostgreSQL %d", tt.name, tt.major)
+		}
+	}
+	for name, minVersion := range map[string]int{"current_wal_lsn": 10, "wal_replay_pause_requested": 10, "checkpoint_write_time_ms": 12, "postgres_activity": 12} {
+		if _, ok := jobs[name].ForVersion(minVersion - 1); ok {
+			t.Errorf("%s should require PostgreSQL %d+", name, minVersion)
+		}
 	}
 }
 
@@ -195,6 +256,10 @@ func checkGroupExample(t *testing.T, metrics *config.MetricsConfig, name string,
 	for _, m := range metrics.Metrics {
 		if m.Name != name || !m.IsEnabled() || m.Type != config.MetricTypeGroup {
 			continue
+		}
+		m, ok := m.ForVersion(12)
+		if !ok {
+			t.Fatalf("missing %s query for PostgreSQL 12", name)
 		}
 		if len(m.Outputs) != len(want) {
 			t.Errorf("%s has %d outputs, want %d", name, len(m.Outputs), len(want))
@@ -276,6 +341,38 @@ func checkOSPanels(t *testing.T, panels []webconfig.Graph, serverState bool) {
 	}
 	if !slices.Equal(labels, []string{"FQDN", "IP Addresses", "Operating System", "Kernel Version", "System Boot Time", "CPU", "Memory"}) {
 		t.Errorf("unexpected host table labels %v", labels)
+	}
+}
+
+func checkWALPanels(t *testing.T, panels []webconfig.Graph, enabled bool) {
+	t.Helper()
+	for _, want := range []struct {
+		metric string
+		table  bool
+		rate   bool
+		unit   string
+	}{
+		{metric: "current_wal_lsn", table: true},
+		{metric: "wal_replay_pause_requested"},
+		{metric: "checkpoint_write_time_ms", rate: true, unit: "ms/s"},
+	} {
+		count := 0
+		for _, panel := range panels {
+			if !slices.Contains(panel.Metric, want.metric) {
+				continue
+			}
+			count++
+			if panel.Category != "WAL and Checkpoints" || panel.OS || len(panel.Metric) != 1 ||
+				panel.Table != want.table || panel.Rate != want.rate || panel.Unit != want.unit {
+				t.Errorf("incorrect panel for %s: %+v", want.metric, panel)
+			}
+			if panel.Description == "" || (want.table && panel.MetricLabels[want.metric] == "") {
+				t.Errorf("missing help or table label for %s", want.metric)
+			}
+		}
+		if (enabled && count != 1) || (!enabled && count != 0) {
+			t.Errorf("found %d panels for %s (enabled=%v)", count, want.metric, enabled)
+		}
 	}
 }
 

@@ -17,6 +17,7 @@ below are separate configurations.
 screens and one on narrow screens. Tables span a full row.
 The [graph example](../configs/graphs.yaml.example) includes
 optional panels for the metrics in [metrics.yaml.example](../configs/metrics.yaml.example).
+That metrics file requires agent 0.18.0+ for [version and role selection](metrics.md#select-sql-by-version-and-role).
 Use `graphs: []` for a dashboard with no panels.
 
 ```yaml
@@ -182,6 +183,20 @@ and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
 stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
 to a dashboard older than 0.7.0, remove table entries and any explicit
 `format: chart` and Boolean `category: false` fields on remaining charts.
+
+## WAL and Checkpoints
+
+In your copies of the metrics and graphs templates, uncomment each metric
+you want to collect and its matching panel below. Restart `yama` and
+`yama-web`. The main sandbox enables all three panels.
+
+| Panel | Metric | How to read it |
+| --- | --- | --- |
+| Last Master WAL Position | `current_wal_lsn` | The table shows the last WAL LSN saved on the master. Check **Last updated** because a role change can leave an earlier reading on screen. |
+| Replica WAL Replay Pause Request | `wal_replay_pause_requested` | On a replica, a sample of 1 means a pause was requested and 0 means no pause was requested. The master skips this query. Missing samples leave the request state unknown. |
+| Checkpoint Write Time | `checkpoint_write_time_ms` | The chart shows milliseconds spent writing checkpoints per elapsed second (ms/s). The agent reads the same counter from `pg_stat_bgwriter` on PostgreSQL 12–16 and `pg_stat_checkpointer` on 17+. |
+
+Both WAL queries require PostgreSQL 10 or later. See the [metric definitions](metrics.md#select-sql-by-version-and-role).
 
 ## Colors and transparency
 

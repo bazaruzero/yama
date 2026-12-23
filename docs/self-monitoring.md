@@ -94,9 +94,17 @@ the self count, plus OS and unassigned counts when present.
   committed values per second. A grouped job can return many values.
   `changes_only` can suppress writes. Self samples are excluded. Timeouts
   count as failures. Skips occur when a due job is still pending or running.
+- **Metric Health** counts each enabled parent once. **Suspended** includes
+  a source outage, missing SQL for the server version, a role mismatch or
+  a restricted job awaiting a known role. A connected agent can therefore
+  have suspended jobs. Check the [selection events](logging.md#check-version-and-role-selection).
+  A pause preserves prior failures until a successful collection.
 - **Performance** shows query and full collection times for successful
   jobs and queue wait for started jobs. Compare time-weighted running
-  and pending counts and their peaks with worker and pool limits.
+  and pending counts and their peaks with worker and pool limits. The worker
+  limit is the smaller of `max_db_connections` and the number of enabled jobs
+  compatible with the connected PostgreSQL version. If none match, it is zero.
+  A change of role alone leaves this limit unchanged.
 - **Connectivity** shows verified connection state and retries per interval.
   During a [temporary outage](postgres-connections.md), scheduling pauses,
   jobs show as suspended and local sampling continues while the agent runs.

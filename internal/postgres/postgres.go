@@ -26,6 +26,7 @@ type Pool struct {
 	timeout, expansionDelay time.Duration
 	nextExpansion           time.Time
 	verified                bool
+	major                   int // immutable after the first verified login
 	sessionParams           []config.SessionParam
 	configFile              string
 
@@ -87,6 +88,18 @@ func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration)
 	}
 	conn.Release()
 	return p, nil
+}
+
+// MajorVersion returns the server major for this verified pool, or zero
+// when the server did not supply usable startup metadata.
+func (p *Pool) MajorVersion() int { return p.major }
+
+// CheckConnection keeps idle, version-excluded periods under the same
+// connection supervision as periods where metric queries can detect loss.
+func (p *Pool) CheckConnection(ctx context.Context) {
+	if err := p.pool.Ping(ctx); err != nil && ctx.Err() != context.Canceled {
+		p.fail(err)
+	}
 }
 
 // Close releases the connection pool.

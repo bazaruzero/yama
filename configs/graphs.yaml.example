@@ -344,7 +344,8 @@ graphs:
   #   description: "Active client sessions in three selected wait categories"
 
   # Optional family area for yama-web 0.10.0+. Enable postgres_activity on
-  # yama 0.11.0+ and uncomment Wait Event Types and Wait Events together.
+  # yama 0.18.0+ with the current metrics template. Uncomment Wait Event
+  # Types and Wait Events together.
   # Removing "wait_event_types." gives CPU, IO and Lock in source order.
   # IO:WALSync inherits the IO color. Other types get automatic colors.
   # Only family areas accept stack_groups and smoothing_missing. The default
@@ -396,3 +397,31 @@ graphs:
   #   family: wait_activity
   #   chart: line
   #   description: "Independent lines for observed wait categories"
+
+  # Enable each panel with its matching metric in metrics.yaml.
+  # - name: "Last Master WAL Position"
+  #   category: WAL and Checkpoints
+  #   format: table
+  #   metric:
+  #     - name: current_wal_lsn
+  #       display_name: WAL LSN
+  #   description: >-
+  #     Last WAL position saved while this server was the master.
+  #     Check Last updated because the server may have changed role since that reading.
+
+  # - name: "Replica WAL Replay Pause Request"
+  #   category: WAL and Checkpoints
+  #   metric: wal_replay_pause_requested
+  #   column_chart: true
+  #   description: >-
+  #     On a replica, 1 means a pause was requested and 0 means no pause was requested.
+  #     A missing sample leaves the request state unknown. The master produces no samples.
+
+  # - name: "Checkpoint Write Time"
+  #   category: WAL and Checkpoints
+  #   metric: checkpoint_write_time_ms
+  #   rate: true
+  #   unit: ms/s
+  #   description: >-
+  #     Milliseconds spent writing checkpoints per elapsed second.
+  #     PostgreSQL 12–16 reports the counter in pg_stat_bgwriter and 17+ in pg_stat_checkpointer.
