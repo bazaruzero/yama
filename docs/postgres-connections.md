@@ -155,6 +155,13 @@ parallel up to [`postgres.max_db_connections`](agent.md#how-collection-is-schedu
 
 ## When the agent stops
 
+On Linux, [local password import](agent.md#local-postgresql-passwords)
+finishes before login. A bad local file or binding stops startup with
+`component=config` and exit 78, without contacting PostgreSQL. A successful
+import can still be followed by `28P01` and exit 77. To correct it, add
+`postgres.password` again and restart. Replacing
+the files alone while the agent runs does not update open sessions.
+
 For a permanent PostgreSQL error the agent logs `startup_failed` on the
 first attempt or `connection_failed` on a later attempt. Check
 `component=postgres`, `retryable=false`, `exit_status`, the safe cause and

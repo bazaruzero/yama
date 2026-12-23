@@ -250,10 +250,15 @@ func (s *Segments) verifyAllocationScope(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(entries) != 3 {
-		return errOwnership
-	}
+	required := 0
 	for _, entry := range entries {
+		if credentialFile(entry.Name()) {
+			info, err := entry.Info()
+			if err != nil || !safeCredential(info, entry.Name()) {
+				return errOwnership
+			}
+			continue
+		}
 		switch entry.Name() {
 		case "segments":
 		case "catalog", "LOCK":
@@ -263,6 +268,10 @@ func (s *Segments) verifyAllocationScope(ctx context.Context) error {
 		default:
 			return errOwnership
 		}
+		required++
+	}
+	if required != 3 {
+		return errOwnership
 	}
 	parts, err := os.ReadDir(filepath.Join(s.dir, "segments"))
 	if err != nil {

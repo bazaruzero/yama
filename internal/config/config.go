@@ -3,9 +3,12 @@ package config
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +25,7 @@ type PostgresConfig struct {
 	Database        string         `yaml:"database"`
 	User            string         `yaml:"user"`
 	Password        string         `yaml:"password"`
+	InlinePassword  bool           `yaml:"-"` // Nonempty password supplied in the settings file.
 	SSLMode         string         `yaml:"sslmode"`
 	ApplicationName string         `yaml:"-"` // Resolved PostgreSQL startup name.
 	SessionParams   []SessionParam `yaml:"-"` // Remaining settings in file order.
@@ -107,8 +111,9 @@ type AgentConfig struct {
 	Agent          AgentIdentity        `yaml:"-"`
 	Log            LogConfig            `yaml:"-"`
 	// SQLDir is the configured SQL directory path, empty when omitted.
-	SQLDir     string `yaml:"-"`
-	storageDir string
+	SQLDir       string `yaml:"-"`
+	storageDir   string
+	configDigest [sha256.Size]byte
 }
 
 const (
@@ -123,14 +128,24 @@ const (
 )
 
 // LoadAgent reads and validates the agent configuration file, applying
-// documented defaults for all optional fields. The PostgreSQL password falls
-// back to PG_PASSWORD. A blank application name falls back to PGAPPNAME
+// documented defaults for all optional fields. Without an inline password it
+// reads PG_PASSWORD as a fallback. A blank application name falls back to PGAPPNAME
 // before the default is applied.
 func LoadAgent(path string) (*AgentConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read agent config %q: %w", path, err)
 	}
+	cfg, err := loadAgentData(path, data)
+	// An alias can make a reported field name or path the password itself.
+	// Redact errors without rejecting valid legacy configurations.
+	if err != nil && hasPasswordAlias(data) {
+		return nil, fmt.Errorf("agent config %q: invalid settings with aliased postgres.password", path)
+	}
+	return cfg, err
+}
+
+func loadAgentData(path string, data []byte) (*AgentConfig, error) {
 	var file struct {
 		AgentConfig `yaml:",inline"`
 		SQLDir      yaml.Node `yaml:"sql_dir"`
@@ -169,9 +184,6 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	if err := cfg.Housekeeping.load(&file.Policy); err != nil {
 		return nil, fmt.Errorf("agent config %q: %w", path, err)
 	}
-	if err := cfg.loadStorage(&file.StorageNode, path); err != nil {
-		return nil, fmt.Errorf("agent config %q: %w", path, err)
-	}
 	if !file.SQLDir.IsZero() {
 		dir, ok := yamlString(&file.SQLDir)
 		if !ok || strings.TrimSpace(dir) == "" {
@@ -184,9 +196,6 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	}
 	if cfg.Postgres.User == "" {
 		return nil, fmt.Errorf("agent config %q: postgres.user is required", path)
-	}
-	if cfg.Postgres.MaxDBConnections != nil && *cfg.Postgres.MaxDBConnections < 1 {
-		return nil, fmt.Errorf("agent config %q: postgres.max_db_connections must be at least 1, got %d", path, *cfg.Postgres.MaxDBConnections)
 	}
 	if err := cfg.Postgres.loadTiming(&file.Postgres.ConnectTimeout, &file.Postgres.Reconnect); err != nil {
 		return nil, fmt.Errorf("agent config %q: %w", path, err)
@@ -203,8 +212,27 @@ func LoadAgent(path string) (*AgentConfig, error) {
 	if cfg.Postgres.SSLMode == "" {
 		cfg.Postgres.SSLMode = defaultSSLMode
 	}
-	if cfg.Postgres.Password == "" {
+	if cfg.Postgres.Password != "" {
+		cfg.Postgres.InlinePassword = true
+		if runtime.GOOS == "linux" {
+			// Reject shared passwords before resolving paths or logging the
+			// instance name. Either could otherwise disclose the secret.
+			if dec.Decode(new(yaml.Node)) != io.EOF {
+				return nil, fmt.Errorf("agent config %q: postgres.password import requires a single YAML document", path)
+			}
+			if _, err := readPasswordDocument(data); err != nil {
+				return nil, fmt.Errorf("agent config %q: postgres.password: %w", path, err)
+			}
+			cfg.configDigest = sha256.Sum256(data)
+		}
+	} else {
 		cfg.Postgres.Password = os.Getenv("PG_PASSWORD")
+	}
+	if cfg.Postgres.MaxDBConnections != nil && *cfg.Postgres.MaxDBConnections < 1 {
+		return nil, fmt.Errorf("agent config %q: postgres.max_db_connections must be at least 1, got %d", path, *cfg.Postgres.MaxDBConnections)
+	}
+	if err := cfg.loadStorage(&file.StorageNode, path); err != nil {
+		return nil, fmt.Errorf("agent config %q: %w", path, err)
 	}
 	if strings.TrimSpace(cfg.Postgres.ApplicationName) == "" {
 		if name := os.Getenv("PGAPPNAME"); strings.TrimSpace(name) != "" {

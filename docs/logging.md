@@ -677,6 +677,14 @@ closed archive.
 
 For `yama-web`, see [dashboard startup and shutdown](#check-dashboard-startup-and-shutdown).
 
+On Linux, `credential_imported` at INFO with `component=config` confirms
+that the local password was saved, verified and removed from the settings
+file. It does not confirm a successful login. Normal reuse is silent.
+For a local credential error, check the single ERROR `startup_failed`,
+the configuration file, field and safe cause. Exit 78 occurs before login.
+Check permissions and [restore access or re-enter the password](agent.md#local-postgresql-passwords).
+Keep configuration contents and private files out of support bundles.
+
 Missing or invalid agent settings produce `startup_failed` on stderr and
 exit 78. For missing settings `yama-web` still exits 1. A configured
 `sql_dir` must already exist before YAMA creates log directories.

@@ -47,22 +47,45 @@ func buildPoolConfig(connStr string, maxConns int) (*pgxpool.Config, error) {
 	return cfg, nil
 }
 
+func parsePoolConfig(cfg config.PostgresConfig) (*pgxpool.Config, error) {
+	connStr := fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s",
+		quoteConnValue(cfg.Host), cfg.Port, quoteConnValue(cfg.User), quoteConnValue(cfg.Database), quoteConnValue(cfg.SSLMode))
+	if cfg.Password != "" {
+		// pgx retains the DSN. Suppress passfile lookup while parsing
+		// and supply the selected password directly below.
+		connStr += " passfile=''"
+	}
+	poolCfg, err := buildPoolConfig(connStr, cfg.EffectiveMaxDBConnections())
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Password != "" {
+		poolCfg.ConnConfig.Password = cfg.Password
+	}
+	poolCfg.ConnConfig.RuntimeParams["application_name"] = cfg.ApplicationName
+	return poolCfg, nil
+}
+
+// ValidateConnectionConfig checks the same settings as Open without connecting.
+func ValidateConnectionConfig(cfg config.PostgresConfig) error {
+	_, err := parsePoolConfig(cfg)
+	if err != nil {
+		// Pool-specific parse errors can lack a pgconn error type.
+		return connectionError{cause: pgconn.NewParseConfigError("", "invalid pool settings", err)}
+	}
+	return nil
+}
+
 // Open builds a connection pool from the structured config fields, capping
 // concurrent connections at cfg.MaxDBConnections (default 1), and verifies
 // connectivity with a ping bounded by timeout.
 func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration) (*Pool, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	connStr := fmt.Sprintf("host=%s port=%d user=%s dbname=%s sslmode=%s",
-		quoteConnValue(cfg.Host), cfg.Port, quoteConnValue(cfg.User), quoteConnValue(cfg.Database), quoteConnValue(cfg.SSLMode))
-	if cfg.Password != "" {
-		connStr += " password=" + quoteConnValue(cfg.Password)
-	}
-	poolCfg, err := buildPoolConfig(connStr, cfg.EffectiveMaxDBConnections())
+	poolCfg, err := parsePoolConfig(cfg)
 	if err != nil {
 		return nil, connectionError{cause: err, probe: true}
 	}
-	poolCfg.ConnConfig.RuntimeParams["application_name"] = cfg.ApplicationName
 	p := &Pool{
 		failed: make(chan struct{}), timeout: timeout,
 		expansionDelay: cfg.Reconnect.InitialDelay.Duration,

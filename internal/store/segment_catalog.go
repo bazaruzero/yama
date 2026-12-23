@@ -296,6 +296,11 @@ func (db *Segments) acquire() (fresh bool, err error) {
 		}
 	}
 	for _, entry := range entries {
+		// Validate the reserved paths in ResolvePassword under this lock so
+		// unsafe credentials are reported as a configuration failure.
+		if credentialFile(entry.Name()) {
+			continue
+		}
 		switch entry.Name() {
 		case "LOCK", "catalog", "segments":
 		case filepath.Base(db.stagePath()):

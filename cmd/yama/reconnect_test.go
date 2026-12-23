@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 // Count physical startup messages separately from cancellation requests.
 type servicePeer struct {
 	login           func(int) string
+	password        func(string)
 	param           string
 	setup           func(int) string
 	query           func(int) string
@@ -31,7 +33,11 @@ type servicePeer struct {
 
 func (p *servicePeer) configure(t *testing.T, level, format, delay, interval string) int {
 	t.Helper()
-	t.Chdir(t.TempDir())
+	dir, err := os.MkdirTemp(t.TempDir(), "agent-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
 	t.Setenv("YAMA_LOG_LEVEL", "")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -88,6 +94,18 @@ func (p *servicePeer) serve(conn net.Conn) {
 		return
 	}
 	n := int(p.logins.Add(1))
+	if p.password != nil {
+		b.Send(&pgproto3.AuthenticationCleartextPassword{})
+		if b.Flush() != nil {
+			return
+		}
+		msg, err := b.Receive()
+		reply, ok := msg.(*pgproto3.PasswordMessage)
+		if err != nil || !ok {
+			return
+		}
+		p.password(reply.Password)
+	}
 	if p.login != nil {
 		if code := p.login(n); code != "" {
 			b.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: code, Message: "secret server text"})

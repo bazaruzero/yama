@@ -64,7 +64,7 @@ postgres:
   port: 5432           # default 5432
   database: "postgres" # default postgres
   user: "yama"         # required, with access to run the configured queries
-  # password: ""       # empty or omitted reads PG_PASSWORD
+  # password: ""
   sslmode: "prefer"    # default prefer
   # A blank or omitted application_name falls back to PGAPPNAME, then "yama monitoring".
   # Omit other settings to inherit the session defaults.

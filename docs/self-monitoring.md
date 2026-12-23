@@ -182,7 +182,9 @@ block and cannot supply the new charts. Existing storage charts still work.
 
 **Badger Disk Usage** counts regular files in the resolved agent directory
 and its numbered Badger segments. Active, closed and pending removal files
-all count, including the catalog, lock and retained state. A sibling agent
+all count, including the catalog, lock and retained state. The chart and
+housekeeping exclude the two [local password files](agent.md#local-postgresql-passwords).
+A sibling agent
 and old flat files in the parent belong to different directories.
 
 Linux reports `st_blocks` in 512-byte units. A sparse value log can have a

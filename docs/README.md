@@ -6,6 +6,7 @@ PostgreSQL sample and check it with curl.
 ## Collect and query metrics
 
 - [Run the agent](agent.md) — configure the [PostgreSQL connection](agent.md#agent-settings),
+  [protect or rotate a Linux password](agent.md#local-postgresql-passwords),
   [install a systemd service](agent.md#run-as-a-systemd-service),
   [schedule queries](agent.md#how-collection-is-scheduled) and
   [preserve history](agent.md#keep-history-across-restarts).

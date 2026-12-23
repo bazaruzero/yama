@@ -67,6 +67,9 @@ func scanFiles(ctx context.Context, d *os.File, depth int, usage map[string]int6
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if depth == 0 && IsCredentialFile(name) {
+				continue
+			}
 			var st unix.Stat_t
 			if err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				return err
@@ -109,6 +112,15 @@ func scanFiles(ctx context.Context, d *os.File, depth int, usage map[string]int6
 			usage["size"] += allocated
 		}
 	}
+}
+
+// IsCredentialFile identifies the reserved agent-root files outside Badger.
+func IsCredentialFile(name string) bool {
+	switch name {
+	case ".pg.k", ".pg.e", ".pg.k.tmp", ".pg.e.tmp":
+		return true
+	}
+	return false
 }
 
 func isStoreDirectory(depth int, name string) bool {

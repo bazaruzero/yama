@@ -12,6 +12,13 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+**Linux upgrade to 0.19.0.** At startup, `yama` removes a nonempty
+`postgres.password` from the configuration after saving and verifying an
+encrypted copy in the agent directory. Import requires write
+access to the settings file and its directory, even when PostgreSQL is
+offline. [Prepare permissions and a rollback copy](docs/agent.md#upgrade-and-rollback)
+before changing binaries.
+
 **New in agent 0.18.0.** [Select SQL by PostgreSQL version and role](docs/metrics.md#select-sql-by-version-and-role)
 to share a metrics file between primary and replica. The agent checks
 the role when restricted queries are due, including after a switchover.
@@ -67,7 +74,9 @@ and starts transactions read-only. Review [PostgreSQL session parameters](docs/a
 before using your own queries. Omit `session_params` to inherit session
 defaults except for the application name.
 
-Leave `postgres.password` commented out. Press Enter for an empty password.
+For this temporary foreground run, leave `postgres.password` commented out.
+Press Enter for an empty password. For unattended use, see
+[local password storage](docs/agent.md#local-postgresql-passwords).
 
 ```bash
 (

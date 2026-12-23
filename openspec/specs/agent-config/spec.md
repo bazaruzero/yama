@@ -5,7 +5,7 @@ Defines how the agent loads and validates its two YAML configuration files (agen
 ## Requirements
 
 ### Requirement: Agent configuration file
-The system SHALL load an agent configuration file in YAML format containing at minimum: the PostgreSQL connection fields for the monitored database (`host` and `user` are required; `port` defaults to 5432, `database` defaults to `postgres`, `password` is optional and MAY be supplied via the `PG_PASSWORD` environment variable, `sslmode` defaults to `prefer`, `max_db_connections` is optional and defaults to 1 and SHALL be an integer of at least 1), the global metric collection interval, the data directory for local storage, and the HTTP listen address for the API. The system SHALL apply documented defaults for every optional field. If `max_db_connections` is explicitly set to a value less than 1 (including 0), the system SHALL exit with a non-zero status and an error naming the field.
+The system SHALL load an agent configuration file in YAML format containing at minimum: the PostgreSQL connection fields for the monitored database (`host` and `user` are required; `port` defaults to 5432, `database` defaults to `postgres`, `password` is optional and MAY be supplied via the `PG_PASSWORD` environment variable without a local credential, `sslmode` defaults to `prefer`, `max_db_connections` is optional and defaults to 1 and SHALL be an integer of at least 1), the global metric collection interval, the data directory for local storage, and the HTTP listen address for the API. The system SHALL apply documented defaults for every optional field. If `max_db_connections` is explicitly set to a value less than 1 (including 0), the system SHALL exit with a non-zero status and an error naming the field.
 
 The agent SHALL accept an optional `postgres.session_params.application_name` string. At startup it SHALL choose the first nonblank name from this field, the `PGAPPNAME` environment variable and the default `yama monitoring`, in that order. Empty and whitespace-only values SHALL count as absent. The agent SHALL preserve the selected value exactly and SHALL reject a name containing a NUL byte before opening storage or connecting to PostgreSQL.
 
@@ -16,7 +16,7 @@ The optional top-level `sql_dir` SHALL be a nonblank string when present. An omi
 - **THEN** the agent loads the config, applies defaults, and proceeds to start collection and the API
 
 #### Scenario: Password from environment variable
-- **WHEN** the config omits the password field and `PG_PASSWORD` is set in the environment
+- **WHEN** the config omits the password field, no local credential files exist and `PG_PASSWORD` is set in the environment
 - **THEN** the agent uses the environment variable's value as the PostgreSQL password
 
 #### Scenario: Missing host
@@ -655,3 +655,32 @@ loading, logging and path isolation rules to every enabled variant.
 - **WHEN** an enabled variant for a different major version references a missing, inaccessible or conflicting SQL file
 - **THEN** startup fails before the source or storage opens
 - **AND** shared files are read once and disabled-only references are never opened
+
+### Requirement: Local PostgreSQL password import
+On Linux the agent SHALL automatically import a nonempty inline
+`postgres.password`. Validate configuration and enabled SQL before
+import. Save, synchronize, reopen and verify the credential before
+atomically removing the password entry. Add no field, comment or other
+indication of credential storage to the YAML. Preserve unrelated settings
+and comments. Complete migration before the first login independently of
+database availability. Never create a plaintext backup. Never persist a
+value from an environment variable or driver default.
+
+#### Scenario: First start and rotation
+- **WHEN** an operator supplies a nonempty password on a new or existing installation
+- **THEN** the agent removes that entry after verifying the saved password even if PostgreSQL is offline
+- **AND** the ordinary single-line block mapping loses only that line, with all unrelated text intact
+- **AND** on restart the local value wins over the environment without another rewrite
+
+#### Scenario: Read-only or unsafe import
+- **WHEN** the agent cannot safely modify the given file and directory, the YAML is ambiguous, a concurrent edit is detected or credential verification fails
+- **THEN** it exits 78 without login, preserving the input until the final atomic replacement
+
+#### Scenario: Incomplete or incompatible local credential
+- **WHEN** at least one credential file exists on Linux and the password is absent or empty
+- **THEN** incomplete, unsafe or unreadable local data or an identity mismatch stops startup with 78 before login without fallback or automatic key regeneration
+- **AND** a new explicit password permits recovery on safe paths
+
+#### Scenario: Legacy authentication
+- **WHEN** no credential files remain and no nonempty Linux inline password is set
+- **THEN** legacy inline authentication outside Linux, environment, driver and passwordless behavior continue without writing credentials or YAML

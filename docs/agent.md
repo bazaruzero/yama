@@ -71,7 +71,7 @@ and port in `webui.yaml` if using a dashboard.
 | `postgres.port` | `5432` | PostgreSQL port from 1 to 65535 |
 | `postgres.database` | `postgres` | Database used for collection |
 | `postgres.user` | Required | Role with permission to execute the configured queries |
-| `postgres.password` | `PG_PASSWORD` if empty or omitted | Connection password |
+| `postgres.password` | Omitted | On Linux, a nonempty value starts [local import or rotation](#local-postgresql-passwords). Without a local credential, empty or omitted uses `PG_PASSWORD`. |
 | `postgres.sslmode` | `prefer` | PostgreSQL connection SSL mode |
 | `postgres.session_params` | Inherit settings except for the application name | [Overrides for each new PostgreSQL session](#postgresql-session-parameters) |
 | `postgres.session_params.application_name` | `PGAPPNAME`, then `yama monitoring` | [Session name in `pg_stat_activity`](#finding-agent-sessions) |
@@ -94,6 +94,86 @@ timeout must fit within the global interval. A metric's effective
 any overrides. For example, use `interval: 1s` and `query_timeout: 1s`
 together when the global timeout is `3s`. The [connection and retry timers](postgres-connections.md#retry-timing)
 are independent and can exceed the collection interval.
+
+### Local PostgreSQL passwords
+
+**Linux agent 0.19.0 and later.** For unattended password authentication,
+use a private copy of `config.yaml`. On other platforms the inline
+password stays in the file.
+
+1. Stop the agent. Use a settings file owned by the service account,
+   mode `0600`, in a dedicated writable directory, mode `0700`. Keep
+   metrics, SQL and executables out of that directory. The service
+   account must own both the file and its directory. Neither may be
+   writable by the group or others. Avoid links to the file or directory.
+   Do not edit the file while YAMA starts.
+2. Add a nonempty `password` under `postgres` in that file. Use a
+   quoted scalar and avoid anchors, aliases, merge keys and extra
+   YAML documents. Keep the value out of comments, shell history,
+   editor backups, deployment templates and version control. Local
+   import limits the decoded password to 16 MiB to bound memory use
+   when reading a damaged credential file.
+3. Start the agent. It saves and verifies the credential, then removes
+   the `password` entry. YAMA adds no setting or comment. For an ordinary
+   single-line entry, only that line disappears. Flow mappings and
+   multiline values may require YAML reformatting.
+   This happens before login, even during an outage. If startup fails,
+   check the file privately. A failure before replacement leaves the
+   original password in place.
+4. Look for `credential_imported` at INFO and check that the password
+   is gone from the file. Verify a fresh metric and restart once to check
+   reuse. The settings file can be read-only during reuse.
+
+An imported file contains a `postgres` section like this one.
+
+```yaml
+postgres:
+  host: localhost
+  port: 5432
+  database: postgres
+  user: yama
+```
+
+The agent keeps the key in `.pg.k` (0400) and the encrypted password in
+`.pg.e` (0600). Both files live in
+`storage.data_dir/yama-{agent.name}/` (0700), owned by the service user.
+These files stay beside the catalog across segment rotation and cleanup.
+The key file holds random bytes. YAMA derives the encryption key using
+the Linux machine ID and HKDF-SHA-256, then uses AES-256-GCM with the
+exact configured host, effective port and role. Changing only the database
+keeps the credential and selects [different history](#keep-history-across-restarts).
+Changing the agent name or default hostname-port name selects another directory.
+
+**Protect the entire directory and backups as secrets.** A copied directory
+on a machine with a different ID fails normal reuse. Anyone with both files
+and the original machine ID can recover the password. This includes a full
+clone that retains that ID. File permissions cannot protect against root
+or processes running as the agent. Rotate credentials exposed in earlier
+copies. Removing a YAML field does not erase previous revisions.
+
+#### Rotate, recover or change authentication
+
+- To rotate, stop YAMA, add a new `password` under `postgres` and
+  restart. Use the same procedure after a changed host, port, role or
+  machine ID, or loss of a file. Fix unsafe paths and permissions first.
+  Verification checks the saved value. PostgreSQL can still reject that
+  value with [exit 77](postgres-connections.md#when-the-agent-stops).
+- Either private file selects local storage on Linux.
+  An incomplete, damaged or incompatible pair gives exit 78 before
+  login. The agent will not try a password from the environment instead.
+  An explicitly supplied nonempty inline password takes precedence.
+- If a write was interrupted, keep the settings file private and restart
+  with the inline password. The agent checks any `.pg.k.tmp` or
+  `.pg.e.tmp` file before retrying. Treat these files as secrets
+  too. Resolve interrupted writes before switching authentication methods.
+- To leave local mode, stop the agent, secure a backup, remove any
+  inline password and move both credential files together to a secure
+  location outside the agent directory. Keep the history files in place.
+- **Losing both files has the same effect.** With no credential files
+  left, the agent can use `PG_PASSWORD` or driver
+  defaults such as `PGPASSFILE`, or connect with peer authentication.
+  Environment and driver credentials are never imported. Prefer a protected
+  passfile or peer authentication for a service with immutable configuration.
 
 ### Storage and housekeeping
 
@@ -151,6 +231,7 @@ change detection and current state. It never inserts a graph point for
 that value.
 
 On Linux YAMA measures allocated file blocks in the agent directory.
+The history size limit excludes the two local credential files.
 At or above the size limit it removes the closed segment with the earliest
 last observation, remeasures and repeats down to 95% of the limit. Size
 pressure can therefore shorten the time window. This is a target with
@@ -253,9 +334,9 @@ the views needed by the enabled SQL. Run the queries as that role to check
 what it can see. For example, a successful `SELECT 1` says nothing about
 which other sessions are visible in `pg_stat_activity`.
 
-If the file omits the password, set `PG_PASSWORD` in the process
-environment when authentication requires it. Both flags below show
-their default paths.
+For a temporary run without a [local credential](#local-postgresql-passwords),
+you can supply `PG_PASSWORD` in the process environment when required.
+Both flags below show their default paths.
 
 ```sh
 ./bin/yama --config ./config.yaml --metrics ./metrics.yaml
@@ -297,15 +378,17 @@ Preserve existing files when [upgrading](#upgrade-and-rollback).
 ```sh
 sudo install -o root -g root -m 0755 bin/yama /usr/local/bin/yama
 sudo install -d -o root -g yama -m 0750 /etc/yama /var/lib/yama
-sudo install -o root -g yama -m 0640 configs/config.yaml.example /etc/yama/config.yaml
+sudo install -d -o yama -g yama -m 0700 /var/lib/yama/settings
+sudo install -o yama -g yama -m 0600 configs/config.yaml.example /var/lib/yama/settings/config.yaml
 sudo install -o root -g yama -m 0640 configs/metrics.yaml.example /etc/yama/metrics.yaml
 sudo install -d -o yama -g yama -m 0700 /var/lib/yama/data /var/lib/yama/logs
 ```
 
-Edit `/etc/yama/config.yaml` as root. Set the intended host, SSL mode,
-database and least-privilege PostgreSQL role. If needed, store
-`postgres.password` in this protected file. Keep secrets out of the
-unit, [service environment](https://man7.org/linux/man-pages/man5/systemd.exec.5.html),
+Edit `/var/lib/yama/settings/config.yaml` as the service user. Set the
+host, SSL mode, database and least-privilege PostgreSQL role. Follow the
+[one-time import instructions](#local-postgresql-passwords) if needed.
+Keep secrets out of the unit,
+[service environment](https://man7.org/linux/man-pages/man5/systemd.exec.5.html),
 command line and shell history. Set `api.listen` to `"127.0.0.1:19260"` for
 local use and `log.output` to `stderr` for the journal. With file output,
 the example's `./logs` resolves under `/var/lib/yama`, as does `./data`.
@@ -324,7 +407,7 @@ Type=simple
 User=yama
 Group=yama
 WorkingDirectory=/var/lib/yama
-ExecStart=/usr/local/bin/yama --config /etc/yama/config.yaml --metrics /etc/yama/metrics.yaml
+ExecStart=/usr/local/bin/yama --config /var/lib/yama/settings/config.yaml --metrics /etc/yama/metrics.yaml
 Restart=on-failure
 RestartSec=10s
 RestartPreventExitStatus=77 78
@@ -450,6 +533,21 @@ that directory. Set a stable `agent.name` before changing the PostgreSQL
 port to keep the same directory. Self history spans the entire directory.
 
 ## Upgrade and rollback
+
+**0.19.0 changes Linux startup with an inline PostgreSQL password.**
+Stop the service and save a protected copy of the old binary, settings
+and complete closed data directory, including hidden files. For the
+previous systemd setup, put the agent settings in the [private writable
+directory](#run-as-a-systemd-service), update `--config` and run
+`sudo systemctl daemon-reload`. Keep the metrics file under root control.
+Securely retire any original plaintext configuration after migration.
+Alternatively, remove the inline password and use external authentication.
+Check the [import and restart](#local-postgresql-passwords) before rollout.
+
+Older agents reject the new files in the store. To roll
+back, stop the agent and restore the matching old configuration, unit,
+binary and closed store. Preserve the newer directory separately. The
+restored copy only includes readings through the backup time.
 
 **0.18.0 adds optional [version and role selection](metrics.md#select-sql-by-version-and-role).**
 Existing single-query jobs still run on either role. Upgrade each agent

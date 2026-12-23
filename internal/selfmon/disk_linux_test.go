@@ -105,6 +105,9 @@ func TestSegmentDiskUsage(t *testing.T) {
 		return info.Sys().(*syscall.Stat_t).Blocks * 512
 	}
 	meta := write(root, "catalog", 4096)
+	for _, name := range []string{".pg.k", ".pg.e", ".pg.k.tmp", ".pg.e.tmp"} {
+		write(root, name, 4096)
+	}
 	sst := write(a, "000001.sst", 8192)
 	mem := write(b, "000002.mem", 16384)
 	vlog := write(b, "000002.vlog", 4096)

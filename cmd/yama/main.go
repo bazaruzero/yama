@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -150,6 +151,32 @@ type agent struct {
 	emergency              func(error)
 }
 
+// Resolve once under the store lock for both initial and replacement pools.
+// Publish the sanitized settings only after the store verifies the saved pair.
+func resolvePassword(cfg *config.AgentConfig, db *store.Segments, log *slog.Logger) error {
+	var pending *config.PasswordImport
+	var err error
+	if runtime.GOOS == "linux" && cfg.Postgres.InlinePassword {
+		pending, err = cfg.PreparePasswordImport()
+		if err != nil {
+			return err
+		}
+		defer pending.Close()
+	}
+	password, err := db.ResolvePassword(cfg.Postgres)
+	if err != nil {
+		return err
+	}
+	if pending != nil {
+		if err := pending.Commit(); err != nil {
+			return err
+		}
+		log.Info("credential_imported", "config_file", cfg.Postgres.ConfigFile)
+	}
+	cfg.Postgres.Password = password
+	return nil
+}
+
 func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.MetricsConfig, configPath, metricsPath string) (status int) {
 	startup, events, out := a.startup, a.events, a.out
 	cfgLog := events.With("component", "config")
@@ -161,6 +188,13 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 	if err != nil {
 		startup.Error("startup_failed", "component", "config", "config_file", configPath, "cause", err)
 		return 78
+	}
+	timeout := cfg.Postgres.ConnectTimeout.Duration
+	if runtime.GOOS == "linux" && cfg.Postgres.InlinePassword {
+		// Reject invalid connection settings before replacing a saved credential.
+		if err := postgres.ValidateConnectionConfig(cfg.Postgres); err != nil {
+			return collect.LogTerminalLogin(startup, "startup_failed", err, timeout)
+		}
 	}
 	enabled := 0
 	for _, m := range mcfg.Metrics {
@@ -204,6 +238,10 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 	// Opening storage restores the checkpoint before registration. Close saves
 	// the last checkpoint after all writers and maintenance have stopped.
 	monitor.ReportCheckpoint(events, "usage_restore", db.RestoreLogicalUsage())
+	if err := resolvePassword(cfg, db, cfgLog); err != nil {
+		startup.Error("startup_failed", "component", "config", "config_file", configPath, "field", "postgres.password", "cause", err)
+		return 78
+	}
 	st, err := db.ForSource(desc)
 	if err != nil {
 		startup.Error("startup_failed", "component", "storage", "data_dir", dir, "cause", "cannot register source")
@@ -214,7 +252,6 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 		return 1
 	}
 
-	timeout := cfg.Postgres.ConnectTimeout.Duration
 	pool, openErr := postgres.Open(ctx, cfg.Postgres, timeout)
 	if status := collect.LogTerminalLogin(startup, "startup_failed", openErr, timeout); status != 0 {
 		return status

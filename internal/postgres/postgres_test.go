@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,43 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestCredentialPoolSelection(t *testing.T) {
+	const sentinel = "explicit-sentinel ' \\ trailing "
+	passfile := filepath.Join(t.TempDir(), "pgpass")
+	if err := os.WriteFile(passfile, []byte("*:*:*:*:from-file\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGPASSFILE", passfile)
+	for _, tc := range []struct{ name, explicit, env, want string }{
+		{"explicit", sentinel, "from-env", sentinel},
+		{"explicit over passfile", sentinel, "", sentinel},
+		{"driver environment", "", "from-env", "from-env"},
+		{"driver passfile", "", "", "from-file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PGPASSWORD", tc.env)
+			var peer loginPeer
+			cfg := peer.listen(t, 1)
+			cfg.Password = tc.explicit
+			pool, err := Open(t.Context(), cfg, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			conn := pool.pool.Config().ConnConfig
+			if conn.Password != tc.want {
+				t.Error("pgx selected the wrong credential")
+			}
+			if strings.Contains(conn.ConnString(), " passfile=''") != (tc.explicit != "") {
+				t.Error("only an explicit credential should suppress passfile lookup")
+			}
+			if strings.Contains(conn.ConnString(), "explicit-sentinel") || strings.Contains(conn.ConnString(), tc.want) {
+				t.Error("pgx retained the credential in its connection string")
+			}
+		})
+	}
+}
 
 func TestBuildPoolConfigSetsMaxConns(t *testing.T) {
 	connStr := "host=localhost port=5432 user=admin dbname=postgres sslmode=prefer"

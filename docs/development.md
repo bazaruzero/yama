@@ -24,6 +24,13 @@ The optional CSS target uses the committed stylesheet unless both
 `tailwindcss` and `internal/web/server/assets/tailwind.src.css` are available.
 Rebuild after editing embedded assets. `make clean` removes `bin/`.
 
+**Linux 0.19.0+ can rewrite the input YAML.** Never put a real password
+in a tracked file. For password tests, use copies in a private directory
+on a Linux filesystem with owner-only permissions, a temporary data
+directory and a disposable role or protocol fixture. A nonempty inline
+password triggers [automatic import](agent.md#local-postgresql-passwords)
+before the first login. Even a failed login can leave a modified file.
+
 The shared Linux [sandbox launcher](../sandbox/run.sh) changes into
 `sandbox/` and runs `pkill yama`. **This can stop any matching process
 you can signal on the host**, including those outside the sandbox.
