@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/bazaruzero/yama/internal/dynamic"
+	"github.com/bazaruzero/yama/internal/records"
 	"github.com/bazaruzero/yama/internal/source"
 )
 
@@ -30,6 +31,10 @@ var errTableResponse = errors.New("invalid agent scalar response")
 func (c *Client) SourceLatest(ctx context.Context, sourceID, name string, to time.Time) (*Scalar, error) {
 	ctx, cancel := c.tableContext(ctx)
 	defer cancel()
+	return c.sourceLatest(ctx, sourceID, name, to)
+}
+
+func (c *Client) sourceLatest(ctx context.Context, sourceID, name string, to time.Time) (*Scalar, error) {
 	q := url.Values{"to": {to.UTC().Format(time.RFC3339Nano)}}
 	body, err := c.readTable(ctx, sourceID, name, "latest", q, dynamic.MaxHistoryBytes)
 	if err != nil {
@@ -46,6 +51,61 @@ func (c *Client) SourceLatest(ctx context.Context, sourceID, name string, to tim
 		return nil, errTableResponse
 	}
 	return p, nil
+}
+
+// SourceRecordsLatest checks the text envelope within the same request budget
+// as the scalar read. A nil snapshot without an error is a verified absence.
+func (c *Client) SourceRecordsLatest(ctx context.Context, sourceID, name string, to time.Time) (*records.Snapshot, time.Time, error) {
+	ctx, cancel := c.tableContext(ctx)
+	defer cancel()
+	p, err := c.sourceLatest(ctx, sourceID, name, to)
+	if err != nil || p == nil {
+		return nil, time.Time{}, err
+	}
+	snapshot, err := records.Decode(p.textValue())
+	if ctx.Err() != nil {
+		return nil, time.Time{}, ctx.Err()
+	}
+	if err != nil {
+		return nil, time.Time{}, errTableResponse
+	}
+	return snapshot, p.Timestamp, nil
+}
+
+// A non-text scalar has no envelope. An empty string is also invalid.
+func (p *Scalar) textValue() string {
+	text, _ := p.Value.(string)
+	return text
+}
+
+// SourceRecordsHistory validates both endpoints and every observation before
+// releasing the page, including when a cursor skips the closing observation.
+func (c *Client) SourceRecordsHistory(ctx context.Context, sourceID, name string, from, to time.Time, cursor string) (json.RawMessage, error) {
+	ctx, cancel := c.tableContext(ctx)
+	defer cancel()
+	body, page, err := c.historyPage(ctx, sourceID, name, from, to, cursor, dynamic.MaxHistoryBytes, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Scalar pages can split a numeric/text pair at one timestamp. Records
+	// use only text, so no continuation can repeat the closing instant.
+	if cursor != "" && len(page.records) > 0 && !page.records[0].Timestamp.Before(page.end.Timestamp) {
+		return nil, errTableResponse
+	}
+	valid := page.validReadings(func(p *Scalar) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		_, err := records.Decode(p.textValue())
+		return err == nil
+	})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if !valid {
+		return nil, errTableResponse
+	}
+	return body, nil
 }
 
 // SourceHistory verifies a single page before returning its original JSON.

@@ -45,6 +45,45 @@ graphs:
 	}
 }
 
+func TestRecordsPanels(t *testing.T) {
+	for i, tc := range []struct{ fields, field string }{
+		{"metric: work, category: Jobs, description: 'Last snapshot'", ""},
+		{"metric: [work]", "metric"},
+		{"metric: [work, work2]", "metric"},
+		{"metric: {name: work}", "metric"},
+		{"metric: null", "metric"},
+		{"metric: '  '", "metric"},
+		{"metric: work, source: os", "source"},
+		{"metric: work, family: null", "family"},
+		{"metric: work, unit: secret", "unit"},
+		{"metric: work, rate: false", "rate"},
+		{"metric: work, chart: null", "chart"},
+		{"metric: work, rank: null", "rank"},
+		{"metric: work, precision: 2", "precision"},
+		{"metric: work, convert: null", "convert"},
+		{"metric: work, ratio: null", "ratio"},
+		{"metric: work, smoothing_missing: false", "smoothing_missing"},
+	} {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs: [{name: Progress, format: records, "+tc.fields+"}]")
+			cfg, err := LoadGraphs(path)
+			if tc.field == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				g := cfg.Graphs[0]
+				if !g.Table || !g.Records || g.OS || g.Category != "Jobs" || g.Description != "Last snapshot" || !slices.Equal(g.Metric, []string{"work"}) {
+					t.Errorf("incorrect records settings: %+v", g)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(path)) || !strings.Contains(err.Error(), "Progress") || !strings.Contains(err.Error(), tc.field) || strings.Contains(err.Error(), "secret") {
+				t.Errorf("expected file, graph and %q without values, got %v", tc.field, err)
+			}
+		})
+	}
+}
+
 func TestTableUnknownGraphField(t *testing.T) {
 	path := writeConfig(t, "graphs.yaml", `
 graphs:

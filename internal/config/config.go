@@ -269,6 +269,7 @@ const (
 	MetricTypeMulti   MetricType = "multi"
 	MetricTypeDynamic MetricType = "dynamic"
 	MetricTypeGroup   MetricType = "group"
+	MetricTypeRecords MetricType = "records" // Group outputs only.
 )
 
 // MetricRole restricts a SQL job to one PostgreSQL server role.
@@ -347,6 +348,8 @@ type metricDefinition struct {
 	KeyColumn    yaml.Node  `yaml:"key_column"`
 	ValueColumn  yaml.Node  `yaml:"value_column"`
 	Outputs      yaml.Node  `yaml:"outputs"`
+	Fields       yaml.Node  `yaml:"fields"`
+	RecordKey    yaml.Node  `yaml:"record_key"`
 }
 
 func (raw *metricDefinition) hasSelector() bool {
@@ -406,8 +409,11 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		if m.Name == "" {
 			return nil, fmt.Errorf("metrics config %q: metric #%d is missing a name", path, i+1)
 		}
-		if names.privateSQL(m.Name, m.Type == MetricTypeGroup || raw.hasSelector()) {
+		if names.privateSQL(m.Name, m.Type == MetricTypeGroup || m.Type == MetricTypeRecords || raw.hasSelector()) {
 			return nil, fmt.Errorf("metrics config %q: metric #%d: name must not reuse an anchored SQL query", path, i+1)
+		}
+		if !raw.Fields.IsZero() || !raw.RecordKey.IsZero() {
+			return nil, fmt.Errorf("metrics config %q: metric %q: fields and record_key are only valid for records group outputs", path, names.display(m.Name))
 		}
 		// Only a top-level definition owns its own name.
 		if names.owners[m.Name] == m.Name {

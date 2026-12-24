@@ -14,6 +14,7 @@ import (
 	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/logging"
 	"github.com/bazaruzero/yama/internal/postgres"
+	recordset "github.com/bazaruzero/yama/internal/records"
 	"github.com/bazaruzero/yama/internal/store"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -43,6 +44,7 @@ func groupMetric() config.Metric {
 			{Name: "usage", Type: "gauge", ChangesOnly: true},
 			{Name: "commits", Type: "counter"},
 			{Name: "role", Type: "text", ChangesOnly: true},
+			{Name: "work", Type: "records", RecordKey: "id", Fields: []recordset.Field{{Name: "id", Type: "text"}}, ChangesOnly: true},
 			{Name: "state", Type: "multi", Columns: map[string]config.MetricType{"active": "gauge", "total": "counter"}, ChangesOnly: true},
 			{Name: "waits", Type: "dynamic", ValueType: dynamic.Gauge, ChangesOnly: true},
 			{Name: "quiet", Type: "dynamic", ValueType: dynamic.Counter},
@@ -50,8 +52,11 @@ func groupMetric() config.Metric {
 	}
 }
 
+const workSnapshot = `{"format":"yama.records.v1","key":"id","fields":[{"name":"id","type":"text"}],"rows":[["secret_operation"],["secret_slot"]]}`
+
 func groupRow() map[string]postgres.GroupValue {
 	return map[string]postgres.GroupValue{
+		"work":    {Text: workSnapshot},
 		"role":    {Text: " secret_text "},
 		"usage":   {Number: 0.25},
 		"state":   {Values: map[string]float64{"active": 0, "total": 3}},
@@ -112,6 +117,7 @@ func TestGroupCollection(t *testing.T) {
 			{Name: "usage", Type: "gauge", Value: 0.25, Timestamp: first},
 			{Name: "commits", Type: "counter", Value: 9876543, Timestamp: next},
 			{Name: "role", Type: "text", Text: " secret_text ", Timestamp: first},
+			{Name: "work", Type: "text", Text: workSnapshot, Timestamp: first},
 			{Name: "state.active", Type: "gauge", Value: 0, Timestamp: first},
 			{Name: "state.total", Type: "counter", Value: 4, Timestamp: next},
 		} {

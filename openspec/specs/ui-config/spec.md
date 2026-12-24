@@ -335,7 +335,7 @@ Invalid or overflow values SHALL fail before opening output.
 
 ### Requirement: Table format and metric labels
 
-A graph SHALL accept the optional YAML string `format` with values `chart` (default) or `table`. The per-graph configuration rules for `rate` and `thresholds` SHALL apply only to charts. A table SHALL use `metric` and retain category, description, name and ordered references. It SHALL reject `family`, `stack_order`, `chart`, `column_chart`, `rate`, `unit`, `transparency`, `thresholds` and `color_hex` at any applicable level even when explicitly false or empty. Only a table metric list object MAY specify `display_name`, a nonblank string trimmed for display. The original name SHALL continue to identify the metric and determine duplicates. Invalid inputs including explicit nulls SHALL fail startup with a diagnostic naming the file, offending panel or index and field.
+A graph SHALL accept the optional YAML string `format` with values `chart` (default), `table` or `records`. The per-graph configuration rules for `rate` and `thresholds` SHALL apply only to charts. A table SHALL use `metric` and retain category, description, name and ordered references. It SHALL reject `family`, `stack_order`, `chart`, `column_chart`, `rate`, `unit`, `transparency`, `thresholds` and `color_hex` at any applicable level even when explicitly false or empty. Only a scalar table metric list object MAY specify `display_name`, a nonblank string trimmed for display. The original name SHALL continue to identify the metric and determine duplicates. Invalid inputs including explicit nulls SHALL fail startup with a diagnostic naming the file, offending panel or index and field.
 
 #### Scenario: Backward compatibility
 - **WHEN** format is omitted or set to chart
@@ -532,3 +532,11 @@ A PostgreSQL family chart without sum_members MAY provide a rank mapping with re
 #### Scenario: Invalid count
 - **WHEN** the limit is zero, fractional, quoted or above 256
 - **THEN** the graph fails before agent access
+
+### Requirement: Single records reference
+
+A records panel SHALL take a single PostgreSQL metric name and normal panel metadata. Reject lists, OS source and chart-specific options including explicit false and null values.
+
+#### Scenario: Unsupported graph
+- **WHEN** a records panel requests rates or more than one series
+- **THEN** startup fails with safe field context

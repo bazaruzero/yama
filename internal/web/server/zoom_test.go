@@ -131,7 +131,7 @@ func TestZoomAssetDelivery(t *testing.T) {
 		"/static/stacked.js?v=thresholds-1",
 		"/static/column-paint.js?v=1",
 		"/static/panel-description.js?v=copper-2",
-		"/static/table.js?v=copper-2",
+		"/static/table.js?v=records-1",
 		"/static/app.js?v=availability-1",
 	} {
 		t.Run(path, func(t *testing.T) {

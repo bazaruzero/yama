@@ -118,6 +118,7 @@ node --test internal/web/server/testdata/chart_units.cjs
 node --test internal/web/server/testdata/source_history.cjs
 node --test internal/web/server/testdata/graph_categories.cjs
 node --test internal/web/server/testdata/metric_table.cjs
+node --test internal/web/server/testdata/records.cjs
 node --test internal/web/server/testdata/agent_directory.cjs
 node --test internal/web/server/testdata/self_monitoring.cjs
 node --test internal/web/server/testdata/empty_chart_panels.cjs
@@ -156,6 +157,16 @@ run `ANALYZE` and rename one between polls. Verify that the renamed
 table keeps its identity and that its latest label appears in the
 selected period. Compare a peak with a sustained increase under
 `by: max` and `by: mean`. Check the omission count with 257 tables.
+
+For [records panels](graphs.md#records-panels), run `records.cjs` to
+exercise complete replacement, narrow screens, inert values, history
+navigation and source changes. On a disposable PostgreSQL 12+ database,
+enable the [progress group](metrics.md#record-vacuum-progress). Use an
+unprivileged owner of a test table as the monitoring role. Run `VACUUM`
+on that table from another session long enough to span a poll. Check
+that [the text point](api.md#read-records-snapshots) contains the visible
+PID and block counts. When the last worker finishes, verify an empty
+snapshot and use the drawer to inspect the earlier reading.
 
 For [bounded families](metrics.md#bound-large-families), run
 `go test ./internal/config ./internal/postgres ./internal/web/... -run Omission`
@@ -313,6 +324,7 @@ internal/logging/      Shared structured events, output and archives
 internal/logname/      Agent and dashboard log filename rules
 internal/postgres/     PostgreSQL connection management
 internal/collect/      Metric collector and scheduler
+internal/records/      Ordered records declarations and snapshot validation
 internal/store/        BadgerDB storage layer
 internal/api/          REST API handlers
 internal/web/          Dashboard frontend (config, agent client, chart, server)

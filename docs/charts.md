@@ -5,6 +5,7 @@
 On the [dashboard](dashboard.md), [ungrouped panels](graphs.md#panel-placement)
 load as soon as the source is verified. Open a category to load its panels.
 [Inspect metric history](#inspect-metric-history) to check for a role change.
+[Inspect operation snapshots](#inspect-operation-snapshots) to see a worker's progress.
 Use [series visibility](#series-visibility) to investigate missing values,
 [zoom](#drag-to-zoom) for more detail and [refresh](#refresh-cadence)
 to check for newer readings.
@@ -186,6 +187,33 @@ clears the old readings and closes the drawer.
 | This agent does not support metric history. | Upgrade `yama` to 0.7.0 or later. The table still works with 0.6.0. |
 | History exceeds the response limit. | Try a shorter period. The [32 MiB limit](api.md#page-through-metric-history) includes both endpoint values. |
 | History unavailable. | Check the [dashboard log](logging.md#diagnose-an-agent-request) and retry. A failed page request leaves the previous page visible. |
+
+## Inspect operation snapshots
+
+Open [Vacuum Progress](graphs.md#records-panels) in **Activity** or
+in a separate tab. Each row shows one visible worker. Read `operation`
+as the PID, `phase` as the current activity and `scanned` and `total`
+as heap block counts. Scroll inside the table to see more rows and columns.
+
+- **As of** in the details popup is the selected cutoff. **Recorded**
+  is the last stored observation through that cutoff. It can predate the
+  interval with [change filtering](metrics.md#save-only-changes). The
+  page's **Last updated** tracks successful refreshes.
+- **No records** means the query returned an empty set. **No data** means
+  there is no retained observation through the cutoff. **Unavailable**
+  indicates a failed read or invalid snapshot. A numeric `0` and **Empty
+  string** are real values.
+- Each successful poll that omits a worker removes that row. A failed
+  poll cannot confirm completion. Check the recorded time and the
+  [group log](logging.md#investigate-a-missing-sample).
+
+Select **vacuum_progress** or its history icon, even when the table is
+empty. In the [history drawer](#inspect-metric-history), choose **View
+snapshot** at either endpoint or beside a stored time. The selected
+snapshot opens below the list with its own headings. Select another
+to replace it or the same one to close it. **Older** and **Newer** page
+through observations, up to 25 per page. Refreshes leave the drawer's
+period frozen. A source switch closes it.
 
 ## Read sampled thresholds
 

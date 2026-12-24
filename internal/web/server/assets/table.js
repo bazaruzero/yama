@@ -11,6 +11,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
   const endpoints = page.querySelectorAll("dd");
   const scroll = page.querySelector(".history-scroll");
   const rows = scroll.querySelector("tbody");
+  const detail = page.querySelector(".history-snapshot");
   const newer = page.querySelector(".history-newer");
   const older = page.querySelector(".history-older");
   let current;
@@ -62,8 +63,8 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
     const scroll = body.querySelector(".table-scroll");
     if (!scroll) return;
     const active = document.activeElement;
-    const button = scroll.contains(active) ? active.closest("tr")?.querySelector(".table-history") : null;
-    positions.set(body, {top: scroll.scrollTop, metric: button?.dataset.metric, value: active.matches(".table-value")});
+    const button = body.contains(active) ? active.closest(".table-history") ?? active.closest("tr")?.querySelector(".table-history") : null;
+    positions.set(body, {top: scroll.scrollTop, left: scroll.scrollLeft, metric: button?.dataset.metric, value: active.matches(".table-value")});
   }
 
   // Native title hints are unavailable on many touch screens. Let focus
@@ -139,7 +140,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
       if (position.value) focus = focus.closest("tr").querySelector(".table-value[tabindex]") ?? focus;
       focus.focus({preventScroll: true});
     }
-    if (position) snapshot.querySelector(".table-scroll").scrollTop = position.top;
+    if (position) snapshot.querySelector(".table-scroll").scrollTo(position.left, position.top);
   }
 
   function historyTime(timestamp) {
@@ -164,7 +165,70 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
     }
   }
 
+  function clearSnapshot() {
+    detail.hidden = true;
+    detail.replaceChildren();
+    page.querySelector('.snapshot-toggle[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
+  }
+
+  // The server has checked every envelope, including both endpoints. Materialize
+  // just one when requested, since a page can hold over 200,000 cells.
+  function inspectSnapshot(button, point) {
+    const close = button.getAttribute("aria-expanded") === "true";
+    clearSnapshot();
+    if (close) return;
+    const {fields, rows} = JSON.parse(point.value);
+    const title = document.createElement("h4");
+    title.append("Recorded ", historyTime(point.timestamp));
+    const viewport = document.createElement("div");
+    viewport.className = "table-scroll";
+    const table = document.createElement("table");
+    table.className = "records-table";
+    table.setAttribute("aria-label", current.metric);
+    const heading = table.createTHead().insertRow();
+    for (const field of fields) {
+      const th = document.createElement("th");
+      th.scope = "col";
+      th.dataset.type = field.type;
+      const text = document.createElement("span");
+      text.textContent = field.name;
+      th.append(text);
+      heading.append(th);
+    }
+    const body = table.createTBody();
+    for (const values of rows) {
+      const row = body.insertRow();
+      for (const [i, value] of values.entries()) {
+        const cell = row.insertCell();
+        cell.dataset.type = fields[i].type;
+        if (value === "") cell.className = "table-empty";
+        cell.textContent = value === "" ? "Empty string" : String(value);
+      }
+    }
+    viewport.append(table);
+    if (!rows.length) {
+      const empty = document.createElement("div");
+      empty.className = "records-status";
+      empty.textContent = "No records";
+      viewport.append(empty);
+    }
+    button.setAttribute("aria-expanded", "true");
+    detail.append(title, viewport);
+    detail.hidden = false;
+    detail.scrollIntoView({block: "nearest"});
+  }
+
   function historyValue(reading) {
+    if (current.records && reading) {
+      const button = document.createElement("button");
+      button.className = "snapshot-toggle";
+      button.textContent = "View snapshot";
+      button.setAttribute("aria-controls", detail.id);
+      button.setAttribute("aria-expanded", "false");
+      button.setAttribute("aria-label", "View snapshot recorded " + readingTime(reading.timestamp));
+      button.addEventListener("click", () => inspectSnapshot(button, reading));
+      return button;
+    }
     const text = document.createElement("span");
     text.className = "history-value";
     if (!reading) {
@@ -181,6 +245,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
   }
 
   function render(data, index) {
+    clearSnapshot();
     for (const [i, point] of [data.at_start, data.at_end].entries()) {
       endpoints[i].replaceChildren(historyValue(point));
       if (point) endpoints[i].append(historyTime(point.timestamp));
@@ -259,6 +324,8 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
     const {from, to} = button.closest(".table-window").dataset;
     const metric = metricName(button);
     current = {panel, metric, cursors: [], query: {panel: panel.dataset.panel, source: sourceId, metric, from, to}};
+    current.records = !!button.closest(".records-summary");
+    dialog.classList.toggle("records-history", current.records);
     if (panel.hasAttribute("data-os")) current.query.host_id = dashboard.dataset.hostId;
     button.setAttribute("aria-expanded", "true");
     label.textContent = button.querySelector(".table-label").textContent;
@@ -279,6 +346,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
     owner.request?.abort();
     dialog.close();
     page.hidden = identifier.hidden = true;
+    clearSnapshot();
     hint.setAttribute("aria-expanded", "false");
     rows.replaceChildren();
     for (const item of endpoints) item.replaceChildren();

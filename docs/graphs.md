@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-[Fields](#graph-fields) · [OS panels](#os-panels) · [Placement](#panel-placement) · [Tables](#metric-tables) ·
+[Fields](#graph-fields) · [OS panels](#os-panels) · [Placement](#panel-placement) · [Tables](#metric-tables) · [Records](#records-panels) ·
 [Colors](#colors-and-transparency) · [Thresholds](#thresholds) ·
 [Smoothing](#area-smoothing) · [Rates](#counter-rates) · [Event counts](#event-counts) · [Sparse history](#plot-sparse-history) ·
 [Database identity and totals](#database-identity-and-totals) · [Derived values](#derived-values) ·
@@ -53,11 +53,11 @@ use a fixed set of names, units and chart types.
 | Field | Rule |
 | --- | --- |
 | `name` | Required panel title, unique across the file |
-| `format` | `chart` (default) or `table` |
+| `format` | `chart` (default), `table` or [`records`](#records-panels) (0.28.0+) |
 | `source` | Omit for PostgreSQL. Use `os` for the Linux agent host (0.16.0+). |
 | `category` | Optional category name or Boolean `false` for an [ungrouped panel](#panel-placement). Omit for `Default`. |
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. Tables also show the **As of** cutoff there, even without a description. |
-| `metric` | One exact series name or a nonempty ordered list of distinct series |
+| `metric` | One exact series name or a nonempty ordered list of distinct series. Records panels take one name only. |
 | `family` | One dynamic metric name in place of `metric` on a chart |
 | `rank` | Optional [selection by maximum or mean](#rank-a-family) on a PostgreSQL family chart in 0.27.0+ |
 | `status_metric` | Optional [text history for a PostgreSQL family](#family-status) in 0.25.0+ |
@@ -197,6 +197,34 @@ and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
 stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
 to a dashboard older than 0.7.0, remove table entries and any explicit
 `format: chart` and Boolean `category: false` fields on remaining charts.
+
+## Records panels
+
+Use both programs at 0.28.0 or later. Enable the
+[VACUUM progress group](metrics.md#record-vacuum-progress) on PostgreSQL
+12+ and restart the agent. Then enable **Vacuum Progress** in your copy
+of [graphs.yaml.example](../configs/graphs.yaml.example) or try this file.
+
+```yaml
+graphs:
+  - name: "Vacuum Progress"
+    category: Activity
+    format: records
+    metric: vacuum_progress
+    description: "Visible VACUUM workers by PID, phase and heap blocks."
+```
+
+Restart `yama-web`, reload the dashboard and open **Activity**.
+[Inspect a snapshot](charts.md#inspect-operation-snapshots) to see the
+fields in their recorded order. Each panel spans one row. Set `metric`
+to the exact PostgreSQL output name as a single string. Omit `source`,
+lists, display labels and all chart options, even `rate: false`.
+Only `category` and `description` are optional here.
+
+Use a new metric name when converting an ordinary series. A scalar
+reading without a valid [records envelope](api.md#read-records-snapshots)
+makes the selected snapshot or page unavailable. Before downgrading,
+remove records panels from shared and per-agent graph files.
 
 ## WAL and Checkpoints
 

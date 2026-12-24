@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/bazaruzero/yama/internal/dynamic"
+	"github.com/bazaruzero/yama/internal/records"
 	"gopkg.in/yaml.v3"
 )
 
@@ -18,6 +19,8 @@ type MetricOutput struct {
 	StatusMetric  string                `yaml:"status_metric"`
 	MemberLimit   int                   `yaml:"member_limit,omitempty"`
 	OmittedMetric string                `yaml:"omitted_metric,omitempty"`
+	Fields        []records.Field       `yaml:"fields,omitempty"`
+	RecordKey     string                `yaml:"record_key,omitempty"`
 }
 
 func (m *Metric) readOutputs(node *yaml.Node) error {
@@ -77,6 +80,8 @@ func (out *MetricOutput) read(node *yaml.Node, path string) error {
 		"type":           logString(&kind),
 		"changes_only":   logBool(&out.ChangesOnly),
 		"columns":        out.readColumns,
+		"fields":         out.readFields,
+		"record_key":     reference(&out.RecordKey),
 		"status_metric":  reference(&out.StatusMetric),
 		"omitted_metric": reference(&out.OmittedMetric),
 		"member_limit": func(node *yaml.Node, field string) error {
@@ -105,8 +110,15 @@ func (out *MetricOutput) read(node *yaml.Node, path string) error {
 	out.Type = MetricType(kind)
 	switch out.Type {
 	case MetricTypeGauge, MetricTypeCounter, MetricTypeText, MetricTypeMulti, MetricTypeDynamic:
+		if out.Fields != nil || out.RecordKey != "" {
+			return fmt.Errorf("%s.fields and record_key are only valid for records outputs", path)
+		}
+	case MetricTypeRecords:
+		if _, err := records.ValidateSchema(out.RecordKey, out.Fields); err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
 	default:
-		return fmt.Errorf("%s.type must be gauge, counter, text, multi or dynamic", path)
+		return fmt.Errorf("%s.type must be gauge, counter, text, multi, dynamic or records", path)
 	}
 	if (out.Type == MetricTypeMulti) != (out.Columns != nil) {
 		return fmt.Errorf("%s.columns is required for multi outputs only", path)
@@ -116,6 +128,20 @@ func (out *MetricOutput) read(node *yaml.Node, path string) error {
 	}
 	if (out.MemberLimit != 0 || out.OmittedMetric != "") && (out.Type != MetricTypeDynamic || out.MemberLimit == 0 || out.OmittedMetric == "") {
 		return fmt.Errorf("%s.member_limit and omitted_metric must be paired on a dynamic output", path)
+	}
+	return nil
+}
+
+func (out *MetricOutput) readFields(node *yaml.Node, path string) error {
+	node = resolveYAMLAlias(node)
+	if node.Kind != yaml.MappingNode || node.ShortTag() != "!!map" || len(node.Content) == 0 {
+		return fmt.Errorf("%s must be a non-empty mapping", path)
+	}
+	// A map would lose both declaration order and duplicate names.
+	for i := 0; i < len(node.Content); i += 2 {
+		name, _ := yamlString(node.Content[i])
+		kind, _ := yamlString(node.Content[i+1])
+		out.Fields = append(out.Fields, records.Field{Name: name, Type: kind})
 	}
 	return nil
 }
@@ -212,8 +238,13 @@ func (names metricNames) privateResultField(m Metric, selected bool) string {
 		}
 	}
 	for i, out := range m.Outputs {
-		if names.privateSQL(out.Name, selected) {
+		if names.privateSQL(out.Name, selected || out.Type == MetricTypeRecords) {
 			return fmt.Sprintf("outputs[%d].name", i)
+		}
+		for _, field := range out.Fields {
+			if names.privateSQL(field.Name, true) {
+				return fmt.Sprintf("outputs[%d].fields", i)
+			}
 		}
 		for column := range out.Columns {
 			if names.privateSQL(column, selected) {

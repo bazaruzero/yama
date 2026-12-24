@@ -12,6 +12,8 @@
 # Read the optional description from the info button beside the panel title.
 # Enable the matching optional metrics in metrics.yaml first.
 # metric accepts a string or a nonempty ordered list of distinct series names.
+# For format: records, supply one PostgreSQL output name as a string.
+# Use yama and yama-web 0.28.0+ for this format.
 # Omit format for a chart. A metric list can mix plain names and objects
 # with name and optional color_hex (charts) or display_name (tables).
 # Use the output name directly for a group. Preserve the case of multi keys
@@ -543,6 +545,15 @@ graphs:
   #   family: wait_activity
   #   chart: line
   #   description: "Independent lines for observed wait categories"
+
+  # Enable the pg_stat_progress_vacuum group in metrics.yaml.
+  # - name: "Vacuum Progress"
+  #   category: Activity
+  #   format: records
+  #   metric: vacuum_progress
+  #   description: >-
+  #     Visible VACUUM workers by PID, phase and heap blocks.
+  #     Open history to inspect earlier snapshots after a worker finishes.
 
   # Enable each panel with its matching metric in metrics.yaml.
   # - name: "Last Master WAL Position"

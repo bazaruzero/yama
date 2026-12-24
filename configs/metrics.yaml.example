@@ -1,5 +1,5 @@
 # Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
-# Requires yama 0.18.0+, or 0.26.0+ for groups with member_limit.
+# Requires yama 0.18.0+, 0.26.0+ for member_limit and 0.28.0+ for records.
 # Remove the first "# " from every line of an
 # optional list item, including nested ranges, SQL and outputs.
 # For optional chart metrics, also enable the matching panels in graphs.yaml.
@@ -317,6 +317,29 @@ metrics:
   #     - name: database_stats_reset
   #       type: dynamic
   #       value_type: gauge
+  #       changes_only: true
+
+  # Optional PostgreSQL 12+ group for the Vacuum Progress panel.
+  # Only include rows readable by the monitoring role. See docs/metrics.md.
+  # - name: pg_stat_progress_vacuum
+  #   type: group
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         SELECT COALESCE(jsonb_agg(jsonb_build_object(
+  #                  'operation', pid::text,
+  #                  'phase', phase,
+  #                  'total', heap_blks_total,
+  #                  'scanned', heap_blks_scanned
+  #                )), '[]'::jsonb) AS vacuum_progress
+  #         FROM pg_catalog.pg_stat_progress_vacuum
+  #         WHERE pid IS NOT NULL AND phase IS NOT NULL
+  #           AND heap_blks_total IS NOT NULL AND heap_blks_scanned IS NOT NULL
+  #   outputs:
+  #     - name: vacuum_progress
+  #       type: records
+  #       record_key: operation
+  #       fields: {operation: text, phase: text, total: number, scanned: number}
   #       changes_only: true
 
   # Optional group for Wait Event Types and Wait Events. Requires

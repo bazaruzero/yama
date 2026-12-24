@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/bazaruzero/yama/internal/records"
 	"github.com/bazaruzero/yama/internal/source"
 	"github.com/bazaruzero/yama/internal/web/agent"
 )
@@ -25,13 +26,14 @@ type tableWindow struct {
 type tableRow struct {
 	Name, Label, Timestamp string
 	Reading                *agent.Scalar
+	Records                *records.Snapshot
 	Unavailable            bool
 }
 
-// ValueHTML escapes the entire value as cell text before inserting the
+// CellHTML escapes the entire value as cell text before inserting the
 // fixed character reference. HTML parsers normalize raw CR and CRLF to LF.
-func (r tableRow) ValueHTML() template.HTML {
-	escaped := template.HTMLEscaper(r.Reading.Value)
+func (r tableRow) CellHTML(value any) template.HTML {
+	escaped := template.HTMLEscaper(value)
 	return template.HTML(strings.ReplaceAll(escaped, "\r", "&#13;"))
 }
 
@@ -46,14 +48,23 @@ func (s *Server) fetchTable(ctx context.Context, cancel context.CancelCauseFunc,
 			row := &rows[i]
 			row.Name, row.Label = name, cmp.Or(g.MetricLabels[name], name)
 			finish := s.observe(ctx, "latest", g.Name, name)
-			reading, err := s.client.SourceLatest(ctx, sourceID, name, view.to)
+			var err error
+			var at time.Time
+			if g.Records {
+				row.Records, at, err = s.client.SourceRecordsLatest(ctx, sourceID, name, view.to)
+			} else {
+				row.Reading, err = s.client.SourceLatest(ctx, sourceID, name, view.to)
+				if row.Reading != nil {
+					at = row.Reading.Timestamp
+				}
+			}
 			finish(err)
 			if conflict, ok := errors.AsType[*agent.SourceConflict](err); ok {
 				cancel(conflict)
 			}
-			row.Reading, row.Unavailable = reading, err != nil
-			if reading != nil {
-				row.Timestamp = reading.Timestamp.UTC().Format(time.RFC3339Nano)
+			row.Unavailable = err != nil
+			if row.Reading != nil || row.Records != nil {
+				row.Timestamp = at.UTC().Format(time.RFC3339Nano)
 			}
 		})
 	}
@@ -125,6 +136,8 @@ func (s *Server) handleTableHistory(w http.ResponseWriter, r *http.Request) {
 	var page []byte
 	if g.OS {
 		page, err = s.client.OSInfoHistory(r.Context(), id, hostID, name, window.from, window.to, q.Get("cursor"))
+	} else if g.Records {
+		page, err = s.client.SourceRecordsHistory(r.Context(), id, name, window.from, window.to, q.Get("cursor"))
 	} else {
 		page, err = s.client.SourceHistory(r.Context(), id, name, window.from, window.to, q.Get("cursor"))
 	}

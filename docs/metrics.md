@@ -3,13 +3,14 @@
 [Documentation](README.md)
 
 [Version and role](#select-sql-by-version-and-role) · [SQL files](#queries-in-sql-files) ·
-[Types](#metric-types) · [Grouped queries](#grouped-queries) ·
+[Types](#metric-types) · [Grouped queries](#grouped-queries) · [Records](#record-vacuum-progress) ·
 [Large families](#bound-large-families) · [Family availability](#family-availability) · [Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
 [Changes only](#save-only-changes) · [Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
 
 Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
 [agent settings](agent.md#agent-settings). The template requires **agent
 0.18.0 or later**. Groups with a member limit require **0.26.0+**.
+Groups with a records output require **0.28.0+**.
 Only `select_1` runs by default. To enable an optional
 query, remove the first `# ` from each line of the item, including its
 version ranges, SQL and any outputs. Restart `yama` after editing.
@@ -305,12 +306,13 @@ and normally limits them to 63 bytes. Quote mixed-case aliases in SQL.
 | `text` | None | Valid UTF-8 `text`, `varchar`, `char(n)` or `name`, including empty strings | Output name |
 | `multi` | Nonempty `columns` map of keys to `gauge` or `counter` | One `jsonb` object with exactly those keys | `output.key` for each key |
 | `dynamic` | `value_type: gauge` or `value_type: counter`, optional [`status_metric`](#family-availability) and [selection fields](#bound-large-families) | One `jsonb` object with up to 256 category keys | Output name as a family |
+| [`records`](#record-vacuum-progress) | Ordered `fields` mapping and `record_key` | One `jsonb` array of up to 256 objects | Output name as a text point |
 
 Set PostgreSQL `client_encoding` to `UTF8` for groups that return text or
 JSONB. YAMA rejects the entire group if either contains invalid UTF-8.
 Replacing malformed bytes could merge distinct object keys.
 
-Use finite JSON numbers for every object value. Strings, arrays, nested
+For `multi` and `dynamic`, use finite JSON numbers for every object value. Strings, arrays, nested
 objects, booleans, JSON null and the PostgreSQL `json` type fail validation.
 Numbers are stored as `float64`, which can round large integers.
 Each dynamic key must be unique, nonblank, NUL-free UTF-8 of at most
@@ -330,9 +332,77 @@ for one transaction and keep unrelated jobs separate. For example, a 257th
 distinct user key in the sandbox also prevents saving that poll's wait counts.
 
 **Keep `changes_only` off for point-in-time comparisons.** Enabling it on
-an output filters each scalar, each multi child or the complete dynamic
+an output filters each scalar, each multi child or the complete dynamic or records
 snapshot independently. A repeated total can retain its previous timestamp
 even when the event breakdown changes.
+
+### Record VACUUM progress
+
+With `yama` 0.28.0+ and PostgreSQL 12+, uncomment the entire
+`pg_stat_progress_vacuum` item in [metrics.yaml.example](../configs/metrics.yaml.example)
+in your copy of `metrics.yaml`. The following standalone file runs the same job.
+
+```yaml
+metrics:
+  - name: pg_stat_progress_vacuum
+    type: group
+    pg_version:
+      - min: 12
+        query: |
+          SELECT COALESCE(jsonb_agg(jsonb_build_object(
+                   'operation', pid::text,
+                   'phase', phase,
+                   'total', heap_blks_total,
+                   'scanned', heap_blks_scanned
+                 )), '[]'::jsonb) AS vacuum_progress
+          FROM pg_catalog.pg_stat_progress_vacuum
+          WHERE pid IS NOT NULL AND phase IS NOT NULL
+            AND heap_blks_total IS NOT NULL AND heap_blks_scanned IS NOT NULL
+    outputs:
+      - name: vacuum_progress
+        type: records
+        record_key: operation
+        fields: {operation: text, phase: text, total: number, scanned: number}
+        changes_only: true
+```
+
+Run the SQL as the monitoring role to check its coverage. Only workers
+with all four values visible appear. The counts measure heap blocks for
+that VACUUM. A PID identifies one row within a poll and can be reused
+later. After restarting `yama`, check the [stored snapshot](api.md#read-records-snapshots)
+and enable the [records panel](graphs.md#records-panels).
+
+Each poll replaces the entire observed set. The aggregate returns `[]`
+when no matching workers are visible. A worker can finish between polls
+or become hidden by a permissions change. A failed poll leaves the previous
+snapshot in place. Compare the recorded time with [agent logs](logging.md#investigate-a-missing-sample)
+before drawing conclusions about a long-running operation.
+
+For other operations, slots or subscriptions choose a fresh output name
+and a key that uniquely identifies each row in that observation. Only
+group outputs accept `type: records`, `record_key` and `fields`.
+
+- Declare 1–32 distinct fields in display order. Use only `text` and
+  `number`. The key must name a text field. Field names and key values
+  must be nonblank, NUL-free UTF-8 strings of at most 256 bytes. Matching
+  preserves case, spaces and Unicode spelling. Keys must be unique
+  within a snapshot. Rows sort by the exact UTF-8 bytes of the key.
+- Return one JSONB array of 0–256 objects. Supply every declared field
+  exactly once, with no extra fields, nulls, booleans or nested values.
+  Text can be empty except in the key. Use finite numbers. Conversion
+  to `float64` can round large integers, so keep exact IDs in text.
+- A raw records column over 256 KiB or an encoded snapshot over 64 KiB,
+  including its schema, rejects the entire group. Select narrow fields
+  and choose a polling interval that balances storage cost with the
+  risk of missing short operations.
+
+**Review every field before enabling collection.** Anyone with API access
+can read the saved values, including through text history. Exclude secrets
+and query text. [Retention](agent.md#storage-and-housekeeping) applies even
+after the operation ends. Before downgrading below 0.28.0 remove records
+panels, outputs and their matching SQL columns together. Remove an entire
+group if no outputs remain. Restart the programs. Existing snapshots
+remain ordinary text readings.
 
 ### Bound large families
 
@@ -610,6 +680,10 @@ leave the previous timestamp intact.
   value, the latest endpoint returns a generic HTTP 500 error.
 - For `multi`, the agent validates the whole row, then compares each child
   separately. A change in one child saves only that child's reading.
+- For [`records`](#record-vacuum-progress), one stored text value covers
+  the schema and every row. Changing only the input row order leaves the
+  timestamp unchanged. Changing the key field, names, types, display order,
+  a cell or membership saves a new point, including a transition to empty.
 - For `dynamic`, the agent compares the base type and the complete mapping
   of category names to values. Row order has no effect. Missing categories
   differ from reported zeros, and an empty result is a distinct snapshot.

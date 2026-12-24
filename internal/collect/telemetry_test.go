@@ -133,7 +133,7 @@ func checkJobWrites(t *testing.T, st store.Store) {
 	}
 	check(testGroupQuery{&fakeQuerier{}, func(context.Context, string, []config.MetricOutput) (map[string]postgres.GroupValue, error) {
 		return groupRow(), nil
-	}}, groupMetric(), 6, 1)
+	}}, groupMetric(), 7, 1) // The two-row records snapshot contributes one filtered point.
 	m := dynamicCollectionMetric()
 	m.ChangesOnly = true
 	rows := []dynamic.Observation{{Key: "x"}, {Key: "y"}}

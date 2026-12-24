@@ -82,7 +82,7 @@ func TestDirectoryAssets(t *testing.T) {
 	}, nil)
 	page := directoryRequest(h, "/").Body.String()
 	for path, mime := range map[string]string{
-		"/static/app.css?v=rank-1":      "text/css",
+		"/static/app.css?v=records-1":   "text/css",
 		"/static/agents.css?v=copper-2": "text/css",
 		"/static/agents.js?v=copper-1":  "text/javascript",
 		"/static/yama.svg?v=4":          "image/svg+xml",

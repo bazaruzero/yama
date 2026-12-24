@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
 	"math"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/dynamic"
+	"github.com/bazaruzero/yama/internal/records"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -63,6 +65,27 @@ func readGroupRows(rows groupRows, outputs []config.MetricOutput) (result map[st
 	raw := rows.RawValues()
 	if len(raw) != len(fields) {
 		return nil, invalidResult("group row must contain %d values, got %d", len(fields), len(raw))
+	}
+	// Bound the raw column before asking pgx to decode any part of the row.
+	for i, out := range outputs {
+		if out.Type != config.MetricTypeRecords {
+			continue
+		}
+		col := columns[i]
+		data := raw[col]
+		if len(data) > 256<<10 {
+			return nil, invalidResult("group records column exceeds 256 KiB")
+		}
+		if data != nil {
+			if fields[col].Format == pgtype.BinaryFormatCode && len(data) > 0 {
+				data = data[1:] // pgx checks the JSONB protocol version.
+			}
+			// The default pgx codec otherwise merges duplicate object names
+			// and replaces invalid Unicode with the replacement character.
+			if !jsontext.Value(data).IsValid() {
+				return nil, invalidResult("group records must be valid UTF-8 JSON")
+			}
+		}
 	}
 	// JSON decoding replaces invalid UTF-8 with U+FFFD, which can merge distinct keys.
 	for i, field := range fields {
@@ -172,7 +195,7 @@ func groupColumnType(kind config.MetricType, oid uint32) bool {
 		case pgtype.TextOID, pgtype.VarcharOID, pgtype.BPCharOID, pgtype.NameOID:
 			return true
 		}
-	case config.MetricTypeMulti, config.MetricTypeDynamic:
+	case config.MetricTypeMulti, config.MetricTypeDynamic, config.MetricTypeRecords:
 		return oid == pgtype.JSONBOID
 	}
 	return false
@@ -180,6 +203,9 @@ func groupColumnType(kind config.MetricType, oid uint32) bool {
 
 func decodeGroupValue(out config.MetricOutput, raw any) (GroupValue, error) {
 	if raw == nil {
+		if out.Type == config.MetricTypeRecords {
+			return GroupValue{}, invalidResult("unexpected NULL in group records")
+		}
 		return GroupValue{}, invalidResult("unexpected NULL in group result")
 	}
 	switch out.Type {
@@ -196,6 +222,12 @@ func decodeGroupValue(out config.MetricOutput, raw any) (GroupValue, error) {
 		text, ok := raw.(string)
 		if !ok || !utf8.ValidString(text) {
 			return GroupValue{}, invalidResult("group text must be valid UTF-8")
+		}
+		return GroupValue{Text: text}, nil
+	case config.MetricTypeRecords:
+		text, err := records.Encode(out.RecordKey, out.Fields, raw)
+		if err != nil {
+			return GroupValue{}, invalidResult("group records: %v", err)
 		}
 		return GroupValue{Text: text}, nil
 	default:

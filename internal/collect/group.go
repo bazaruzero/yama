@@ -93,6 +93,9 @@ func groupObservation(outputs []config.MetricOutput, row map[string]postgres.Gro
 			}
 		default:
 			p := store.Point{Name: out.Name, Type: string(out.Type), Value: v.Number, Text: v.Text, Timestamp: ts}
+			if out.Type == config.MetricTypeRecords {
+				p.Type = string(config.MetricTypeText)
+			}
 			group.Points = append(group.Points, store.GroupPoint{Point: p, ChangesOnly: out.ChangesOnly})
 		}
 	}

@@ -20,7 +20,8 @@ Use the endpoint for the process that collected your data.
 | `/api/v1/dynamic/snapshots?family={name}` | All categories of a dynamic query at each sample time |
 
 [Grouped queries](metrics.md#grouped-queries) use these same endpoints.
-Use the exact output name for a scalar or family and `output.child` for
+Use the exact output name for a scalar, [records snapshot](#read-records-snapshots)
+or family and `output.child` for
 a multi series. The group name identifies a collection job only. When
 comparing responses, check the source and match UTC timestamps. A new
 poll can finish between requests.
@@ -339,6 +340,43 @@ Check the source on every page. Errors discard partial results.
 | 409 | The source changed. Verify the new `Yama-Source-ID` before starting over. |
 | 422 | Encoded JSON exceeds 32 MiB including both endpoints. Try a shorter period. A single oversized value can still exceed the limit. The response carries `Yama-Source-ID`. |
 | 500 | Check the [agent log](logging.md#investigate-a-missing-sample) for `metric_read_failed`. |
+
+## Read records snapshots
+
+Agent 0.28.0+ stores a [records output](metrics.md#record-vacuum-progress)
+as one string per retained observation. Read it via [`/latest`](#read-the-latest-value),
+[`/history`](#page-through-metric-history) or [`/data?type=text`](#read-text-history).
+Use the output name and verify the source on each read.
+
+```sh
+curl -i --get --data-urlencode "source=$source_id" \
+  http://127.0.0.1:19260/api/v1/metrics/vacuum_progress/latest
+```
+
+After decoding the outer JSON, parse the point's `value` string as
+JSON. For example, a decoded `value` can contain the following snapshot.
+
+```json
+{
+  "format": "yama.records.v1",
+  "key": "operation",
+  "fields": [
+    {"name": "operation", "type": "text"},
+    {"name": "phase", "type": "text"},
+    {"name": "total", "type": "number"},
+    {"name": "scanned", "type": "number"}
+  ],
+  "rows": [["832", "scanning heap", 12000, 320]]
+}
+```
+
+Check `format` and read each row in that point's `fields` order.
+The outer point supplies the UTC observation time and, on latest and
+history routes, `type: "text"`. A successful empty set retains its
+schema and has `rows: []`. A page with `records: []` means no new points
+in that period. Inspect `at_start` and `at_end` for an earlier state.
+Use the same source, bounds, cursor and response limits as for scalar
+history. One page can contain several schemas.
 
 ## Verify the source
 

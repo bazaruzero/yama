@@ -25,6 +25,9 @@ PostgreSQL sample and check it with curl.
   [preserve existing history](metrics.md#keep-or-rename-existing-series).
 - [Bound large families](metrics.md#bound-large-families) — preserve full totals,
   count excluded members and [check omissions in a chart](charts.md#read-family-omissions).
+- [Record VACUUM progress](metrics.md#record-vacuum-progress) — keep typed fields together,
+  [configure a records panel](graphs.md#records-panels) and
+  [inspect completed work](charts.md#inspect-operation-snapshots).
 - [Record family availability](metrics.md#family-availability) — distinguish disabled checksums,
   partial size coverage and failed polls with [dated chart notices](charts.md#read-family-status).
 - [Use the HTTP API](api.md) — [read a time range](api.md#read-a-series),

@@ -359,7 +359,12 @@ verify source discovery at `GET /api/v1/source` and the metric history routes
 on every configured agent. Upgrade an agent first if it lacks a required
 capability. See the [HTTP API guide](api.md).
 
-For [grouped queries](metrics.md#grouped-queries), only the collecting
+For [records panels](graphs.md#records-panels), use both programs at
+0.28.0 or later. Remove these panels from shared and override files
+before downgrading and [remove their group outputs](metrics.md#record-vacuum-progress)
+before reverting the agent.
+
+For basic [grouped queries](metrics.md#grouped-queries), only the collecting
 agent needs 0.11.0 or later. The current template and sandbox also use
 [version and role selection](metrics.md#select-sql-by-version-and-role),
 which requires agent 0.18.0+. When adopting the [new sandbox names](metrics.md#keep-or-rename-existing-series),

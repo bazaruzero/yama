@@ -959,7 +959,7 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
   scrollbar-color: #b6afa8 var(--surface-soft);
   overscroll-behavior: contain;
 }
-.metric-table, .history-scroll table {
+.metric-table, .records-table, .history-scroll table {
   width: 100%;
   border-spacing: 0;
   table-layout: fixed;
@@ -968,13 +968,13 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.metric-table :is(th, td), .history-scroll :is(th, td) {
+.metric-table :is(th, td), .records-table :is(th, td), .history-scroll :is(th, td) {
   padding: 3px 9px;
   border-bottom: 1px solid var(--border);
   height: 30px;
   text-align: left;
 }
-.metric-table thead th, .history-scroll th {
+.metric-table thead th, .records-table thead th, .history-scroll th {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -1010,6 +1010,7 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
 .table-history:hover .table-label { text-decoration: underline; }
 .table-history:focus-visible { outline-offset: 0; }
 .metric-table tbody tr:is(:hover, :focus-within),
+.records-table tbody tr:hover,
 .history-scroll tbody tr:is(:hover, :focus-within) { background: var(--row-highlight); }
 .table-value { color: #000; font-weight: 500; }
 .table-value[tabindex] { cursor: zoom-in; }
@@ -1040,6 +1041,27 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
   .metric-table thead th:last-child { width: 6rem; }
 }
 .table-history[aria-expanded="true"] { font-weight: 650; }
+.records-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--gutter) var(--space-2);
+  font-size: var(--font-detail);
+  overflow-wrap: anywhere;
+}
+.records-summary .table-history { width: auto; }
+.records-status { padding: var(--space-2) var(--gutter); color: var(--muted); font-size: var(--font-detail); }
+.records-table { table-layout: auto; }
+.records-table :is(th, td) {
+  min-width: 8rem;
+  max-width: 24rem;
+  white-space: pre-wrap;
+}
+.records-table th span { display: block; max-height: 4rem; overflow: auto; }
+.records-table td { color: #000; }
+.records-table [data-type="number"] { text-align: right; }
 body:has(#metric-history[open]) { overflow: hidden; }
 #metric-history {
   position: fixed;
@@ -1061,6 +1083,13 @@ body:has(#metric-history[open]) { overflow: hidden; }
   overscroll-behavior: contain;
 }
 #metric-history::backdrop { background: #33241821; }
+#metric-history.records-history { width: min(660px, 100vw); }
+#metric-history .snapshot-toggle { padding: 3px 8px; min-height: 26px; }
+#metric-history .snapshot-toggle[aria-expanded="true"] { background: var(--surface-soft); border-color: var(--accent); }
+.records-history .history-bounds time { display: block; margin-top: var(--space-1); }
+.records-history .history-scroll { max-height: 24dvh; }
+.history-snapshot { margin-top: var(--space-4); }
+.history-snapshot .table-scroll { max-height: 40dvh; margin-top: var(--space-2); }
 #metric-history :is(header, .history-name, .history-caption, .history-pager, .history-period) {
   display: flex;
   align-items: center;

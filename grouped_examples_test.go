@@ -12,6 +12,7 @@ import (
 
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/dynamic"
+	"github.com/bazaruzero/yama/internal/records"
 	webconfig "github.com/bazaruzero/yama/internal/web/config"
 )
 
@@ -176,6 +177,37 @@ func TestGroupedTemplates(t *testing.T) {
 			g.ColumnChart && g.Delta && !g.Rate && g.AggregateOnly && g.Unit == "events per interval"
 	}) {
 		t.Error("missing Deadlocks fallback with a stored aggregate warning")
+	}
+}
+
+func TestVacuumRecordsExample(t *testing.T) {
+	_, cfg, err := config.Load("configs/config.yaml.example", enableExampleItems(t, "metrics"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := []records.Field{
+		{Name: "operation", Type: "text"}, {Name: "phase", Type: "text"},
+		{Name: "total", Type: "number"}, {Name: "scanned", Type: "number"},
+	}
+	if !slices.ContainsFunc(cfg.Metrics, func(job config.Metric) bool {
+		_, older := job.ForVersion(11)
+		m, ok := job.ForVersion(12)
+		if older || !ok || !m.IsEnabled() || m.Type != config.MetricTypeGroup || m.Name != "pg_stat_progress_vacuum" || len(m.Outputs) != 1 {
+			return false
+		}
+		out := m.Outputs[0]
+		return out.Type == config.MetricTypeRecords && out.RecordKey == "operation" && out.Name == "vacuum_progress" && out.ChangesOnly && slices.Equal(out.Fields, fields)
+	}) {
+		t.Error("missing PostgreSQL 12+ vacuum progress group with ordered fields")
+	}
+	panels, err := webconfig.LoadGraphs(enableExampleItems(t, "graphs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(panels.Graphs, func(g webconfig.Graph) bool {
+		return g.Name == "Vacuum Progress" && g.Table && g.Records && slices.Equal(g.Metric, []string{"vacuum_progress"})
+	}) {
+		t.Error("missing Vacuum Progress panel")
 	}
 }
 

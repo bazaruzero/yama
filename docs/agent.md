@@ -534,6 +534,11 @@ port to keep the same directory. Self history spans the entire directory.
 
 ## Upgrade and rollback
 
+For [records group outputs](metrics.md#record-vacuum-progress), upgrade
+both programs to 0.28.0 or later. Remove the panel, output and SQL column
+before reverting to an earlier version. Retained observations remain
+readable as [text history](api.md#read-records-snapshots).
+
 **0.19.0 changes Linux startup with an inline PostgreSQL password.**
 Stop the service and save a protected copy of the old binary, settings
 and complete closed data directory, including hidden files. For the

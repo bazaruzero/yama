@@ -7,7 +7,53 @@ import (
 	"time"
 
 	"github.com/bazaruzero/yama/internal/dynamic"
+	"github.com/bazaruzero/yama/internal/records"
 )
+
+func TestRecordsGroupStorage(t *testing.T) {
+	db, st := newSnapshotStore(t)
+	first := time.Unix(0, 1).UTC()
+	a, b := map[string]any{"id": "A", "n": 0.0}, map[string]any{"id": "B", "n": 1.0}
+	fields := []records.Field{{Name: "id", Type: "text"}, {Name: "n", Type: "number"}}
+	envelope := func(items []any) string {
+		t.Helper()
+		s, err := records.Encode("id", fields, items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	active := envelope([]any{a, b})
+	reordered := envelope([]any{b, a})
+	b["n"] = 2.0
+	changed := envelope([]any{a, b})
+	less := envelope([]any{a})
+	fields[0], fields[1] = fields[1], fields[0]
+	schema := envelope([]any{a})
+	done := envelope([]any{})
+	other := requireSource(t, db, newTestSource(t, "other"))
+	for i, value := range []string{active, reordered, changed, less, schema, done, done} {
+		at := first.Add(time.Duration(i) * time.Second)
+		p := Point{Name: "work", Type: "text", Timestamp: at, Text: value}
+		group := Group{Points: []GroupPoint{{Point: p, ChangesOnly: true}, {Point: Point{Name: "n", Type: "gauge", Timestamp: at}}}}
+		if n, err := st.WriteGroupCount(t.Context(), group); err != nil || n != map[bool]int{true: 1, false: 2}[i == 1 || i == 6] {
+			t.Fatalf("poll %d stored %d, %v", i, n, err)
+		}
+		if i == 1 {
+			if n, err := other.WriteGroupCount(t.Context(), group); err != nil || n != 2 {
+				t.Fatalf("second source stored %d, %v", n, err)
+			}
+			requireLatest(t, other, p)
+		}
+		if i == 1 {
+			p.Timestamp = first
+		}
+		if i == 6 {
+			p.Timestamp = at.Add(-time.Second)
+		}
+		requireLatest(t, st, p)
+	}
+}
 
 func TestGroupStorageRetriesBadgerConflict(t *testing.T) {
 	db, s := newAccountingStore(t)
@@ -68,10 +114,11 @@ func TestGroupStorage(t *testing.T) {
 		writeSnapshot(t, s, "waits", empty)
 		before := db.db.MaxVersion()
 		point := Point{Name: "state.active", Type: "gauge", Value: 1, Timestamp: first}
+		work := Point{Name: "work", Type: "text", Text: `{"format":"yama.records.v1","key":"id","fields":[{"name":"id","type":"text"}],"rows":[]}`, Timestamp: first}
 		conflict := empty
 		conflict.Observations = []dynamic.Observation{{Key: "CPU", Value: 1}}
 		group := Group{
-			Points: []GroupPoint{{Point: point}},
+			Points: []GroupPoint{{Point: point}, {Point: work}},
 			Snapshots: []GroupSnapshot{
 				{Family: "users", Snapshot: empty},
 				{Family: "waits", Snapshot: conflict, ChangesOnly: true},
@@ -84,6 +131,7 @@ func TestGroupStorage(t *testing.T) {
 			t.Error("failed group committed records or name registrations")
 		}
 		requirePoints(t, s, "state.active", first, first, nil)
+		requirePoints(t, s, "work", first, first, nil)
 		requireSnapshots(t, s, "users", first, first, nil)
 		requireSnapshots(t, s, "waits", first, first, []dynamic.Snapshot{empty})
 
@@ -92,6 +140,7 @@ func TestGroupStorage(t *testing.T) {
 			t.Fatalf("retry with identical snapshot: %v", err)
 		}
 		requirePoints(t, s, "state.active", first, first, []Point{point})
+		requireLatest(t, s, work)
 		requireSnapshots(t, s, "users", first, first, []dynamic.Snapshot{empty})
 		requireSnapshots(t, s, "waits", first, first, []dynamic.Snapshot{empty})
 	})

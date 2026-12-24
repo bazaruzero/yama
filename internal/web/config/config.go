@@ -191,7 +191,8 @@ func SafeLogName(name string) bool {
 // Ungrouped places the panel above categories for an explicit category: false.
 // Metric lists stored series names in configuration order.
 // MetricColors holds explicit color overrides by full series name.
-// Table selects scalar snapshots with optional MetricLabels by full name.
+// Table selects scalar snapshots with optional MetricLabels, or a single
+// records snapshot when Records is set.
 // A dynamic graph refers to a Family instead.
 // FamilyLines displays a dynamic family as independent lines.
 // StackedArea selects an area stack for named metrics.
@@ -220,6 +221,7 @@ type Graph struct {
 	Metric           MetricList        `yaml:"metric"`
 	MetricColors     map[string]string `yaml:"-"`
 	Table            bool              `yaml:"-"`
+	Records          bool              `yaml:"-"`
 	MetricLabels     map[string]string `yaml:"-"`
 	Description      string            `yaml:"description"`
 	Family           string            `yaml:"family"`
@@ -455,10 +457,14 @@ func (d graphDefinition) graph() (Graph, error) {
 	}
 	if d.Format.Kind != 0 {
 		format, ok := graphString(&d.Format)
-		if !ok || (format != "chart" && format != "table") {
-			return Graph{}, fmt.Errorf("format must be chart or table")
+		if !ok || (format != "chart" && format != "table" && format != "records") {
+			return Graph{}, fmt.Errorf("format must be chart, table or records")
 		}
-		graph.Table = format == "table"
+		graph.Records = format == "records"
+		graph.Table = format == "table" || graph.Records
+		if graph.Records && graph.OS {
+			return Graph{}, fmt.Errorf("format records cannot use source")
+		}
 	}
 	if graph.Table {
 		for _, field := range []struct {
@@ -474,7 +480,8 @@ func (d graphDefinition) graph() (Graph, error) {
 			{"stack_groups", &d.StackGroups}, {"smoothing_missing", &d.SmoothingMissing},
 		} {
 			if field.node.Kind != 0 {
-				return Graph{}, fmt.Errorf("format table cannot use %s", field.name)
+				format, _ := graphString(&d.Format)
+				return Graph{}, fmt.Errorf("format %s cannot use %s", format, field.name)
 			}
 		}
 	}
@@ -658,6 +665,9 @@ func (d graphDefinition) graph() (Graph, error) {
 		return graph, nil
 	}
 	if metric.Kind == yaml.SequenceNode {
+		if graph.Records {
+			return Graph{}, fmt.Errorf("format records requires a single metric name")
+		}
 		if err := graph.loadMetricList(metric); err != nil {
 			return Graph{}, err
 		}

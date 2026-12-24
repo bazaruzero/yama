@@ -1574,7 +1574,7 @@ as soon as the button has no outstanding work.
 
 A table SHALL start a new row spanning the available columns in order and size itself to the rendered rows, including wrapped content. Normally cap dashboard panels at the height of one responsive chart with its legend closed and standalone panels at the available viewport. Leave room for the column headings and a readable row even when the controls wrap in a small window. Scroll excess rows under fixed headings and preserve the scroll position through refresh. Tables SHALL retain normal panel navigation, descriptions, loading rules for their placement, separate tabs, shared and individual ranges, refresh controls, status and source ownership. They SHALL omit chart-only controls, plots, gestures, statistics and legends. Adjacent charts SHALL continue to align within each actual row.
 
-Use one row per configured metric. When the columns fit, the table SHALL allocate 27% of its width to Metric, 50% to Value and 23% to Last updated in both dashboard and standalone views. Align names and values to the left and stored timestamps to the right. At narrow widths the timestamp column SHALL allow a date above a time and all fields SHALL remain readable without horizontal page scrolling. Show the local period selector with the panel actions and a history glyph next to each actionable metric name. Rows SHALL follow configuration order. Show the display name where set and otherwise the full name. The configured identifier SHALL remain discoverable in a hint for labeled rows. Values SHALL use black text, including in history. Render strings as inert text and make shortened values available in full. Distinguish empty strings, zero, absent data and failures. Use local times consistent with the dashboard and distinguish the selected cutoff, observation time and successful refresh.
+For scalar tables use one row per configured metric. Records panels use the fields and rows of the selected observation instead. When the columns fit, the scalar table SHALL allocate 27% of its width to Metric, 50% to Value and 23% to Last updated in both dashboard and standalone views. Align names and values to the left and stored timestamps to the right. At narrow widths the timestamp column SHALL allow a date above a time and all fields SHALL remain readable without horizontal page scrolling. Show the local period selector with the panel actions and a history glyph next to each actionable metric name. Rows SHALL follow configuration order. Show the display name where set and otherwise the full name. The configured identifier SHALL remain discoverable in a hint for labeled rows. Values SHALL use black text, including in history. Render strings as inert text and make shortened values available in full. Distinguish empty strings, zero, absent data and failures. Use local times consistent with the dashboard and distinguish the selected cutoff, observation time and successful refresh.
 
 The dashboard and standalone views SHALL use one circled i immediately after the table title for its details. A closed header SHALL show no separate cutoff or clock. For a displayed snapshot the first line of the popover SHALL show bold `As of` followed by the selected upper bound in local time with its UTC offset. Preserve the exact timestamp in the time element and its hint. Show any configured description below it as plain text. If only one of these details is available, show just that detail. Without either, hide the button and popover. Changing the displayed snapshot SHALL update the details without extra requests. The cutoff of a server-rendered snapshot SHALL remain accessible without scripting.
 
@@ -2211,3 +2211,16 @@ The dashboard SHALL finalize one verified ranking across all pages and splits be
 #### Scenario: Oversized history
 - **WHEN** the combined valid subranges exceed a ranking limit
 - **THEN** the graph offers a shorter period without presenting an approximate set
+
+### Requirement: Current and historical operation records
+
+The dashboard and standalone panel SHALL use the latest verified complete snapshot through the selected cutoff. Render headings and typed cells as safe inert text with the stored time distinct from the cutoff. Replace the entire set on refresh. Distinguish empty rows, missing points, zero, empty text and failed reads. Provide history even after completion. The frozen drawer SHALL load verified pages on demand, validating each snapshot including endpoints before success. Use each snapshot's schema and bound expanded content. Preserve access controls, source transitions, paging, timeouts, safe latest and history diagnostics and ordinary scalar tables.
+
+#### Scenario: Completed operation remains inspectable
+- **WHEN** a successful empty snapshot follows an operation
+- **THEN** the current view shows no operations
+- **AND** the earlier observation with all its original cells remains accessible
+
+#### Scenario: Unusable response
+- **WHEN** the source supplies malformed records or switches while loading history
+- **THEN** no partial or cross-source records are shown

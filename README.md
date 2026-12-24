@@ -132,6 +132,13 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With both programs at 0.28.0 or later and PostgreSQL 12+, enable
+[VACUUM progress snapshots](docs/metrics.md#record-vacuum-progress) and the
+[Vacuum Progress panel](docs/graphs.md#records-panels). Open **Activity**
+to see each visible worker's phase and heap block counts. Select
+**vacuum_progress** to [inspect earlier snapshots](docs/charts.md#inspect-operation-snapshots)
+after a worker finishes.
+
 With `yama-web` 0.27.0+, [rank a family over the selected period](docs/graphs.md#rank-a-family).
 Enable the [table estimates](docs/metrics.md#track-tables-indexes-and-queries)
 example with PostgreSQL 12+ and `yama` 0.26.0+. **Table Live Rows** follows

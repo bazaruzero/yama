@@ -113,6 +113,9 @@ all outputs without a new sample. Check the reported cause and SQLSTATE
 when present. For an invalid result, run the SQL as the monitoring role
 and check the [whole row](metrics.md#group-result-contract). Runtime logs
 omit returned aliases, object keys, values and raw driver errors.
+For [records](metrics.md#record-vacuum-progress), check the parent job
+for a malformed row, duplicate key or size limit. The agent reports
+the group failure without disclosing the row or storing a partial set.
 Repeated failures and recovery follow the same rules below for the
 whole job. A verified connection outage still covers the source. In
 [dashboard logs](#diagnose-an-agent-request), look for the series or
@@ -591,7 +594,8 @@ follow the ordinary operation repeat and recovery rules. The chart keeps
 verified readings and reports **No confirmed status**. A source conflict
 invalidates the entire panel. Logs omit returned values and status text.
 
-For a SQL [metric table](charts.md#inspect-metric-history), look for
+For a SQL [metric table](charts.md#inspect-metric-history) or
+[records panel](graphs.md#records-panels), look for
 `component=agent` with `operation=latest` for a row or `operation=history`
 for a drawer page. A confirmed missing value or empty page counts as a
 successful read. A plain 404 on `/latest` cannot confirm absence. A 404
@@ -599,6 +603,12 @@ on `/history` can mean the agent needs upgrading. A successful row refresh
 leaves a history incident open until a later page request succeeds for
 the same agent and metric. For `cause=timeout`, check
 [`agents.<id>.timeout`](dashboard.md#configure-multiple-agents) (default `5s`).
+
+For records, `cause=invalid_response` can mean a non-text point or an
+invalid envelope. Check the [snapshot format](api.md#read-records-snapshots)
+at the affected cutoff or on the entire page, including both endpoints.
+The dashboard withholds an invalid page and keeps field names and values
+out of diagnostics. A successful empty snapshot is a valid reading.
 
 These are observations of existing API calls. The dashboard adds no probes,
 access log or statistics. A recovery confirms neither PostgreSQL connectivity
