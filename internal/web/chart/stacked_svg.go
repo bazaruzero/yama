@@ -39,16 +39,16 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 			writeAreaBase(ctx, &b, frames)
 		}
 		writeStackArea(ctx, &b, frames, axis, x, family != "")
-		if opts.Sparse {
+		if opts.Sparse || opts.Rate && family != "" {
 			for i, frame := range frames {
 				if frame.interval.present() || i > 0 && !frame.breakBefore || i+1 < len(frames) && !frames[i+1].breakBefore {
 					continue
 				}
 				// An isolated observation has no area span to paint.
 				for _, sample := range frame.samples {
-					if sample.value == 0 {
+					if sample.value == 0 && opts.Sparse {
 						writeStackZero(&b, sample.category, x(frame.time), axis.y(sample.upper))
-					} else {
+					} else if sample.value != 0 {
 						writeStackMark(&b, sample.category, x(frame.time), axis.y(sample.lower), axis.y(sample.upper))
 					}
 				}
@@ -76,6 +76,8 @@ func writeAreaBase(ctx context.Context, b *strings.Builder, frames []stackFrame)
 	type position struct {
 		Time        string       `json:"time"`
 		BreakBefore bool         `json:"breakBefore,omitempty"`
+		RateReset   bool         `json:"rateReset,omitempty"`
+		Gaps        []int        `json:"gaps,omitempty"`
 		Samples     [][2]float64 `json:"samples,omitempty"`
 	}
 	b.WriteString(`<metadata class="area-base">[`)
@@ -87,7 +89,8 @@ func writeAreaBase(ctx context.Context, b *strings.Builder, frames []stackFrame)
 		if frame.interval.present() {
 			at = frame.interval.from
 		}
-		row := position{Time: utcTimestamp(at), BreakBefore: frame.breakBefore, Samples: make([][2]float64, len(frame.samples))}
+		row := position{Time: utcTimestamp(at), BreakBefore: frame.breakBefore, RateReset: frame.rateReset,
+			Gaps: frame.gaps, Samples: make([][2]float64, len(frame.samples))}
 		for j, sample := range frame.samples {
 			if ctx.Err() != nil {
 				return

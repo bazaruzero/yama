@@ -13,6 +13,7 @@ import (
 	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/chart"
+	"github.com/bazaruzero/yama/internal/web/config"
 )
 
 const maxDynamicFilterBytes = 8 << 10
@@ -99,11 +100,8 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 		return view
 	}
 
-	family := view.Graph.Family
-	plot := chart.NewDynamicPlot(family, filter.visible, window)
-	finish := s.observe(ctx, "family", view.Graph.Name, family)
-	err := s.foldDynamicHistory(ctx, plot, sourceID, family, window.From, window.To)
-	finish(err)
+	plot := chart.NewDynamicPlot(view.Graph.Family, filter.visible, window)
+	err := s.foldDynamicHistory(ctx, plot, sourceID, view.Graph, window.From, window.To)
 	var rendered chart.View
 	var snapshot []byte
 	var zoomErr error
@@ -156,28 +154,73 @@ func (s *Server) renderDynamic(ctx context.Context, view panelView, plot *chart.
 	return view
 }
 
-func (s *Server) foldDynamicHistory(ctx context.Context, plot *chart.DynamicPlot, sourceID, family string, from, to time.Time) error {
+func (s *Server) foldDynamicHistory(ctx context.Context, plot *chart.DynamicPlot, sourceID string, graph config.Graph, from, to time.Time) error {
+	finish := s.observe(ctx, "family", graph.Name, graph.Family)
+	var finishReset func(error)
+	err := foldDynamicWindows(ctx, from, to, func(start, end time.Time) error {
+		snapshots, err := s.client.DynamicHistory(ctx, sourceID, graph.Family, start, end)
+		if err != nil {
+			return err
+		}
+		var resets []dynamic.Snapshot
+		if graph.ResetFamily != "" {
+			if finishReset == nil {
+				finishReset = s.observe(ctx, "family", graph.Name, graph.ResetFamily)
+			}
+			resets, err = s.client.DynamicHistory(ctx, sourceID, graph.ResetFamily, start, end)
+			if err != nil {
+				return err
+			}
+		}
+		// The client verifies ascending timestamps. A tied marker belongs
+		// to the pair ending at this counter, not the following pair.
+		for len(snapshots) > 0 || len(resets) > 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if len(resets) > 0 && (len(snapshots) == 0 || !resets[0].Timestamp.After(snapshots[0].Timestamp)) {
+				plot.AddReset(resets[0])
+				resets = resets[1:]
+			} else {
+				plot.Add(snapshots[0])
+				snapshots = snapshots[1:]
+			}
+		}
+		return ctx.Err()
+	})
+
+	// A failed window aborts its peer. Only the affected family should
+	// open an incident, and neither history can confirm recovery yet.
+	if finishReset == nil {
+		finish(err)
+	} else if err == nil {
+		finish(nil)
+		finishReset(nil)
+	} else if failure, ok := errors.AsType[*agent.Error](err); ok && failure.Metric == graph.ResetFamily {
+		finish(context.Canceled)
+		finishReset(err)
+	} else {
+		finish(err)
+		finishReset(context.Canceled)
+	}
+	return err
+}
+
+// Read each piece in a separate call so a refusal releases both response
+// buffers before descending into smaller windows.
+func foldDynamicWindows(ctx context.Context, from, to time.Time, fold func(time.Time, time.Time) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	snapshots, err := s.client.DynamicHistory(ctx, sourceID, family, from, to)
+	err := fold(from, to)
 	if errors.Is(err, agent.ErrDynamicRange) && from.Before(to) {
 		// Both request ends are inclusive. Visit the older half first so the
 		// accumulator sees each snapshot once in ascending time order.
 		middle := from.Add(to.Sub(from) / 2)
-		if err := s.foldDynamicHistory(ctx, plot, sourceID, family, from, middle); err != nil {
+		if err := foldDynamicWindows(ctx, from, middle, fold); err != nil {
 			return err
 		}
-		return s.foldDynamicHistory(ctx, plot, sourceID, family, middle.Add(time.Nanosecond), to)
+		return foldDynamicWindows(ctx, middle.Add(time.Nanosecond), to, fold)
 	}
-	if err != nil {
-		return err
-	}
-	for _, snapshot := range snapshots {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		plot.Add(snapshot)
-	}
-	return ctx.Err()
+	return err
 }

@@ -45,9 +45,9 @@ function nanos(timestamp) {
   return BigInt(milliseconds) * 1000000n + BigInt(remainder.padEnd(6, '0'));
 }
 
-async function launch(t, owner = family, {columns, namedColumns = false, namedStack = false, graphsYAML} = {}) {
+async function launch(t, owner = family, {columns, namedColumns = false, namedStack = false, graphsYAML, resetFamily} = {}) {
   const requests = [];
-  let current = first, frames = sample, processWeb;
+  let current = first, frames = sample, resets = [], processWeb;
   const agent = http.createServer({maxHeaderSize: 512 * 1024}, (req, res) => {
     const url = new URL(req.url, 'http://' + host);
     if (serveSource(url, res, current)) {
@@ -65,11 +65,12 @@ async function launch(t, owner = family, {columns, namedColumns = false, namedSt
     if (source !== current.source_id) return res.writeHead(409, {[sourceHeader]: current.source_id}).end();
     const lower = nanos(from), upper = nanos(to);
     if (lower === null || upper === null) return res.writeHead(400).end();
-    const inRange = frames.filter(frame => {
+    const name = url.searchParams.get('family');
+    const history = !dynamic || name === owner ? frames : name === resetFamily ? resets : [];
+    const inRange = history.filter(frame => {
       const stamp = nanos(frame.timestamp);
       return stamp !== null && stamp >= lower && stamp <= upper;
     });
-    const name = url.searchParams.get('family');
     let points;
     if (waitKey) {
       points = inRange.flatMap(snap => snap.observations.filter(point => point.key === waitKey)
@@ -81,7 +82,7 @@ async function launch(t, owner = family, {columns, namedColumns = false, namedSt
       points = inRange.map(s => ({timestamp: s.timestamp,
         value: s.observations.reduce((sum, point) => sum + point.value, 0)}));
     }
-    const payload = dynamic ? {family: name, snapshots: name === owner ? inRange : []} : points;
+    const payload = dynamic ? {family: name, snapshots: inRange} : points;
     res.writeHead(200, pointHeaders(current)).end(JSON.stringify(payload));
   });
 
@@ -138,9 +139,10 @@ async function launch(t, owner = family, {columns, namedColumns = false, namedSt
       assert.ok(value === first || value === second);
       current = value;
       frames = current === first ? sample : alternate;
+      resets = [];
     },
-    useSnapshots(snapshots) { frames = snapshots; },
-    reset() { current = first; frames = sample; requests.length = 0; },
+    useSnapshots(snapshots, markers = []) { frames = snapshots; resets = markers; },
+    reset() { current = first; frames = sample; resets = []; requests.length = 0; },
   };
 }
 

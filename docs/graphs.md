@@ -59,7 +59,8 @@ use a fixed set of names, units and chart types.
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name in place of `metric` on a chart |
 | `unit` | Optional chart-wide string, such as `"%"` or `"calls/second"`, shown beside the Y axis. Omit it or use a blank string to leave the axis unlabeled. |
-| `rate` | Optional YAML Boolean, defaults to `false`. Set `true` on a graph of named counters to show their increase per second |
+| `rate` | Optional YAML Boolean, defaults to `false`. Set `true` for named counters or a [dynamic counter family](#rates-by-database) to show each series' increase per second |
+| `reset_family` | Optional nonblank name of a different dynamic gauge family. Only PostgreSQL `family` charts with `rate: true` accept it (0.20.0+). |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
 | `thresholds` | Optional list of horizontal reference lines for the graph |
@@ -178,7 +179,7 @@ This table and its history show the label or, by default, the full name.
 Lookups and duplicate checks always use the original name.
 
 Omit `family`, `chart`, `column_chart`, `stack_order`, `stack_groups`,
-`smoothing_px`, `smoothing_missing`, `rate`, `transparency`, `thresholds`
+`smoothing_px`, `smoothing_missing`, `rate`, `reset_family`, `transparency`, `thresholds`
 and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
 stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
 to a dashboard older than 0.7.0, remove table entries and any explicit
@@ -328,7 +329,8 @@ columns or `chart: line` for independent category lines. An explicit
 configuration error.
 
 A category line plots its own recorded values, including signed readings and
-measured zeros. Dynamic counters use their recorded units. The line and its
+measured zeros. Dynamic counters use their recorded units unless
+[rates](#rates-by-database) are enabled. The line and its
 gradient fill connect consecutive snapshots that report the category. Isolated
 readings have a visible mark. An absent category breaks its line and fill, and
 a successful empty snapshot breaks every line. In dense history, each line uses
@@ -396,7 +398,7 @@ Use `rate: true` on a `metric` graph to plot activity per second. Choose
 only series declared as `counter` in the agent's metrics configuration.
 The DBA selects the series and `yama-web` applies counter behavior to all
 of them. The setting works with individual counters and children of a
-`multi` query. Dynamic `family` graphs use the recorded values.
+`multi` query. For a dynamic counter, see [rates by database](#rates-by-database).
 
 ```yaml
 graphs:
@@ -413,7 +415,6 @@ The first shows cumulative levels. The second divides each counter's
 increase by its own elapsed seconds before stacking. A rise of 40 commits
 and 5 rollbacks in five seconds gives 8/s at the bottom, 1/s above and
 9/s at the top. Adding a total series would count the transactions twice.
-Family charts do not support `rate: true`.
 
 The first reading of each series in the selected range establishes a
 baseline. A decrease creates a gap and establishes a new baseline. A zero
@@ -422,6 +423,86 @@ chart. In dense ranges the panel averages the calculated rates in each display
 interval. Legend statistics use the rates before that averaging. Configure
 thresholds in the same units per second. The legend and hover readings
 display rates with two decimal places.
+
+### Rates by database
+
+Use `yama-web` 0.20.0 or later with an agent that serves
+[`/api/v1/dynamic/snapshots`](api.md#read-a-dynamic-family). Family rates
+work with lines, stacked columns and stacked areas. Each exact key gets
+its own rate, whether the counter is standalone or a grouped output.
+
+For PostgreSQL 12 or later, uncomment the entire `pg_stat_database`
+group in your copy of [metrics.yaml.example](../configs/metrics.yaml.example)
+and restart `yama`. Skip this step if you already collect both outputs.
+For a [custom group query](metrics.md#group-result-contract), use the
+two output definitions below.
+Return two JSONB objects keyed by the same database names. For each
+database, return cumulative commits plus rollbacks in the first object
+and the statistics reset time in Unix seconds in the second. Omit keys
+with unknown reset times. Keep the counter on every poll. The gauge
+can store changes only.
+
+```yaml
+outputs:
+  - name: transactions_by_database
+    type: dynamic
+    value_type: counter
+  - name: database_stats_reset
+    type: dynamic
+    value_type: gauge
+    changes_only: true
+```
+
+Add this entry to `graphs.yaml` and restart `yama-web`. Keep total,
+commits and rollbacks together as three independent lines on the existing
+**Transaction Rate** panel. Never stack the total with its components or
+add it to the per-database stack. Either would double-count transactions.
+With both outputs already collected, the chart adds no PostgreSQL poll
+or schedule change.
+
+```yaml
+graphs:
+  - name: "Transaction Rate by Database"
+    category: "Databases & Workload"
+    family: transactions_by_database
+    chart: stacked_area
+    rate: true
+    reset_family: database_stats_reset
+    unit: tx/s
+```
+
+The dashboard divides the increase between consecutive successful
+snapshots by the elapsed seconds. Both snapshots must be in the selected
+period, including after zoom. A missed poll extends the interval. An
+unchanged counter gives **0.00/s**. A missing key breaks its sequence,
+and an empty snapshot breaks every sequence. A returning key or a
+decreased counter needs one more reading. **Current** shows a dash
+unless the latest snapshot ends a valid pair. Only valid rates enter
+the statistics and [display averages](charts.md#display-limits-and-averaging).
+
+For example, a rise from 100 to 130 over five seconds normally gives
+6.00/s. If a gauge observation collected after the first reading and
+through the second reports a reset later than the first reading, that
+database gets a gap. The next rise from 130 to 140 over five seconds
+gives 2.00/s. Old reset times repeated for other databases have no effect.
+
+Without `reset_family`, decreases still break the sequence. An empty
+gauge history or a missing timestamp provides no reset evidence. A late
+or unreported reset can hide behind a rise. Collect the gauge alongside
+the counter so the reset is available by the affected reading. Reusing
+a database name can also hide a change of identity.
+
+If the panel is unavailable, check **both** family histories for the
+same source and time range. A failed read withholds the chart. Check
+the [dashboard log](logging.md#diagnose-an-agent-request) for the affected
+family. For a type warning, check `value_type` on every snapshot in the
+range. The main family must be a counter and the reset family a gauge.
+Startup validates the YAML offline. The panel checks the returned types
+when opened.
+
+Before downgrading, remove the chart or remove `reset_family` and set
+`rate: false` to return to cumulative readings. Adjust the unit and
+thresholds accordingly. Stored history needs no migration.
 
 ## Plot sparse history
 

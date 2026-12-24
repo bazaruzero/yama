@@ -169,6 +169,13 @@ With no snapshots at all, it shows **No data in the selected period**.
 A long delay between stored samples alone cannot tell you whether
 collection failed or [unchanged readings were suppressed](graphs.md#plot-sparse-history).
 
+On a [family rate chart](graphs.md#rates-by-database), the first snapshot
+inside a zoom supplies baselines. Only later valid pairs produce readings.
+When no visible key has a valid pair at a snapshot, the area breaks there.
+An isolated positive rate has a short vertical mark. A measured zero
+remains inspectable. If the period contains keys but no valid visible
+pairs, the chart shows **No data in the selected period**.
+
 In a dense view, each layer uses its own observed interval mean. For
 [counter rates](graphs.md#counter-rates), each counter's rate is calculated
 first. Edges join adjacent occupied interval centers and extend to the
@@ -214,8 +221,15 @@ The legend shows a dash for **Current** when the latest snapshot omits
 the key. Dense charts show a dash before an estimate when the key has no
 interval mean. Accessible readings include the dash and estimate too.
 
-In both modes, counter resets, empty snapshots, snapshots with every key
-hidden, missing intervals and visible stacks of all zeros cut the window.
+In both modes, empty snapshots, snapshots with every key hidden, missing
+intervals and visible stacks of all zeros cut the window. Counter resets
+also break smoothing. In a family, a decrease or a reported reset removes
+that key's rate for the affected pair. By default, the key's average
+restarts even when adjacent intervals both have a mean. Other keys keep
+their own windows. With `smoothing_missing: zero`, a visible reset cuts
+the shared window on both sides of that snapshot or interval. Other
+keys keep their readings, and no estimate fills the reset.
+
 An all-zero stack stays at zero. A measured zero alongside a positive band
 participates in the average. To investigate a threshold crossing, inspect
 the original readings and narrow the period or set `smoothing_px: 0`.

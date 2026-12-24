@@ -73,6 +73,22 @@ func (p *DynamicPlot) prepareColors(ctx context.Context, palette *DynamicPalette
 	var high float64
 	if !p.opts.FamilyLines {
 		stacks, earliest, high = prepareStack(ctx, frames, func(c *stackCategory) *stackCategory { return c })
+		if p.opts.Rate && !p.opts.Columns {
+			// A baseline or reset supplies no area endpoint. Leave the same
+			// gap in the color adjacency walk, rendering and smoothing data.
+			for i := 1; i < len(stacks); i++ {
+				stacks[i].breakBefore = len(stacks[i-1].samples) == 0 || len(stacks[i].samples) == 0
+				// Adjacent interval means can hide a gap in just one layer.
+				// Keep the others continuous under independent smoothing.
+				if p.opts.AreaSmoothing && p.plot.reduced {
+					for j, sample := range stacks[i].samples {
+						if p.plot.smoothingGapAfter(i-1, sample.category) {
+							stacks[i].gaps = append(stacks[i].gaps, j)
+						}
+					}
+				}
+			}
+		}
 	}
 	neighbors := make(map[*stackCategory][]*stackCategory)
 	var previous *stackCategory

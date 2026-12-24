@@ -58,7 +58,7 @@ type Options struct {
 	StackOrder []string
 	// StackGroups supplies inherited category order and colors for a family area.
 	StackGroups *config.StackGroups
-	// Rate interprets each named series as a cumulative counter.
+	// Rate interprets each named series or family member as a cumulative counter.
 	Rate bool
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold

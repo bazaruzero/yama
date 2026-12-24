@@ -39,8 +39,8 @@
 # Thresholds keep their color at all data opacities. An omitted or empty
 # thresholds list uses the usual data-only scale.
 # column_chart accepts true or false. The default is false.
-# rate defaults to false. Enable it on a metric chart whose series are all
-# counters. Its values and thresholds are then in units per second.
+# rate defaults to false. Enable it for named counters or a dynamic counter
+# family (yama-web 0.20.0+). Values and thresholds then use units per second.
 # Every chart shows individual readings or rates through 3,000 time positions
 # and 48,000 visible values. Denser ranges show interval means.
 # In yama-web 0.10.0+, named and family stacked areas use smoothing_px: 11
@@ -318,6 +318,23 @@ graphs:
   #   rate: true
   #   unit: "transactions/second"  # Optional Y-axis caption in yama-web 0.12.0+.
   #   smoothing_px: 0
+
+  # Optional in yama-web 0.20.0+ with an agent serving dynamic snapshots.
+  # Use two outputs from one pg_stat_database group, keyed by database.
+  # Collect the dynamic counter every poll and the gauge as Unix seconds
+  # with changes_only: true. Omit unknown reset times. See docs/graphs.md.
+  # Keep the total on its own chart. This view needs no additional SQL poll.
+  # A decrease or reported reset starts a new baseline. An unchanged counter
+  # gives zero. A missing reset time cannot detect a reset hidden by a rise.
+  # Check both histories if a read fails or the panel reports a wrong type.
+  # Remove this chart before downgrading.
+  # - name: "Transaction Rate by Database"
+  #   category: "Databases & Workload"
+  #   family: transactions_by_database
+  #   chart: stacked_area
+  #   rate: true
+  #   reset_family: database_stats_reset
+  #   unit: tx/s
 
   # Optional adjacent columns using metrics from different groups.
   # Enable active_sessions and postgres_activity in metrics.yaml. These run

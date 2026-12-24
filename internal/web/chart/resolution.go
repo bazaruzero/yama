@@ -16,22 +16,31 @@ type plotReading[K comparable] struct {
 type plotInterval struct{ from, to time.Time }
 
 type plotFrame[K comparable] struct {
-	at       time.Time // Original instant or midpoint of an interval.
-	interval plotInterval
-	readings []plotReading[K]
+	at        time.Time // Original instant or midpoint of an interval.
+	interval  plotInterval
+	readings  []plotReading[K]
+	rateReset bool // A visible counter pair was rejected at this position.
 }
 
 type plotBucket[K comparable] struct {
-	from   time.Time
-	values map[K]plotValue
+	from      time.Time
+	values    map[K]plotValue
+	rateReset bool
 }
 
 type plotValue struct {
 	valueMean
 	maximum float64
+	// Source frame ordinals retain continuity at bucket edges without
+	// keeping a list of every gap in a dense family history.
+	first, last int
 }
 
-func (v *plotValue) add(reading float64) {
+func (v *plotValue) add(reading float64, frame int) {
+	if v.count == 0 {
+		v.first = frame
+	}
+	v.last = frame
 	if v.count == 0 || reading > v.maximum {
 		v.maximum = reading
 	}
@@ -39,6 +48,10 @@ func (v *plotValue) add(reading float64) {
 }
 
 func (v *plotValue) merge(other plotValue) {
+	if v.count == 0 {
+		v.first = other.first
+	}
+	v.last = other.last
 	if v.count == 0 || other.maximum > v.maximum {
 		v.maximum = other.maximum
 	}
@@ -62,6 +75,7 @@ type plotAccumulator[K comparable] struct {
 	raw         []plotFrame[K]
 	buckets     []plotBucket[K]
 	bucket      int  // Interval containing the latest ordered input frame.
+	frame       int  // Counts empty input frames too.
 	reduced     bool // With no buckets, the selected identities cannot fit.
 	values      int  // Original values, or occupied interval/series pairs once reduced.
 }
@@ -73,14 +87,18 @@ func newPlotAccumulator[K comparable](from, to time.Time) *plotAccumulator[K] {
 // addFrame accepts one frame per unique time, in ascending order. The caller
 // supplies the visible observations and validates each reading before adding it.
 func (p *plotAccumulator[K]) addFrame(at time.Time, readings []plotReading[K]) {
-	if at.Before(p.from) || at.After(p.to) {
+	p.add(plotFrame[K]{at: at, readings: readings})
+}
+
+func (p *plotAccumulator[K]) add(frame plotFrame[K]) {
+	if frame.at.Before(p.from) || frame.at.After(p.to) {
 		return
 	}
 	if !p.reduced {
-		if len(p.raw) < maxPlotTimes && len(readings) <= maxPlotValues-p.values {
-			owned := append([]plotReading[K](nil), readings...)
-			p.raw = append(p.raw, plotFrame[K]{at: at, readings: owned})
-			p.values += len(owned)
+		if len(p.raw) < maxPlotTimes && len(frame.readings) <= maxPlotValues-p.values {
+			frame.readings = append([]plotReading[K](nil), frame.readings...)
+			p.raw = append(p.raw, frame)
+			p.values += len(frame.readings)
 			return
 		}
 		p.reduced = true
@@ -93,10 +111,10 @@ func (p *plotAccumulator[K]) addFrame(at time.Time, readings []plotReading[K]) {
 		originals := p.raw
 		p.raw = nil
 		for _, frame := range originals {
-			p.addIntervalFrame(frame.at, frame.readings)
+			p.addIntervalFrame(frame)
 		}
 	}
-	p.addIntervalFrame(at, readings)
+	p.addIntervalFrame(frame)
 }
 
 func initialPlotWidth(from, to time.Time) time.Duration {
@@ -127,19 +145,24 @@ func (b plotInterval) midpoint() time.Time {
 	return offsetPlotTime(b.from, seconds/2, (seconds%2*int64(time.Second)+nanos)/2)
 }
 
-func (p *plotAccumulator[K]) addIntervalFrame(at time.Time, readings []plotReading[K]) {
-	if len(p.buckets) == 0 || len(readings) == 0 {
+func (p *plotAccumulator[K]) addIntervalFrame(frame plotFrame[K]) {
+	p.frame++
+	if len(p.buckets) == 0 {
 		return
 	}
 	// The final endpoint has no following bucket, so it stays inclusive.
-	for p.bucket+1 < len(p.buckets) && !at.Before(p.buckets[p.bucket+1].from) {
+	for p.bucket+1 < len(p.buckets) && !frame.at.Before(p.buckets[p.bucket+1].from) {
 		p.bucket++
 	}
 	bucket := &p.buckets[p.bucket]
+	bucket.rateReset = bucket.rateReset || frame.rateReset
+	if len(frame.readings) == 0 {
+		return
+	}
 	if bucket.values == nil {
 		bucket.values = make(map[K]plotValue)
 	}
-	for _, reading := range readings {
+	for _, reading := range frame.readings {
 		value, present := bucket.values[reading.key]
 		if !present {
 			if len(bucket.values) == maxPlotValues {
@@ -148,7 +171,7 @@ func (p *plotAccumulator[K]) addIntervalFrame(at time.Time, readings []plotReadi
 			}
 			p.values++
 		}
-		value.add(reading.value)
+		value.add(reading.value, p.frame)
 		bucket.values[reading.key] = value
 	}
 	// Fold a full frame before coarsening to keep the same merge order for
@@ -161,6 +184,20 @@ func (p *plotAccumulator[K]) addIntervalFrame(at time.Time, readings []plotReadi
 	}
 }
 
+// gapAfter checks consecutive occupied buckets for a missing reading
+// between the last contribution on the left and the first on the right.
+func (p *plotAccumulator[K]) gapAfter(i int, key K) bool {
+	return p.reduced && p.buckets[i].values[key].last+1 != p.buckets[i+1].values[key].first
+}
+
+// A mean that spans a gap still includes every valid rate. Keep it out
+// of both neighbors' smoothing windows, even if the edges are continuous.
+func (p *plotAccumulator[K]) smoothingGapAfter(i int, key K) bool {
+	left, right := p.buckets[i].values[key], p.buckets[i+1].values[key]
+	return left.count > 0 && (left.last+1 != right.first ||
+		left.last-left.first+1 != left.count || right.last-right.first+1 != right.count)
+}
+
 func (p *plotAccumulator[K]) coarsen() {
 	// Keep every other start to double the width, with the final edge still
 	// clipped to the selection. Reuse the lower bucket of each pair.
@@ -170,6 +207,7 @@ func (p *plotAccumulator[K]) coarsen() {
 		lower := p.buckets[2*i]
 		if 2*i+1 < len(p.buckets) {
 			upper := p.buckets[2*i+1]
+			lower.rateReset = lower.rateReset || upper.rateReset
 			if lower.values == nil {
 				lower.values = upper.values
 			} else {
@@ -201,7 +239,7 @@ func (p *plotAccumulator[K]) result() (frames []plotFrame[K], reduced bool, fits
 		if i+1 < len(p.buckets) {
 			interval.to = p.buckets[i+1].from
 		}
-		frame := plotFrame[K]{at: interval.midpoint(), interval: interval}
+		frame := plotFrame[K]{at: interval.midpoint(), interval: interval, rateReset: bucket.rateReset}
 		if len(bucket.values) > 0 {
 			frame.readings = make([]plotReading[K], 0, len(bucket.values))
 			for key, value := range bucket.values {

@@ -27,8 +27,6 @@ type stackCategory struct {
 	visible                   bool
 	mean                      valueMean
 	min, max                  float64
-	lastSeen                  time.Time
-	gaps                      []plotInterval
 }
 
 type familyGroup struct {
@@ -48,6 +46,8 @@ type stackFrame struct {
 	samples       []stackSample
 	emptySnapshot bool
 	breakBefore   bool
+	rateReset     bool
+	gaps          []int
 }
 
 // DynamicPlot collects verified snapshots over one panel window.
@@ -64,6 +64,7 @@ type DynamicPlot struct {
 	latest      []dynamic.Observation
 	baseType    dynamic.ValueType
 	previous    time.Time
+	rates       dynamicRate
 
 	seen, selected, mixed, negative, overflow bool
 	originals                                 []dynamic.Snapshot
@@ -87,13 +88,17 @@ func NewDynamicPlot(family string, visible func(string) bool, opts Options) *Dyn
 			group.base = Series{ColorHex: source.ColorHex}.colorAt(source.MetricIndex)
 		}
 	}
-	return &DynamicPlot{
+	p := &DynamicPlot{
 		family: family, opts: opts, visible: visible,
 		priorities: priorities,
 		plot:       newPlotAccumulator[*stackCategory](opts.From, opts.To),
 		categories: make(map[string]*stackCategory),
 		originals:  make([]dynamic.Snapshot, 0),
 	}
+	if opts.Rate {
+		p.rates.coverage = make([][]*float64, 0)
+	}
+	return p
 }
 
 // Add appends a verified snapshot in ascending time order.
@@ -103,19 +108,34 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 	}
 	p.seen = true
 	p.ordered = nil
-	p.latest = snapshot.Observations
+	var previous map[string]rateBaseline
+	var rateReset bool
+	var elapsed float64
+	var rates []*float64
+	if p.opts.Rate {
+		p.rates.wrongCounter = p.rates.wrongCounter || snapshot.ValueType != dynamic.Counter
+		if p.originals != nil {
+			snapshot.Observations = sortedObservations(snapshot.Observations)
+			rates = make([]*float64, len(snapshot.Observations))
+		}
+		previous = p.rates.advance(snapshot.Observations)
+		elapsed = elapsedNanoseconds(p.previous, snapshot.Timestamp)
+		p.latest = p.latest[:0]
+	} else {
+		p.latest = snapshot.Observations
+	}
 	if len(snapshot.Observations) > 0 {
 		p.mixed = p.mixed || p.baseType != "" && p.baseType != snapshot.ValueType
 		p.baseType = snapshot.ValueType
 	}
 	p.readings = p.readings[:0]
-	for _, observation := range snapshot.Observations {
+	for i, observation := range snapshot.Observations {
 		category := p.categories[observation.Key]
 		if category == nil {
 			name := escapedIdentity(observation.Key)
 			category = &stackCategory{
 				key: observation.Key, order: len(p.priorities), escapedName: name, escapedLabel: name,
-				visible: p.visible == nil || p.visible(observation.Key), min: observation.Value, max: observation.Value,
+				visible: p.visible == nil || p.visible(observation.Key),
 			}
 			if groups := p.opts.StackGroups; groups != nil {
 				group, _, _ := strings.Cut(observation.Key, groups.Separator)
@@ -128,16 +148,29 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 			}
 			p.categories[observation.Key] = category
 		}
+		if p.opts.Rate {
+			baseline, present := previous[observation.Key]
+			if !present {
+				continue
+			}
+			value, ok := dynamicPair(baseline, observation.Value, elapsed)
+			if !ok {
+				rateReset = rateReset || category.visible
+				continue
+			}
+			observation.Value = value
+			p.latest = append(p.latest, observation)
+			if rates != nil {
+				rates[i] = &value
+			}
+		}
+		if category.mean.count == 0 {
+			category.min, category.max = observation.Value, observation.Value
+		}
 		category.mean.add(observation.Value)
 		category.min = math.Min(category.min, observation.Value)
 		category.max = math.Max(category.max, observation.Value)
 		if category.visible {
-			if p.opts.Sparse {
-				if !category.lastSeen.IsZero() && !category.lastSeen.Equal(p.previous) {
-					category.gaps = append(category.gaps, plotInterval{from: category.lastSeen, to: snapshot.Timestamp})
-				}
-				category.lastSeen = snapshot.Timestamp
-			}
 			p.negative = p.negative || !p.opts.FamilyLines && observation.Value < 0
 			p.readings = append(p.readings, plotReading[*stackCategory]{key: category, value: observation.Value})
 		}
@@ -148,7 +181,7 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 	if !p.opts.FamilyLines {
 		p.overflow = p.overflow || !finiteStackTotal(p.readings)
 	}
-	p.plot.addFrame(snapshot.Timestamp, p.readings)
+	p.plot.add(plotFrame[*stackCategory]{at: snapshot.Timestamp, readings: p.readings, rateReset: rateReset})
 	// Retain true empties independently of zoom coverage, which may be
 	// unavailable even for a small visible selection.
 	if !p.plot.reduced && len(snapshot.Observations) == 0 && !p.opts.Columns && !p.opts.FamilyLines {
@@ -159,8 +192,12 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 		p.observed += len(snapshot.Observations)
 		if len(p.originals) == maxPlotTimes || p.observed > maxPlotValues || len(p.categories) > dynamic.MaxCategories || len(snapshot.Observations) > dynamic.MaxRows {
 			p.originals = nil
+			p.rates.coverage = nil
 		} else {
 			p.originals = append(p.originals, snapshot)
+			if p.opts.Rate {
+				p.rates.coverage = append(p.rates.coverage, rates)
+			}
 		}
 	}
 }
@@ -192,6 +229,13 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 	switch {
 	case !p.opts.From.Before(p.opts.To):
 		return chartState(view, "Invalid time range", p.opts)
+	case p.rateTypeMessage() != "":
+		p.prepareColors(ctx, palette, sourceID, nil)
+		view.Legend = p.stackedLegend(ctx)
+		if ctx.Err() != nil {
+			return View{}
+		}
+		return chartState(view, p.rateTypeMessage(), p.opts)
 	case !p.seen:
 		return chartState(view, "No data in the selected period", p.opts)
 	case len(p.categories) == 0:
@@ -207,13 +251,15 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		}
 	}
 	stacks, earliest, high := p.prepareColors(ctx, palette, sourceID, frames)
-	view.Legend = stackedLegend(ctx, p.ordered, p.latest, p.opts.Sparse || p.opts.UnitScale != nil)
+	view.Legend = p.stackedLegend(ctx)
 	if ctx.Err() != nil {
 		return View{}
 	}
 	switch {
 	case p.mixed && p.opts.FamilyLines:
 		return chartState(view, "Cannot plot mixed value types. Select a shorter range", p.opts)
+	case !p.selected && p.opts.Rate:
+		return chartState(view, "No data in the selected period", p.opts)
 	case !p.selected:
 		return chartState(view, "No selected categories", p.opts)
 	case p.mixed:
@@ -227,7 +273,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		return chartState(view, plotSeriesLimitMessage, p.opts)
 	}
 	if p.opts.FamilyLines {
-		view.Chart = renderDynamicLineSVG(ctx, p.family, frames, p.opts)
+		view.Chart = p.renderDynamicLineSVG(ctx, frames)
 		if ctx.Err() != nil {
 			return View{}
 		}
@@ -290,7 +336,7 @@ func prepareStack[K comparable](ctx context.Context, frames []plotFrame[K], cate
 		if ctx.Err() != nil {
 			return nil, time.Time{}, 0
 		}
-		stack := stackFrame{time: frame.at, interval: frame.interval}
+		stack := stackFrame{time: frame.at, interval: frame.interval, rateReset: frame.rateReset}
 		if len(frame.readings) != 0 {
 			if !selected {
 				earliest, selected = frame.at, true
@@ -360,28 +406,36 @@ func FamilyDataAttributes(family string) string {
 		`" data-family-identity="` + escapedIdentity(string(exact)) + `"`
 }
 
-func stackedLegend(ctx context.Context, categories []*stackCategory, latest []dynamic.Observation, scaled bool) string {
+func (p *DynamicPlot) stackedLegend(ctx context.Context) string {
+	opts := p.opts
+	valid := p.rateTypeMessage() == ""
 	format, mean := decimalValue, formatTwoDecimals
-	if scaled {
+	if opts.Rate {
+		format = func(v float64) string { return formatTwoDecimals(v) + "/s" }
+		mean = format
+	} else if opts.Sparse || opts.UnitScale != nil {
 		format, mean = formatScaled, formatScaled
 	}
-	current := make(map[string]float64, len(latest))
-	for _, observation := range latest {
+	current := make(map[string]float64, len(p.latest))
+	for _, observation := range p.latest {
 		current[observation.Key] = observation.Value
 	}
 	var b strings.Builder
 	b.WriteString(`<ul class="legend" aria-label="Series">`)
-	for i, category := range categories {
+	for i, category := range p.ordered {
 		if ctx.Err() != nil {
 			return ""
 		}
 		fmt.Fprintf(&b, `<li class="legend-chip" data-series="%s" data-series-index="%d" style="--series-color:%s"><button type="button" data-series="%s" aria-pressed="%t"><span class="legend-name">%s</span>`,
 			category.escapedName, i, category.color, category.escapedName, category.visible, category.escapedLabel)
-		if value, found := current[category.key]; found {
+		if value, found := current[category.key]; valid && found {
 			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, format(value))
 		}
-		fmt.Fprintf(&b, ` <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span></button></li>`,
-			format(category.min), format(category.max), mean(category.mean.average()))
+		if valid && category.mean.count > 0 {
+			fmt.Fprintf(&b, ` <span class="legend-min">min %s</span> <span class="legend-max">max %s</span> <span class="legend-mean">mean %s</span>`,
+				format(category.min), format(category.max), mean(category.mean.average()))
+		}
+		b.WriteString(`</button></li>`)
 	}
 	b.WriteString(`</ul>`)
 	return b.String()
@@ -398,6 +452,7 @@ type stackedCoverage struct {
 	StackOrder     []string           `json:"stackOrder"`
 	CategoryColors [][2]string        `json:"categoryColors"`
 	Snapshots      []dynamic.Snapshot `json:"snapshots"`
+	Rates          [][]*float64       `json:"rates,omitzero"`
 }
 
 // StackedZoomSnapshot encodes complete original coverage. Oversize verified
@@ -462,6 +517,10 @@ func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic
 			plot.Add(snapshot)
 		}
 	}
+	if plot.rateTypeMessage() != "" {
+		return nil, nil
+	}
+	coverage.Rates = plot.rates.coverage
 	if plot.ordered == nil {
 		plot.prepareColors(ctx, nil, sourceID, plot.plot.raw)
 	}

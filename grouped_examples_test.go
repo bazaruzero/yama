@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
+	"github.com/bazaruzero/yama/internal/dynamic"
 	webconfig "github.com/bazaruzero/yama/internal/web/config"
 )
 
@@ -158,6 +159,38 @@ func TestGroupedTemplates(t *testing.T) {
 	if !checkPanelSources(t, metrics, graphs.Graphs)["wait_events"] {
 		t.Error("no panel for wait_events")
 	}
+	checkTransactionRateExample(t, metrics, graphs.Graphs)
+}
+
+func checkTransactionRateExample(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
+	t.Helper()
+	const family, resets = "transactions_by_database", "database_stats_reset"
+	if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+		return g.Family == family && g.ResetFamily == resets && g.Rate && !g.FamilyLines && !g.ColumnChart && g.Unit == "tx/s"
+	}) {
+		t.Error("missing per-database transaction rate area with reset detection")
+	}
+	for _, m := range metrics.Metrics {
+		if m.Name != "pg_stat_database" || !m.IsEnabled() || m.Type != config.MetricTypeGroup {
+			continue
+		}
+		job, ok := m.ForVersion(12)
+		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != 2 {
+			t.Fatal("expected a two-output pg_stat_database group for PostgreSQL 12+")
+		}
+		want := map[string]dynamic.ValueType{family: dynamic.Counter, resets: dynamic.Gauge}
+		for _, out := range job.Outputs {
+			if out.Type != config.MetricTypeDynamic || out.ValueType != want[out.Name] || out.ChangesOnly != (out.Name == resets) {
+				t.Errorf("unexpected pg_stat_database output %+v", out)
+			}
+			alias := regexp.MustCompile(`(?i)\bas\s+` + regexp.QuoteMeta(out.Name) + `\b`)
+			if len(alias.FindAllString(job.Query, -1)) != 1 {
+				t.Errorf("pg_stat_database query must return alias %q exactly once", out.Name)
+			}
+		}
+		return
+	}
+	t.Error("missing enabled pg_stat_database group")
 }
 
 func checkSQLExamples(t *testing.T, agent *config.AgentConfig, metrics *config.MetricsConfig) {

@@ -935,7 +935,12 @@ func TestGraphRateValidation(t *testing.T) {
 		{name: "numeric", fields: "metric: counter\n    rate: 1", invalid: true},
 		{name: "null", fields: "metric: counter\n    rate: null", invalid: true},
 		{name: "entry", fields: "metric: [{name: counter, rate: true}]", invalid: true},
-		{name: "family true", fields: "family: waits\n    rate: true", invalid: true},
+		{name: "family omitted", fields: "family: waits"},
+		{name: "family true", fields: "family: waits\n    rate: true", rate: true},
+		{name: "family quoted", fields: "family: waits\n    rate: 'true'", invalid: true},
+		{name: "family numeric", fields: "family: waits\n    rate: 1", invalid: true},
+		{name: "family null", fields: "family: waits\n    rate: null", invalid: true},
+		{name: "OS family", fields: "source: os\n    family: io.iops\n    rate: true", invalid: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -954,6 +959,50 @@ func TestGraphRateValidation(t *testing.T) {
 				t.Fatal("expected a configuration error")
 			}
 			for _, want := range []string{strconv.Quote(path), `graph "Activity"`, "rate"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want it to contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestGraphRateResetFamily(t *testing.T) {
+	for _, mode := range []string{"line", "stacked_area", "stacked_bar"} {
+		t.Run(mode, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs: [{name: Activity, family: tx, chart: "+mode+", rate: true, reset_family: 'pg/reset?実行'}]")
+			cfg, err := LoadGraphs(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := cfg.Graphs[0]
+			if !g.Rate || g.ResetFamily != "pg/reset?実行" || g.FamilyLines != (mode == "line") || g.ColumnChart != (mode == "stacked_bar") {
+				t.Fatalf("unexpected family rate graph: %+v", g)
+			}
+		})
+	}
+	const family = "family: tx, rate: true, reset_family: "
+	for _, tc := range []struct{ name, fields string }{
+		{"omitted rate", "family: tx, reset_family: resets"},
+		{"false rate", "family: tx, rate: false, reset_family: resets"},
+		{"table", "format: table, metric: tx, reset_family: resets"},
+		{"OS", "source: os, family: io.iops, rate: true, reset_family: resets"},
+		{"named", "metric: tx, rate: true, reset_family: resets"},
+		{"self", family + "tx"},
+		{"blank", family + "'   '"},
+		{"null", family + "null"},
+		{"number", family + "5"},
+		{"boolean", family + "false"},
+		{"sequence", family + "[PRIVATE]"},
+		{"mapping", family + "{name: PRIVATE}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs: [{name: Activity, "+tc.fields+"}]")
+			_, err := LoadGraphs(path)
+			if err == nil || strings.Contains(err.Error(), "PRIVATE") {
+				t.Fatalf("want a safe configuration error, got %v", err)
+			}
+			for _, want := range []string{strconv.Quote(path), `graph "Activity"`, "reset_family"} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("error = %q, want it to contain %q", err, want)
 				}

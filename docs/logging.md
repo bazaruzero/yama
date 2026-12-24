@@ -529,6 +529,12 @@ time=2026-12-15T09:10:20.456Z level=INFO event=agent_recovered instance=ops agen
   waiting for a local slot do not open incidents. Late completions cannot
   reverse newer transitions.
 
+For a [family rate chart](graphs.md#rates-by-database) with `reset_family`,
+each requested history has its own `operation=family` entry at DEBUG.
+If the counter read fails first, the reset read can be skipped. A failure
+in either history leaves the panel unavailable. A successful empty reset
+history supplies no reset evidence and opens no incident.
+
 For [OS panels](graphs.md#os-panels), `os_history` reads a
 chart, `os_info` reads the table and `os_info_history` reads a drawer page.
 Operation failures are tracked per agent, graph and applicable metric

@@ -199,7 +199,8 @@ func SafeLogName(name string) bool {
 // StackGroups holds the resolved category order and colors for a family area.
 // SmoothingPx is the effective area smoothing width in CSS pixels, nil on other panels.
 // SmoothingMissing is "break" or "zero" for family areas and empty otherwise.
-// Rate displays the per-second increase of each named counter.
+// Rate displays the per-second increase of each named or dynamic counter.
+// ResetFamily names an optional gauge reporting per-key reset times.
 // Unit is the optional display label for the shared Y axis.
 // A nil Transparency uses the chart type's default appearance.
 // Thresholds define reference levels on the shared Y axis.
@@ -222,6 +223,7 @@ type Graph struct {
 	SmoothingMissing string            `yaml:"smoothing_missing,omitempty"`
 	ColumnChart      bool              `yaml:"column_chart"`
 	Rate             bool              `yaml:"rate"`
+	ResetFamily      string            `yaml:"reset_family,omitempty"`
 	Unit             string            `yaml:"unit,omitempty"`
 	Transparency     *int              `yaml:"transparency,omitempty"`
 	Thresholds       []Threshold       `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
@@ -291,6 +293,7 @@ type graphDefinition struct {
 	Family           yaml.Node `yaml:"family"`
 	ColumnChart      yaml.Node `yaml:"column_chart"`
 	Rate             yaml.Node `yaml:"rate"`
+	ResetFamily      yaml.Node `yaml:"reset_family"`
 	Unit             yaml.Node `yaml:"unit"`
 	Transparency     yaml.Node `yaml:"transparency"`
 	Thresholds       yaml.Node `yaml:"thresholds"`
@@ -407,7 +410,8 @@ func (d graphDefinition) graph() (Graph, error) {
 			node *yaml.Node
 		}{
 			{"family", &d.Family}, {"chart", &d.Chart}, {"column_chart", &d.ColumnChart},
-			{"rate", &d.Rate}, {"unit", &d.Unit}, {"transparency", &d.Transparency}, {"thresholds", &d.Thresholds},
+			{"rate", &d.Rate}, {"reset_family", &d.ResetFamily}, {"unit", &d.Unit},
+			{"transparency", &d.Transparency}, {"thresholds", &d.Thresholds},
 			{"color_hex", &d.ColorHex}, {"stack_order", &d.StackOrder}, {"smoothing_px", &d.SmoothingPx},
 			{"stack_groups", &d.StackGroups}, {"smoothing_missing", &d.SmoothingMissing},
 		} {
@@ -476,9 +480,6 @@ func (d graphDefinition) graph() (Graph, error) {
 		if d.Metric.Kind != 0 {
 			return Graph{}, fmt.Errorf("cannot combine metric and family")
 		}
-		if graph.Rate {
-			return Graph{}, fmt.Errorf("rate: true requires a metric graph")
-		}
 		var ok bool
 		graph.Family, ok = graphString(&d.Family)
 		if !ok || strings.TrimSpace(graph.Family) == "" {
@@ -508,6 +509,16 @@ func (d graphDefinition) graph() (Graph, error) {
 			return Graph{}, fmt.Errorf("chart: stacked_area cannot be combined with column_chart for a metric graph")
 		}
 		graph.StackedArea = true
+	}
+	if d.ResetFamily.Kind != 0 {
+		if graph.OS || graph.Family == "" || !graph.Rate {
+			return Graph{}, fmt.Errorf("reset_family requires a PostgreSQL family chart with rate: true")
+		}
+		reset, ok := graphString(&d.ResetFamily)
+		if !ok || strings.TrimSpace(reset) == "" || reset == graph.Family {
+			return Graph{}, fmt.Errorf("reset_family must be a nonempty string naming a different family")
+		}
+		graph.ResetFamily = reset
 	}
 	familyArea := graph.Family != "" && !graph.FamilyLines && !graph.ColumnChart
 	if d.StackGroups.Kind != 0 && !familyArea {

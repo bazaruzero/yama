@@ -101,6 +101,35 @@ metrics:
   #         FROM pg_stat_database
   #         WHERE datname = current_database()
 
+  # Optional group for Transaction Rate by Database in graphs.yaml.
+  # Enable the entire item if these two families are not already collected.
+  # Keep every counter sample. The reset gauge stores changes in Unix seconds.
+  # - name: pg_stat_database
+  #   type: group
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         WITH stats AS (
+  #           SELECT CASE WHEN s.datid = 0 THEN 'Shared objects'
+  #                       ELSE pg_catalog.quote_ident(s.datname) END AS database_name,
+  #                  d.datallowconn, s.xact_commit, s.xact_rollback, s.stats_reset
+  #           FROM pg_catalog.pg_stat_database AS s
+  #           LEFT JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
+  #         )
+  #         SELECT COALESCE(jsonb_object_agg(database_name, xact_commit + xact_rollback)
+  #                  FILTER (WHERE datallowconn), '{}'::jsonb) AS transactions_by_database,
+  #                COALESCE(jsonb_object_agg(database_name, extract(epoch FROM stats_reset))
+  #                  FILTER (WHERE stats_reset IS NOT NULL), '{}'::jsonb) AS database_stats_reset
+  #         FROM stats
+  #   outputs:
+  #     - name: transactions_by_database
+  #       type: dynamic
+  #       value_type: counter
+  #     - name: database_stats_reset
+  #       type: dynamic
+  #       value_type: gauge
+  #       changes_only: true
+
   # Optional group for Wait Event Types and Wait Events. Requires
   # PostgreSQL 12+ for MATERIALIZED. Uncomment the entire postgres_activity
   # item. Use the six-output version in sandbox/metrics.yaml instead if needed.

@@ -132,6 +132,13 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With `yama-web` 0.20.0 or later, [plot transaction rates by database](docs/graphs.md#rates-by-database)
+from an agent serving dynamic snapshots. On the `transactions_by_database`
+family chart, set `rate: true` and `reset_family: database_stats_reset`.
+A reported reset leaves a gap for that database even if its counter rose.
+The dashboard reads stored history, so adding the chart needs no extra
+PostgreSQL poll.
+
 With `yama-web` 0.13.0, press **/** in [Agents](docs/dashboard.md#find-an-agent)
 to find a database. Sort by **Agent status** to see failed checks first
 within each group. The history icon beside a muted address shows when

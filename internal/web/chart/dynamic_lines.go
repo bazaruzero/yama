@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-func renderDynamicLineSVG(ctx context.Context, family string, frames []plotFrame[*stackCategory], opts Options) string {
+func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFrame[*stackCategory]) string {
+	opts := p.opts
 	hitFrames := make([]stackFrame, len(frames))
 	var earliest time.Time
 	found := false
@@ -48,8 +49,8 @@ func renderDynamicLineSVG(ctx context.Context, family string, frames []plotFrame
 
 	axis := plotValueAxis(low, high, opts, true, false)
 	var b strings.Builder
-	x := writeFrameAxes(&b, axis, family, earliest, opts, frames[0].interval.present())
-	writeDynamicLinePaths(ctx, &b, opts.Panel, hitFrames, axis, x)
+	x := writeFrameAxes(&b, axis, p.family, earliest, opts, frames[0].interval.present())
+	p.writeDynamicLinePaths(ctx, &b, hitFrames, axis, x)
 	if ctx.Err() != nil {
 		return ""
 	}
@@ -106,7 +107,7 @@ type dynamicLineVertex struct {
 	point [2]float64
 }
 
-func writeDynamicLinePaths(ctx context.Context, b *strings.Builder, panel string, frames []stackFrame, axis valueAxis, x func(time.Time) float64) {
+func (p *DynamicPlot) writeDynamicLinePaths(ctx context.Context, b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64) {
 	points := make(map[*stackCategory][]dynamicLineVertex)
 	for i, frame := range frames {
 		if ctx.Err() != nil {
@@ -123,7 +124,7 @@ func writeDynamicLinePaths(ctx context.Context, b *strings.Builder, panel string
 	if ctx.Err() != nil {
 		return
 	}
-	panelID := base64.RawURLEncoding.EncodeToString([]byte(panel))
+	panelID := base64.RawURLEncoding.EncodeToString([]byte(p.opts.Panel))
 	var run [][2]float64
 	for index, category := range slices.SortedFunc(maps.Keys(points), func(a, b *stackCategory) int { return cmp.Compare(a.key, b.key) }) {
 		id := fmt.Sprintf("area-%s-%d", panelID, index)
@@ -138,23 +139,11 @@ func writeDynamicLinePaths(ctx context.Context, b *strings.Builder, panel string
 			// Collapsed time coordinates cannot form a curve segment. Start a
 			// new run so both readings keep a visible stroke.
 			if i+1 == len(vertices) || vertices[i+1].frame != vertex.frame+1 ||
-				category.gapAcross(frames[vertex.frame].interval) ||
+				(p.opts.Rate || p.opts.Sparse) && p.plot.gapAfter(vertex.frame, category) ||
 				vertices[i+1].point[0] == vertex.point[0] {
 				writeLineRun(b, id, category.color, category.escapedName, run, false)
 				run = run[:0]
 			}
 		}
 	}
-}
-
-// A gap interrupts adjacent bucket means only when the last observation
-// before the gap and the next one straddle their shared boundary.
-func (c *stackCategory) gapAcross(left plotInterval) bool {
-	if !left.present() || len(c.gaps) == 0 {
-		return false
-	}
-	i, _ := slices.BinarySearchFunc(c.gaps, left.to, func(gap plotInterval, boundary time.Time) int {
-		return gap.to.Compare(boundary)
-	})
-	return i < len(c.gaps) && c.gaps[i].from.Before(left.to)
 }

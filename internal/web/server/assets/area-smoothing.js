@@ -116,7 +116,10 @@
     }
   }
 
-  const sharedCut = frame => frame.breakBefore || frame.samples.some(sample => sample.breakBefore);
+  // Isolate a reset on both sides so a continuing peer cannot support an
+  // estimate at the reset itself. Ordinary membership gaps still share.
+  const sharedCut = (frame, previous) => frame.rateReset || previous?.rateReset ||
+    frame.breakBefore || frame.samples.some(sample => sample.breakBefore);
 
   // Each positive observation covers a contiguous range of target times.
   // Walk each key's union of ranges once, retaining real samples (even
@@ -131,7 +134,7 @@
       while (i < frames.length) {
         const frame = frames[i];
         if (!frame.samples.some(sample => sample.value > 0)) break;
-        if (run.length && sharedCut(frame)) break;
+        if (run.length && sharedCut(frame, frames[i - 1])) break;
         const keys = new Set(frame.samples.map(sample => sample.category.key));
         run.push({index: i++, time: frame.time, samples: frame.samples, keys,
           weight: 1, sum: 0, result: {weight: 0, sum: 0}});
@@ -192,11 +195,11 @@
       // Skipping an entire frame ends every run. A single measured zero
       // still participates whenever another layer is positive.
       if (!frame.samples.some(sample => sample.value > 0)) continue;
-      const cut = weights ? sharedCut(frame) : frame.breakBefore;
+      const cut = weights ? sharedCut(frame, frames[i - 1]) : frame.breakBefore;
       for (const sample of frame.samples) {
         const key = sample.category.key;
         let run = byKey.get(key);
-        if (!run || cut || sample.breakBefore || run.at(-1).index !== i - 1) {
+        if (!run || cut || sample.breakBefore || (!weights && sample.gapBefore) || run.at(-1).index !== i - 1) {
           if (run) finish(run);
           run = [];
           byKey.set(key, run);

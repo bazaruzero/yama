@@ -253,7 +253,7 @@
 
   function inspectionValue(hit, rate) {
     const {value, smoothed} = hit.dataset;
-    const base = rate ? window.YamaPlot.formatTwoDecimals(Number(value)) + "/s" : value ?? "—";
+    const base = value === undefined ? "—" : rate ? window.YamaPlot.formatTwoDecimals(Number(value)) + "/s" : value;
     return smoothed === undefined ? base : base + " (" + smoothed + ")";
   }
 
@@ -1121,13 +1121,14 @@
 
     const filter = readDynamicFilter(panel, viewQueryFields());
     const root = window.YamaStacked.render({family, panel: name, snapshots: snapshot.snapshots, stackOrder: snapshot.stackOrder,
-      colors: snapshot.colors, from, to,
+      colors: snapshot.colors, rates: snapshot.rates, from, to,
       visible: key => dynamicVisible(filter, key), parseInstant: epochNanos,
       compact: compactMode(readViewURL(), name), columns: panel.hasAttribute("data-column-chart"),
       familyLines: panel.hasAttribute("data-family-lines"), sparse: panel.hasAttribute("data-os"),
       updatedAt: snapshot.updatedAt, thresholds: snapshot.thresholds, unitScale: snapshot.unitScale});
     if (!root) return false;
-    if (filter && !root.querySelector('.legend button[aria-pressed="true"]')) addDynamicShowAll(root);
+    // A selected key with only a baseline has a button but no statistics.
+    if (filter && !root.querySelector('.legend button[aria-pressed="true"] .legend-min')) addDynamicShowAll(root);
     // Later zoom, Reset and filter edits still use this response's original coverage.
     snapshot.viewFrom = from;
     snapshot.viewTo = to;
