@@ -508,3 +508,11 @@ The guides SHALL explain paired outputs, exact state rules, the difference betwe
 #### Scenario: Inspect last-known state
 - **WHEN** a DBA reads the example
 - **THEN** the observed state has an explicit timestamp and does not claim to explain the entire selection
+
+### Requirement: Bounded database collection guide
+
+The operator guides SHALL document minimum versions, migration, candidate order, full totals, separate privilege checks, aligned reset membership, range interpretation and unchanged history budgets. Provide an executable bounded example.
+
+#### Scenario: Large installation
+- **WHEN** a DBA adapts the example to a 257th database
+- **THEN** the guide shows how to select, count and check coverage in one job

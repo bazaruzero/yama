@@ -203,6 +203,7 @@ func SafeLogName(name string) bool {
 // Delta displays the increase over each observed interval.
 // ResetFamily names an optional gauge reporting per-key reset times.
 // StatusMetric names the text history paired with a PostgreSQL family.
+// OmittedMetric names the gauge counting members excluded from each snapshot.
 // IdentityKeys separates structured family keys from their display labels.
 // SumMembers totals compatible member changes before display reduction.
 // AggregateOnly warns about unknown membership in stored counter totals.
@@ -232,6 +233,7 @@ type Graph struct {
 	Delta            bool              `yaml:"delta"`
 	ResetFamily      string            `yaml:"reset_family,omitempty"`
 	StatusMetric     string            `yaml:"status_metric,omitempty"`
+	OmittedMetric    string            `yaml:"omitted_metric,omitempty"`
 	IdentityKeys     bool              `yaml:"identity_keys,omitempty"`
 	SumMembers       bool              `yaml:"sum_members,omitempty"`
 	AggregateOnly    bool              `yaml:"aggregate_only,omitempty"`
@@ -308,6 +310,7 @@ type graphDefinition struct {
 	Delta            yaml.Node `yaml:"delta"`
 	ResetFamily      yaml.Node `yaml:"reset_family"`
 	StatusMetric     yaml.Node `yaml:"status_metric"`
+	OmittedMetric    yaml.Node `yaml:"omitted_metric"`
 	IdentityKeys     yaml.Node `yaml:"identity_keys"`
 	SumMembers       yaml.Node `yaml:"sum_members"`
 	AggregateOnly    yaml.Node `yaml:"aggregate_only"`
@@ -361,7 +364,10 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 			err = definition.loadDerived(&graph)
 		}
 		if err == nil && definition.StatusMetric.Kind != 0 {
-			err = graph.bindStatus(&definition.StatusMetric)
+			err = graph.bindFamilyReference(&definition.StatusMetric, "status_metric", &graph.StatusMetric)
+		}
+		if err == nil && definition.OmittedMetric.Kind != 0 {
+			err = graph.bindFamilyReference(&definition.OmittedMetric, "omitted_metric", &graph.OmittedMetric)
 		}
 		if err == nil && graph.OS {
 			err = graph.validateOS()
@@ -387,23 +393,23 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 	return &cfg, nil
 }
 
-func (g *Graph) bindStatus(node *yaml.Node) error {
+func (g *Graph) bindFamilyReference(node *yaml.Node, field string, target *string) error {
 	if g.OS || g.Table || g.Family == "" {
-		return fmt.Errorf("status_metric requires a PostgreSQL family chart")
+		return fmt.Errorf("%s requires a PostgreSQL family chart", field)
 	}
 	name, ok := graphString(node)
 	if !ok || strings.TrimSpace(name) == "" {
-		return fmt.Errorf("status_metric must be a nonempty string")
+		return fmt.Errorf("%s must be a nonempty string", field)
 	}
-	if name == g.Family || name == g.ResetFamily || g.Derived != nil && name == g.Derived.Denominator {
-		return fmt.Errorf("status_metric must differ from the chart's family inputs")
+	if name == g.Family || name == g.ResetFamily || name == g.StatusMetric || g.Derived != nil && name == g.Derived.Denominator {
+		return fmt.Errorf("%s must differ from the chart's other family inputs", field)
 	}
 	for _, threshold := range g.Thresholds {
 		if name == threshold.Metric {
-			return fmt.Errorf("status_metric must differ from threshold metrics")
+			return fmt.Errorf("%s must differ from threshold metrics", field)
 		}
 	}
-	g.StatusMetric = name
+	*target = name
 	return nil
 }
 
@@ -456,7 +462,8 @@ func (d graphDefinition) graph() (Graph, error) {
 			name string
 			node *yaml.Node
 		}{
-			{"status_metric", &d.StatusMetric}, {"family", &d.Family}, {"chart", &d.Chart}, {"column_chart", &d.ColumnChart},
+			{"status_metric", &d.StatusMetric}, {"omitted_metric", &d.OmittedMetric},
+			{"family", &d.Family}, {"chart", &d.Chart}, {"column_chart", &d.ColumnChart},
 			{"rate", &d.Rate}, {"delta", &d.Delta}, {"reset_family", &d.ResetFamily}, {"unit", &d.Unit},
 			{"identity_keys", &d.IdentityKeys}, {"sum_members", &d.SumMembers}, {"aggregate_only", &d.AggregateOnly},
 			{"transparency", &d.Transparency}, {"thresholds", &d.Thresholds},

@@ -122,6 +122,60 @@ func TestGroupAvailabilityBinding(t *testing.T) {
 	requireStartupError(t, err, path, "standalone", "status_metric")
 }
 
+func TestGroupOmissionBinding(t *testing.T) {
+	const gauge = "{name: skipped, type: gauge, changes_only: true}"
+	const family = "{name: sizes, type: dynamic, value_type: gauge, "
+	const paired = "member_limit: 256, omitted_metric: skipped}"
+	for _, tc := range []struct{ name, outputs, field string }{
+		{"later sibling", family + paired + ", " + gauge, ""},
+		{"smallest limit", gauge + ", " + family + "member_limit: 1, omitted_metric: skipped}", ""},
+		{"shared", family + paired + ", " + gauge + ", {name: hits, type: dynamic, value_type: counter, " + paired, ""},
+		{"missing count", family + "member_limit: 1}", "omitted_metric"},
+		{"missing limit", family + "omitted_metric: skipped}, " + gauge, "member_limit"},
+		{"wrong scope", "{name: size, type: gauge, " + paired + ", " + gauge, "member_limit"},
+		{"outside group", family + "member_limit: 1, omitted_metric: other}", "omitted_metric"},
+		{"not gauge", family + paired + ", {name: skipped, type: counter, changes_only: true}", "omitted_metric"},
+		{"not sparse", family + paired + ", {name: skipped, type: gauge}", "omitted_metric"},
+		{"different limits", family + paired + ", " + gauge + ", {name: hits, type: dynamic, value_type: counter, member_limit: 1, omitted_metric: skipped}", "member_limit"},
+		{"null reference", family + "member_limit: 1, omitted_metric: null}", "omitted_metric"},
+		{"non-string", family + "member_limit: 1, omitted_metric: 1}, {name: '1', type: gauge, changes_only: true}", "omitted_metric"},
+		{"blank", family + "member_limit: 1, omitted_metric: '   '}", "omitted_metric"},
+		{"private alias", family + "member_limit: 1, omitted_metric: *sql}", "omitted_metric"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, enabled := range []bool{true, false} {
+				path := writeTemp(t, fmt.Sprintf(`metrics:
+  - {name: other, type: gauge, query: SELECT 1, changes_only: true}
+  - {name: shared, enabled: %t, type: group, query: &sql private_sql, outputs: [%s]}
+`, enabled, tc.outputs))
+				_, err := LoadMetrics(path)
+				if tc.field == "" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				requireStartupError(t, err, path, "shared", tc.field)
+				if strings.Contains(err.Error(), "private_sql") {
+					t.Errorf("exposed SQL: %v", err)
+				}
+			}
+		})
+	}
+	for _, limit := range []string{"null", "-1", "0", "257", "'1'", "1.0", "[2]", "true"} {
+		t.Run(limit, func(t *testing.T) {
+			path := writeTemp(t, "metrics: [{name: shared, enabled: false, type: group, query: SELECT 1, outputs: ["+gauge+", "+family+"member_limit: "+limit+", omitted_metric: skipped}]}]")
+			_, err := LoadMetrics(path)
+			requireStartupError(t, err, path, "shared", "member_limit")
+		})
+	}
+	for _, field := range []string{"member_limit", "omitted_metric"} {
+		path := writeTemp(t, "metrics: [{name: standalone, type: dynamic, enabled: false, query: SELECT 1, key_column: k, value_column: v, value_type: gauge, "+field+": null}]")
+		_, err := LoadMetrics(path)
+		requireStartupError(t, err, path, "standalone", field)
+	}
+}
+
 func TestGroupConfigRejectsInvalidDefinitions(t *testing.T) {
 	const valid = "outputs: [{name: a, type: gauge}]"
 	for _, tc := range []struct{ name, fields, want string }{

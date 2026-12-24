@@ -1,5 +1,5 @@
 # Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
-# Requires yama 0.18.0+, or 0.25.0+ for the two status_metric groups.
+# Requires yama 0.18.0+, or 0.26.0+ for groups with member_limit.
 # Remove the first "# " from every line of an
 # optional list item, including nested ranges, SQL and outputs.
 # For optional chart metrics, also enable the matching panels in graphs.yaml.
@@ -102,8 +102,8 @@ metrics:
   #         FROM pg_stat_database
   #         WHERE datname = current_database()
 
-  # Optional Database XID Age chart. Add the freeze gauge to your existing
-  # age group if available. Keep settings out of the database keys.
+  # Optional Database XID Age chart (yama 0.26.0+). Keep settings out of
+  # the database keys. Match the SQL cutoff to member_limit in each group.
   # - name: pg_database
   #   type: group
   #   interval: 1m
@@ -111,19 +111,27 @@ metrics:
   #   pg_version:
   #     - min: 12
   #       query: |
-  #         SELECT jsonb_object_agg(pg_catalog.quote_ident(d.datname), pg_catalog.age(d.datfrozenxid))
-  #                    AS xid_age_by_database,
+  #         WITH ranked AS (
+  #           SELECT d.datname, d.datfrozenxid, row_number() OVER (ORDER BY d.oid) <= 256 AS selected
+  #           FROM pg_catalog.pg_database AS d
+  #           WHERE d.datconnlimit <> -2
+  #         )
+  #         SELECT COALESCE(jsonb_object_agg(pg_catalog.quote_ident(datname), pg_catalog.age(datfrozenxid))
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS xid_age_by_database,
+  #                count(*) FILTER (WHERE NOT selected) AS age_omitted,
   #                pg_catalog.current_setting('autovacuum_freeze_max_age')::bigint
   #                    AS autovacuum_freeze_max_age
-  #         FROM pg_catalog.pg_database AS d
-  #         WHERE d.datconnlimit <> -2
+  #         FROM ranked
   #   outputs:
   #     - name: xid_age_by_database
   #       type: dynamic
   #       value_type: gauge
+  #       member_limit: 256
+  #       omitted_metric: age_omitted
   #     - name: autovacuum_freeze_max_age
   #       type: gauge
   #       changes_only: true
+  #     - {name: age_omitted, type: gauge, changes_only: true}
 
   # PostgreSQL 14+ applies a minimum of 105% of the freeze limit.
   # - name: effective_vacuum_failsafe_age
@@ -145,9 +153,9 @@ metrics:
   #     - min: 12
   #       query: SELECT sum(deadlocks) FROM pg_catalog.pg_stat_database
 
-  # Optional database sizes in decimal MB (yama 0.25.0+, PostgreSQL 12+).
-  # Keep expensive size reads separate. Call the size function only for
-  # databases the monitoring role may inspect and report omitted databases.
+  # Optional database sizes in decimal MB (yama 0.26.0+, PostgreSQL 12+).
+  # Measure only selected readable databases. Report privilege exclusions
+  # separately from omissions due to the selection limit.
   # - name: pg_database_size
   #   type: group
   #   interval: 5m
@@ -161,13 +169,18 @@ metrics:
   #                   OR pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')) AS readable
   #           FROM pg_catalog.pg_database AS d
   #           WHERE NOT d.datistemplate AND d.datconnlimit <> -2
-  #         ), sizes AS MATERIALIZED (
-  #           SELECT database_name, readable,
-  #                  CASE WHEN readable THEN pg_catalog.pg_database_size(oid) END AS bytes
+  #         ), ranked AS (
+  #           SELECT database_name, readable, oid,
+  #                  readable AND count(*) FILTER (WHERE readable) OVER (ORDER BY oid) <= 256 AS selected
   #           FROM eligible
+  #         ), sizes AS MATERIALIZED (
+  #           SELECT database_name, readable, selected,
+  #                  CASE WHEN selected THEN pg_catalog.pg_database_size(oid) END AS bytes
+  #           FROM ranked
   #         )
   #         SELECT COALESCE(jsonb_object_agg(database_name, bytes / 1000000.0)
   #                  FILTER (WHERE bytes IS NOT NULL), '{}'::jsonb) AS database_size_mb,
+  #                count(*) FILTER (WHERE readable AND NOT selected) AS size_omitted,
   #                CASE WHEN count(*) = 0 THEN 'empty'
   #                     WHEN NOT bool_or(readable) THEN 'insufficient_privileges'
   #                     WHEN count(bytes) = 0 THEN 'unavailable'
@@ -176,11 +189,19 @@ metrics:
   #                END AS database_size_status
   #         FROM sizes
   #   outputs:
-  #     - {name: database_size_mb, type: dynamic, value_type: gauge, status_metric: database_size_status}
+  #     - name: database_size_mb
+  #       type: dynamic
+  #       value_type: gauge
+  #       status_metric: database_size_status
+  #       member_limit: 256
+  #       omitted_metric: size_omitted
+  #     - {name: size_omitted, type: gauge, changes_only: true}
   #     - {name: database_size_status, type: text, changes_only: true}
 
   # Optional group for transactions, deadlocks, cache hits, temporary I/O
-  # and checksums (yama 0.25.0+). Use one key for counters and reset times.
+  # and checksums (yama 0.26.0+). Use one key for counters and reset times.
+  # Keep totals over all connectable databases. Checksums cover every
+  # non-null reading, including nonconnectable databases and shared objects.
   # This query has no generation value. Database OIDs can eventually be reused.
   # If you already collect these families, update the existing group instead.
   # Keep every counter sample. The reset gauge stores changes in Unix seconds.
@@ -189,58 +210,80 @@ metrics:
   #   pg_version:
   #     - min: 12
   #       query: |
-  #         WITH stats AS (
-  #           SELECT 'v1:' || s.datid::text || '::' || s.datname::text AS member_key,
+  #         WITH candidates AS (
+  #           SELECT 'v1:' || s.datid::text || '::' || COALESCE(s.datname::text, 'Shared objects') AS member_key,
+  #                  s.datid, d.datallowconn IS TRUE AS eligible,
   #                  s.xact_commit, s.xact_rollback, s.deadlocks, s.stats_reset,
-  #                  s.blks_hit, s.blks_read, s.temp_bytes, s.checksum_failures
+  #                  s.blks_hit, s.blks_read, s.temp_bytes,
+  #                  CASE WHEN pg_catalog.current_setting('data_checksums') = 'on'
+  #                       THEN s.checksum_failures END AS failures
   #           FROM pg_catalog.pg_stat_database AS s
-  #           JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
-  #           WHERE d.datallowconn
+  #           LEFT JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
+  #         ), stats AS (
+  #           SELECT *,
+  #                  eligible AND count(*) FILTER (WHERE eligible) OVER (ORDER BY datid) <= 256 AS selected,
+  #                  failures IS NOT NULL AND count(failures) OVER (ORDER BY datid) <= 256 AS checked
+  #           FROM candidates
   #         )
-  #         SELECT COALESCE(jsonb_object_agg(member_key, xact_commit + xact_rollback),
-  #                         '{}'::jsonb) AS transactions_by_database,
-  #                COALESCE(jsonb_object_agg(member_key, deadlocks),
-  #                         '{}'::jsonb) AS deadlocks_by_database,
-  #                COALESCE(jsonb_object_agg(member_key, blks_hit),
-  #                         '{}'::jsonb) AS hits_by_database,
-  #                COALESCE(jsonb_object_agg(member_key, blks_read),
-  #                         '{}'::jsonb) AS reads_by_database,
-  #                COALESCE(jsonb_object_agg(member_key, temp_bytes),
-  #                         '{}'::jsonb) AS temp_bytes_by_database,
-  #                COALESCE(jsonb_object_agg(member_key, checksum_failures)
-  #                  FILTER (WHERE checksum_failures IS NOT NULL
-  #                          AND pg_catalog.current_setting('data_checksums') = 'on'),
-  #                  '{}'::jsonb) AS checksum_failures,
+  #         SELECT COALESCE(sum(xact_commit + xact_rollback) FILTER (WHERE eligible), 0) AS transactions_total,
+  #                count(*) FILTER (WHERE eligible AND NOT selected) AS stats_omitted,
+  #                COALESCE(jsonb_object_agg(member_key, xact_commit + xact_rollback)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS transactions_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, deadlocks)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS deadlocks_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, blks_hit)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS hits_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, blks_read)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS reads_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, temp_bytes)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS temp_bytes_by_database,
+  #                count(*) FILTER (WHERE failures IS NOT NULL AND NOT checked) AS checksum_omitted,
+  #                COALESCE(jsonb_object_agg(member_key, failures)
+  #                  FILTER (WHERE checked), '{}'::jsonb) AS checksum_failures,
   #                CASE WHEN pg_catalog.current_setting('data_checksums') = 'off'
   #                          THEN 'checksums_disabled'
+  #                     WHEN count(failures) > 0 THEN 'ok'
   #                     WHEN count(*) = 0 THEN 'empty'
-  #                     WHEN pg_catalog.current_setting('data_checksums') = 'on'
-  #                          AND count(checksum_failures) > 0 THEN 'ok'
   #                     ELSE 'unavailable'
   #                END AS checksum_status,
   #                COALESCE(jsonb_object_agg(member_key, extract(epoch FROM stats_reset))
-  #                  FILTER (WHERE stats_reset IS NOT NULL), '{}'::jsonb) AS database_stats_reset
+  #                  FILTER (WHERE selected AND stats_reset IS NOT NULL), '{}'::jsonb) AS database_stats_reset
   #         FROM stats
   #   outputs:
+  #     - {name: transactions_total, type: counter}
+  #     - {name: stats_omitted, type: gauge, changes_only: true}
+  #     - {name: checksum_omitted, type: gauge, changes_only: true}
   #     - name: transactions_by_database
   #       type: dynamic
   #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
   #     - name: deadlocks_by_database
   #       type: dynamic
   #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
   #     - name: hits_by_database
   #       type: dynamic
   #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
   #     - name: reads_by_database
   #       type: dynamic
   #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
   #     - name: temp_bytes_by_database
   #       type: dynamic
   #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
   #     - name: checksum_failures
   #       type: dynamic
   #       value_type: counter
   #       status_metric: checksum_status
+  #       member_limit: 256
+  #       omitted_metric: checksum_omitted
   #     - name: checksum_status
   #       type: text
   #       changes_only: true

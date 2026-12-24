@@ -217,6 +217,7 @@ type panelView struct {
 	SelfNote                string
 	Message                 string
 	FamilyStatus, StatusAt  string
+	FamilyOmissions         string
 	ShowAllDynamicSeries    bool
 	filter                  dynamicFilter
 	selected                timeRange
@@ -560,7 +561,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		}
 	}
 
-	if conflict := s.fetchThresholds(ctx, window, g, sourceID); conflict != nil {
+	if conflict := s.fetchThresholds(ctx, window, g, sourceID, &agent.GaugeBudget{}); conflict != nil {
 		cancel(conflict)
 		return view
 	}

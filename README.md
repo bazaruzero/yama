@@ -132,6 +132,12 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With `yama` and `yama-web` 0.26.0 or later, [bound large families in SQL](docs/metrics.md#bound-large-families).
+For 257 eligible databases, the example keeps the first 256 by OID,
+counts one omission and records transactions across all 257. Open
+**Transaction Rate by Database** to check the [peak omissions per snapshot](docs/charts.md#read-family-omissions)
+in the selected period.
+
 With `yama` and `yama-web` 0.25.0 or later, [pair a family with a status metric](docs/metrics.md#family-availability).
 The **Checksum Failures** example distinguishes zero failures from disabled
 checksums. **Database Size** keeps readable databases visible and flags

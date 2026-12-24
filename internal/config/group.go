@@ -10,12 +10,14 @@ import (
 
 // MetricOutput describes a named result column of a group query.
 type MetricOutput struct {
-	Name         string                `yaml:"name"`
-	Type         MetricType            `yaml:"type"`
-	ChangesOnly  bool                  `yaml:"changes_only"`
-	Columns      map[string]MetricType `yaml:"columns"`
-	ValueType    dynamic.ValueType     `yaml:"value_type"`
-	StatusMetric string                `yaml:"status_metric"`
+	Name          string                `yaml:"name"`
+	Type          MetricType            `yaml:"type"`
+	ChangesOnly   bool                  `yaml:"changes_only"`
+	Columns       map[string]MetricType `yaml:"columns"`
+	ValueType     dynamic.ValueType     `yaml:"value_type"`
+	StatusMetric  string                `yaml:"status_metric"`
+	MemberLimit   int                   `yaml:"member_limit,omitempty"`
+	OmittedMetric string                `yaml:"omitted_metric,omitempty"`
 }
 
 func (m *Metric) readOutputs(node *yaml.Node) error {
@@ -25,40 +27,64 @@ func (m *Metric) readOutputs(node *yaml.Node) error {
 	}
 	m.Outputs = make([]MetricOutput, len(node.Content))
 	text := make(map[string]bool)
+	limits := make(map[string]int) // Zero until a family binds the gauge.
 	for i, entry := range node.Content {
 		if err := m.Outputs[i].read(entry, fmt.Sprintf("outputs[%d]", i)); err != nil {
 			return err
 		}
 		if out := m.Outputs[i]; out.Type == MetricTypeText {
 			text[out.Name] = true
+		} else if out.Type == MetricTypeGauge && out.ChangesOnly {
+			limits[out.Name] = 0
 		}
 	}
-	// Allow either declaration order. Each companion describes one family.
+	// Allow either declaration order. Only the count can be shared.
 	for i, out := range m.Outputs {
-		if out.StatusMetric == "" {
-			continue
+		if out.StatusMetric != "" {
+			if out.Type != MetricTypeDynamic || !text[out.StatusMetric] {
+				return fmt.Errorf("outputs[%d].status_metric requires a dynamic output and a unique sibling text output", i)
+			}
+			delete(text, out.StatusMetric)
 		}
-		if out.Type != MetricTypeDynamic || !text[out.StatusMetric] {
-			return fmt.Errorf("outputs[%d].status_metric requires a dynamic output and a unique sibling text output", i)
+		if out.OmittedMetric != "" {
+			limit, ok := limits[out.OmittedMetric]
+			if !ok {
+				return fmt.Errorf("outputs[%d].omitted_metric requires a sibling gauge with changes_only enabled", i)
+			}
+			if limit != 0 && limit != out.MemberLimit {
+				return fmt.Errorf("outputs[%d].member_limit must match other outputs sharing omitted_metric", i)
+			}
+			limits[out.OmittedMetric] = out.MemberLimit
 		}
-		delete(text, out.StatusMetric)
 	}
 	return nil
 }
 
 func (out *MetricOutput) read(node *yaml.Node, path string) error {
 	var kind string
-	fields := logFields{
-		"name":         logString(&out.Name),
-		"type":         logString(&kind),
-		"changes_only": logBool(&out.ChangesOnly),
-		"columns":      out.readColumns,
-		"status_metric": func(node *yaml.Node, field string) error {
+	reference := func(target *string) func(*yaml.Node, string) error {
+		return func(node *yaml.Node, field string) error {
 			value, _ := yamlString(node)
 			if strings.TrimSpace(value) == "" {
 				return fmt.Errorf("%s must be a nonblank string", field)
 			}
-			out.StatusMetric = value
+			*target = value
+			return nil
+		}
+	}
+	fields := logFields{
+		"name":           logString(&out.Name),
+		"type":           logString(&kind),
+		"changes_only":   logBool(&out.ChangesOnly),
+		"columns":        out.readColumns,
+		"status_metric":  reference(&out.StatusMetric),
+		"omitted_metric": reference(&out.OmittedMetric),
+		"member_limit": func(node *yaml.Node, field string) error {
+			node = resolveYAMLAlias(node)
+			if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!int" || node.Decode(&out.MemberLimit) != nil ||
+				out.MemberLimit < 1 || out.MemberLimit > dynamic.MaxRows {
+				return fmt.Errorf("%s must be an integer from 1 to %d", field, dynamic.MaxRows)
+			}
 			return nil
 		},
 		"value_type": func(node *yaml.Node, field string) error {
@@ -87,6 +113,9 @@ func (out *MetricOutput) read(node *yaml.Node, path string) error {
 	}
 	if (out.Type == MetricTypeDynamic) != (out.ValueType != "") {
 		return fmt.Errorf("%s.value_type is required for dynamic outputs only", path)
+	}
+	if (out.MemberLimit != 0 || out.OmittedMetric != "") && (out.Type != MetricTypeDynamic || out.MemberLimit == 0 || out.OmittedMetric == "") {
+		return fmt.Errorf("%s.member_limit and omitted_metric must be paired on a dynamic output", path)
 	}
 	return nil
 }

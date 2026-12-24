@@ -121,6 +121,88 @@ func TestGroupAvailabilityEvidence(t *testing.T) {
 	}
 }
 
+func TestGroupOmissionSelection(t *testing.T) {
+	outputs := []config.MetricOutput{
+		{Name: "hits", Type: "dynamic", ValueType: "counter", MemberLimit: 256, OmittedMetric: "skipped"},
+		{Name: "total", Type: "counter"},
+		{Name: "skipped", Type: "gauge", ChangesOnly: true},
+		{Name: "resets", Type: "dynamic", ValueType: "gauge"},
+	}
+	keys := make([]string, 257)
+	for i := range keys {
+		keys[i] = fmt.Sprintf(`"db%d":1`, i+1)
+	}
+	rows := func(members int) *dynamicResult {
+		return &dynamicResult{
+			fields: []pgconn.FieldDescription{
+				dynamicField("skipped", pgtype.Int8OID), dynamicField("hits", pgtype.JSONBOID),
+				dynamicField("resets", pgtype.JSONBOID), dynamicField("total", pgtype.Int8OID),
+			},
+			data: [][]any{{"1", "{" + strings.Join(keys[:members], ",") + "}", `{"db2":3}`, "257"}},
+		}
+	}
+	got, err := readGroupRows(rows(256), outputs)
+	if err != nil || len(got["hits"].Values) != 256 || got["hits"].Values["db256"] != 1 || got["skipped"].Number != 1 ||
+		got["total"].Number != 257 || len(got["resets"].Values) != 1 {
+		t.Errorf("lost bounded selection, sparse resets or full total: %v", err)
+	}
+	requireInvalidGroup(t, rows(257), outputs, "256")
+	canceled := rows(256)
+	canceled.terminal = context.Canceled
+	if got, err := readGroupRows(canceled, outputs); got != nil || !errors.Is(err, context.Canceled) || !canceled.closed {
+		t.Errorf("canceled group returned %d values, error %v, closed %t", len(got), err, canceled.closed)
+	}
+}
+
+func TestGroupOmissionValidation(t *testing.T) {
+	outputs := []config.MetricOutput{
+		{Name: "hits", Type: "dynamic", ValueType: "counter", MemberLimit: 1, OmittedMetric: "skipped"},
+		{Name: "skipped", Type: "gauge", ChangesOnly: true},
+		{Name: "reads", Type: "dynamic", ValueType: "counter", MemberLimit: 1, OmittedMetric: "skipped"},
+		{Name: "total", Type: "counter"},
+	}
+	const hits, reads = `{"private_db":1}`, `{"private_db":0}`
+	for _, tc := range []struct {
+		name                      string
+		oid                       uint32
+		count, hits, reads, total any
+		want                      float64
+		cause                     string
+	}{
+		{"smallint", pgtype.Int2OID, "1", hits, reads, "42", 1, ""},
+		{"integer", pgtype.Int4OID, "0", "{}", "{}", "0", 0, ""},
+		{"bigint", pgtype.Int8OID, "9007199254740991", hits, reads, "42", 9007199254740991, ""},
+		{"large", pgtype.Int8OID, "9007199254740992", hits, reads, "42", 0, "omission"},
+		{"negative", pgtype.Int8OID, "-1", hits, reads, "42", 0, "omission"},
+		{"float", pgtype.Float8OID, "1", hits, reads, "42", 0, "integer"},
+		{"rounded numeric", pgtype.NumericOID, "1.00000000000000001", hits, reads, "42", 0, "integer"},
+		{"null", pgtype.Int8OID, nil, hits, reads, "42", 0, "NULL"},
+		{"unfilled", pgtype.Int8OID, "1", "{}", "{}", "42", 0, "selection"},
+		{"oversize", pgtype.Int8OID, "0", `{"a":1,"b":2}`, reads, "42", 0, "selection"},
+		{"different keys", pgtype.Int8OID, "1", hits, `{"private_other":0}`, "42", 0, "keys"},
+		{"different sizes", pgtype.Int8OID, "0", "{}", reads, "42", 0, "keys"},
+		{"invalid peer", pgtype.Int8OID, "1", hits, reads, nil, 0, "NULL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := &dynamicResult{
+				fields: []pgconn.FieldDescription{
+					dynamicField("skipped", tc.oid), dynamicField("reads", pgtype.JSONBOID),
+					dynamicField("hits", pgtype.JSONBOID), dynamicField("total", pgtype.Int8OID),
+				},
+				data: [][]any{{tc.count, tc.reads, tc.hits, tc.total}},
+			}
+			if tc.cause != "" {
+				requireInvalidGroup(t, rows, outputs, tc.cause)
+				return
+			}
+			got, err := readGroupRows(rows, outputs)
+			if err != nil || len(got) != 4 || got["skipped"].Number != tc.want {
+				t.Errorf("got %v, error %v", got, err)
+			}
+		})
+	}
+}
+
 func TestGroupRowsPreserveReplacementCharacter(t *testing.T) {
 	outputs := []config.MetricOutput{
 		{Name: "waits", Type: "dynamic", ValueType: "gauge"},

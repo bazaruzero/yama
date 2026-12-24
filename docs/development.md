@@ -130,6 +130,7 @@ node --test internal/web/server/testdata/counter_delta.cjs
 node --test internal/web/server/testdata/counter_identity.cjs
 node --test internal/web/server/testdata/derived_metrics.cjs
 node --test internal/web/server/testdata/metric_availability.cjs
+node --test internal/web/server/testdata/family_omissions.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
 node --test internal/web/server/testdata/dense_column_opacity.cjs
 node --test internal/web/server/testdata/graph_thresholds.cjs
@@ -143,6 +144,23 @@ to use Playwright from another location, or `CHROME_PATH` to use an installed
 Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
+
+For [bounded families](metrics.md#bound-large-families), run
+`go test ./internal/config ./internal/postgres ./internal/web/... -run Omission`
+and `go test . -run TestGroupedTemplates`. The browser test checks zoom,
+**Reset**, refresh, partial privileges and failed reads in both views.
+On a designated PostgreSQL 12+ fixture, substitute synthetic catalog rows
+in a copy of the example SQL and run as the monitoring role.
+
+1. Give 257 databases one transaction each. Check for the first 256
+   OIDs, a full total of 257 and `stats_omitted = 1`. Return reset keys
+   only for selected databases with known times.
+2. With checksums enabled, supply 257 non-NULL checksum readings. Set
+   `datallowconn` to false for the second database. Check for
+   `stats_omitted = 0` and `checksum_omitted = 1`. Include a shared
+   objects reading when testing the independent checksum order.
+3. Limit size access to a subset. Confirm that only readable databases
+   compete for the 256 slots, and that permission loss has its own status.
 
 For [family status](metrics.md#family-availability), run
 `go test ./internal/config ./internal/postgres ./internal/web/... -run Availability`,

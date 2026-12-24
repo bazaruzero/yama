@@ -82,6 +82,31 @@ An empty plot can still show a [version, role or poll decision](metrics.md#selec
 unreadable. A gap alone cannot establish a reason. To inspect the changes,
 add the text metric to a [metric table](graphs.md#metric-tables).
 
+## Read family omissions
+
+On a [bounded family chart](graphs.md#family-omissions), **Peak omissions
+per snapshot** shows the largest number of eligible members the query
+excluded at any one observation in the selected range. For example, if
+the opening count is 1 and changes to 0 at 12:05, the peak is 1. Zoom
+to a period starting at 12:05 and the peak is 0 if it stays there.
+Repeated polls with one omission still give a peak of 1.
+
+- **Opening count unknown** means the first available count came after
+  the range began. The peak covers only the recorded part. Even a
+  recorded zero leaves the opening period unverified.
+- **Omissions unknown** means no usable count was available. Check the
+  gauge name and [history logs](logging.md#diagnose-an-agent-request).
+  Try a shorter range if the gauge exhausted its page budget.
+- **Peak omissions per snapshot · 0** means the query reported no
+  exclusions due to its selection limit. Check [family status](#read-family-status)
+  for limited privileges, failed polls or disabled features. A count can
+  predate the plot when the agent only stores changes.
+
+Hiding a series leaves the count unchanged. Rates, percentages and
+[member totals](#read-a-member-total) still use only observed members.
+Their tooltip can report partial coverage for other reasons such as resets.
+Zoom, **Reset** and refresh read the count again in both views.
+
 ## Inspect metric history
 
 To investigate a failover, find the [Server State table](graphs.md#metric-tables)
@@ -496,7 +521,8 @@ categories wait until you open them.
 Each chart reuses complete original readings from the verified source when
 available. A local redraw keeps the last successful fetch time. A chart
 with only interval summaries or incomplete coverage requests the exact period.
-Charts with sampled thresholds, [family status](#read-family-status) or [derived values](#read-derived-values)
+Charts with sampled thresholds, [family status](#read-family-status),
+[omission counts](#read-family-omissions) or [derived values](#read-derived-values)
 fetch the required inputs together for each selection, zoom and **Reset**,
 including in a separate tab.
 As you narrow the window, each chart shows original values and timestamps

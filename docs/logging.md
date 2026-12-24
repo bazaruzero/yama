@@ -118,6 +118,13 @@ whole job. A verified connection outage still covers the source. In
 [dashboard logs](#diagnose-an-agent-request), look for the series or
 family that the panel requested.
 
+For a [bounded family](metrics.md#bound-large-families), a positive
+omission count is a successful result when the selection is full.
+For `collection_failed`, check the count's integer type and range, the
+declared limit and the keys of outputs sharing a count. An invalid
+selection leaves all measurements unchanged. Counts and row values
+stay out of the logs.
+
 For a [family with a status metric](metrics.md#family-availability), a
 rejected group can still record a separate reason in its text history.
 Only a successful group resolves a collection failure. If a standalone
@@ -561,6 +568,13 @@ reading in a verified empty history is a success. A failed page discards
 the entire reference. A wrong type gives `invalid_response`. The local
 page budget appears as `range_limit` at DEBUG and leaves incidents unchanged.
 The chart can still display the observations and other references.
+
+An [omission count](graphs.md#family-omissions) uses the same
+`operation=history` policy and shares the sampled threshold budget.
+An invalid count gives `invalid_response`. A missing opening count
+alone opens no incident. A failed page discards the entire count history
+for that request. Only a later complete read can confirm recovery. A
+verified source change invalidates the panel without opening an incident.
 
 For [OS panels](graphs.md#os-panels), `os_history` reads a
 chart, `os_info` reads the table and `os_info_history` reads a drawer page.

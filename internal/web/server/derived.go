@@ -46,7 +46,7 @@ func (s *Server) fetchDerivedSeries(ctx context.Context, cancelSource context.Ca
 		}
 		return view
 	}
-	if conflict := s.fetchThresholds(ctx, window, g, sourceID); conflict != nil {
+	if conflict := s.fetchThresholds(ctx, window, g, sourceID, &agent.GaugeBudget{}); conflict != nil {
 		cancelSource(conflict)
 		return view
 	}

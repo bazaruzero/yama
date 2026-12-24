@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/url"
 	"strings"
@@ -102,9 +103,10 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 
 	plot := chart.NewDynamicPlot(view.Graph.Family, filter.visible, window)
 	err := s.foldDynamicHistory(ctx, plot, sourceID, view.Graph, window.InputFrom(), window.To)
+	var budget agent.GaugeBudget
 	if err == nil && plot.HasSelectedReadings() {
 		// The plot uses this window's map only when rendering the verified data.
-		if conflict := s.fetchThresholds(ctx, window, view.Graph, sourceID); conflict != nil {
+		if conflict := s.fetchThresholds(ctx, window, view.Graph, sourceID, &budget); conflict != nil {
 			err = conflict
 		}
 	}
@@ -113,15 +115,19 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	var zoomErr error
 	if err == nil {
 		rendered = plot.RenderWithPalette(ctx, s.palettes[view.Graph.Name], sourceID)
-		// Local zoom cannot supply a new status cutoff. Reuse the full
-		// server fetch path for every range of a bound family.
-		if err = ctx.Err(); err == nil && view.Graph.StatusMetric == "" {
+		// Local zoom cannot verify a new status cutoff or omission range.
+		if err = ctx.Err(); err == nil && view.Graph.StatusMetric == "" && view.Graph.OmittedMetric == "" {
 			snapshot, zoomErr = plot.ZoomSnapshot(ctx, sourceID)
 			err = ctx.Err()
 		}
 	}
 	if err == nil && view.Graph.StatusMetric != "" {
 		if conflict := s.fetchFamilyStatus(ctx, &view, sourceID); conflict != nil {
+			err = conflict
+		}
+	}
+	if err == nil && view.Graph.OmittedMetric != "" {
+		if conflict := s.fetchFamilyOmissions(ctx, &view, sourceID, &budget); conflict != nil {
 			err = conflict
 		}
 	}
@@ -178,6 +184,32 @@ func (s *Server) fetchFamilyStatus(ctx context.Context, view *panelView, sourceI
 		}
 	}
 	finish(err)
+	conflict, _ := errors.AsType[*agent.SourceConflict](err)
+	return conflict
+}
+
+// The opening gauge is clipped to the lower bound by SourceOmissionHistory.
+// A later reading alone can only establish a peak for the recorded portion.
+func (s *Server) fetchFamilyOmissions(ctx context.Context, view *panelView, sourceID string, budget *agent.GaugeBudget) *agent.SourceConflict {
+	view.FamilyOmissions = "Omissions unknown"
+	if ctx.Err() != nil || budget.Exhausted() {
+		return nil
+	}
+	name := view.Graph.OmittedMetric
+	finish := s.observe(ctx, "history", view.Graph.Name, name)
+	points, err := s.client.SourceOmissionHistory(ctx, sourceID, name, view.from, view.to, budget)
+	var peak float64
+	for _, point := range points {
+		peak = max(peak, point.Value)
+	}
+	finish(err)
+	if err == nil && len(points) != 0 {
+		label := "Peak omissions per snapshot"
+		if points[0].Timestamp.After(view.from) {
+			label = "Opening count unknown · Peak recorded omissions per snapshot"
+		}
+		view.FamilyOmissions = fmt.Sprintf("%s · %.0f", label, peak)
+	}
 	conflict, _ := errors.AsType[*agent.SourceConflict](err)
 	return conflict
 }

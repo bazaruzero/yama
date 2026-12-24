@@ -395,7 +395,7 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
 }
 .categories .panel:not([data-table]) .panel-body { margin-inline: var(--plot-gutter); }
 .aggregate-notice { flex-basis: 100%; font-size: var(--font-detail); color: var(--muted); }
-.family-status { margin-block: var(--space-1); color: var(--muted); font-size: var(--font-detail); }
+.family-status, .family-omissions { margin-block: var(--space-1); color: var(--muted); font-size: var(--font-detail); }
 .panel-header {
   display: flex;
   align-items: center;

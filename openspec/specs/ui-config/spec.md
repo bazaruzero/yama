@@ -512,3 +512,11 @@ A PostgreSQL family graph MAY declare a nonempty `status_metric` string naming a
 #### Scenario: Missing name
 - **WHEN** a graph sets a blank status reference
 - **THEN** the dashboard rejects the graph with the affected option
+
+### Requirement: Coverage gauge on family graphs
+
+A PostgreSQL family chart MAY reference an omission gauge via omitted_metric. The loader SHALL reject invalid shapes, empty strings and conflicts with other graph inputs.
+
+#### Scenario: Ambiguous evidence
+- **WHEN** one name is used for both a status and omission count
+- **THEN** the graph is rejected offline

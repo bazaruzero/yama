@@ -159,6 +159,7 @@ func TestGroupedTemplates(t *testing.T) {
 	if !checkPanelSources(t, metrics, graphs.Graphs)["wait_events"] {
 		t.Error("no panel for wait_events")
 	}
+	checkOmissionExamples(t, metrics, graphs.Graphs)
 	checkTransactionRateExample(t, metrics, graphs.Graphs)
 	checkAvailabilityExamples(t, metrics, graphs.Graphs)
 	checkDerivedExamples(t, graphs.Graphs)
@@ -174,6 +175,44 @@ func TestGroupedTemplates(t *testing.T) {
 			g.ColumnChart && g.Delta && !g.Rate && g.AggregateOnly && g.Unit == "events per interval"
 	}) {
 		t.Error("missing Deadlocks fallback with a stored aggregate warning")
+	}
+}
+
+func checkOmissionExamples(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
+	t.Helper()
+	expected := map[string]string{
+		"transactions_by_database": "stats_omitted",
+		"deadlocks_by_database":    "stats_omitted",
+		"hits_by_database":         "stats_omitted",
+		"reads_by_database":        "stats_omitted",
+		"temp_bytes_by_database":   "stats_omitted",
+		"checksum_failures":        "checksum_omitted",
+		"database_size_mb":         "size_omitted",
+		"xid_age_by_database":      "age_omitted",
+	}
+	for _, g := range panels {
+		if g.OmittedMetric != expected[g.Family] {
+			t.Errorf("%s references %q, want %q", g.Name, g.OmittedMetric, expected[g.Family])
+		}
+	}
+	for _, m := range metrics.Metrics {
+		job, ok := m.ForVersion(12)
+		if !ok || !job.IsEnabled() {
+			continue
+		}
+		for _, out := range job.Outputs {
+			if count, ok := expected[out.Name]; ok {
+				if out.MemberLimit != 256 || out.OmittedMetric != count {
+					t.Errorf("missing bounded selection for %s with %s", out.Name, count)
+				}
+				delete(expected, out.Name)
+			} else if out.OmittedMetric != "" {
+				t.Errorf("unexpected omission binding for %s", out.Name)
+			}
+		}
+	}
+	if len(expected) != 0 {
+		t.Errorf("missing bounded examples %v", expected)
 	}
 }
 
@@ -218,7 +257,7 @@ func checkXIDThresholdExample(t *testing.T, metrics *config.MetricsConfig, panel
 	}
 	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
 		job, ok := m.ForVersion(12)
-		return ok && job.Type == config.MetricTypeGroup && job.Interval.Duration == time.Minute && len(job.Outputs) == 2 &&
+		return ok && job.Type == config.MetricTypeGroup && job.Interval.Duration == time.Minute && len(job.Outputs) == 3 &&
 			job.Outputs[0].Name == family && job.Outputs[0].ValueType == dynamic.Gauge && !job.Outputs[0].ChangesOnly &&
 			job.Outputs[1].Name == freeze && job.Outputs[1].Type == config.MetricTypeGauge && job.Outputs[1].ChangesOnly
 	}) {
@@ -279,12 +318,14 @@ func checkTransactionRateExample(t *testing.T, metrics *config.MetricsConfig, pa
 		job, ok := m.ForVersion(12)
 		want := map[string]dynamic.ValueType{family: dynamic.Counter, events: dynamic.Counter, resets: dynamic.Gauge,
 			"hits_by_database": dynamic.Counter, "reads_by_database": dynamic.Counter, "temp_bytes_by_database": dynamic.Counter}
-		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != len(want)+2 {
-			t.Fatal("expected the six existing pg_stat_database outputs and the checksum pair for PostgreSQL 12+")
+		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != len(want)+5 ||
+			!slices.ContainsFunc(job.Outputs, func(out config.MetricOutput) bool {
+				return out.Name == "transactions_total" && out.Type == config.MetricTypeCounter && !out.ChangesOnly
+			}) {
+			t.Fatal("expected per-database outputs, the transaction total, two counts and the checksum pair for PostgreSQL 12+")
 		}
 		for _, out := range job.Outputs {
-			if out.Name != "checksum_failures" && out.Name != "checksum_status" &&
-				(out.Type != config.MetricTypeDynamic || out.ValueType != want[out.Name] || out.ChangesOnly != (out.Name == resets)) {
+			if kind, ok := want[out.Name]; ok && (out.Type != config.MetricTypeDynamic || out.ValueType != kind || out.ChangesOnly != (out.Name == resets)) {
 				t.Errorf("unexpected pg_stat_database output %+v", out)
 			}
 			alias := regexp.MustCompile(`(?i)\bas\s+` + regexp.QuoteMeta(out.Name) + `\b`)

@@ -52,11 +52,11 @@ func (c *Client) SourceLatest(ctx context.Context, sourceID, name string, to tim
 func (c *Client) SourceHistory(ctx context.Context, sourceID, name string, from, to time.Time, cursor string) (json.RawMessage, error) {
 	ctx, cancel := c.tableContext(ctx)
 	defer cancel()
-	body, _, err := c.historyPage(ctx, sourceID, name, from, to, cursor, dynamic.MaxHistoryBytes)
+	body, _, err := c.historyPage(ctx, sourceID, name, from, to, cursor, dynamic.MaxHistoryBytes, nil)
 	return body, err
 }
 
-func (c *Client) historyPage(ctx context.Context, sourceID, name string, from, to time.Time, cursor string, limit int64) ([]byte, *scalarPage, error) {
+func (c *Client) historyPage(ctx context.Context, sourceID, name string, from, to time.Time, cursor string, limit int64, check numberCheck) ([]byte, *scalarPage, error) {
 	if !from.Before(to) {
 		return nil, nil, errors.New("invalid history window")
 	}
@@ -68,7 +68,7 @@ func (c *Client) historyPage(ctx context.Context, sourceID, name string, from, t
 	if err != nil {
 		return nil, nil, err
 	}
-	page := decodeScalarPage(ctx, body, from, to, cursor)
+	page := decodeCheckedPage(ctx, body, from, to, cursor, check)
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
@@ -163,7 +163,13 @@ func endOfJSON(d *json.Decoder) bool {
 	return err == io.EOF
 }
 
+type numberCheck func(raw []byte, value float64) bool
+
 func decodeScalar(body []byte) (*Scalar, error) {
+	return decodeCheckedScalar(body, nil)
+}
+
+func decodeCheckedScalar(body []byte, check numberCheck) (*Scalar, error) {
 	d := json.NewDecoder(bytes.NewReader(body))
 	var p Scalar
 	var timestamp string
@@ -194,7 +200,7 @@ func decodeScalar(body []byte) (*Scalar, error) {
 		p.Value = text
 	case "gauge", "counter":
 		var number *float64
-		if err := json.Unmarshal(value, &number); err != nil || number == nil {
+		if err := json.Unmarshal(value, &number); err != nil || number == nil || check != nil && !check(value, *number) {
 			return nil, errTableResponse
 		}
 		p.Value = *number
@@ -225,6 +231,10 @@ func (p *scalarPage) validReadings(valid func(*Scalar) bool) bool {
 }
 
 func decodeScalarPage(ctx context.Context, body []byte, from, to time.Time, cursor string) *scalarPage {
+	return decodeCheckedPage(ctx, body, from, to, cursor, nil)
+}
+
+func decodeCheckedPage(ctx context.Context, body []byte, from, to time.Time, cursor string, check numberCheck) *scalarPage {
 	d := json.NewDecoder(bytes.NewReader(body))
 	var start, end *Scalar
 	var records []Scalar
@@ -239,7 +249,7 @@ func decodeScalarPage(ctx context.Context, body []byte, from, to time.Time, curs
 			if err := d.Decode(&raw); err != nil || string(raw) == "null" {
 				return err
 			}
-			p, err := decodeScalar(raw)
+			p, err := decodeCheckedScalar(raw, check)
 			if i == 0 {
 				start = p
 			} else {
@@ -248,7 +258,7 @@ func decodeScalarPage(ctx context.Context, body []byte, from, to time.Time, curs
 			return err
 		case 2:
 			var err error
-			records, err = decodeScalarRecords(ctx, d, from, to)
+			records, err = decodeScalarRecords(ctx, d, from, to, check)
 			return err
 		default:
 			return decodeHistoryString(d, &next)
@@ -271,7 +281,7 @@ func decodeScalarPage(ctx context.Context, body []byte, from, to time.Time, curs
 	return &scalarPage{start: start, end: end, records: records, next: next}
 }
 
-func decodeScalarRecords(ctx context.Context, d *json.Decoder, from, to time.Time) ([]Scalar, error) {
+func decodeScalarRecords(ctx context.Context, d *json.Decoder, from, to time.Time, check numberCheck) ([]Scalar, error) {
 	if err := readHistoryDelimiter(d, '['); err != nil {
 		return nil, err
 	}
@@ -285,7 +295,7 @@ func decodeScalarRecords(ctx context.Context, d *json.Decoder, from, to time.Tim
 		if err := d.Decode(&raw); err != nil {
 			return nil, err
 		}
-		p, err := decodeScalar(raw)
+		p, err := decodeCheckedScalar(raw, check)
 		if err != nil || !p.Timestamp.After(from) || p.Timestamp.After(to) {
 			return nil, errTableResponse
 		}

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"unicode/utf8"
 
@@ -84,15 +85,40 @@ func readGroupRows(rows groupRows, outputs []config.MetricOutput) (result map[st
 		}
 		result[out.Name] = value
 	}
-	for _, out := range outputs {
-		if out.StatusMetric != "" && !dynamic.MatchesSnapshot(result[out.StatusMetric].Text, len(result[out.Name].Values)) {
-			return nil, invalidResult("invalid or inconsistent group status")
-		}
+	if err := validateGroupFamilies(outputs, result); err != nil {
+		return nil, err
 	}
 	if rows.Next() {
 		return nil, invalidResult("group query returned more than 1 row")
 	}
 	return result, nil
+}
+
+func validateGroupFamilies(outputs []config.MetricOutput, result map[string]GroupValue) error {
+	selected := make(map[string]map[string]float64)
+	for _, out := range outputs {
+		values := result[out.Name].Values
+		if out.StatusMetric != "" && !dynamic.MatchesSnapshot(result[out.StatusMetric].Text, len(values)) {
+			return invalidResult("invalid or inconsistent group status")
+		}
+		name := out.OmittedMetric
+		if name == "" {
+			continue
+		}
+		count := result[name].Number
+		if !dynamic.ValidOmissionCount(count) {
+			return invalidResult("invalid group omission count")
+		}
+		if len(values) > out.MemberLimit || count > 0 && len(values) != out.MemberLimit {
+			return invalidResult("group selection inconsistent with member_limit or omission count")
+		}
+		// Sharing a count requires identical keys, irrespective of their values.
+		if peer, ok := selected[name]; ok && !maps.EqualFunc(peer, values, func(float64, float64) bool { return true }) {
+			return invalidResult("group selection keys differ for a shared omission count")
+		}
+		selected[name] = values
+	}
+	return nil
 }
 
 // Match each output once before asking pgx to decode any values.
@@ -103,6 +129,21 @@ func groupColumns(fields []pgconn.FieldDescription, outputs []config.MetricOutpu
 	byName := make(map[string]int, len(fields))
 	for i, field := range fields {
 		byName[field.Name] = i
+	}
+	// A floating-point or numeric result could round to an integer on decode.
+	for _, out := range outputs {
+		if out.OmittedMetric == "" {
+			continue
+		}
+		col, ok := byName[out.OmittedMetric]
+		if !ok {
+			return nil, invalidResult("missing group omission column")
+		}
+		switch fields[col].DataTypeOID {
+		case pgtype.Int2OID, pgtype.Int4OID, pgtype.Int8OID:
+		default:
+			return nil, invalidResult("group omission count must have a PostgreSQL integer type")
+		}
 	}
 	columns := make([]int, len(outputs))
 	for i, out := range outputs {

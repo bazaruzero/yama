@@ -44,6 +44,12 @@ type Snapshot struct {
 	Observations []Observation `json:"observations"`
 }
 
+// ValidOmissionCount accepts only nonnegative integers in the exact range
+// shared by stored numeric readings and the dashboard.
+func ValidOmissionCount(value float64) bool {
+	return value >= 0 && value < 1<<53 && value == math.Trunc(value)
+}
+
 // ValidateKey checks a category key without modifying or normalizing it.
 func ValidateKey(key string) error {
 	switch {

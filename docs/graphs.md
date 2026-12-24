@@ -60,6 +60,7 @@ use a fixed set of names, units and chart types.
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name in place of `metric` on a chart |
 | `status_metric` | Optional [text history for a PostgreSQL family](#family-status) in 0.25.0+ |
+| `omitted_metric` | Optional [gauge counting members excluded by SQL selection](#family-omissions) on a PostgreSQL family chart in 0.26.0+ |
 | `unit` | Optional caption beside the Y axis. [Derived values](#derived-values) can supply a calculated unit. On other charts omit the field or use a blank string to leave the axis unlabeled. |
 | `rate` | Optional YAML Boolean, defaults to `false`. Set `true` for named counters or a [dynamic counter family](#rates-by-database) to show each series' increase per second |
 | `delta` | Optional YAML Boolean, defaults to `false`. Use `true` for [event counts](#event-counts) on PostgreSQL charts (0.21.0+). Only one of `rate` and `delta` can be enabled. |
@@ -190,7 +191,7 @@ Lookups and duplicate checks always use the original name.
 
 Omit `family`, `chart`, `column_chart`, `stack_order`, `stack_groups`,
 `smoothing_px`, `smoothing_missing`, `rate`, `delta`, `reset_family`, `identity_keys`,
-`sum_members`, `aggregate_only`, `status_metric`, `transparency`, `thresholds`
+`sum_members`, `aggregate_only`, `status_metric`, `omitted_metric`, `transparency`, `thresholds`
 and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
 stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
 to a dashboard older than 0.7.0, remove table entries and any explicit
@@ -300,7 +301,8 @@ on a rate or delta chart.
 For **Database XID Age**, enable the optional `pg_database` group in
 [metrics.yaml.example](../configs/metrics.yaml.example) and the matching
 chart in [graphs.yaml.example](../configs/graphs.yaml.example). These
-versioned queries require `yama` 0.18.0+. The group records database ages
+[bounded examples](#family-omissions) require both programs at 0.26.0+.
+The group records database ages
 and the instance freeze limit together every minute on PostgreSQL 12+.
 On PostgreSQL 14+, also enable `effective_vacuum_failsafe_age` at the same
 cadence. This separate gauge takes the higher of `vacuum_failsafe_age`
@@ -310,6 +312,7 @@ and 105% of the freeze limit. Earlier versions can still collect the group.
 graphs:
   - name: Database XID Age
     family: xid_age_by_database
+    omitted_metric: age_omitted
     chart: line
     unit: XIDs
     thresholds:
@@ -542,7 +545,8 @@ work with lines, stacked columns and stacked areas. Each exact key gets
 its own rate, whether the counter is standalone or a grouped output.
 
 With the [current example group](#database-identity-and-totals) use
-`yama-web` 0.22.0+ and add `identity_keys: true` to the chart below.
+both programs at 0.26.0+ and add `identity_keys: true` and
+[`omitted_metric: stats_omitted`](#family-omissions) to the chart below.
 For older versions or an existing group keyed by name, use the chart as
 shown.
 For a [custom group query](metrics.md#group-result-contract), use the
@@ -620,10 +624,12 @@ thresholds accordingly. Stored history needs no migration.
 Use `yama-web` 0.22.0+ with an agent serving
 [dynamic snapshots](api.md#read-a-dynamic-family). The commented
 `pg_stat_database` group in [metrics.yaml.example](../configs/metrics.yaml.example)
-uses `yama` 0.25.0+ and PostgreSQL 12+ with the [checksum pair](metrics.md#family-availability).
+uses `yama` and `yama-web` 0.26.0+ and PostgreSQL 12+ with
+[bounded families](metrics.md#bound-large-families) and the
+[checksum pair](metrics.md#family-availability).
 Enable the whole group and
 restart `yama`. If you already query this view, extend that group to
-keep a single poll. The example includes databases accepting connections.
+keep a single poll. The example selects up to 256 databases accepting connections.
 It uses the same key for transactions, deadlocks, block hits and reads,
 temporary bytes and known reset times.
 
@@ -639,6 +645,7 @@ Restart `yama-web` and allow two successful samples for a new member.
 graphs:
   - name: Deadlocks
     family: deadlocks_by_database
+    omitted_metric: stats_omitted
     chart: stacked_bar
     identity_keys: true
     delta: true
@@ -694,8 +701,8 @@ multiple named lines, columns and stacked charts reject these options.
 Enable the matching items in [metrics.yaml.example](../configs/metrics.yaml.example)
 and [graphs.yaml.example](../configs/graphs.yaml.example) or use existing
 outputs with the same types and units. The example metrics require `yama`
-0.18.0+ and the `pg_stat_database` example with checksum status requires
-`yama` 0.25.0+ and PostgreSQL 12+.
+0.18.0+ and the [bounded database examples](#family-omissions) require
+both programs at 0.26.0+ and PostgreSQL 12+.
 Extend an existing query to collect related values on the same poll.
 Restart `yama` if its inputs changed, then restart `yama-web`. Graph
 validation runs offline. Each opened panel checks types and source identity
@@ -715,6 +722,7 @@ graphs:
     precision: 2
   - name: Cache Hit Percentage
     family: hits_by_database
+    omitted_metric: stats_omitted
     chart: line
     identity_keys: true
     sum_members: true
@@ -780,12 +788,14 @@ Leave `rate` and `delta` off for gauges.
 graphs:
   - name: Temporary Files by Database
     family: temp_bytes_by_database
+    omitted_metric: stats_omitted
     chart: line
     identity_keys: true
     convert: {from: bytes, to: MB}
     precision: 2
   - name: Temporary File Throughput
     family: temp_bytes_by_database
+    omitted_metric: stats_omitted
     chart: line
     identity_keys: true
     rate: true
@@ -891,11 +901,48 @@ See [dynamic SQL results](metrics.md#dynamic-metric-families) for the
 input format and [series visibility](charts.md#series-visibility) for
 category selection.
 
+### Family omissions
+
+In **`yama` and `yama-web` 0.26.0+**, set `omitted_metric` to the
+exact gauge name from the [bounded group output](metrics.md#bound-large-families).
+Declare `member_limit` only in the agent configuration.
+
+```yaml
+graphs:
+  - name: Transaction Rate by Database
+    family: transactions_by_database
+    omitted_metric: stats_omitted
+    chart: stacked_area
+    identity_keys: true
+    rate: true
+    reset_family: database_stats_reset
+    unit: tx/s
+```
+
+The loader accepts a nonblank string on PostgreSQL family charts only.
+Use a name distinct from the family, reset family, ratio denominator,
+sampled thresholds and `status_metric`. The loader checks these references
+offline. The dashboard verifies the gauge type and source when you open
+the panel. Set the field on each affected graph, including combined
+percentages and `sum_members` charts.
+
+The [notice](charts.md#read-family-omissions) uses the opening value
+and all recorded changes through the inclusive end of the visible range.
+The count stays outside the plots, legend, rankings and totals. The
+dashboard reads [stored history](api.md#page-through-metric-history)
+under the panel timeout and family request slot. The gauge shares the
+[sampled threshold budget](#sampled-thresholds) of 64 pages per panel,
+with up to 32 pages per gauge. Each page holds at most 25 changes and
+must fit in 64 KiB. A source change invalidates the panel. A failed
+optional read leaves verified measurements visible. Remove the binding
+before downgrading, then [restore the SQL and outputs](metrics.md#bound-large-families).
+
 ### Family status
 
 Use **`yama` and `yama-web` 0.25.0+**. Set `status_metric` to the exact
 name of the [paired text output](metrics.md#family-availability). The
-[examples](../configs/graphs.yaml.example) use these bindings.
+[examples](../configs/graphs.yaml.example) also include separate
+[omission counts](#family-omissions) for both programs at 0.26.0+.
 
 ```yaml
 graphs:
@@ -904,16 +951,18 @@ graphs:
     identity_keys: true
     chart: line
     status_metric: checksum_status
+    omitted_metric: checksum_omitted
   - name: Database Size
     family: database_size_mb
     chart: line
     unit: MB
     status_metric: database_size_status
+    omitted_metric: size_omitted
 ```
 
 The field accepts a nonblank string on PostgreSQL family charts only.
-Keep the name distinct from the family, reset family, ratio denominator
-and sampled thresholds. The loader checks those references offline.
+Keep the name distinct from the family, reset family, ratio denominator,
+omission count and sampled thresholds. The loader checks those references offline.
 Check that the agent publishes the corresponding text history.
 
 Opening the panel adds one [latest read](api.md#read-the-latest-value)

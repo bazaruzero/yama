@@ -337,11 +337,14 @@ graphs:
   #   unit: sessions/h
   #   precision: 2
 
-  # Optional in yama-web 0.24.0+ with the pg_stat_database group in metrics.yaml.
+  # Bounded database charts need yama and yama-web 0.26.0+.
+  # Enable the corresponding group in metrics.yaml. Each omitted_metric
+  # reports the maximum count excluded per snapshot in the selected range.
   # Divide matched totals once. A reset can leave a partial percentage.
   # - name: Cache Hit Percentage
   #   category: "Databases & Workload"
   #   family: hits_by_database
+  #   omitted_metric: stats_omitted
   #   chart: line
   #   identity_keys: true
   #   sum_members: true
@@ -353,6 +356,7 @@ graphs:
   # - name: Temporary Files by Database
   #   category: "Databases & Workload"
   #   family: temp_bytes_by_database
+  #   omitted_metric: stats_omitted
   #   chart: line
   #   identity_keys: true
   #   convert: {from: bytes, to: MB}
@@ -361,6 +365,7 @@ graphs:
   # - name: Temporary File Throughput
   #   category: "Databases & Workload"
   #   family: temp_bytes_by_database
+  #   omitted_metric: stats_omitted
   #   chart: line
   #   identity_keys: true
   #   rate: true
@@ -371,11 +376,12 @@ graphs:
   #   precision: 2
   #   thresholds: [{value: 1, label: "Warning"}]
 
-  # Optional in yama-web 0.23.0+. Enable the pg_database group in metrics.yaml
+  # Enable the pg_database group in metrics.yaml
   # and the separate effective_vacuum_failsafe_age gauge for PostgreSQL 14+.
   # - name: "Database XID Age"
   #   category: "Databases & Workload"
   #   family: xid_age_by_database
+  #   omitted_metric: age_omitted
   #   chart: line
   #   unit: XIDs
   #   thresholds:
@@ -384,11 +390,12 @@ graphs:
   #     - {value: 2147483647, label: "XID Wraparound", color_hex: "#C63D49"}
   #   description: "Compare database ages with the recorded instance limits and theoretical wraparound boundary."
 
-  # Optional family status (yama and yama-web 0.25.0+). Enable pg_stat_database
+  # Optional family status. Enable pg_stat_database
   # and pg_database_size respectively. The dated status may predate the range.
   # - name: "Checksum Failures"
   #   category: "Databases & Workload"
   #   family: checksum_failures
+  #   omitted_metric: checksum_omitted
   #   chart: line
   #   identity_keys: true
   #   status_metric: checksum_status
@@ -398,6 +405,7 @@ graphs:
   # - name: "Database Size"
   #   category: "Databases & Workload"
   #   family: database_size_mb
+  #   omitted_metric: size_omitted
   #   chart: line
   #   status_metric: database_size_status
   #   unit: MB
@@ -413,12 +421,13 @@ graphs:
   #   aggregate_only: true
   #   unit: events per interval
 
-  # Optional in yama-web 0.22.0+ with the pg_stat_database group in metrics.yaml.
+  # Enable the pg_stat_database group in metrics.yaml (yama and yama-web 0.26.0+).
   # Both panels use the same per-database keys and reset history.
   # Sum changes only for continuing members. Hover to check partial coverage.
   # - name: "Deadlocks from Member Counters"
   #   category: "Databases & Workload"
   #   family: deadlocks_by_database
+  #   omitted_metric: stats_omitted
   #   chart: stacked_bar
   #   identity_keys: true
   #   delta: true
@@ -426,7 +435,7 @@ graphs:
   #   reset_family: database_stats_reset
   #   unit: events per interval
 
-  # Transaction Rate by Database from the same group (yama-web 0.22.0+).
+  # Transaction Rate by Database from the same group.
   # Collect the dynamic counter every poll and the gauge as Unix seconds
   # with changes_only: true. Omit unknown reset times. See docs/graphs.md.
   # Keep the total on its own chart. This view needs no additional SQL poll.
@@ -437,6 +446,7 @@ graphs:
   # - name: "Transaction Rate by Database"
   #   category: "Databases & Workload"
   #   family: transactions_by_database
+  #   omitted_metric: stats_omitted
   #   chart: stacked_area
   #   identity_keys: true
   #   rate: true

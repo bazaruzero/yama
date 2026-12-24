@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/bazaruzero/yama/internal/dynamic"
 )
 
 // ErrGaugeRange indicates a local limit, not an agent outage.
@@ -25,16 +29,47 @@ func (b *GaugeBudget) Exhausted() bool { return b.pages >= 64 }
 // SourceGaugeHistory returns ascending gauge evidence, clipping the opening
 // reading to from. Discard all pages if the result cannot be verified.
 func (c *Client) SourceGaugeHistory(ctx context.Context, sourceID, name string, from, to time.Time, budget *GaugeBudget) ([]Point, error) {
-	return c.numericHistory(ctx, sourceID, name, from, to, "gauge", budget)
+	return c.numericHistory(ctx, sourceID, name, from, to, "gauge", budget, nil)
+}
+
+// SourceOmissionHistory verifies exact counts on every gauge page, including
+// both boundary readings and all records, before accepting the history.
+func (c *Client) SourceOmissionHistory(ctx context.Context, sourceID, name string, from, to time.Time, budget *GaugeBudget) ([]Point, error) {
+	return c.numericHistory(ctx, sourceID, name, from, to, "gauge", budget, exactOmission)
+}
+
+// A JSON fraction can round to an integer or underflow to zero. Compare the
+// significant digits and decimal position without expanding the exponent.
+func exactOmission(raw []byte, value float64) bool {
+	if !dynamic.ValidOmissionCount(value) {
+		return false
+	}
+	mantissa, exponent, _ := strings.Cut(strings.ToLower(string(raw)), "e")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "-0")
+	if digits == "" {
+		return value == 0
+	}
+	var shift int64
+	if exponent != "" {
+		var err error
+		shift, err = strconv.ParseInt(exponent, 10, 32)
+		if err != nil {
+			return false
+		}
+	}
+	count := strconv.FormatInt(int64(value), 10)
+	return int64(len(digits)-len(fraction))+shift == int64(len(count)) &&
+		strings.TrimRight(digits, "0") == strings.TrimRight(count, "0")
 }
 
 // SourceNumericHistory reads actual samples in [from, to]. An empty kind
 // accepts one consistent numeric type. A page failure discards the input.
 func (c *Client) SourceNumericHistory(ctx context.Context, sourceID, name string, from, to time.Time, kind string) ([]Point, error) {
-	return c.numericHistory(ctx, sourceID, name, from, to, kind, nil)
+	return c.numericHistory(ctx, sourceID, name, from, to, kind, nil, nil)
 }
 
-func (c *Client) numericHistory(ctx context.Context, sourceID, name string, from, to time.Time, kind string, settings *GaugeBudget) ([]Point, error) {
+func (c *Client) numericHistory(ctx context.Context, sourceID, name string, from, to time.Time, kind string, settings *GaugeBudget, check numberCheck) ([]Point, error) {
 	ctx, cancel := c.tableContext(ctx)
 	defer cancel()
 	var points []Point
@@ -56,7 +91,7 @@ func (c *Client) numericHistory(ctx context.Context, sourceID, name string, from
 		seen[cursor] = true
 		// A numeric page of 25 readings needs only a fraction of the table's
 		// allowance for text. Limit even malformed replies before decoding.
-		_, page, err := c.historyPage(ctx, sourceID, name, from, to, cursor, 64<<10)
+		_, page, err := c.historyPage(ctx, sourceID, name, from, to, cursor, 64<<10, check)
 		if err != nil {
 			return nil, err
 		}

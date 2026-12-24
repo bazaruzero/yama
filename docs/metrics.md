@@ -4,12 +4,12 @@
 
 [Version and role](#select-sql-by-version-and-role) · [SQL files](#queries-in-sql-files) ·
 [Types](#metric-types) · [Grouped queries](#grouped-queries) ·
-[Family availability](#family-availability) · [Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
+[Large families](#bound-large-families) · [Family availability](#family-availability) · [Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
 [Changes only](#save-only-changes) · [Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
 
 Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
 [agent settings](agent.md#agent-settings). The template requires **agent
-0.18.0 or later**. The optional groups with `status_metric` require **0.25.0+**.
+0.18.0 or later**. The optional bounded database groups require **0.26.0+**.
 Only `select_1` runs by default. To enable an optional
 query, remove the first `# ` from each line of the item, including its
 version ranges, SQL and any outputs. Restart `yama` after editing.
@@ -304,7 +304,7 @@ and normally limits them to 63 bytes. Quote mixed-case aliases in SQL.
 | `gauge`, `counter` | None | Finite `smallint`, `integer`, `bigint`, `real`, `double precision` or `numeric` | Output name |
 | `text` | None | Valid UTF-8 `text`, `varchar`, `char(n)` or `name`, including empty strings | Output name |
 | `multi` | Nonempty `columns` map of keys to `gauge` or `counter` | One `jsonb` object with exactly those keys | `output.key` for each key |
-| `dynamic` | `value_type: gauge` or `value_type: counter`, optional [`status_metric`](#family-availability) | One `jsonb` object with up to 256 category keys | Output name as a family |
+| `dynamic` | `value_type: gauge` or `value_type: counter`, optional [`status_metric`](#family-availability) and [selection fields](#bound-large-families) | One `jsonb` object with up to 256 category keys | Output name as a family |
 
 Set PostgreSQL `client_encoding` to `UTF8` for groups that return text or
 JSONB. YAMA rejects the entire group if either contains invalid UTF-8.
@@ -333,6 +333,75 @@ distinct user key in the sandbox also prevents saving that poll's wait counts.
 an output filters each scalar, each multi child or the complete dynamic
 snapshot independently. A repeated total can retain its previous timestamp
 even when the event breakdown changes.
+
+### Bound large families
+
+Use **`yama` and `yama-web` 0.26.0+**. For PostgreSQL 12+, enable
+the complete `pg_stat_database` group in [metrics.yaml.example](../configs/metrics.yaml.example)
+and [Transaction Rate by Database](graphs.md#family-omissions) in the
+graph example. With 257 databases accepting connections, the query
+keeps the first 256 in ascending OID order. `stats_omitted` records 1
+and `transactions_total` includes commits and rollbacks from all 257.
+If just 256 qualify on the next poll, the count changes to 0.
+
+For your own group, bind a dynamic output to an exact sibling name.
+
+```yaml
+outputs:
+  - name: transactions_by_database
+    type: dynamic
+    value_type: counter
+    member_limit: 256
+    omitted_metric: stats_omitted
+  - {name: stats_omitted, type: gauge, changes_only: true}
+  - {name: transactions_total, type: counter}
+```
+
+- Set both fields together. Use an integer `member_limit` from 1 through
+  256 and a nonblank `omitted_metric` naming a gauge with
+  `changes_only: true`. Only dynamic group outputs accept these fields.
+- Define the eligible rows and a deterministic order in SQL. Rank unique
+  keys before forming the JSONB object. Filter its inputs at the declared
+  limit, count all remaining eligible rows in the same statement and use
+  the entire eligible set for totals. A final `LIMIT` on the aggregate
+  cannot do this. YAMA cannot infer the omitted population from JSONB.
+- Return a nonnegative `smallint`, `integer` or `bigint` up to
+  9,007,199,254,740,991. Return zero when all candidates fit. A positive
+  count requires exactly the configured number of members. Excess keys,
+  invalid counts and other invalid outputs reject the entire measurement.
+  The agent never truncates a result.
+- Share a count only across identical limits and selected key sets.
+  The example does this for transactions, deadlocks, hits, reads and
+  temporary bytes. Return reset times only for selected databases with
+  a known reset. Keep this sparse subset outside the shared binding.
+  An unknown reset supplies no timestamp. Use the same
+  [identity keys](graphs.md#database-identity-and-totals) throughout.
+
+Use separate counts for different populations. With checksums on,
+`checksum_omitted` counts excess non-NULL readings, including readings for
+nonconnectable databases and shared objects. For `pg_database_size`, rank
+only readable databases and call the size function only for the retained
+ones. `size_omitted` excludes permission failures. Check
+[family status](#family-availability) separately. The `pg_database`
+example uses `age_omitted` for database ages, independently of both.
+
+Check the returned keys and totals as the monitoring role. With matching
+source and cutoff, compare a [snapshot](api.md#read-a-dynamic-family)
+with the [latest count](api.md#read-the-latest-value). A repeated count
+can predate the snapshot. The [history limits](api.md#read-a-dynamic-family)
+still apply as membership changes or the range grows.
+
+**Migration and rollback.** Save both configurations. To convert a
+standalone family, replace its query with a single group under a new job
+name. Keep its cadence, timeout, version and role rules on the parent.
+Move the original family name, value type and filtering to the dynamic
+output if the keys and meaning still match. Replace the two row columns
+with a JSONB object and add a fresh gauge alias in every query variant.
+Restart `yama`, check the first successful poll, then enable the
+[graph binding](graphs.md#family-omissions) and restart `yama-web`.
+Earlier history has no count until the first reading. Before downgrading,
+remove the graph binding and restore the old SQL and output definitions
+together. Restart both programs. Stored data needs no conversion.
 
 ### Family availability
 
@@ -370,7 +439,8 @@ Omitting just one key breaks that member's sequence. SQL NULL, JSON null,
 an unknown or contradictory code, or any invalid peer rejects the whole row.
 
 The [metrics example](../configs/metrics.yaml.example) has two complete
-PostgreSQL 12+ queries. Enable the matching [family charts](graphs.md#family-status)
+PostgreSQL 12+ queries using [bounded selection](#bound-large-families)
+in 0.26.0+. Enable the matching [family charts](graphs.md#family-status)
 after restarting the agent.
 
 - **`pg_stat_database`** reads `current_setting('data_checksums')` alongside
@@ -594,7 +664,8 @@ Each result can contain up to 256 rows. Keys must be unique, nonblank,
 valid UTF-8, free of NUL bytes, and at most 256 bytes. Values must be finite
 and both columns must be non-NULL. Invalid results fail that collection.
 Successful results, including empty ones, are stored in the current
-PostgreSQL source's history.
+PostgreSQL source's history. For larger populations, [move selection and
+an omission count into a single group](#bound-large-families).
 
 Restart both processes after enabling the query and panel. The example
 labels active client sessions without a reported wait type as `CPU`.

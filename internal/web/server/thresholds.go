@@ -12,7 +12,7 @@ import (
 
 // Resolve settings only after the data has arrived. Give the renderer time
 // to publish verified observations even if an optional history stalls.
-func (s *Server) fetchThresholds(ctx context.Context, window chart.Options, graph config.Graph, sourceID string) *agent.SourceConflict {
+func (s *Server) fetchThresholds(ctx context.Context, window chart.Options, graph config.Graph, sourceID string, budget *agent.GaugeBudget) *agent.SourceConflict {
 	if window.GaugeHistory == nil {
 		return nil
 	}
@@ -29,7 +29,6 @@ func (s *Server) fetchThresholds(ctx context.Context, window chart.Options, grap
 		}
 	}
 
-	var budget agent.GaugeBudget
 	for _, threshold := range window.Thresholds {
 		if ctx.Err() != nil || budget.Exhausted() {
 			break
@@ -39,7 +38,7 @@ func (s *Server) fetchThresholds(ctx context.Context, window chart.Options, grap
 			continue
 		}
 		finish := s.observe(ctx, "history", graph.Name, name)
-		points, err := s.client.SourceGaugeHistory(ctx, sourceID, name, window.From, window.To, &budget)
+		points, err := s.client.SourceGaugeHistory(ctx, sourceID, name, window.From, window.To, budget)
 		finish(err)
 		if conflict, ok := errors.AsType[*agent.SourceConflict](err); ok {
 			return conflict
