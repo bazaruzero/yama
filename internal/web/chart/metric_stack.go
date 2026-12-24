@@ -11,7 +11,10 @@ import (
 // RenderMetricStack draws stacked columns or areas for named series in the inclusive window.
 // The legend retains every configured series and its original clipped readings.
 func RenderMetricStack(series []Series, opts Options) View {
-	series = namedPlotSeries(series, opts)
+	series, invalid := namedPlotSeries(series, opts)
+	if invalid != "" {
+		return chartState(View{}, invalid, opts)
+	}
 	if !opts.From.Before(opts.To) {
 		return chartState(View{Legend: Legend(series)}, "Invalid time range", opts)
 	}
@@ -23,7 +26,7 @@ func RenderMetricStack(series []Series, opts Options) View {
 		}
 	}
 	plot := newPlotAccumulator[int](opts.From, opts.To)
-	var invalid string
+	plot.aggregation = opts.aggregation()
 	visitNamedFrames(series, func(stamp time.Time, readings []plotReading[int]) bool {
 		var total float64
 		for i, reading := range readings {
@@ -72,11 +75,18 @@ func RenderMetricStack(series []Series, opts Options) View {
 	if math.IsInf(high, 0) || math.IsNaN(high) {
 		return chartState(view, nonFiniteStackMessage, opts)
 	}
+	if opts.Delta {
+		for i, frame := range stacks {
+			for j, sample := range frame.samples {
+				stacks[i].samples[j].delta = series[sample.category.order].deltaInfo(frame.time, frame.interval, opts.To)
+			}
+		}
+	}
 	opts.Columns = !opts.StackedArea
-	if opts.StackedArea && (opts.Rate || opts.Sparse) {
+	if opts.StackedArea && (opts.counter() || opts.Sparse) {
 		markRateBreaks(stacks, series)
 	}
-	format := readingFormat(opts.Rate)
+	format := readingFormat(opts.counter())
 	if opts.Sparse {
 		format = formatScaled
 	}

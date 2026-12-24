@@ -126,6 +126,7 @@ node --test internal/web/server/testdata/area_smoothing_browser.cjs
 node --test internal/web/server/testdata/dynamic_history.cjs
 node --test internal/web/server/testdata/dynamic_rate.cjs
 node --test internal/web/server/testdata/graph_rate.cjs
+node --test internal/web/server/testdata/counter_delta.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
 node --test internal/web/server/testdata/dense_column_opacity.cjs
 node --test internal/web/server/testdata/graph_thresholds.cjs

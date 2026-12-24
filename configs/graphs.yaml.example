@@ -319,6 +319,16 @@ graphs:
   #   unit: "transactions/second"  # Optional Y-axis caption in yama-web 0.12.0+.
   #   smoothing_px: 0
 
+  # Optional in yama-web 0.21.0+ with the deadlocks counter in metrics.yaml.
+  # Each column counts events between observations. Dense columns sum counts.
+  # An aggregate can hide individual database resets. Remove before downgrade.
+  # - name: Deadlocks
+  #   category: "Databases & Workload"
+  #   metric: deadlocks
+  #   column_chart: true
+  #   delta: true
+  #   unit: events per interval
+
   # Optional in yama-web 0.20.0+ with an agent serving dynamic snapshots.
   # Use two outputs from one pg_stat_database group, keyed by database.
   # Collect the dynamic counter every poll and the gauge as Unix seconds

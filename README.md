@@ -132,6 +132,10 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With `yama-web` 0.21.0 or later, [plot Deadlocks as event counts](docs/graphs.md#event-counts)
+using `delta: true`. A rise of one in five seconds gives one event.
+Hover to see the observed interval or the sum and coverage in a dense view.
+
 With `yama-web` 0.20.0 or later, [plot transaction rates by database](docs/graphs.md#rates-by-database)
 from an agent serving dynamic snapshots. On the `transactions_by_database`
 family chart, set `rate: true` and `reset_family: database_stats_reset`.

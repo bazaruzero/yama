@@ -1,8 +1,6 @@
 package chart
 
 import (
-	"math"
-
 	"github.com/bazaruzero/yama/internal/dynamic"
 )
 
@@ -21,7 +19,7 @@ type rateBaseline struct {
 // AddReset accepts companion observations in chronological order, before
 // any counter snapshot collected at the same instant.
 func (p *DynamicPlot) AddReset(snapshot dynamic.Snapshot) {
-	if !p.opts.Rate || snapshot.Timestamp.Before(p.opts.From) || snapshot.Timestamp.After(p.opts.To) {
+	if !p.opts.counter() || snapshot.Timestamp.Before(p.opts.From) || snapshot.Timestamp.After(p.opts.To) {
 		return
 	}
 	if snapshot.ValueType != dynamic.Gauge {
@@ -46,13 +44,17 @@ func (p *DynamicPlot) AddReset(snapshot dynamic.Snapshot) {
 }
 
 func (p *DynamicPlot) rateTypeMessage() string {
+	mode := "Rates"
+	if p.opts.Delta {
+		mode = "Deltas"
+	}
 	switch {
 	case p.rates.wrongCounter && p.mixed:
-		return "Cannot plot mixed value types. Rates require a counter family"
+		return "Cannot plot mixed value types. " + mode + " require a counter family"
 	case p.rates.wrongCounter:
-		return "Rates require a counter family"
+		return mode + " require a counter family"
 	case p.rates.wrongReset:
-		return "Rates require a gauge reset family"
+		return mode + " require a gauge reset family"
 	default:
 		return ""
 	}
@@ -67,10 +69,9 @@ func (r *dynamicRate) advance(observations []dynamic.Observation) map[string]rat
 	return previous
 }
 
-func dynamicPair(before rateBaseline, value, elapsed float64) (float64, bool) {
-	if before.reset || elapsed <= 0 || value < before.value {
+func dynamicPair(before rateBaseline, value, elapsed float64, perSecond bool) (float64, bool) {
+	if before.reset {
 		return 0, false
 	}
-	rate := ratePerSecond(value-before.value, elapsed)
-	return max(0, rate), !math.IsNaN(rate) && !math.IsInf(rate, 0)
+	return counterChange(value-before.value, elapsed, perSecond)
 }

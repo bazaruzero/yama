@@ -59,6 +59,7 @@ func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFra
 	if opts.Sparse || opts.UnitScale != nil {
 		format = formatScaled
 	}
+	p.markDeltas(hitFrames)
 	writeFrameHits(ctx, &b, hitFrames, axis, x, familyLineHits, format)
 	if ctx.Err() != nil {
 		return ""
@@ -139,7 +140,7 @@ func (p *DynamicPlot) writeDynamicLinePaths(ctx context.Context, b *strings.Buil
 			// Collapsed time coordinates cannot form a curve segment. Start a
 			// new run so both readings keep a visible stroke.
 			if i+1 == len(vertices) || vertices[i+1].frame != vertex.frame+1 ||
-				(p.opts.Rate || p.opts.Sparse) && p.plot.gapAfter(vertex.frame, category) ||
+				(p.opts.counter() || p.opts.Sparse) && p.plot.gapAfter(vertex.frame, category) ||
 				vertices[i+1].point[0] == vertex.point[0] {
 				writeLineRun(b, id, category.color, category.escapedName, run, false)
 				run = run[:0]

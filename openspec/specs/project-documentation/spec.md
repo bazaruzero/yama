@@ -468,3 +468,11 @@ The guides and graph example SHALL explain how to enable dynamic rates, includin
 #### Scenario: Diagnose a gap
 - **WHEN** a rate is absent after a statistics reset
 - **THEN** the guide explains why the affected member needs another reading and which family history to inspect if the panel is unavailable
+
+### Requirement: Event count operator guidance
+
+The dashboard guide and example SHALL show a Deadlocks column chart and explain observed intervals, zero, gaps, dense sums, partial coverage, minimum support and rollback.
+
+#### Scenario: Observe one event
+- **WHEN** the stored counter increases by one in five seconds
+- **THEN** the example explains a single event regardless of the polling cadence

@@ -29,8 +29,10 @@
     if (typeof stackedArea !== "boolean" || (stackedArea && stackColumns) ||
         (owner && owner.hasAttribute("data-stacked-area") !== stackedArea)) return null;
     if (data.rate !== undefined && typeof data.rate !== "boolean") return null;
-    const rate = data.rate === true;
-    if (root.hasAttribute("data-rate") !== rate) return null;
+    if (data.delta !== undefined && typeof data.delta !== "boolean") return null;
+    const rate = data.rate === true, delta = data.delta === true;
+    if (root.hasAttribute("data-rate") !== rate || root.hasAttribute("data-delta") !== delta ||
+        (delta && (rate || owner?.hasAttribute("data-os")))) return null;
     const instant = text => typeof text === "string" && text.endsWith("Z") ? parseInstant(text) : null;
     const start = instant(data.from), end = instant(data.to);
     if (start === null || end === null || start >= end) return null;
@@ -78,7 +80,7 @@
     const events = root.querySelector("script.self-events");
     const {unitScale} = data;
     if (!validScale(unitScale, root)) return null;
-    return {sourceId, panel: data.panel, series: data.series, unitScale, stackColumns, stackedArea, rate, start, end,
+    return {sourceId, panel: data.panel, series: data.series, unitScale, stackColumns, stackedArea, rate, delta, start, end,
       sparse: owner?.hasAttribute("data-os"),
       events: events?.cloneNode(true), threeDecimals: data.threeDecimals === true, updatedAt: root.dataset.updatedAt};
   }
@@ -180,7 +182,7 @@
         label.append(" ");
         element(label, tag, {class: "legend-" + name}, text);
       }
-      const current = values.length && !s.currentRateMissing
+      const current = values.length && !s.currentMissing
         ? (visible === 1 ? "current " : "") + format(values.at(-1)) + suffix
         : "—";
       summary("strong", "current", current);
@@ -261,7 +263,8 @@
     if (earliest - start >= span / 2n) {
       const center = (axis.left + x(earliest)) / 2;
       const even = Number.isInteger(center - 0.5) ? Math.round(center / 2) * 2 : round(center);
-      const message = svg.closest("[data-rate]") ? "No earlier rates" : "No earlier samples";
+      const message = svg.closest("[data-delta]") ? "No earlier valid deltas" :
+        svg.closest("[data-rate]") ? "No earlier rates" : "No earlier samples";
       element(svg, "text", {class: "coverage-note", "text-anchor": "middle", "dominant-baseline": "middle",
         x: even, y: (top + bottom) / 2}, message);
     }
@@ -362,11 +365,13 @@
 
   function writeHit(group, hit, left, edge, upper, lower) {
     const value = hit.scaled ? scaledReading(hit.point.value) :
-      hit.threeDecimals ? fixedHalfEven(hit.point.value, 3) : hit.rate ? decimal(hit.point.value) : reading(hit.point.value);
-    const time = hit.point.timestamp;
-    element(group, "rect", {class: "hit", x: coord(left), y: coord(upper), width: coord(edge - left),
+      hit.threeDecimals ? fixedHalfEven(hit.point.value, 3) : hit.counter ? decimal(hit.point.value) : reading(hit.point.value);
+    const {timestamp: time, observedStart} = hit.point;
+    const period = observedStart ? observedStart + " to " + time : time;
+    const rect = element(group, "rect", {class: "hit", x: coord(left), y: coord(upper), width: coord(edge - left),
       height: coord(lower - upper), "data-x": coord(hit.x), "data-series": hit.name, "data-time": time,
-      "data-value": value, role: "img", "aria-label": [hit.label, time, value].join(" ")});
+      "data-value": value, role: "img", "aria-label": [hit.label, period, value].join(" ")});
+    if (observedStart) rect.dataset.observedStart = observedStart;
   }
 
   function columnBounds(at, previous, next, left) {
@@ -437,32 +442,36 @@
 
   // Match the server's counter calculation after clipping to the new range.
   // The cached original readings remain reusable.
-  function deriveRates(series) {
+  function deriveChanges(series, perSecond) {
     const second = 1000000000n, nanosPerSecond = Number(second);
-    const observations = series.points, rates = [];
+    const observations = series.points, changes = [];
     let breakBefore = false;
     for (let i = 1; i < observations.length; i++) {
       const previous = observations[i - 1], sample = observations[i];
       const elapsed = sample.time - previous.time;
       if (elapsed <= 0n) {
-        series.currentRateMissing = true;
+        if (!perSecond) breakBefore = true;
+        series.currentMissing = true;
         continue;
       }
-      const nanos = Number(elapsed / second) * nanosPerSecond + Number(elapsed % second);
       const delta = sample.value - previous.value;
-      const scaled = delta * nanosPerSecond;
-      const value = nanos % nanosPerSecond === 0 || !Number.isFinite(scaled)
-        ? delta / (nanos / nanosPerSecond)
-        : scaled / nanos;
-      series.currentRateMissing = delta < 0 || !Number.isFinite(value);
-      if (series.currentRateMissing) {
+      let value = delta;
+      if (perSecond) {
+        const nanos = Number(elapsed / second) * nanosPerSecond + Number(elapsed % second);
+        const scaled = delta * nanosPerSecond;
+        value = nanos % nanosPerSecond === 0 || !Number.isFinite(scaled)
+          ? delta / (nanos / nanosPerSecond)
+          : scaled / nanos;
+      }
+      series.currentMissing = delta < 0 || !Number.isFinite(value);
+      if (series.currentMissing) {
         breakBefore = true;
         continue;
       }
-      rates.push({...sample, value: Math.max(0, value), breakBefore});
+      changes.push({...sample, value: Math.max(0, value), breakBefore, observedStart: perSecond ? undefined : previous.timestamp});
       breakBefore = false;
     }
-    series.points = rates;
+    series.points = changes;
   }
 
   // Only the filtered series are rescaled. Cached points also serve later
@@ -491,7 +500,7 @@
       points: visible.has(s.name) ? s.points.filter(p => p.time >= start && p.time <= end) : []}));
     for (const s of series) {
       const missingAt = s.points.at(-1)?.missingAt;
-      if (missingAt !== undefined && missingAt <= end) s.currentRateMissing = true;
+      if (missingAt !== undefined && missingAt <= end) s.currentMissing = true;
     }
     const root = document.createElement("div");
     root.dataset.updatedAt = snapshot.updatedAt;
@@ -508,12 +517,13 @@
       }
     }
     if (snapshot.threeDecimals) root.setAttribute("data-three-decimals", "");
-    if (snapshot.rate) {
-      root.setAttribute("data-rate", "");
-      for (const s of series) deriveRates(s);
+    const counter = snapshot.rate || snapshot.delta;
+    if (counter) {
+      root.setAttribute(snapshot.rate ? "data-rate" : "data-delta", "");
+      for (const s of series) deriveChanges(s, snapshot.rate);
     }
     if (snapshot.stackColumns || snapshot.stackedArea) {
-      const format = snapshot.sparse ? scaledReading : snapshot.rate ? decimal : reading;
+      const format = snapshot.sparse ? scaledReading : counter ? decimal : reading;
       if (!window.YamaStacked.drawNamedStack(root, series, from, to, start, end,
         {compact, columns: snapshot.stackColumns, thresholds, format, sparse: snapshot.sparse})) return null;
       legend(root, series, visible.size, snapshot.sparse);
@@ -546,7 +556,7 @@
       if (!s.points.length) continue;
       const {color} = s;
       const vertices = s.points.map(point => ({
-        x: x(point.time), y: axis.y(point.value), name: s.name, label: s.label, point, color, rate: snapshot.rate,
+        x: x(point.time), y: axis.y(point.value), name: s.name, label: s.label, point, color, counter,
         threeDecimals: snapshot.threeDecimals, scaled: snapshot.sparse || Boolean(snapshot.unitScale)
       }));
       hits.push(...vertices);

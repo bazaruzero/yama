@@ -124,10 +124,10 @@ clears the old readings and closes the drawer.
 ## Display limits and averaging
 
 At twelve hours and above, ticks include the local date. Charts draw
-individual readings or rates through 3,000 distinct timestamps and 48,000
+individual readings, rates or event counts through 3,000 distinct timestamps and 48,000
 visible values per panel. When either limit is exceeded, the chart uses a
 shared time grid and draws each series' arithmetic mean in each interval
-by default. Two [housekeeping charts](self-monitoring.md#check-housekeeping)
+by default. [Event counts](#read-event-counts) use sums. Two [housekeeping charts](self-monitoring.md#check-housekeeping)
 use different summaries. Duration preserves the maximum and Space
 Reclaimed sums each reason. Inspect the plot to see the interval bounds
 and the operation used for each reading. A measured zero
@@ -138,6 +138,29 @@ Three hours of ten-second samples across three synchronized series fit as
 1,080 time positions and 3,240 original values. Six hours of five-second
 samples across the same series use 2,160 ten-second intervals showing 6,480
 means. Visibility changes recalculate both budgets for the selected series.
+
+## Read event counts
+
+On a [Deadlocks chart](graphs.md#event-counts), hover over a column to see
+the actual start and end of the observation interval. The count appears at
+the later time. The first reading in the selected range is a baseline.
+A missed poll extends the next interval. A decrease, reset or invalid time
+difference leaves a gap. An unchanged counter gives a measured **0**.
+
+| Seconds into the selection | 0 | 5 | 15 | 20 | 25 |
+| --- | --- | --- | --- | --- | --- |
+| Stored counter | 7 | 8 | 10 | 0 | 0 |
+| Events | — | 1 | 2 | — | 0 |
+
+Zoom from second 15 to 25 and only the last zero remains. **Current**
+requires a valid final pair. The legend summarizes the original valid
+counts, including zeros.
+
+A dense chart groups counts by their end times. Hover to see the display
+interval bounds. A bucket containing the first two counts shows **sum 3**.
+If it also includes the decrease, **partial sum 3** flags incomplete
+coverage. Missing or returning family keys can also make their sums
+partial. A bucket with no valid pair for a series has no reading for it.
 
 ## Read stacked areas
 
@@ -169,14 +192,14 @@ With no snapshots at all, it shows **No data in the selected period**.
 A long delay between stored samples alone cannot tell you whether
 collection failed or [unchanged readings were suppressed](graphs.md#plot-sparse-history).
 
-On a [family rate chart](graphs.md#rates-by-database), the first snapshot
+On a [family rate chart](graphs.md#rates-by-database) or family event chart, the first snapshot
 inside a zoom supplies baselines. Only later valid pairs produce readings.
 When no visible key has a valid pair at a snapshot, the area breaks there.
-An isolated positive rate has a short vertical mark. A measured zero
+An isolated positive value has a short vertical mark. A measured zero
 remains inspectable. If the period contains keys but no valid visible
 pairs, the chart shows **No data in the selected period**.
 
-In a dense view, each layer uses its own observed interval mean. For
+In a dense view, each layer uses its own observed interval mean or event sum. For
 [counter rates](graphs.md#counter-rates), each counter's rate is calculated
 first. Edges join adjacent occupied interval centers and extend to the
 edges of the first and last intervals in each run. An interval without
@@ -191,8 +214,8 @@ rate such as **20.00/s (17.50/s)** gives both values per second. The
 accessible reading includes the same pair. The legend keeps its original
 statistics. Smoothing leaves collection, storage and the HTTP API unchanged.
 
-The browser takes one centered weighted average per series after rate
-calculation and any interval averaging. For five-second readings and a
+The browser takes one centered weighted average per series after counter
+calculation and interval aggregation. For five-second readings and a
 30-second window, the weights are **1, 3, 5, 7, 5, 3, 1**. On the readings
 4, 6, 8, 12, 7, 5, 4 this gives 8 at the center. Only available readings
 contribute at an edge. As new data arrives, the most recent half-window

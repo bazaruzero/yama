@@ -39,7 +39,7 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 			writeAreaBase(ctx, &b, frames)
 		}
 		writeStackArea(ctx, &b, frames, axis, x, family != "")
-		if opts.Sparse || opts.Rate && family != "" {
+		if opts.Sparse || opts.counter() && family != "" {
 			for i, frame := range frames {
 				if frame.interval.present() || i > 0 && !frame.breakBefore || i+1 < len(frames) && !frames[i+1].breakBefore {
 					continue
@@ -126,8 +126,8 @@ func writeFrameAxes(b *strings.Builder, axis valueAxis, family string, earliest 
 		seconds, fraction := math.Modf(offset / 1e9)
 		return time.Unix(from.Unix()+int64(seconds), int64(from.Nanosecond())+int64(fraction*1e9))
 	}
-	writeChartStart(b, from, to, axis.left, opts.CompactYAxis, family, intervalAggregation(averaged, "mean"))
-	writeAxes(b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest, opts.Rate)
+	writeChartStart(b, from, to, axis.left, opts.CompactYAxis, family, intervalAggregation(averaged, opts.aggregation()))
+	writeAxes(b, axis, x, tickAt, span >= float64(12*time.Hour), elapsed(earliest) >= span/2, earliest, opts)
 	return x
 }
 
@@ -417,12 +417,17 @@ func writeFrameHitRegions(ctx context.Context, b *strings.Builder, frame stackFr
 			if hitMode == familyLineHits {
 				format = formatValue
 			}
-			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, "mean", format(sample.value))
+			aggregation := "mean"
+			if sample.delta.sum {
+				aggregation = "sum"
+			}
+			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, aggregation, format(sample.value), sample.delta.partial)
 			return
 		}
 		value := formatValue(sample.value)
-		fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`,
-			left, upper, right-left, lower-upper, coord(at), name, stamp, value, label, stamp, value)
+		extra, period := sample.delta.label(stamp)
+		fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-time="%s"%s data-value="%s" role="img" aria-label="%s %s %s"/>`,
+			left, upper, right-left, lower-upper, coord(at), name, stamp, extra, value, label, period, value)
 	}
 	switch hitMode {
 	case familyLineHits:

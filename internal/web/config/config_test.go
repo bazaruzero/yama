@@ -1034,3 +1034,41 @@ func TestColumnChartAcceptsOnlyYAMLBooleans(t *testing.T) {
 		})
 	}
 }
+
+func TestGraphDeltaValidation(t *testing.T) {
+	for _, tc := range []struct{ fields, invalid string }{
+		{"metric: [deadlocks, db.events], rate: false, delta: true", ""},
+		{"family: db.events, chart: line, delta: true, reset_family: resets", ""},
+		{"metric: events, rate: true, delta: false", ""},
+		{"family: tx, delta: true, rate: true", "delta"},
+		{"metric: events, delta: 'true'", "delta"},
+		{"family: tx, delta: 1", "delta"},
+		{"metric: events, delta: null", "delta"},
+		{"metric: [{name: events, delta: true}]", "delta"},
+		{"format: table, metric: role, delta: false", "delta"},
+		{"source: os, metric: swap.in, delta: true", "delta"},
+		{"source: os, family: io.iops, delta: true", "delta"},
+		{"metric: events, delta: true, reset_family: resets", "reset_family"},
+		{"family: tx, delta: true, reset_family: tx", "reset_family"},
+		{"family: tx, delta: false, reset_family: resets", "reset_family"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs: [{name: Events, "+tc.fields+"}]")
+			cfg, err := LoadGraphs(path)
+			if tc.invalid == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(tc.fields, "resets") && cfg.Graphs[0].ResetFamily != "resets" {
+					t.Fatalf("lost reset family: %+v", cfg.Graphs[0])
+				}
+				return
+			}
+			for _, want := range []string{strconv.Quote(path), `graph "Events"`, tc.invalid} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("want %q in %v", want, err)
+				}
+			}
+		})
+	}
+}

@@ -220,7 +220,7 @@
           for (const hit of chart.querySelectorAll("rect.hit[data-interval-start]")) {
             const {series, value, intervalStart, intervalEnd} = hit.dataset;
             if (!descriptions.has(intervalStart)) descriptions.set(intervalStart, intervalTime(intervalStart, intervalEnd));
-            hit.setAttribute("aria-label", (labels.get(series) || series) + " " + aggregation + " " + value + ", " + descriptions.get(intervalStart));
+            hit.setAttribute("aria-label", (labels.get(series) || series) + " " + aggregationLabel(hit) + value + ", " + descriptions.get(intervalStart));
           }
           localizedIntervals.add(chart);
         }
@@ -257,6 +257,11 @@
     return smoothed === undefined ? base : base + " (" + smoothed + ")";
   }
 
+  function aggregationLabel(hit) {
+    if (!hit.dataset.intervalStart) return "";
+    return (hit.dataset.partial ? "partial " : "") + (hit.ownerSVGElement.dataset.aggregation || "mean") + " ";
+  }
+
   function describeAreaHit(hit, {value, category}, rate, family) {
     const {time, intervalStart, intervalEnd} = hit.dataset;
     const {formatTwoDecimals, reading} = window.YamaPlot;
@@ -270,7 +275,8 @@
         : formatTwoDecimals(value).replace(/\.?0+$/, "");
     }
     const pair = inspectionValue(hit, rate);
-    const description = intervalStart ? "mean " + pair + ", " + intervalTime(intervalStart, intervalEnd) : time + " " + pair;
+    const period = hit.dataset.observedStart ? hit.dataset.observedStart + " to " + time : time;
+    const description = intervalStart ? aggregationLabel(hit) + pair + ", " + intervalTime(intervalStart, intervalEnd) : period + " " + pair;
     hit.setAttribute("aria-label", (category.label || category.key) + " " + description);
   }
 
@@ -284,7 +290,7 @@
     const stamp = tip.querySelector("time");
     const description = intervalStart
       ? intervalTime(intervalStart, intervalEnd)
-      : readingTime(time);
+      : hit.dataset.observedStart ? intervalTime(hit.dataset.observedStart, time) : readingTime(time);
     if (stamp.textContent !== description) {
       stamp.dateTime = intervalStart ?? time;
       stamp.textContent = description;
@@ -318,8 +324,10 @@
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
       const value = inspectionValue(sample, rate);
-      const summary = intervalStart ? (chart.dataset.aggregation || "mean") + " " : "";
-      row.textContent = label + " · " + summary + value + (unit ? " " + unit : "");
+      const start = sample.dataset.observedStart;
+      // Named counters can reach the same endpoint on different schedules.
+      const period = start && start !== hit.dataset.observedStart ? " · " + intervalTime(start, time) : "";
+      row.textContent = label + " · " + aggregationLabel(sample) + value + (unit ? " " + unit : "") + period;
       rows.append(row);
     }
     for (const chip of panel.querySelectorAll(".legend-chip[data-series]")) {
@@ -1121,7 +1129,7 @@
 
     const filter = readDynamicFilter(panel, viewQueryFields());
     const root = window.YamaStacked.render({family, panel: name, snapshots: snapshot.snapshots, stackOrder: snapshot.stackOrder,
-      colors: snapshot.colors, rates: snapshot.rates, from, to,
+      colors: snapshot.colors, rates: snapshot.rates, deltas: snapshot.deltas, from, to,
       visible: key => dynamicVisible(filter, key), parseInstant: epochNanos,
       compact: compactMode(readViewURL(), name), columns: panel.hasAttribute("data-column-chart"),
       familyLines: panel.hasAttribute("data-family-lines"), sparse: panel.hasAttribute("data-os"),

@@ -23,6 +23,7 @@ type plotFrame[K comparable] struct {
 }
 
 type plotBucket[K comparable] struct {
+	pairs     int // Candidate family pairs, excluding the selection baseline.
 	from      time.Time
 	values    map[K]plotValue
 	rateReset bool
@@ -155,6 +156,9 @@ func (p *plotAccumulator[K]) addIntervalFrame(frame plotFrame[K]) {
 		p.bucket++
 	}
 	bucket := &p.buckets[p.bucket]
+	if p.frame > 1 {
+		bucket.pairs++
+	}
 	bucket.rateReset = bucket.rateReset || frame.rateReset
 	if len(frame.readings) == 0 {
 		return
@@ -207,6 +211,7 @@ func (p *plotAccumulator[K]) coarsen() {
 		lower := p.buckets[2*i]
 		if 2*i+1 < len(p.buckets) {
 			upper := p.buckets[2*i+1]
+			lower.pairs += upper.pairs
 			lower.rateReset = lower.rateReset || upper.rateReset
 			if lower.values == nil {
 				lower.values = upper.values

@@ -160,6 +160,18 @@ func TestGroupedTemplates(t *testing.T) {
 		t.Error("no panel for wait_events")
 	}
 	checkTransactionRateExample(t, metrics, graphs.Graphs)
+	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+		job, ok := m.ForVersion(12)
+		return m.Name == "deadlocks" && ok && job.Type == config.MetricTypeCounter && job.Query == "SELECT sum(deadlocks) FROM pg_catalog.pg_stat_database"
+	}) {
+		t.Error("missing or incorrect deadlocks counter for PostgreSQL 12")
+	}
+	if !slices.ContainsFunc(graphs.Graphs, func(g webconfig.Graph) bool {
+		return g.Name == "Deadlocks" && g.Category == "Databases & Workload" && slices.Equal(g.Metric, []string{"deadlocks"}) &&
+			g.ColumnChart && g.Delta && !g.Rate && g.Unit == "events per interval"
+	}) {
+		t.Error("missing Deadlocks column chart using observed changes")
+	}
 }
 
 func checkTransactionRateExample(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {

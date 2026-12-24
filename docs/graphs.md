@@ -4,7 +4,7 @@
 
 [Fields](#graph-fields) · [OS panels](#os-panels) · [Placement](#panel-placement) · [Tables](#metric-tables) ·
 [Colors](#colors-and-transparency) · [Thresholds](#thresholds) ·
-[Smoothing](#area-smoothing) · [Rates](#counter-rates) · [Sparse history](#plot-sparse-history) ·
+[Smoothing](#area-smoothing) · [Rates](#counter-rates) · [Event counts](#event-counts) · [Sparse history](#plot-sparse-history) ·
 [Families](#dynamic-families) · [Group colors](#inherit-group-colors) · [Upgrade](#upgrade-stacked-areas)
 
 Edit the file selected by [yama-web](dashboard.md#configure-multiple-agents)
@@ -60,7 +60,8 @@ use a fixed set of names, units and chart types.
 | `family` | One dynamic metric name in place of `metric` on a chart |
 | `unit` | Optional chart-wide string, such as `"%"` or `"calls/second"`, shown beside the Y axis. Omit it or use a blank string to leave the axis unlabeled. |
 | `rate` | Optional YAML Boolean, defaults to `false`. Set `true` for named counters or a [dynamic counter family](#rates-by-database) to show each series' increase per second |
-| `reset_family` | Optional nonblank name of a different dynamic gauge family. Only PostgreSQL `family` charts with `rate: true` accept it (0.20.0+). |
+| `delta` | Optional YAML Boolean, defaults to `false`. Use `true` for [event counts](#event-counts) on PostgreSQL charts (0.21.0+). Only one of `rate` and `delta` can be enabled. |
+| `reset_family` | Optional nonblank name of a different dynamic gauge family. Only PostgreSQL `family` charts with `rate: true` (0.20.0+) or `delta: true` (0.21.0+) accept it. |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
 | `thresholds` | Optional list of horizontal reference lines for the graph |
@@ -112,7 +113,7 @@ names remain available for SQL panels when `source` is omitted.
 - Omit `unit` for automatic units. An explicit unit must match the catalog.
   Enter thresholds in the base unit, such as bytes or milliseconds.
   The chart rescales them along with the data. OS charts reject column
-  plots, stacked bars and `rate: true`. The agent already computes rates.
+  plots, stacked bars, `rate: true` and `delta: true`. The agent already computes rates.
 
 Panels load when you open the category. Inspect help with the **i** beside
 each title. [Zoom and series controls](charts.md) also work in a standalone
@@ -179,7 +180,7 @@ This table and its history show the label or, by default, the full name.
 Lookups and duplicate checks always use the original name.
 
 Omit `family`, `chart`, `column_chart`, `stack_order`, `stack_groups`,
-`smoothing_px`, `smoothing_missing`, `rate`, `reset_family`, `transparency`, `thresholds`
+`smoothing_px`, `smoothing_missing`, `rate`, `delta`, `reset_family`, `transparency`, `thresholds`
 and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
 stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
 to a dashboard older than 0.7.0, remove table entries and any explicit
@@ -330,11 +331,11 @@ configuration error.
 
 A category line plots its own recorded values, including signed readings and
 measured zeros. Dynamic counters use their recorded units unless
-[rates](#rates-by-database) are enabled. The line and its
+[rates](#rates-by-database) or [event counts](#event-counts) are enabled. The line and its
 gradient fill connect consecutive snapshots that report the category. Isolated
 readings have a visible mark. An absent category breaks its line and fill, and
 a successful empty snapshot breaks every line. In dense history, each line uses
-the mean of that category's observed values in each interval. An interval without
+the mean of that category's observed values or the sum of its event counts. An interval without
 observations for the category leaves a gap. One value type is required across
 the selected range.
 
@@ -391,6 +392,44 @@ With `smoothing_px: 0` the setting has no effect.
 This option and [group colors](#inherit-group-colors) work independently.
 Both require a family area after any `column_chart` override. Named charts,
 lines, columns and tables reject them at startup.
+
+## Event counts
+
+With `yama-web` 0.21.0 or later, use `delta: true` to count events between
+consecutive observations. For **Deadlocks**, use the existing `deadlocks`
+counter or enable the optional item in
+[metrics.yaml.example](../configs/metrics.yaml.example) for PostgreSQL 12+
+and restart `yama`. Keep `changes_only: false` so unchanged readings are
+available. Add this panel to `graphs.yaml` and restart `yama-web`.
+
+```yaml
+graphs:
+  - name: Deadlocks
+    category: "Databases & Workload"
+    metric: deadlocks
+    column_chart: true
+    delta: true
+    unit: events per interval
+```
+
+A rise from 7 to 8 in five seconds gives **one event**. The chart uses
+the observed increase regardless of polling cadence. A decrease starts a
+new baseline. A database reset or a change in membership can be hidden by
+increases elsewhere in the aggregate. In that case the count may be wrong.
+
+Use this graph-level Boolean with lines, columns or stacked areas.
+For `metric`, every named series, including a `multi` child, must be a
+counter. The dashboard relies on this declaration. For `family`, the
+agent must serve dynamic counter snapshots from a standalone metric
+or grouped output. A missing key breaks that key's sequence and an empty
+snapshot breaks all sequences. A returning key needs another observation.
+The optional `reset_family` follows the [same rules as family rates](#rates-by-database).
+A reported reset suppresses that pair even if the counter rose.
+
+Set thresholds in events per interval. [Inspect the bounds](charts.md#read-event-counts)
+because interval lengths can vary. Before downgrading, remove `delta` and
+its reset reference and restore cumulative units and thresholds, or
+remove the chart. The stored history needs no conversion.
 
 ## Counter rates
 

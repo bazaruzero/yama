@@ -27,6 +27,7 @@ type zoomSnapshot struct {
 	StackColumns  bool         `json:"stackColumns,omitempty"`
 	StackedArea   bool         `json:"stackedArea"`
 	Rate          bool         `json:"rate,omitempty"`
+	Delta         bool         `json:"delta,omitempty"`
 	Series        []zoomSeries `json:"series"`
 }
 
@@ -72,6 +73,7 @@ func ZoomSnapshot(series []Series, opts Options, sourceID string) ([]byte, error
 		StackColumns: opts.StackColumns,
 		StackedArea:  opts.StackedArea,
 		Rate:         opts.Rate,
+		Delta:        opts.Delta,
 		Series:       make([]zoomSeries, len(series)),
 	}
 	for i, s := range series {

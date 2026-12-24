@@ -36,6 +36,7 @@ type familyGroup struct {
 
 type stackSample struct {
 	category     *stackCategory
+	delta        deltaInfo
 	value        float64
 	lower, upper float64
 }
@@ -95,7 +96,8 @@ func NewDynamicPlot(family string, visible func(string) bool, opts Options) *Dyn
 		categories: make(map[string]*stackCategory),
 		originals:  make([]dynamic.Snapshot, 0),
 	}
-	if opts.Rate {
+	p.plot.aggregation = opts.aggregation()
+	if opts.counter() {
 		p.rates.coverage = make([][]*float64, 0)
 	}
 	return p
@@ -112,7 +114,7 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 	var rateReset bool
 	var elapsed float64
 	var rates []*float64
-	if p.opts.Rate {
+	if p.opts.counter() {
 		p.rates.wrongCounter = p.rates.wrongCounter || snapshot.ValueType != dynamic.Counter
 		if p.originals != nil {
 			snapshot.Observations = sortedObservations(snapshot.Observations)
@@ -148,12 +150,12 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 			}
 			p.categories[observation.Key] = category
 		}
-		if p.opts.Rate {
+		if p.opts.counter() {
 			baseline, present := previous[observation.Key]
 			if !present {
 				continue
 			}
-			value, ok := dynamicPair(baseline, observation.Value, elapsed)
+			value, ok := dynamicPair(baseline, observation.Value, elapsed, p.opts.Rate)
 			if !ok {
 				rateReset = rateReset || category.visible
 				continue
@@ -195,7 +197,7 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 			p.rates.coverage = nil
 		} else {
 			p.originals = append(p.originals, snapshot)
-			if p.opts.Rate {
+			if p.opts.counter() {
 				p.rates.coverage = append(p.rates.coverage, rates)
 			}
 		}
@@ -248,6 +250,11 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 				return View{}
 			}
 			p.orderReadings(frame.readings)
+			// Family lines sort descending. Unlike stacks, they have no
+			// displayed total to catch a sum overflowing before axis layout.
+			if p.opts.FamilyLines && p.opts.Delta && len(frame.readings) > 0 && math.IsInf(frame.readings[0].value, 0) {
+				p.overflow = true
+			}
 		}
 	}
 	stacks, earliest, high := p.prepareColors(ctx, palette, sourceID, frames)
@@ -258,7 +265,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 	switch {
 	case p.mixed && p.opts.FamilyLines:
 		return chartState(view, "Cannot plot mixed value types. Select a shorter range", p.opts)
-	case !p.selected && p.opts.Rate:
+	case !p.selected && p.opts.counter():
 		return chartState(view, "No data in the selected period", p.opts)
 	case !p.selected:
 		return chartState(view, "No selected categories", p.opts)
@@ -266,6 +273,8 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		return chartState(view, "Cannot stack mixed value types. Select a shorter range", p.opts)
 	case p.negative:
 		return chartState(view, "Cannot stack negative values. Change the category selection or time range", p.opts)
+	case p.overflow && p.opts.FamilyLines:
+		return chartState(view, nonFiniteDeltaMessage, p.opts)
 	case p.overflow:
 		return chartState(view, nonFiniteStackMessage, p.opts)
 	}
@@ -287,6 +296,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 			stacks[index].emptySnapshot = true
 		}
 	}
+	p.markDeltas(stacks)
 	view.Chart = renderStackSVG(ctx, p.family, stacks, earliest, high, p.opts, decimalValue)
 	if ctx.Err() != nil {
 		return View{}
@@ -453,6 +463,7 @@ type stackedCoverage struct {
 	CategoryColors [][2]string        `json:"categoryColors"`
 	Snapshots      []dynamic.Snapshot `json:"snapshots"`
 	Rates          [][]*float64       `json:"rates,omitzero"`
+	Deltas         [][]*float64       `json:"deltas,omitzero"`
 }
 
 // StackedZoomSnapshot encodes complete original coverage. Oversize verified
@@ -520,7 +531,11 @@ func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic
 	if plot.rateTypeMessage() != "" {
 		return nil, nil
 	}
-	coverage.Rates = plot.rates.coverage
+	if opts.Delta {
+		coverage.Deltas = plot.rates.coverage
+	} else {
+		coverage.Rates = plot.rates.coverage
+	}
 	if plot.ordered == nil {
 		plot.prepareColors(ctx, nil, sourceID, plot.plot.raw)
 	}

@@ -172,7 +172,7 @@ func EmptyFrame(from, to time.Time) string {
 	return b.String()
 }
 
-func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, tickAt func(int, int) time.Time, long, note bool, earliest time.Time, rate bool) {
+func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, tickAt func(int, int) time.Time, long, note bool, earliest time.Time, opts Options) {
 	for i, value := range axis.ticks {
 		y := math.Round(axis.y(value))
 		full, caption := axis.full[i], axis.captions[i]
@@ -186,7 +186,9 @@ func writeAxes(b *strings.Builder, axis valueAxis, x func(time.Time) float64, ti
 	writeTimeLabels(b, x, tickAt, long)
 	if note {
 		message := "No earlier samples"
-		if rate {
+		if opts.Delta {
+			message = "No earlier valid deltas"
+		} else if opts.Rate {
 			message = "No earlier rates"
 		}
 		fmt.Fprintf(b, `<text class="coverage-note" text-anchor="middle" dominant-baseline="middle" x="%.0f" y="%.0f">%s</text>`, (axis.left+x(earliest))/2, (padTop+plotBottom)/2, message)

@@ -45,17 +45,18 @@
   }
 
   // The server has the reset history. Check that every supplied pair
-  // belongs to adjacent counter frames without inferring missing rates.
-  function validRates(snapshots, rates) {
-    if (!Array.isArray(rates) || rates.length !== snapshots.length) return false;
+  // belongs to adjacent counter frames without inferring rejected changes.
+  function validChanges(snapshots, changes, delta) {
+    if (!Array.isArray(changes) || changes.length !== snapshots.length) return false;
     let previous = new Map();
     for (const [i, {observations, value_type}] of snapshots.entries()) {
-      const row = rates[i];
+      const row = changes[i];
       if (value_type !== "counter" || !Array.isArray(row) || row.length !== observations.length) return false;
       const current = new Map();
       for (const [j, {key, value}] of observations.entries()) {
-        const rate = row[j];
-        if (rate !== null && (!Number.isFinite(rate) || rate < 0 || !previous.has(key) || value < previous.get(key))) return false;
+        const change = row[j];
+        if (change !== null && (!Number.isFinite(change) || change < 0 || !previous.has(key) ||
+            value < previous.get(key) || delta && change !== value - previous.get(key))) return false;
         current.set(key, value);
       }
       previous = current;
@@ -84,7 +85,9 @@
     try { data = JSON.parse(payloads[0].textContent); } catch { return null; }
     const expected = ["version", "sourceId", "panel", "family", "from", "to", "stackOrder", "categoryColors", "snapshots"];
     const rate = root.hasAttribute("data-rate");
-    if (rate) expected.push("rates");
+    const delta = root.hasAttribute("data-delta");
+    if (rate && delta) return null;
+    if (rate || delta) expected.push(rate ? "rates" : "deltas");
     if (body.closest(".panel[data-os]") && root.hasAttribute("data-display-unit")) expected.push("unitScale");
     if (!fields(data, expected) || !validScale(data.unitScale, root) || data.version !== 1 ||
         typeof sourceId !== "string" || !/^[a-f0-9]{64}$/.test(sourceId) || data.sourceId !== sourceId ||
@@ -92,7 +95,8 @@
     const start = utc(data.from, parseInstant), end = utc(data.to, parseInstant);
     const categories = new Set();
     if (start === null || end === null || start >= end || !validSnapshots(data.snapshots, start, end, parseInstant, categories)) return null;
-    if (rate && (body.closest(".panel[data-os]") || !validRates(data.snapshots, data.rates))) return null;
+    if ((rate || delta) && (body.closest(".panel[data-os]") ||
+        !validChanges(data.snapshots, rate ? data.rates : data.deltas, delta))) return null;
     const {stackOrder, categoryColors} = data;
     if (!Array.isArray(categoryColors) || categoryColors.length !== categories.size) return null;
     const colors = new Map();
@@ -116,7 +120,7 @@
         familyIdentity(chart) !== family || utc(chart.dataset.from, parseInstant) !== start ||
         utc(chart.dataset.to, parseInstant) !== end)) return null;
     return {sourceId, panel, family, start, end, stackOrder, colors, snapshots: data.snapshots,
-      rates: data.rates, unitScale: data.unitScale, updatedAt: root.dataset.updatedAt};
+      rates: data.rates, deltas: data.deltas, unitScale: data.unitScale, updatedAt: root.dataset.updatedAt};
   }
 
   // Mirror Go's contact and divider checks. The server supplies every base color.
@@ -215,9 +219,11 @@
     const time = frame.stamp, records = frame.samples;
     const writeHit = (sample, upper, lower) => {
       const {key, label = key} = sample.category, value = format(sample.value);
-      element(plot, "rect", {class: "hit", fill: "transparent", x: left, y: upper, width: edge - left, height: lower - upper,
+      const period = sample.observedStart ? sample.observedStart + " to " + time : time;
+      const rect = element(plot, "rect", {class: "hit", fill: "transparent", x: left, y: upper, width: edge - left, height: lower - upper,
         "data-x": coord(at), "data-series": key, "data-time": time, "data-value": value,
-        role: "img", "aria-label": [label, time, value].join(" ")});
+        role: "img", "aria-label": [label, period, value].join(" ")});
+      if (sample.observedStart) rect.dataset.observedStart = sample.observedStart;
     };
     if (familyLines) {
       writeLineHitRegions(records, axis, writeHit);
@@ -321,7 +327,7 @@
     return positions;
   }
 
-  function drawArea(plot, frames, axis, x, family, sparse, rate) {
+  function drawArea(plot, frames, axis, x, family, sparse, counter) {
     const positions = areaPositions(frames, x);
     const vertices = new Map(), edges = family ? {white: [], dark: []} : null;
     // Mirror walkAreaSpans. Raw empties taper to zero. An unobserved
@@ -332,7 +338,7 @@
       const prior = occupied(frames[i - 1]) && !frame.breakBefore;
       const next = occupied(frames[i + 1]) && !frames[i + 1].breakBefore;
       const {left, at, right} = positions[i];
-      if ((sparse || family && rate) && !frame.interval && !prior && !next) {
+      if ((sparse || family && counter) && !frame.interval && !prior && !next) {
         for (const {category, low, hi, value} of frame.samples) {
           if (sparse && low === hi) drawZero(plot, category, x(frame.time), axis.y(hi));
           else if (value !== 0) drawMark(plot, category, x(frame.time), axis.y(low), axis.y(hi));
@@ -530,7 +536,7 @@
     const family = chart.hasAttribute("data-family");
     const layer = document.createElementNS(plot.namespaceURI, "g");
     const rate = chart.closest("[data-rate]") !== null;
-    drawArea(layer, frames, axis, x, family, false, rate);
+    drawArea(layer, frames, axis, x, family, false, rate || chart.closest("[data-delta]") !== null);
     for (const node of plot.querySelectorAll(":scope > path, :scope > g, :scope > .stack-mark, rect.hit[data-series]:not([data-value])")) node.remove();
     plot.prepend(layer);
     let index = 0;
@@ -544,6 +550,8 @@
         if (sample.estimated) {
           hit.dataset.series = sample.category.key;
           delete hit.dataset.value;
+          delete hit.dataset.partial;
+          delete hit.dataset.observedStart;
           plot.insertBefore(hit, before);
         } else {
           before = hit.nextSibling;
@@ -573,7 +581,7 @@
     if (!familyLines) {
       if (columns) drawBars(plot, frames, axis, x, family);
       else {
-        drawArea(plot, frames, axis, x, family, sparse, root.hasAttribute("data-rate"));
+        drawArea(plot, frames, axis, x, family, sparse, root.matches("[data-rate], [data-delta]"));
         areaViews.set(plot, {frames, axis, x, spanSeconds: Number(span) / 1e9});
       }
     }
@@ -602,7 +610,7 @@
       const category = {key: name, label, color, order: index};
       observations += points.length;
       if (observations > maxObservations) return false;
-      for (const {time, value, breakBefore} of points) {
+      for (const {time, value, breakBefore, observedStart} of points) {
         if (!byTime.has(time)) {
           if (byTime.size === maxTimes) return false;
           byTime.set(time, {time, stamp: timestamp(time), samples: []});
@@ -612,7 +620,7 @@
         const previous = samples.at(-1);
         // Replace the last segment for this series while the legend keeps every reading.
         if (previous?.category === category) previous.value = value;
-        else samples.push({category, value, breakBefore});
+        else samples.push({category, value, breakBefore, observedStart});
       }
     }
     if (!byTime.size) {
@@ -646,12 +654,13 @@
     return true;
   }
 
-  function render({family, panel, snapshots, rates, from, to, visible = () => true, parseInstant, compact = false,
+  function render({family, panel, snapshots, rates, deltas, from, to, visible = () => true, parseInstant, compact = false,
     columns = false, familyLines = false, stackOrder, colors, updatedAt, thresholds = [], unitScale, sparse}) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || !family || !panel || !Array.isArray(snapshots)) return null;
     const root = document.createElement("div");
-    if (rates) root.setAttribute("data-rate", "");
+    const changes = rates ?? deltas;
+    if (changes) root.setAttribute(rates ? "data-rate" : "data-delta", "");
     if (updatedAt) root.dataset.updatedAt = updatedAt;
     if (unitScale) {
       let peak = 0;
@@ -680,7 +689,7 @@
       const time = utc(snapshot.timestamp, parseInstant);
       if (time === null) return null;
       if (time < start || time > end) continue;
-      latest = rates ? [] : snapshot.observations;
+      latest = changes ? [] : snapshot.observations;
       count += snapshot.observations.length;
       if (frames.length === maxTimes || count > maxObservations) return null;
       if (snapshot.observations.length) {
@@ -695,21 +704,21 @@
           order: order.get(key) ?? order.size, values: []});
         const category = categories.get(key);
         // Clipping removes the first selected frame's predecessor. Keep
-        // its identities in the legend, but never its incoming rates.
-        const value = rates ? (frames.length ? rates[i][j] : null) : observation.value;
-        if (rates && area && category.visible) {
+        // its identities in the legend, but never its incoming changes.
+        const value = changes ? (frames.length ? changes[i][j] : null) : observation.value;
+        if (changes && area && category.visible) {
           // Only a rejected pair between adjacent members cuts the shared
           // window. A new or returning member is an ordinary absence.
           if (value === null && category.lastSeen === i - 1) frame.rateReset = true;
           category.lastSeen = i;
         }
         if (value === null) continue;
-        if (rates) latest.push({key, value});
+        if (changes) latest.push({key, value});
         category.values.push(value);
         if (!category.visible) continue;
-        frame.samples.push({category, value});
+        frame.samples.push({category, value, observedStart: deltas ? frames.at(-1).stamp : undefined});
       }
-      if (rates && area) frame.breakBefore = !frame.samples.length || !frames.at(-1)?.samples.length;
+      if (changes && area) frame.breakBefore = !frame.samples.length || !frames.at(-1)?.samples.length;
       frame.samples.sort((a, b) => area ? compareStackOrder(a.category, b.category) :
         b.value - a.value || compareKeys(a.category.key, b.category.key));
       if (familyLines) {
@@ -738,7 +747,7 @@
     if (!frames.length) state("No data in the selected period");
     else if (!sorted.length) state("No categories observed");
     else if (familyLines && mixed) state("Cannot plot mixed value types. Select a shorter range");
-    else if (!selected) state(rates ? "No data in the selected period" : "No selected categories");
+    else if (!selected) state(changes ? "No data in the selected period" : "No selected categories");
     else if (mixed) state("Cannot stack mixed value types. Select a shorter range");
     else if (negative) state("Cannot stack negative values. Change the category selection or time range");
     else if (overflow) state("Cannot stack a non-finite total. Change the series selection or time range");

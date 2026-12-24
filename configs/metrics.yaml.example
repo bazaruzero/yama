@@ -101,6 +101,14 @@ metrics:
   #         FROM pg_stat_database
   #         WHERE datname = current_database()
 
+  # Optional counter for Deadlocks in graphs.yaml. Skip if a group already
+  # collects deadlocks. Keep unchanged observations to measure zero events.
+  # - name: deadlocks
+  #   type: counter
+  #   pg_version:
+  #     - min: 12
+  #       query: SELECT sum(deadlocks) FROM pg_catalog.pg_stat_database
+
   # Optional group for Transaction Rate by Database in graphs.yaml.
   # Enable the entire item if these two families are not already collected.
   # Keep every counter sample. The reset gauge stores changes in Unix seconds.

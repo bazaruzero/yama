@@ -10,46 +10,78 @@ import (
 )
 
 // namedPlotSeries leaves the original samples available for verified zoom
-// coverage. Rates use only the samples inside this selection.
-func namedPlotSeries(series []Series, opts Options) []Series {
+// coverage. Rates and deltas use only the samples inside this selection.
+func namedPlotSeries(series []Series, opts Options) ([]Series, string) {
 	clipped := Clip(series, opts)
-	if !opts.Rate {
-		return clipped
+	if !opts.counter() {
+		return clipped, ""
 	}
+	remaining := maxPlotValues
 	for i := range clipped {
 		if !clipped[i].Hidden {
-			deriveRates(&clipped[i])
+			// Sorting after subtraction would detach observed starts and
+			// sorting before it would invent pairs across a clock reversal.
+			if opts.Delta && !slices.IsSortedFunc(clipped[i].Points, func(a, b agent.Point) int {
+				return a.Timestamp.Compare(b.Timestamp)
+			}) {
+				return nil, "Cannot plot deltas. Counter timestamps are out of order"
+			}
+			deriveChanges(&clipped[i], opts.Rate, remaining)
+			remaining -= len(clipped[i].pairStarts)
 		}
 	}
-	return clipped
+	return clipped, ""
 }
 
-// deriveRates replaces the clipped copy in place with one rate per valid pair.
-func deriveRates(series *Series) {
-	series.rate = true
+// deriveChanges replaces the clipped copy in place with one result per valid pair.
+func deriveChanges(series *Series, perSecond bool, remaining int) {
+	series.rate = perSecond
 	samples := series.Points
 	series.Points = samples[:0]
 	if len(samples) < 2 {
 		return
 	}
 	previous := samples[0]
+	breakBefore := false
 	for _, sample := range samples[1:] {
 		elapsed := elapsedNanoseconds(previous.Timestamp, sample.Timestamp)
-		delta := sample.Value - previous.Value
+		start := previous.Timestamp
+		value, valid := counterChange(sample.Value-previous.Value, elapsed, perSecond)
 		previous = sample
-		if elapsed <= 0 {
-			series.MissingCurrent = true
-			continue
-		}
-		rate := ratePerSecond(delta, elapsed)
-		series.MissingCurrent = delta < 0 || math.IsNaN(rate) || math.IsInf(rate, 0)
+		series.MissingCurrent = !valid
 		if series.MissingCurrent {
-			series.Breaks = append(series.Breaks, sample.Timestamp)
+			if !perSecond {
+				// A duplicate can coincide with a valid endpoint. Its bucket
+				// loses coverage there, but the next valid pair starts a new run.
+				series.rejected = append(series.rejected, sample.Timestamp)
+				breakBefore = true
+			} else if elapsed > 0 {
+				series.Breaks = append(series.Breaks, sample.Timestamp)
+			}
 			continue
 		}
-		sample.Value = max(0, rate)
+		if breakBefore {
+			series.Breaks = append(series.Breaks, sample.Timestamp)
+			breakBefore = false
+		}
+		// A dense plot needs only reset times. Retain starts up to the
+		// raw plot budget across all visible series.
+		if !perSecond && len(series.pairStarts) < remaining {
+			series.pairStarts = append(series.pairStarts, start)
+		}
+		sample.Value = value
 		series.Points = append(series.Points, sample)
 	}
+}
+
+func counterChange(increase, elapsed float64, perSecond bool) (float64, bool) {
+	if elapsed <= 0 || increase < 0 {
+		return 0, false
+	}
+	if perSecond {
+		increase = ratePerSecond(increase, elapsed)
+	}
+	return max(0, increase), !math.IsNaN(increase) && !math.IsInf(increase, 0)
 }
 
 func elapsedNanoseconds(from, to time.Time) float64 {
@@ -88,10 +120,10 @@ func (s Series) rateBreakBetween(previous, next plottedPoint) bool {
 		compare := func(p agent.Point, at time.Time) int { return p.Timestamp.Compare(at) }
 		end, _ := slices.BinarySearchFunc(s.Points, previous.interval.to, compare)
 		start, _ := slices.BinarySearchFunc(s.Points, next.interval.from, compare)
-		if end > 0 && s.Points[end-1].Timestamp.Before(from) {
+		if end > 0 && (len(s.rejected) > 0 || s.Points[end-1].Timestamp.Before(from)) {
 			from = s.Points[end-1].Timestamp
 		}
-		if start < len(s.Points) && s.Points[start].Timestamp.After(to) {
+		if start < len(s.Points) && (len(s.rejected) > 0 || s.Points[start].Timestamp.After(to)) {
 			to = s.Points[start].Timestamp
 		}
 	}
@@ -99,8 +131,8 @@ func (s Series) rateBreakBetween(previous, next plottedPoint) bool {
 	return i < len(s.Breaks) && !s.Breaks[i].After(to)
 }
 
-func readingFormat(rate bool) func(float64) string {
-	if rate {
+func readingFormat(counter bool) func(float64) string {
+	if counter {
 		return decimalValue
 	}
 	return fmtVal

@@ -40,7 +40,7 @@ type Options struct {
 	CompactYAxis bool
 	// Columns selects a column chart. Dynamic categories stack within each column.
 	Columns bool
-	// Aggregation selects "max" or "sum" for dense named plots. The default is the mean.
+	// Aggregation selects "max" or "sum" for dense plots. The default is the mean.
 	Aggregation string
 	// FamilyLines selects independent lines for a dynamic family.
 	FamilyLines bool
@@ -60,6 +60,8 @@ type Options struct {
 	StackGroups *config.StackGroups
 	// Rate interprets each named series or family member as a cumulative counter.
 	Rate bool
+	// Delta uses the observed increase without dividing by elapsed time.
+	Delta bool
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold
 }
@@ -83,8 +85,10 @@ type Series struct {
 	// ThreeDecimals is shared by the series of a high-precision panel.
 	ThreeDecimals bool
 	// UnitScale is shared by series converted to a common unit.
-	UnitScale *UnitScale
-	rate      bool
+	UnitScale  *UnitScale
+	rate       bool
+	pairStarts []time.Time
+	rejected   []time.Time // Invalid delta endpoints for interval coverage.
 }
 
 func (s Series) displayLabel() string {
@@ -194,17 +198,21 @@ func visitNamedFrames(series []Series, visit func(time.Time, []plotReading[int])
 type plottedPoint struct {
 	agent.Point
 	interval plotInterval
+	delta    deltaInfo
 }
 
 // Render draws the selected named series as lines or adjacent columns.
 func Render(series []Series, opts Options) View {
-	in := namedPlotSeries(series, opts)
+	in, invalid := namedPlotSeries(series, opts)
+	if invalid != "" {
+		return chartState(View{}, invalid, opts)
+	}
 	from, to := opts.From, opts.To
 	if !from.Before(to) {
 		to = from.Add(time.Second)
 	}
 	plot := newPlotAccumulator[int](from, to)
-	plot.aggregation = opts.Aggregation
+	plot.aggregation = opts.aggregation()
 	visitNamedFrames(in, func(at time.Time, readings []plotReading[int]) bool {
 		plot.addFrame(at, readings)
 		return true
@@ -220,9 +228,11 @@ func Render(series []Series, opts Options) View {
 	var vmin, vmax float64
 	for _, frame := range frames {
 		for _, value := range frame.readings {
-			plotted[value.key] = append(plotted[value.key], plottedPoint{
-				Point: agent.Point{Timestamp: frame.at, Value: value.value}, interval: frame.interval,
-			})
+			point := plottedPoint{Point: agent.Point{Timestamp: frame.at, Value: value.value}, interval: frame.interval}
+			if opts.Delta {
+				point.delta = in[value.key].deltaInfo(frame.at, frame.interval, to)
+			}
+			plotted[value.key] = append(plotted[value.key], point)
 			if first {
 				earliest, vmin, vmax = frame.at, value.value, value.value
 				if reduced {
@@ -237,6 +247,10 @@ func Render(series []Series, opts Options) View {
 		return View{Legend: namedLegend(in, true, opts.Sparse)}
 	}
 
+	if opts.Delta && math.IsInf(vmax, 0) {
+		return chartState(View{Legend: Legend(in)}, nonFiniteDeltaMessage, opts)
+	}
+
 	if opts.Columns {
 		vmin, vmax = min(vmin, 0), max(vmax, 0)
 	}
@@ -245,9 +259,9 @@ func Render(series []Series, opts Options) View {
 	span := to.Sub(from)
 	xOf, tickAt := timeScale(from, to, left)
 	var b strings.Builder
-	aggregation := intervalAggregation(reduced, opts.Aggregation)
+	aggregation := intervalAggregation(reduced, plot.aggregation)
 	writeChartStart(&b, from, to, left, opts.CompactYAxis, "", aggregation)
-	writeAxes(&b, axis, xOf, tickAt, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest, opts.Rate)
+	writeAxes(&b, axis, xOf, tickAt, span >= 12*time.Hour, earliest.Sub(from) >= span/2, earliest, opts)
 
 	panelID := base64.RawURLEncoding.EncodeToString([]byte(opts.Panel))
 	visible := 0
@@ -295,7 +309,7 @@ func Render(series []Series, opts Options) View {
 			start = end
 		}
 	}
-	format := hitFormat{value: readingFormat(opts.Rate), aggregation: aggregation}
+	format := hitFormat{value: readingFormat(opts.counter()), aggregation: aggregation}
 	if reduced {
 		format.value = decimalValue
 	}
@@ -538,18 +552,24 @@ func writePlotTime(b *strings.Builder, at time.Time, interval plotInterval) {
 func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64, format hitFormat) {
 	value := format.value(h.point.Value)
 	if h.point.interval.present() {
-		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, format.aggregation, value)
+		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, format.aggregation, value, h.point.delta.partial)
 		return
 	}
 	ts := utcTimestamp(h.point.Timestamp)
-	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s" data-value="%s" role="img" aria-label="%s %s %s"/>`,
-		coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, value, h.label, ts, value)
+	extra, period := h.point.delta.label(ts)
+	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s"%s data-value="%s" role="img" aria-label="%s %s %s"/>`,
+		coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, extra, value, h.label, period, value)
 }
 
-func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, aggregation, value string) {
+func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, aggregation, value string, partial bool) {
+	extra := ""
+	if partial {
+		extra = ` data-partial="true"`
+		aggregation = "partial " + aggregation
+	}
 	start, end := utcTimestamp(interval.from), utcTimestamp(interval.to)
-	fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-interval-start="%s" data-interval-end="%s" data-value="%s" role="img" aria-label="%s %s %s, %s to %s"/>`,
-		left, top, right-left, bottom-top, coord(at), series, start, end, value, label, aggregation, value, start, end)
+	fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-interval-start="%s" data-interval-end="%s"%s data-value="%s" role="img" aria-label="%s %s %s, %s to %s"/>`,
+		left, top, right-left, bottom-top, coord(at), series, start, end, extra, value, label, aggregation, value, start, end)
 }
 
 // roundCoord rounds geometry to hundredths of a view-box unit for compact SVG.
