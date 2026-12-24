@@ -101,16 +101,18 @@ metrics:
   #         FROM pg_stat_database
   #         WHERE datname = current_database()
 
-  # Optional counter for Deadlocks in graphs.yaml. Skip if a group already
-  # collects deadlocks. Keep unchanged observations to measure zero events.
+  # Optional fallback for Deadlocks if you only collect the stored total.
+  # Skip this query when using the per-database group below.
   # - name: deadlocks
   #   type: counter
   #   pg_version:
   #     - min: 12
   #       query: SELECT sum(deadlocks) FROM pg_catalog.pg_stat_database
 
-  # Optional group for Transaction Rate by Database in graphs.yaml.
-  # Enable the entire item if these two families are not already collected.
+  # Optional group for Transaction Rate by Database and member-based deadlock totals.
+  # Use one stable key for both counters and the reset gauge (yama-web 0.22.0+).
+  # This query has no generation value. Database OIDs can eventually be reused.
+  # If you already collect these families, update the existing group instead.
   # Keep every counter sample. The reset gauge stores changes in Unix seconds.
   # - name: pg_stat_database
   #   type: group
@@ -118,19 +120,24 @@ metrics:
   #     - min: 12
   #       query: |
   #         WITH stats AS (
-  #           SELECT CASE WHEN s.datid = 0 THEN 'Shared objects'
-  #                       ELSE pg_catalog.quote_ident(s.datname) END AS database_name,
-  #                  d.datallowconn, s.xact_commit, s.xact_rollback, s.stats_reset
+  #           SELECT 'v1:' || s.datid::text || '::' || s.datname::text AS member_key,
+  #                  s.xact_commit, s.xact_rollback, s.deadlocks, s.stats_reset
   #           FROM pg_catalog.pg_stat_database AS s
-  #           LEFT JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
+  #           JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
+  #           WHERE d.datallowconn
   #         )
-  #         SELECT COALESCE(jsonb_object_agg(database_name, xact_commit + xact_rollback)
-  #                  FILTER (WHERE datallowconn), '{}'::jsonb) AS transactions_by_database,
-  #                COALESCE(jsonb_object_agg(database_name, extract(epoch FROM stats_reset))
+  #         SELECT COALESCE(jsonb_object_agg(member_key, xact_commit + xact_rollback),
+  #                         '{}'::jsonb) AS transactions_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, deadlocks),
+  #                         '{}'::jsonb) AS deadlocks_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, extract(epoch FROM stats_reset))
   #                  FILTER (WHERE stats_reset IS NOT NULL), '{}'::jsonb) AS database_stats_reset
   #         FROM stats
   #   outputs:
   #     - name: transactions_by_database
+  #       type: dynamic
+  #       value_type: counter
+  #     - name: deadlocks_by_database
   #       type: dynamic
   #       value_type: counter
   #     - name: database_stats_reset

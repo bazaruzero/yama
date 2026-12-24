@@ -225,6 +225,7 @@
             <a class="chart-open" href="{{.ChartURL}}"{{if not .ChartAvailable}} hidden{{end}} target="_blank" rel="noopener" aria-label="Open {{$kind}} {{.Graph.Name}} in a new tab" title="Open {{$kind}} {{.Graph.Name}} in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></a>
           </div>
         </div>
+        {{if .Graph.AggregateOnly}}<span class="aggregate-notice">Stored totals can hide membership changes and individual resets.</span>{{end}}
       </header>
       {{with .Graph.Unit}}<template class="unit-plot-template"><div class="unit-plot">{{template "chart-unit" .}}</div></template>{{end}}
       {{with .Graph.Thresholds}}<script type="application/json" class="graph-thresholds">{{.}}</script>{{end}}

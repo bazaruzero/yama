@@ -168,29 +168,35 @@ func TestGroupedTemplates(t *testing.T) {
 	}
 	if !slices.ContainsFunc(graphs.Graphs, func(g webconfig.Graph) bool {
 		return g.Name == "Deadlocks" && g.Category == "Databases & Workload" && slices.Equal(g.Metric, []string{"deadlocks"}) &&
-			g.ColumnChart && g.Delta && !g.Rate && g.Unit == "events per interval"
+			g.ColumnChart && g.Delta && !g.Rate && g.AggregateOnly && g.Unit == "events per interval"
 	}) {
-		t.Error("missing Deadlocks column chart using observed changes")
+		t.Error("missing Deadlocks fallback with a stored aggregate warning")
 	}
 }
 
 func checkTransactionRateExample(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
 	t.Helper()
-	const family, resets = "transactions_by_database", "database_stats_reset"
+	const family, events, resets = "transactions_by_database", "deadlocks_by_database", "database_stats_reset"
 	if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
-		return g.Family == family && g.ResetFamily == resets && g.Rate && !g.FamilyLines && !g.ColumnChart && g.Unit == "tx/s"
+		return g.Family == family && g.ResetFamily == resets && g.IdentityKeys && g.Rate && !g.FamilyLines && !g.ColumnChart && g.Unit == "tx/s"
 	}) {
 		t.Error("missing per-database transaction rate area with reset detection")
+	}
+	if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+		return g.Family == events && g.ResetFamily == resets && g.IdentityKeys && g.SumMembers && g.Delta &&
+			g.ColumnChart && g.Unit == "events per interval"
+	}) {
+		t.Error("missing deadlock totals from compatible per-database changes")
 	}
 	for _, m := range metrics.Metrics {
 		if m.Name != "pg_stat_database" || !m.IsEnabled() || m.Type != config.MetricTypeGroup {
 			continue
 		}
 		job, ok := m.ForVersion(12)
-		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != 2 {
-			t.Fatal("expected a two-output pg_stat_database group for PostgreSQL 12+")
+		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != 3 {
+			t.Fatal("expected a three-output pg_stat_database group for PostgreSQL 12+")
 		}
-		want := map[string]dynamic.ValueType{family: dynamic.Counter, resets: dynamic.Gauge}
+		want := map[string]dynamic.ValueType{family: dynamic.Counter, events: dynamic.Counter, resets: dynamic.Gauge}
 		for _, out := range job.Outputs {
 			if out.Type != config.MetricTypeDynamic || out.ValueType != want[out.Name] || out.ChangesOnly != (out.Name == resets) {
 				t.Errorf("unexpected pg_stat_database output %+v", out)

@@ -62,6 +62,10 @@ type Options struct {
 	Rate bool
 	// Delta uses the observed increase without dividing by elapsed time.
 	Delta bool
+	// IdentityKeys matches family members by the ID and generation in their keys.
+	IdentityKeys bool
+	// SumMembers combines valid member changes over the same two snapshots.
+	SumMembers bool
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold
 }

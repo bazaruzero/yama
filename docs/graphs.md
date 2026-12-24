@@ -5,6 +5,7 @@
 [Fields](#graph-fields) · [OS panels](#os-panels) · [Placement](#panel-placement) · [Tables](#metric-tables) ·
 [Colors](#colors-and-transparency) · [Thresholds](#thresholds) ·
 [Smoothing](#area-smoothing) · [Rates](#counter-rates) · [Event counts](#event-counts) · [Sparse history](#plot-sparse-history) ·
+[Database identity and totals](#database-identity-and-totals) ·
 [Families](#dynamic-families) · [Group colors](#inherit-group-colors) · [Upgrade](#upgrade-stacked-areas)
 
 Edit the file selected by [yama-web](dashboard.md#configure-multiple-agents)
@@ -62,6 +63,9 @@ use a fixed set of names, units and chart types.
 | `rate` | Optional YAML Boolean, defaults to `false`. Set `true` for named counters or a [dynamic counter family](#rates-by-database) to show each series' increase per second |
 | `delta` | Optional YAML Boolean, defaults to `false`. Use `true` for [event counts](#event-counts) on PostgreSQL charts (0.21.0+). Only one of `rate` and `delta` can be enabled. |
 | `reset_family` | Optional nonblank name of a different dynamic gauge family. Only PostgreSQL `family` charts with `rate: true` (0.20.0+) or `delta: true` (0.21.0+) accept it. |
+| `identity_keys` | Boolean, default `false`. Match [structured PostgreSQL family keys](#database-identity-and-totals) by ID and generation (0.22.0+). |
+| `sum_members` | Boolean, default `false`. Total valid member changes for a PostgreSQL family with `rate` or `delta` enabled (0.22.0+). |
+| `aggregate_only` | Boolean, default `false`. Warn that named PostgreSQL counter totals may hide individual resets and membership changes. Requires `rate` or `delta` (0.22.0+). |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
 | `thresholds` | Optional list of horizontal reference lines for the graph |
@@ -180,7 +184,8 @@ This table and its history show the label or, by default, the full name.
 Lookups and duplicate checks always use the original name.
 
 Omit `family`, `chart`, `column_chart`, `stack_order`, `stack_groups`,
-`smoothing_px`, `smoothing_missing`, `rate`, `delta`, `reset_family`, `transparency`, `thresholds`
+`smoothing_px`, `smoothing_missing`, `rate`, `delta`, `reset_family`, `identity_keys`,
+`sum_members`, `aggregate_only`, `transparency`, `thresholds`
 and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
 stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
 to a dashboard older than 0.7.0, remove table entries and any explicit
@@ -295,7 +300,7 @@ For example, `[transactions.total, transactions.commits]` displays
 displays `CPU` and `IO`. The full
 configured list determines eligibility, including hidden, empty, and
 unavailable series. Other named graphs display the configured names. Dynamic
-family graphs display their recorded category names. Data requests, series
+family graphs display their recorded category names by default. Data requests, series
 selection, and chart links use the full configured names.
 
 With `chart` omitted, `column_chart` selects the following displays.
@@ -416,6 +421,8 @@ A rise from 7 to 8 in five seconds gives **one event**. The chart uses
 the observed increase regardless of polling cadence. A decrease starts a
 new baseline. A database reset or a change in membership can be hidden by
 increases elsewhere in the aggregate. In that case the count may be wrong.
+On 0.22.0+, add `aggregate_only: true` to show this warning, or
+[use per-database counters](#database-identity-and-totals) for new history.
 
 Use this graph-level Boolean with lines, columns or stacked areas.
 For `metric`, every named series, including a `multi` child, must be a
@@ -470,9 +477,10 @@ Use `yama-web` 0.20.0 or later with an agent that serves
 work with lines, stacked columns and stacked areas. Each exact key gets
 its own rate, whether the counter is standalone or a grouped output.
 
-For PostgreSQL 12 or later, uncomment the entire `pg_stat_database`
-group in your copy of [metrics.yaml.example](../configs/metrics.yaml.example)
-and restart `yama`. Skip this step if you already collect both outputs.
+With the [current example group](#database-identity-and-totals) use
+`yama-web` 0.22.0+ and add `identity_keys: true` to the chart below.
+For older versions or an existing group keyed by name, use the chart as
+shown.
 For a [custom group query](metrics.md#group-result-contract), use the
 two output definitions below.
 Return two JSONB objects keyed by the same database names. For each
@@ -542,6 +550,70 @@ when opened.
 Before downgrading, remove the chart or remove `reset_family` and set
 `rate: false` to return to cumulative readings. Adjust the unit and
 thresholds accordingly. Stored history needs no migration.
+
+## Database identity and totals
+
+Use `yama-web` 0.22.0+ with an agent serving
+[dynamic snapshots](api.md#read-a-dynamic-family). The commented
+`pg_stat_database` group in [metrics.yaml.example](../configs/metrics.yaml.example)
+uses `yama` 0.18.0+ and PostgreSQL 12+. Enable the whole group and
+restart `yama`. If you already query this view, extend that group to
+keep a single poll. The example includes databases accepting connections.
+It uses the same key for transactions, deadlocks and known reset times.
+
+```sql
+'v1:' || s.datid::text || '::' || s.datname::text AS member_key
+```
+
+Set `identity_keys: true` on **Transaction Rate by Database** and add
+the following chart. Both entries are in [graphs.yaml.example](../configs/graphs.yaml.example).
+Restart `yama-web` and allow two successful samples for a new member.
+
+```yaml
+graphs:
+  - name: Deadlocks
+    family: deadlocks_by_database
+    chart: stacked_bar
+    identity_keys: true
+    delta: true
+    sum_members: true
+    reset_family: database_stats_reset
+    unit: events per interval
+```
+
+The key format is `v1:id:generation:label`. The first three colons
+separate the fields. Use a nonempty ID and a generation without colons.
+The label may contain colons. Keep the whole key within **256 UTF-8 bytes**.
+The dashboard matches ID and generation within one verified source.
+For example, renaming `v1:42::sales` to `v1:42::orders` preserves the
+counter baseline, color and selection. Use `"v1:42::"` in `stack_order`.
+A different ID or generation starts a new series even with the same
+label. A malformed key starting with `v1:` or duplicate identities in a
+counter or reset snapshot prevent display.
+
+PostgreSQL may reuse a database OID. This query leaves the generation
+empty because it has no creation identifier. If you can supply a stable
+generation for each database lifetime, include it in every output.
+Otherwise, a drop and recreation with the same OID between two polls
+can go undetected. Use `reset_family` separately for statistics resets.
+
+With `sum_members: true`, each pair of adjacent successful snapshots
+supplies one **Total**. Only members with valid changes contribute.
+Added, missing or reset members make the [coverage partial](charts.md#read-a-member-total).
+No valid changes means a gap. For total transactions per second, apply
+the same option to a separate family chart with `rate: true` in place
+of `delta: true`. Stored named totals alone cannot recover these
+contributions. Use `aggregate_only: true` on their rate or delta charts
+to display a warning without changing the calculation.
+
+**Migration and rollback.** Back up both configurations. Update the
+counter and reset key expressions together. Keep existing named totals
+for other consumers. Earlier plain keys retain their old meaning and
+stay separate from structured keys, so the first new sample establishes
+a baseline. If old keys used the reserved `v1:` prefix, choose new family
+names. To roll back, restore the old queries and chart definitions
+together, remove all three new fields before downgrading and restart
+both processes. Stored history needs no conversion.
 
 ## Plot sparse history
 

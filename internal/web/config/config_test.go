@@ -1035,6 +1035,54 @@ func TestColumnChartAcceptsOnlyYAMLBooleans(t *testing.T) {
 	}
 }
 
+func TestGraphIdentityKeysSumMembersAggregateOnly(t *testing.T) {
+	for _, tc := range []struct{ fields, invalid string }{
+		{"family: tx, identity_keys: true", ""},
+		{"family: tx, rate: true, sum_members: true", ""},
+		{"family: tx, delta: true, reset_family: resets, identity_keys: true, sum_members: true", ""},
+		{"metric: [tx.total, tx.commit], rate: true, aggregate_only: true", ""},
+		{"metric: deadlocks, delta: true, aggregate_only: true", ""},
+		{"family: tx, rate: true", ""},
+		{"family: tx, identity_keys: 'true'", "identity_keys"},
+		{"family: tx, identity_keys: null", "identity_keys"},
+		{"metric: tx, rate: true, identity_keys: true", "identity_keys"},
+		{"source: os, family: tx, identity_keys: true", "identity_keys"},
+		{"family: tx, sum_members: true", "sum_members"},
+		{"family: tx, rate: true, sum_members: 1", "sum_members"},
+		{"metric: tx, delta: true, sum_members: true", "sum_members"},
+		{"source: os, family: tx, rate: true, sum_members: true", "sum_members"},
+		{"metric: tx, aggregate_only: true", "aggregate_only"},
+		{"metric: tx, rate: true, aggregate_only: [true]", "aggregate_only"},
+		{"source: os, metric: tx, rate: true, aggregate_only: true", "aggregate_only"},
+		{"family: tx, delta: true, aggregate_only: true", "aggregate_only"},
+		{"format: table, metric: tx, aggregate_only: false", "aggregate_only"},
+		{"format: table, metric: tx, sum_members: false", "sum_members"},
+		{"format: table, metric: tx, identity_keys: false", "identity_keys"},
+	} {
+		t.Run(tc.fields, func(t *testing.T) {
+			path := writeConfig(t, "graphs.yaml", "graphs: [{name: Activity, "+tc.fields+"}]")
+			cfg, err := LoadGraphs(path)
+			if tc.invalid == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				g := cfg.Graphs[0]
+				if g.IdentityKeys != strings.Contains(tc.fields, "identity_keys: true") ||
+					g.SumMembers != strings.Contains(tc.fields, "sum_members: true") ||
+					g.AggregateOnly != strings.Contains(tc.fields, "aggregate_only: true") {
+					t.Fatalf("wrong member options: %+v", g)
+				}
+				return
+			}
+			for _, want := range []string{strconv.Quote(path), `graph "Activity"`, tc.invalid} {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("want %q in %v", want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestGraphDeltaValidation(t *testing.T) {
 	for _, tc := range []struct{ fields, invalid string }{
 		{"metric: [deadlocks, db.events], rate: false, delta: true", ""},

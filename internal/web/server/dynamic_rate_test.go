@@ -115,6 +115,34 @@ func TestDynamicRateStandalone(t *testing.T) {
 	}
 }
 
+func TestIdentityKeysSumMembersAcrossSplit(t *testing.T) {
+	graph := config.Graph{Name: "Events", Family: "tx", Delta: true, ResetFamily: "resets", IdentityKeys: true, SumMembers: true}
+	ts := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("from") == rateFrom && q.Get("to") == rateTo {
+			refuseDynamicHistory(w)
+			return
+		}
+		family := q.Get("family")
+		rows := "[]"
+		switch {
+		case family == "resets" && q.Get("to") == rateMid:
+			rows = `[{"timestamp":"2026-01-01T00:00:03Z","value_type":"gauge","observations":[{"key":"v1:1::marker","value":1767225603}]}]`
+		case family == "tx" && q.Get("to") == rateMid:
+			rows = `[{"timestamp":"2026-01-01T00:00:00Z","value_type":"counter","observations":[{"key":"v1:1::a","value":100},{"key":"v1:2::b","value":40}]}]`
+		case family == "tx":
+			rows = `[{"timestamp":"2026-01-01T00:00:10Z","value_type":"counter","observations":[{"key":"v1:1::new","value":130},{"key":"v1:2::other","value":42}]}]`
+		}
+		fmt.Fprintf(w, `{"family":%q,"snapshots":%s}`, family, rows)
+	}, []config.Graph{graph})
+	body := getBound(t, ts.URL+"/chart?panel=Events&"+rateQuery)
+	for _, want := range []string{`data-series="Total"`, `data-partial="true"`, `data-value="2"`, `"deltas":[[null,null],[null,2]]`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in split member total", want)
+		}
+	}
+}
+
 func TestDynamicRateSplitFailures(t *testing.T) {
 	desc := fixtureSource(t)
 	replacement := testSource(t, "db-b", "replacement")

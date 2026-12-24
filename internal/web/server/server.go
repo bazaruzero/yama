@@ -492,6 +492,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		StackedArea: g.StackedArea, StackOrder: g.StackOrder, StackGroups: g.StackGroups,
 		AreaSmoothing: g.SmoothingPx != nil && *g.SmoothingPx > 0,
 		FamilyLines:   g.FamilyLines, Rate: g.Rate, Delta: g.Delta, Thresholds: g.Thresholds,
+		IdentityKeys: g.IdentityKeys, SumMembers: g.SumMembers,
 	}
 	if g.OS {
 		view = s.fetchOS(ctx, view, window, q, sourceID)

@@ -26,7 +26,8 @@ func (p *DynamicPlot) AddReset(snapshot dynamic.Snapshot) {
 		p.rates.wrongReset = true
 		return
 	}
-	if !p.seen || !snapshot.Timestamp.After(p.previous) {
+	markers := p.members(snapshot.Observations)
+	if p.invalidIdentity || !p.seen || !snapshot.Timestamp.After(p.previous) {
 		return
 	}
 	// Keep membership so smoothing can distinguish a rejected pair from
@@ -35,7 +36,7 @@ func (p *DynamicPlot) AddReset(snapshot dynamic.Snapshot) {
 	// to a marker on the next second boundary.
 	seconds := float64(p.previous.Unix())
 	fraction := float64(p.previous.Nanosecond()) / 1e9
-	for _, marker := range snapshot.Observations {
+	for _, marker := range markers {
 		if baseline, ok := p.rates.previous[marker.Key]; ok && marker.Value-seconds > fraction {
 			baseline.reset = true
 			p.rates.previous[marker.Key] = baseline

@@ -258,8 +258,9 @@
   }
 
   function aggregationLabel(hit) {
-    if (!hit.dataset.intervalStart) return "";
-    return (hit.dataset.partial ? "partial " : "") + (hit.ownerSVGElement.dataset.aggregation || "mean") + " ";
+    const partial = hit.dataset.partial ? "partial " : "";
+    if (!hit.dataset.intervalStart) return partial;
+    return partial + (hit.ownerSVGElement.dataset.aggregation || "mean") + " ";
   }
 
   function describeAreaHit(hit, {value, category}, rate, family) {
@@ -276,7 +277,8 @@
     }
     const pair = inspectionValue(hit, rate);
     const period = hit.dataset.observedStart ? hit.dataset.observedStart + " to " + time : time;
-    const description = intervalStart ? aggregationLabel(hit) + pair + ", " + intervalTime(intervalStart, intervalEnd) : period + " " + pair;
+    const readingLabel = aggregationLabel(hit) + pair;
+    const description = intervalStart ? readingLabel + ", " + intervalTime(intervalStart, intervalEnd) : period + " " + readingLabel;
     hit.setAttribute("aria-label", (category.label || category.key) + " " + description);
   }
 
@@ -731,6 +733,7 @@
       const row = chip.querySelector("button") ?? chip;
       row.classList.add("legend-row");
       const labels = [legendLabel(chip)];
+      if (row.title && row.title !== labels[0]) labels.push(row.title);
       for (const label of fields) {
         const key = label.toLowerCase();
         const cell = row.querySelector(".legend-" + key) ?? document.createElement("span");
@@ -1129,7 +1132,7 @@
 
     const filter = readDynamicFilter(panel, viewQueryFields());
     const root = window.YamaStacked.render({family, panel: name, snapshots: snapshot.snapshots, stackOrder: snapshot.stackOrder,
-      colors: snapshot.colors, rates: snapshot.rates, deltas: snapshot.deltas, from, to,
+      colors: snapshot.colors, rates: snapshot.rates, deltas: snapshot.deltas, sumMembers: snapshot.sumMembers, from, to,
       visible: key => dynamicVisible(filter, key), parseInstant: epochNanos,
       compact: compactMode(readViewURL(), name), columns: panel.hasAttribute("data-column-chart"),
       familyLines: panel.hasAttribute("data-family-lines"), sparse: panel.hasAttribute("data-os"),

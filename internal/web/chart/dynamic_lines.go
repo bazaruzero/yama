@@ -59,7 +59,7 @@ func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFra
 	if opts.Sparse || opts.UnitScale != nil {
 		format = formatScaled
 	}
-	p.markDeltas(hitFrames)
+	p.markChanges(hitFrames)
 	writeFrameHits(ctx, &b, hitFrames, axis, x, familyLineHits, format)
 	if ctx.Err() != nil {
 		return ""

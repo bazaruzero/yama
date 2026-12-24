@@ -202,6 +202,9 @@ func SafeLogName(name string) bool {
 // Rate displays the per-second increase of each named or dynamic counter.
 // Delta displays the increase over each observed interval.
 // ResetFamily names an optional gauge reporting per-key reset times.
+// IdentityKeys separates structured family keys from their display labels.
+// SumMembers totals compatible member changes before display reduction.
+// AggregateOnly warns about unknown membership in stored counter totals.
 // Unit is the optional display label for the shared Y axis.
 // A nil Transparency uses the chart type's default appearance.
 // Thresholds define reference levels on the shared Y axis.
@@ -226,6 +229,9 @@ type Graph struct {
 	Rate             bool              `yaml:"rate"`
 	Delta            bool              `yaml:"delta"`
 	ResetFamily      string            `yaml:"reset_family,omitempty"`
+	IdentityKeys     bool              `yaml:"identity_keys,omitempty"`
+	SumMembers       bool              `yaml:"sum_members,omitempty"`
+	AggregateOnly    bool              `yaml:"aggregate_only,omitempty"`
 	Unit             string            `yaml:"unit,omitempty"`
 	Transparency     *int              `yaml:"transparency,omitempty"`
 	Thresholds       []Threshold       `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
@@ -297,6 +303,9 @@ type graphDefinition struct {
 	Rate             yaml.Node `yaml:"rate"`
 	Delta            yaml.Node `yaml:"delta"`
 	ResetFamily      yaml.Node `yaml:"reset_family"`
+	IdentityKeys     yaml.Node `yaml:"identity_keys"`
+	SumMembers       yaml.Node `yaml:"sum_members"`
+	AggregateOnly    yaml.Node `yaml:"aggregate_only"`
 	Unit             yaml.Node `yaml:"unit"`
 	Transparency     yaml.Node `yaml:"transparency"`
 	Thresholds       yaml.Node `yaml:"thresholds"`
@@ -414,6 +423,7 @@ func (d graphDefinition) graph() (Graph, error) {
 		}{
 			{"family", &d.Family}, {"chart", &d.Chart}, {"column_chart", &d.ColumnChart},
 			{"rate", &d.Rate}, {"delta", &d.Delta}, {"reset_family", &d.ResetFamily}, {"unit", &d.Unit},
+			{"identity_keys", &d.IdentityKeys}, {"sum_members", &d.SumMembers}, {"aggregate_only", &d.AggregateOnly},
 			{"transparency", &d.Transparency}, {"thresholds", &d.Thresholds},
 			{"color_hex", &d.ColorHex}, {"stack_order", &d.StackOrder}, {"smoothing_px", &d.SmoothingPx},
 			{"stack_groups", &d.StackGroups}, {"smoothing_missing", &d.SmoothingMissing},
@@ -521,6 +531,24 @@ func (d graphDefinition) graph() (Graph, error) {
 			return Graph{}, fmt.Errorf("chart: stacked_area cannot be combined with column_chart for a metric graph")
 		}
 		graph.StackedArea = true
+	}
+	if err := graphBool(&d.IdentityKeys, "identity_keys", &graph.IdentityKeys); err != nil {
+		return Graph{}, err
+	}
+	if err := graphBool(&d.SumMembers, "sum_members", &graph.SumMembers); err != nil {
+		return Graph{}, err
+	}
+	if err := graphBool(&d.AggregateOnly, "aggregate_only", &graph.AggregateOnly); err != nil {
+		return Graph{}, err
+	}
+	if graph.IdentityKeys && (graph.OS || graph.Family == "") {
+		return Graph{}, fmt.Errorf("identity_keys requires a PostgreSQL family chart")
+	}
+	if graph.SumMembers && (graph.OS || graph.Family == "" || !(graph.Rate || graph.Delta)) {
+		return Graph{}, fmt.Errorf("sum_members requires a PostgreSQL family chart with rate: true or delta: true")
+	}
+	if graph.AggregateOnly && (graph.OS || graph.Family != "" || !(graph.Rate || graph.Delta)) {
+		return Graph{}, fmt.Errorf("aggregate_only requires a named PostgreSQL metric chart with rate: true or delta: true")
 	}
 	if d.ResetFamily.Kind != 0 {
 		if graph.OS || graph.Family == "" || !(graph.Rate || graph.Delta) {

@@ -20,6 +20,7 @@ type plotFrame[K comparable] struct {
 	interval  plotInterval
 	readings  []plotReading[K]
 	rateReset bool // A visible counter pair was rejected at this position.
+	partial   bool // A member total excluded one or more observations.
 }
 
 type plotBucket[K comparable] struct {
@@ -27,6 +28,7 @@ type plotBucket[K comparable] struct {
 	from      time.Time
 	values    map[K]plotValue
 	rateReset bool
+	partial   bool
 }
 
 type plotValue struct {
@@ -160,6 +162,7 @@ func (p *plotAccumulator[K]) addIntervalFrame(frame plotFrame[K]) {
 		bucket.pairs++
 	}
 	bucket.rateReset = bucket.rateReset || frame.rateReset
+	bucket.partial = bucket.partial || frame.partial
 	if len(frame.readings) == 0 {
 		return
 	}
@@ -213,6 +216,7 @@ func (p *plotAccumulator[K]) coarsen() {
 			upper := p.buckets[2*i+1]
 			lower.pairs += upper.pairs
 			lower.rateReset = lower.rateReset || upper.rateReset
+			lower.partial = lower.partial || upper.partial
 			if lower.values == nil {
 				lower.values = upper.values
 			} else {

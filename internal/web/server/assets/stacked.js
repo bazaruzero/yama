@@ -44,6 +44,28 @@
     return true;
   }
 
+  // Decode only after checking the original key order, size and category
+  // budget. Preserve row positions so each change still belongs to its key.
+  function identifyMembers(snapshots, categories) {
+    categories.clear();
+    for (const {observations} of snapshots) {
+      const seen = new Set();
+      for (const observation of observations) {
+        const {key} = observation;
+        if (key.startsWith("v1:")) {
+          const idEnd = key.indexOf(":", 3), generationEnd = key.indexOf(":", idEnd + 1);
+          if (idEnd <= 3 || generationEnd < 0) return false;
+          observation.key = key.slice(0, generationEnd + 1);
+          observation.label = key.slice(generationEnd + 1);
+        }
+        if (seen.has(observation.key)) return false;
+        seen.add(observation.key);
+        categories.add(observation.key);
+      }
+    }
+    return true;
+  }
+
   // The server has the reset history. Check that every supplied pair
   // belongs to adjacent counter frames without inferring rejected changes.
   function validChanges(snapshots, changes, delta) {
@@ -95,8 +117,15 @@
     const start = utc(data.from, parseInstant), end = utc(data.to, parseInstant);
     const categories = new Set();
     if (start === null || end === null || start >= end || !validSnapshots(data.snapshots, start, end, parseInstant, categories)) return null;
+    if (root.hasAttribute("data-identity-keys") && !identifyMembers(data.snapshots, categories)) return null;
     if ((rate || delta) && (body.closest(".panel[data-os]") ||
         !validChanges(data.snapshots, rate ? data.rates : data.deltas, delta))) return null;
+    const sumMembers = root.hasAttribute("data-sum-members");
+    if (sumMembers && !rate && !delta) return null;
+    if (sumMembers && categories.size) {
+      categories.clear();
+      categories.add("Total");
+    }
     const {stackOrder, categoryColors} = data;
     if (!Array.isArray(categoryColors) || categoryColors.length !== categories.size) return null;
     const colors = new Map();
@@ -120,7 +149,7 @@
         familyIdentity(chart) !== family || utc(chart.dataset.from, parseInstant) !== start ||
         utc(chart.dataset.to, parseInstant) !== end)) return null;
     return {sourceId, panel, family, start, end, stackOrder, colors, snapshots: data.snapshots,
-      rates: data.rates, deltas: data.deltas, unitScale: data.unitScale, updatedAt: root.dataset.updatedAt};
+      rates: data.rates, deltas: data.deltas, sumMembers, unitScale: data.unitScale, updatedAt: root.dataset.updatedAt};
   }
 
   // Mirror Go's contact and divider checks. The server supplies every base color.
@@ -155,7 +184,8 @@
       const chip = element(list, "li", {class: "legend-chip", "data-series": key, "data-series-index": index,
         style: "--series-color:" + color});
       const button = element(chip, "button", {type: "button", "data-series": key, "aria-pressed": visible});
-      element(button, "span", {class: "legend-name"}, key);
+      if (category.label && category.label !== key) button.title = key;
+      element(button, "span", {class: "legend-name"}, category.label || key);
       if (!values.length) return;
       if (latest !== undefined) {
         button.append(" ");
@@ -222,8 +252,9 @@
       const period = sample.observedStart ? sample.observedStart + " to " + time : time;
       const rect = element(plot, "rect", {class: "hit", fill: "transparent", x: left, y: upper, width: edge - left, height: lower - upper,
         "data-x": coord(at), "data-series": key, "data-time": time, "data-value": value,
-        role: "img", "aria-label": [label, period, value].join(" ")});
+        role: "img", "aria-label": [label, period, (sample.partial ? "partial " : "") + value].join(" ")});
       if (sample.observedStart) rect.dataset.observedStart = sample.observedStart;
+      if (sample.partial) rect.dataset.partial = "true";
     };
     if (familyLines) {
       writeLineHitRegions(records, axis, writeHit);
@@ -512,6 +543,16 @@
       const hits = plot.querySelectorAll("rect.hit[data-series]");
       view ??= readArea(body, chart, plot, hits, parseInstant, thresholds);
       if (!view) return false;
+      // A continuing peer can keep Total present across another member's
+      // reset. Bound independent smoothing on both sides without changing
+      // the measured area or breaking other members' individual series.
+      if (chart.closest("[data-sum-members]")) {
+        for (const [i, frame] of view.frames.entries()) {
+          if (frame.rateReset || view.frames[i - 1]?.rateReset) {
+            for (const sample of frame.samples) sample.gapBefore = true;
+          }
+        }
+      }
       view.hits = hits;
       view.labels = Array.from(hits, hit => hit.getAttribute("aria-label"));
       areaViews.set(plot, view);
@@ -654,13 +695,30 @@
     return true;
   }
 
-  function render({family, panel, snapshots, rates, deltas, from, to, visible = () => true, parseInstant, compact = false,
+  // Sum only changes ending at this snapshot. Null includes new members,
+  // decreases and reported resets, even if the counter rose.
+  function memberTotal(previous, members, changes) {
+    const prior = new Set(previous.map(member => member.key));
+    let value = 0, count = 0, rateReset = false;
+    for (const [i, change] of changes.entries()) {
+      if (change === null) {
+        rateReset ||= prior.has(members[i].key);
+        continue;
+      }
+      value += change;
+      count++;
+    }
+    return {value: count ? value : null, rateReset, partial: count !== prior.size || count !== members.length};
+  }
+
+  function render({family, panel, snapshots, rates, deltas, sumMembers, from, to, visible = () => true, parseInstant, compact = false,
     columns = false, familyLines = false, stackOrder, colors, updatedAt, thresholds = [], unitScale, sparse}) {
     const start = parseInstant(from), end = parseInstant(to);
     if (start === null || end === null || start >= end || !family || !panel || !Array.isArray(snapshots)) return null;
     const root = document.createElement("div");
     const changes = rates ?? deltas;
     if (changes) root.setAttribute(rates ? "data-rate" : "data-delta", "");
+    if (sumMembers) root.setAttribute("data-sum-members", "");
     if (updatedAt) root.dataset.updatedAt = updatedAt;
     if (unitScale) {
       let peak = 0;
@@ -697,26 +755,35 @@
         baseType = snapshot.value_type;
       }
       const frame = {time, stamp: snapshot.timestamp, samples: [], emptySnapshot: area && !snapshot.observations.length};
-      for (const [j, observation] of snapshot.observations.entries()) {
+      const members = snapshot.observations;
+      const total = sumMembers && frames.length ? memberTotal(snapshots[i - 1].observations, members, changes[i]) : null;
+      const observations = sumMembers && members.length ? [{key: "Total"}] : members;
+      for (const [j, observation] of observations.entries()) {
         const {key} = observation;
         if (!colors?.has(key)) return null;
         if (!categories.has(key)) categories.set(key, {key, color: colors.get(key), visible: visible(key),
           order: order.get(key) ?? order.size, values: []});
         const category = categories.get(key);
+        if (observation.label) category.label = observation.label;
         // Clipping removes the first selected frame's predecessor. Keep
         // its identities in the legend, but never its incoming changes.
-        const value = changes ? (frames.length ? changes[i][j] : null) : observation.value;
+        let value = observation.value;
+        if (changes) value = !frames.length ? null : total ? total.value : changes[i][j];
+        if (total && value !== null && !Number.isFinite(value)) {
+          overflow ||= category.visible;
+          continue;
+        }
         if (changes && area && category.visible) {
           // Only a rejected pair between adjacent members cuts the shared
           // window. A new or returning member is an ordinary absence.
-          if (value === null && category.lastSeen === i - 1) frame.rateReset = true;
+          frame.rateReset ||= total ? total.rateReset : value === null && category.lastSeen === i - 1;
           category.lastSeen = i;
         }
         if (value === null) continue;
         if (changes) latest.push({key, value});
         category.values.push(value);
         if (!category.visible) continue;
-        frame.samples.push({category, value, observedStart: deltas ? frames.at(-1).stamp : undefined});
+        frame.samples.push({category, value, partial: total?.partial, observedStart: deltas ? frames.at(-1).stamp : undefined});
       }
       if (changes && area) frame.breakBefore = !frame.samples.length || !frames.at(-1)?.samples.length;
       frame.samples.sort((a, b) => area ? compareStackOrder(a.category, b.category) :
@@ -747,6 +814,7 @@
     if (!frames.length) state("No data in the selected period");
     else if (!sorted.length) state("No categories observed");
     else if (familyLines && mixed) state("Cannot plot mixed value types. Select a shorter range");
+    else if (sumMembers && overflow) state("Cannot plot a non-finite interval sum. Select a shorter range");
     else if (!selected) state(changes ? "No data in the selected period" : "No selected categories");
     else if (mixed) state("Cannot stack mixed value types. Select a shorter range");
     else if (negative) state("Cannot stack negative values. Change the category selection or time range");

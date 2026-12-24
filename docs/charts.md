@@ -162,6 +162,26 @@ If it also includes the decrease, **partial sum 3** flags incomplete
 coverage. Missing or returning family keys can also make their sums
 partial. A bucket with no valid pair for a series has no reading for it.
 
+### Read a member total
+
+On a [member total](graphs.md#database-identity-and-totals), inspect
+**Total** to see what the continuing counters recorded. Suppose A rises
+from 100 to 130 after a reported reset, while B rises from 40 to 42.
+The tooltip reads **partial 2**. If A then disappears and B stays at 42,
+the next reading is **partial 0**. If neither member supplies a valid
+pair, the chart leaves a gap and **Current** has no value.
+
+A dense bucket keeps the warning as **partial sum** for event counts
+or **partial mean** for rates. Each original total with at least one
+valid contribution still counts in the legend statistics. Zoom in to
+inspect individual intervals. The first snapshot inside the zoom sets
+new baselines.
+
+On a chart of individual databases, the legend and tooltip use the last
+nonempty label in the selected window. After a rename, zooming into the
+earlier period can bring back the old label. Hover over an expanded legend
+row to see the identity when two databases have the same display name.
+
 ## Read stacked areas
 
 Read a band's thickness as that series' plotted value and the top of the

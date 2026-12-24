@@ -2006,7 +2006,7 @@ The dashboard SHALL preserve existing series and diagnostics.
 
 ### Requirement: Dynamic counter rates and per-member resets
 
-A family rate chart SHALL use adjacent successful snapshots of one verified counter family within the inclusive selected range, whether collected independently or as a group output. For an exact key present in both, it SHALL plot the finite nonnegative increase divided by positive elapsed seconds, including fractions, at the later timestamp. Row order, colors, selection, role and legend position SHALL NOT determine identity. Each source and range starts with no baseline. A decrease, non-increasing timestamp, invalid rate, missing key or explicit reset SHALL yield no rate for that member. A returning member needs a new baseline. An empty snapshot breaks continuity for every member. A missed poll extends elapsed time.
+A family rate chart SHALL use adjacent successful snapshots of one verified counter family within the inclusive selected range, whether collected independently or as a group output. For an exact key (the canonical identity when configured) present in both, it SHALL plot the finite nonnegative increase divided by positive elapsed seconds, including fractions, at the later timestamp. Row order, colors, selection, role and legend position SHALL NOT determine identity. Each source and range starts with no baseline. A decrease, non-increasing timestamp, invalid rate, missing key or explicit reset SHALL yield no rate for that member. A returning member needs a new baseline. An empty snapshot breaks continuity for every member. A missed poll extends elapsed time.
 
 A configured reset family SHALL supply verified gauge snapshots on the same source and bounds. A matching observation collected after the earlier counter sample and through the later one that reports a reset time in Unix seconds later than the earlier sample SHALL invalidate the pair, even on an increase. Old reset times, unknown keys and an empty successful reset history SHALL NOT invalidate unrelated pairs. Both histories SHALL share admission, deadline, cancellation and the existing splitting limits. A failed read SHALL prevent partial publication. A source conflict SHALL invalidate the view. The frontend SHALL account for each logical family read with the existing dashboard diagnostics. It SHALL explain incompatible types on the panel without displaying misleading values.
 
@@ -2052,7 +2052,7 @@ Area smoothing SHALL respect a visible member's counter decrease or reported res
 
 ### Requirement: Observed counter changes
 
-A delta chart SHALL subtract consecutive original observations inside one inclusive selection on one verified source for each named counter or exact family key before stacking, reduction and display filtering. Inspection SHALL label each raw pair's actual interval ending at the later observation. The first point, a decrease, a reported family reset under the rate reset rule, a non-finite difference or non-positive elapsed time SHALL yield no value. A missed poll extends the interval. A missing key or empty successful frame SHALL break continuity. A family of gauges SHALL produce a clear type error. A measured zero SHALL remain inspectable. Summaries and Current SHALL use the original valid differences, with no Current for an invalid latest pair.
+A delta chart SHALL subtract consecutive original observations inside one inclusive selection on one verified source for each named counter or exact family key (canonical identity when configured) before stacking, reduction and display filtering. Inspection SHALL label each raw pair's actual interval ending at the later observation. The first point, a decrease, a reported family reset under the rate reset rule, a non-finite difference or non-positive elapsed time SHALL yield no value. A missed poll extends the interval. A missing key or empty successful frame SHALL break continuity. A family of gauges SHALL produce a clear type error. A measured zero SHALL remain inspectable. Summaries and Current SHALL use the original valid differences, with no Current for an invalid latest pair.
 
 Dense views SHALL sum valid differences by their end time within the existing chart limits. Inspection SHALL distinguish the sum, display bounds and partial coverage when a bucket includes a discontinuity. A bucket with no valid contribution for a series SHALL omit its reading. On complete bounded coverage local zoom SHALL require no agent read, discard the first incoming pair and agree with a fresh request. Reset, refresh and standalone presentation SHALL preserve these rules.
 
@@ -2069,3 +2069,28 @@ Dense views SHALL sum valid differences by their end time within the existing ch
 #### Scenario: Family continuity
 - **WHEN** a key disappears, returns, then increases by 4 while a peer reports a reset
 - **THEN** the returning key contributes 4 only after reestablishing its baseline and the reset pair contributes nothing
+
+### Requirement: Stable family identity
+
+With `identity_keys` enabled the dashboard SHALL interpret `v1:id:generation:label` by splitting the first three separators. The nonempty ID and optional generation together identify a member of one verified source. The most recent nonempty label in the selection SHALL be displayed safely. Reset evidence, palette and selection SHALL match the same identity. Plain legacy keys SHALL be distinct from structured identities. Malformed reserved keys or duplicate identities in a snapshot SHALL prevent misleading values.
+
+#### Scenario: Rename and replacement
+- **WHEN** the label changes for an ID and later a different ID or generation reuses that label
+- **THEN** only the rename continues the prior series
+
+#### Scenario: Reset across a rename
+- **WHEN** a matching reset marker reports a reset between readings of 100 and 130 with different labels
+- **THEN** the pair is suppressed without affecting peers
+
+### Requirement: Compatible member totals
+
+A `sum_members` graph SHALL sum only valid changes or rates for the same adjacent snapshot times before display reduction. It SHALL expose partial coverage when members enter, leave or lose continuity. An interval without valid pairs SHALL leave a gap. A measured zero SHALL remain inspectable. Inspection SHALL preserve partial coverage through dense reduction and range changes. Covered local zoom, fresh requests, refresh, Reset and standalone views SHALL agree for the same selection. Graphs marked `aggregate_only` SHALL warn that membership and individual resets may be hidden.
+
+#### Scenario: Reset with a valid peer
+- **WHEN** a reported reset affects A while B contributes two events
+- **THEN** the total shows two with partial coverage
+
+#### Scenario: Missing members and zero
+- **WHEN** a member disappears while a valid peer reports zero change
+- **THEN** the total is a partial zero
+- **AND** if the peer were absent too the total would be unknown

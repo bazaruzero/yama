@@ -24,10 +24,15 @@ type deltaInfo struct {
 }
 
 func (d deltaInfo) label(end string) (string, string) {
-	if d.start == "" {
-		return "", end
+	extra, period := "", end
+	if d.start != "" {
+		extra, period = ` data-observed-start="`+d.start+`"`, d.start+" to "+end
 	}
-	return ` data-observed-start="` + d.start + `"`, d.start + " to " + end
+	if d.partial {
+		extra += ` data-partial="true"`
+		period += " partial"
+	}
+	return extra, period
 }
 
 func (s Series) deltaInfo(at time.Time, interval plotInterval, end time.Time) deltaInfo {
@@ -43,8 +48,8 @@ func (s Series) deltaInfo(at time.Time, interval plotInterval, end time.Time) de
 	return deltaInfo{start: utcTimestamp(s.pairStarts[i])}
 }
 
-func (p *DynamicPlot) markDeltas(frames []stackFrame) {
-	if !p.opts.Delta {
+func (p *DynamicPlot) markChanges(frames []stackFrame) {
+	if !p.opts.Delta && !p.opts.SumMembers {
 		return
 	}
 	for i := range frames {
@@ -52,9 +57,12 @@ func (p *DynamicPlot) markDeltas(frames []stackFrame) {
 			sample := &frames[i].samples[j]
 			if p.plot.reduced {
 				bucket := p.plot.buckets[i]
-				sample.delta = deltaInfo{sum: true, partial: bucket.values[sample.category].count < bucket.pairs}
-			} else if i > 0 {
-				sample.delta.start = utcTimestamp(frames[i-1].time)
+				sample.delta = deltaInfo{sum: p.opts.Delta, partial: bucket.partial || bucket.values[sample.category].count < bucket.pairs}
+			} else {
+				sample.delta.partial = p.plot.raw[i].partial
+				if p.opts.Delta && i > 0 {
+					sample.delta.start = utcTimestamp(frames[i-1].time)
+				}
 			}
 		}
 	}

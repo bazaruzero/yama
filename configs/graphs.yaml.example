@@ -319,18 +319,30 @@ graphs:
   #   unit: "transactions/second"  # Optional Y-axis caption in yama-web 0.12.0+.
   #   smoothing_px: 0
 
-  # Optional in yama-web 0.21.0+ with the deadlocks counter in metrics.yaml.
-  # Each column counts events between observations. Dense columns sum counts.
-  # An aggregate can hide individual database resets. Remove before downgrade.
+  # Fallback for a stored aggregate in yama-web 0.22.0+. Remove aggregate_only
+  # on 0.21.0. Omit the panel if using the per-database group below.
   # - name: Deadlocks
   #   category: "Databases & Workload"
   #   metric: deadlocks
   #   column_chart: true
   #   delta: true
+  #   aggregate_only: true
   #   unit: events per interval
 
-  # Optional in yama-web 0.20.0+ with an agent serving dynamic snapshots.
-  # Use two outputs from one pg_stat_database group, keyed by database.
+  # Optional in yama-web 0.22.0+ with the pg_stat_database group in metrics.yaml.
+  # Both panels use the same per-database keys and reset history.
+  # Sum changes only for continuing members. Hover to check partial coverage.
+  # - name: "Deadlocks from Member Counters"
+  #   category: "Databases & Workload"
+  #   family: deadlocks_by_database
+  #   chart: stacked_bar
+  #   identity_keys: true
+  #   delta: true
+  #   sum_members: true
+  #   reset_family: database_stats_reset
+  #   unit: events per interval
+
+  # Transaction Rate by Database from the same group (yama-web 0.22.0+).
   # Collect the dynamic counter every poll and the gauge as Unix seconds
   # with changes_only: true. Omit unknown reset times. See docs/graphs.md.
   # Keep the total on its own chart. This view needs no additional SQL poll.
@@ -342,6 +354,7 @@ graphs:
   #   category: "Databases & Workload"
   #   family: transactions_by_database
   #   chart: stacked_area
+  #   identity_keys: true
   #   rate: true
   #   reset_family: database_stats_reset
   #   unit: tx/s

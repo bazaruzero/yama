@@ -1,5 +1,5 @@
 {{if .Graph.Table}}{{template "table.tmpl" .}}{{else -}}
-<div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}{{if .Graph.Rate}} data-rate{{end}}{{if .Graph.Delta}} data-delta{{end}}{{if .AutoUnit}} data-display-unit="{{.Graph.Unit}}"{{end}}>{{if .ZoomData}}<script class="zoom-data" type="application/json">{{.ZoomData}}</script>{{end}}{{if .DynamicZoomData}}<script class="dynamic-zoom-data" type="application/json">{{.DynamicZoomData}}</script>{{end}}
+<div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}{{if .Graph.Rate}} data-rate{{end}}{{if .Graph.Delta}} data-delta{{end}}{{if .Graph.IdentityKeys}} data-identity-keys{{end}}{{if .Graph.SumMembers}} data-sum-members{{end}}{{if .AutoUnit}} data-display-unit="{{.Graph.Unit}}"{{end}}>{{if .ZoomData}}<script class="zoom-data" type="application/json">{{.ZoomData}}</script>{{end}}{{if .DynamicZoomData}}<script class="dynamic-zoom-data" type="application/json">{{.DynamicZoomData}}</script>{{end}}
 {{if .SelfEvents}}<script class="self-events" type="application/json">{{.SelfEvents}}</script>{{end}}
 {{if eq .State "chart"}}
   {{if .Graph.Unit}}<div class="unit-plot">{{template "chart-unit" .Graph.Unit}}{{.Chart}}</div>{{else}}{{.Chart}}{{end}}

@@ -132,6 +132,12 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With `yama-web` 0.22.0 or later, [track databases through renames](docs/graphs.md#database-identity-and-totals)
+using `identity_keys: true`. Set `sum_members: true` to total valid
+per-database changes. If one database resets, the tooltip marks the
+remaining count as partial. Use `aggregate_only: true` to flag the limits
+of a stored counter total.
+
 With `yama-web` 0.21.0 or later, [plot Deadlocks as event counts](docs/graphs.md#event-counts)
 using `delta: true`. A rise of one in five seconds gives one event.
 Hover to see the observed interval or the sum and coverage in a dense view.
