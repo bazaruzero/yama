@@ -38,6 +38,10 @@ in the example. For local use set `ui.listen` to `"127.0.0.1:19269"`
 and `agents.local.host` to `"127.0.0.1"` for a [local agent](agent.md)
 listening there on port 19260.
 
+Before restarting, [check each graph file](agent.md#check-monitoring-files)
+against its agent's metrics with `yama --check-template` (0.31.0+).
+Dashboard startup still loads graphs independently of the agent.
+
 ## Run with the local agent
 
 ```sh

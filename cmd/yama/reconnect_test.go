@@ -23,6 +23,7 @@ import (
 // Count physical startup messages separately from cancellation requests.
 type servicePeer struct {
 	login           func(int) string
+	session         func(*pgproto3.Backend, string)
 	password        func(string)
 	param           string
 	setup           func(int) string
@@ -94,6 +95,10 @@ func (p *servicePeer) serve(conn net.Conn) {
 		return
 	}
 	n := int(p.logins.Add(1))
+	if p.session != nil {
+		p.session(b, start.(*pgproto3.StartupMessage).Parameters["database"])
+		return
+	}
 	if p.password != nil {
 		b.Send(&pgproto3.AuthenticationCleartextPassword{})
 		if b.Flush() != nil {

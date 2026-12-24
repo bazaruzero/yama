@@ -12,6 +12,11 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+With **agent 0.31.0+**, [check monitoring files](docs/agent.md#check-monitoring-files)
+before restarting either program. Run `./bin/yama --check-template` beside
+your three YAML files to check metric and graph declarations offline.
+Use `--check-fixture` with a disposable PostgreSQL target to test the SQL.
+
 With **agent 0.30.0+**, [require PostgreSQL extensions](docs/metrics.md#require-postgresql-extensions)
 before running a query. The optional `pg_stat_statements` group checks
 the selected database every five minutes. With **`yama-web` 0.30.0+**,

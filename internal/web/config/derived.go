@@ -9,6 +9,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+type unitError string
+
+func (e unitError) Error() string { return string(e) }
+
 // Derived holds validated options for a typed PostgreSQL line chart.
 // A ratio uses a counter denominator or, with SumInputs, the sum of both
 // counters. A change has a positive Lookback. ByteDivisor and Precision
@@ -70,7 +74,7 @@ func (d graphDefinition) loadDerived(g *Graph) error {
 		}
 		base := derivedString(fields["numerator_unit"])
 		if strings.TrimSpace(base) == "" || base != derivedString(fields["denominator_unit"]) {
-			return fmt.Errorf("ratio.numerator_unit and ratio.denominator_unit must be matching nonempty strings")
+			return unitError("ratio.numerator_unit and ratio.denominator_unit must be matching nonempty strings")
 		}
 		calc.Denominator, calc.SumInputs = name, mode == "sum"
 		unit = "%"
@@ -130,7 +134,7 @@ func (d graphDefinition) loadDerived(g *Graph) error {
 		if !hasBasis {
 			g.Unit += "/s"
 		} else if strings.TrimSpace(base) == "" || basis != "s" && basis != "second" {
-			return fmt.Errorf("unit for a rate with precision must name a base unit or end in /s or /second")
+			return unitError("unit for a rate with precision must name a base unit or end in /s or /second")
 		}
 	}
 	if calc.Per > 0 {
@@ -146,12 +150,12 @@ func (d graphDefinition) loadDerived(g *Graph) error {
 		if unit != "" {
 			unit += "/" + basis
 		} else if g.Unit != "" && !strings.HasSuffix(g.Unit, "/"+basis) {
-			return fmt.Errorf("unit must include the change.per time basis")
+			return unitError("unit must include the change.per time basis")
 		}
 	}
 	if unit != "" {
 		if d.Unit.Kind != 0 && g.Unit != unit {
-			return fmt.Errorf("unit must match the calculated display unit %s", unit)
+			return unitError("unit must match the calculated display unit " + unit)
 		}
 		g.Unit = unit
 	}

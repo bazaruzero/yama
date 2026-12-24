@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-[Version](#check-the-agent-version) · [Settings](#agent-settings) · [Start and stop](#start-and-stop) ·
+[Version](#check-the-agent-version) · [Check files](#check-monitoring-files) · [Settings](#agent-settings) · [Start and stop](#start-and-stop) ·
 [PostgreSQL outages](postgres-connections.md) · [systemd](#run-as-a-systemd-service) ·
 [Schedule](#how-collection-is-scheduled) · [Storage](#keep-history-across-restarts) · [Upgrades](#upgrade-and-rollback)
 
@@ -58,6 +58,79 @@ for the monitored instance. An omitted or empty `api.listen` binds to
 the same host, try 19261–19268 or choose other available
 [TCP ports](../README.md#network-ports). Match each agent's address
 and port in `webui.yaml` if using a dashboard.
+
+## Check monitoring files
+
+Use **`yama` 0.31.0+** to test one agent and one graph file before deployment.
+Build with `make build`. From the repository root, try the examples offline.
+
+```sh
+./bin/yama --check-template --config configs/config.yaml.example \
+  --metrics configs/metrics.yaml.example --graphs configs/graphs.yaml.example
+```
+
+Expect `status=ok`, one enabled job and `executed=0`. With no path flags,
+the checks read `config.yaml`, `metrics.yaml` and `graphs.yaml` from the
+working directory. Relative `sql_dir` paths also start there. Supply the
+actual [graph file](graphs.md#graph-fields) for each agent. Use
+`graphs: []` in a separate file if you have no panels. On `yama`,
+`--graphs` requires exactly one check mode. Run `--version` separately.
+
+Both modes load the YAML and all enabled SQL files, including every
+[version variant](metrics.md#select-sql-by-version-and-role). They enforce
+timeout limits and check graph inputs against published names and types.
+The offline mode makes no network connections. Neither mode opens history,
+imports a password, edits files, writes service logs, listens or schedules
+work. A pass gives no assurance about stored history, filesystem write
+permissions, available ports or the settings in `webui.yaml`.
+
+### Test the SQL
+
+Use trusted queries on a **disposable PostgreSQL fixture**. Prepare a
+private `fixture.yaml` from the agent settings. Set the fixture host, port,
+database and user. Check every job's `database` override. Give the role
+`CONNECT` on the anchor and target databases and only the privileges
+needed to read the monitored objects and apply the configured session
+settings. Use realistic timeouts. The check uses that file's password or
+the normal environment fallback. It cannot read a password saved in the
+agent's data directory. With `postgres.password` omitted, run in Bash.
+
+```bash
+(
+  IFS= read -rs -p 'Fixture PostgreSQL password: ' PG_PASSWORD
+  echo
+  PG_PASSWORD="$PG_PASSWORD" ./bin/yama --check-fixture \
+    --config fixture.yaml --metrics metrics.yaml --graphs graphs.yaml
+)
+```
+
+Only after the file checks pass does the agent connect. It uses the
+configured connection limit and connect timeout, with one worker and
+no retry loop. Each selected job gets its effective query timeout for
+acquisition, any role and extension checks and the statement. The same
+session runs these checks and the query in a read-only transaction.
+YAMA rolls back and discards the results. Read-only mode blocks ordinary
+persistent writes. Functions can still have external effects and queries
+can consume resources or take locks.
+
+Read the [check results](logging.md#read-check-results) before deploying.
+Repeat on each relevant PostgreSQL major and role. A skipped job has
+no SQL coverage. Test representative rows as well as empty results.
+
+### Deploy or roll back
+
+1. Keep a private copy of the last working YAML and SQL files. Follow the
+   [backup guidance](#upgrade-and-rollback) before changes to stored data.
+2. Run both checks on the candidate files, then run the offline check
+   again with the intended service settings. Keep fixture credentials
+   separate. A failed check leaves the running processes unchanged.
+3. Install the validated files. Restart `yama` for changed settings,
+   metrics or SQL and `yama-web` for changed dashboard files. Verify a
+   [fresh sample](api.md#read-a-series) and the affected panels.
+4. If verification fails, restore the working files, restart the affected
+   processes and repeat the sample and panel checks. YAMA loads files at
+   startup. There is no live reload or automatic rollback. These checks
+   require no YAML or history migration.
 
 ## Agent settings
 

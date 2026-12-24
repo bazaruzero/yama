@@ -1,5 +1,7 @@
 # Dashboard panels. Copy to graphs.yaml and edit. Restart yama-web to reload it.
 # Each panel needs a unique name and either metric or family.
+# With yama 0.31.0+, check the enabled outputs before deployment using
+# ./bin/yama --check-template --config config.yaml --metrics metrics.yaml --graphs graphs.yaml
 # In yama-web 0.7.0+, set category: false to keep a chart or table above
 # all groups. These panels appear in file order, load after source verification
 # and stay visible after Hide All. "false" and no are ordinary group names.

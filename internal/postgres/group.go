@@ -160,7 +160,7 @@ func groupColumns(fields []pgconn.FieldDescription, outputs []config.MetricOutpu
 		}
 		col, ok := byName[out.OmittedMetric]
 		if !ok {
-			return nil, invalidResult("missing group omission column")
+			return nil, AliasMismatch("missing group omission column")
 		}
 		switch fields[col].DataTypeOID {
 		case pgtype.Int2OID, pgtype.Int4OID, pgtype.Int8OID:
@@ -172,7 +172,7 @@ func groupColumns(fields []pgconn.FieldDescription, outputs []config.MetricOutpu
 	for i, out := range outputs {
 		col, ok := byName[out.Name]
 		if !ok {
-			return nil, invalidResult("group column aliases must match all outputs exactly once")
+			return nil, AliasMismatch("group column aliases must match all outputs exactly once")
 		}
 		delete(byName, out.Name)
 		if !groupColumnType(out.Type, fields[col].DataTypeOID) {

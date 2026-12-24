@@ -223,6 +223,9 @@ func (p *Pool) QueryRow(ctx context.Context, query string) (map[string]float64, 
 		if err != nil {
 			return nil, err
 		}
+		if len(result) != len(fields) && ctx.Value(fixtureKey{}) != nil {
+			return nil, AliasMismatch("duplicate multi aliases")
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("query failed: %w", err)

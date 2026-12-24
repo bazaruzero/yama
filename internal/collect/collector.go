@@ -267,6 +267,7 @@ func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.T
 type columnMismatch string
 
 func (e columnMismatch) Error() string { return string(e) }
+func (e columnMismatch) Unwrap() error { return postgres.AliasMismatch(e) }
 
 // matchColumns verifies the query's returned column set exactly matches the
 // declared columns, in both directions, naming both sorted sets on mismatch.

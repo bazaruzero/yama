@@ -347,7 +347,7 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&definitions); err != nil {
-		return nil, fmt.Errorf("parse graphs config %q: %w", path, graphYAMLDiagnostic(data, err))
+		return nil, fmt.Errorf("parse graphs config %q: %w", path, config.WithYAMLLocation(err, graphYAMLDiagnostic(data, err)))
 	}
 	var cfg GraphsConfig
 	if definitions.Graphs != nil {
@@ -419,6 +419,11 @@ func (g *Graph) bindFamilyReference(node *yaml.Node, field string, target *strin
 }
 
 func graphConfigError(path, name string, index int, err error) error {
+	field := "options"
+	if _, ok := err.(unitError); ok {
+		field = "unit"
+	}
+	err = &config.InputError{Index: index + 1, Field: field, Err: err}
 	if !SafeLogName(name) {
 		return fmt.Errorf("graphs config %q: graph #%d %w", path, index+1, err)
 	}

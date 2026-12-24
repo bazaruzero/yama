@@ -16,6 +16,14 @@ Only `select_1` runs by default. To enable an optional
 query, remove the first `# ` from each line of the item, including its
 version ranges, SQL and any outputs. Restart `yama` after editing.
 
+Before restarting, [check the files](agent.md#check-monitoring-files)
+with `yama --check-template` (0.31.0+). The offline check uses declarations
+only. On a designated fixture, `--check-fixture` executes each eligible
+job once and checks the result with the collector's decoders. A group
+runs once for all its outputs. The check rejects duplicate multi aliases,
+invalid result shapes, missing required extensions and failed role reads.
+Only the selected SQL variant and the rows it returns are tested.
+
 ## Show active sessions
 
 Edit `metrics.yaml` to add queries. Each definition needs a unique `name`,

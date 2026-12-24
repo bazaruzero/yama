@@ -1,5 +1,7 @@
 # Agent configuration. Copy to config.yaml and edit the PostgreSQL target.
 # Use spaces for YAML indentation. Restart yama after configuration changes.
+# With yama 0.31.0+, run ./bin/yama --check-template beside the three YAML files.
+# Use a private fixture config for --check-fixture. See docs/agent.md.
 agent:
   name: ""  # Portable storage and log identity. A blank name uses hostname-port for paths.
 

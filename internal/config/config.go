@@ -376,12 +376,13 @@ func effectiveWithSource(own, global time.Duration, ownLabel, globalLabel string
 // It reports the first violating metric with both effective values and
 // their sources.
 func ValidateQueryTimeouts(agent *AgentConfig, mcfg *MetricsConfig) error {
-	for _, m := range mcfg.Metrics {
+	for i, m := range mcfg.Metrics {
 		timeout, timeoutSrc := effectiveWithSource(m.QueryTimeout.Duration, agent.Collector.QueryTimeout.Duration, "query_timeout", "collector.query_timeout")
 		interval, intervalSrc := effectiveWithSource(m.Interval.Duration, agent.Collector.Interval.Duration, "interval", "collector.interval")
 		if timeout > interval {
-			return fmt.Errorf("metrics config: metric %q: effective query_timeout %s (%s) exceeds effective interval %s (%s)",
-				m.Name, timeout, timeoutSrc, interval, intervalSrc)
+			return &InputError{Field: "query_timeout", Index: i + 1, Err: fmt.Errorf(
+				"metrics config: metric %q: effective query_timeout %s (%s) exceeds effective interval %s (%s)",
+				m.Name, timeout, timeoutSrc, interval, intervalSrc)}
 		}
 	}
 	return nil
@@ -692,6 +693,20 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 }
 
 var yamlLine = regexp.MustCompile(`\bline ([0-9]+):`)
+
+var decoderLine = regexp.MustCompile(`^yaml: (?:unmarshal errors:\n  )?line ([0-9]+):`)
+
+// WithYAMLLocation retains only a decoder-supplied line prefix alongside
+// the service diagnostic. Never extract numbers from user-provided text.
+func WithYAMLLocation(decodeErr, diagnostic error) error {
+	if match := decoderLine.FindStringSubmatch(decodeErr.Error()); match != nil {
+		if line, err := strconv.Atoi(match[1]); err == nil && line > 0 {
+			return &InputError{Line: line, Err: diagnostic}
+		}
+	}
+	return diagnostic
+}
+
 var fieldName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9-]*$`)
 
 // Show ordinary misspellings. Both an alias and its anchor can expose a
@@ -711,7 +726,7 @@ func safeFieldName(node *yaml.Node) string {
 }
 
 func yamlDiagnostic(data []byte, err error) error {
-	return yamlDiagnosticFor(data, err, false)
+	return WithYAMLLocation(err, yamlDiagnosticFor(data, err, false))
 }
 
 // A list may be shared by several jobs. Its entries (or a malformed

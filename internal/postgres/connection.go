@@ -216,6 +216,14 @@ func (p *Pool) query(ctx context.Context, sql string, args ...any) (pgx.Rows, er
 	if err := p.Err(); err != nil {
 		return nil, err
 	}
+	// Force a single prepared statement for fixture SQL, even when the
+	// connection defaults are supplied by a local service definition.
+	fixture, _ := ctx.Value(fixtureKey{}).(*fixtureResult)
+	if len(args) == 0 && fixture != nil {
+		args = []any{pgx.QueryExecModeCacheStatement}
+	} else {
+		fixture = nil // parameterized extension checks use their own error path
+	}
 	query := p.pool.Query
 	if lease, ok := ctx.Value(roleLeaseKey{p}).(*pgxpool.Conn); ok {
 		query = lease.Query
@@ -227,6 +235,9 @@ func (p *Pool) query(ctx context.Context, sql string, args ...any) (pgx.Rows, er
 		}
 		if err != nil {
 			return nil, p.connectionError(ctx, err)
+		}
+		if fixture != nil {
+			fixture.rows = rows
 		}
 		if p.database(ctx) != p.anchor {
 			return targetRows{rows}, nil

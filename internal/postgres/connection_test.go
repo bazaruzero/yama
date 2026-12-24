@@ -31,6 +31,7 @@ type loginPeer struct {
 	query    func() string
 	role     func(int) (bool, string)
 	ping     func(net.Conn)
+	command  func(int, string)
 	cancel   func(uint32)
 	tls      *tls.Config
 	starts   atomic.Int32
@@ -131,6 +132,11 @@ func (s *loginPeer) handle(c net.Conn) {
 		}
 		switch m := msg.(type) {
 		case *pgproto3.Query: // Ping
+			if s.command != nil && m.String != "" && m.String != "-- ping" {
+				s.command(n, m.String)
+				b.Send(&pgproto3.CommandComplete{CommandTag: []byte(m.String)})
+				break
+			}
 			if s.ping != nil {
 				s.ping(c)
 			}

@@ -1,6 +1,8 @@
 # Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
 # Requires yama 0.18.0+, 0.26.0+ for member_limit and 0.28.0+ for records.
 # Optional database selection requires yama 0.29.0+ and extensions require 0.30.0+.
+# Check all enabled SQL files offline with yama --check-template (0.31.0+).
+# Test selected queries on a disposable database with --check-fixture.
 # Remove the first "# " from every line of an
 # optional list item, including nested ranges, SQL and outputs.
 # For optional chart metrics, also enable the matching panels in graphs.yaml.

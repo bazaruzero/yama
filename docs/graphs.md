@@ -21,6 +21,18 @@ optional panels for the metrics in [metrics.yaml.example](../configs/metrics.yam
 That metrics file requires agent 0.18.0+ for [version and role selection](metrics.md#select-sql-by-version-and-role).
 Use `graphs: []` for a dashboard with no panels.
 
+[Check the graph file](agent.md#check-monitoring-files) with
+`yama --check-template` (agent 0.31.0+) against the corresponding metrics.
+Use enabled outputs and multi children such as `wait_event_types.CPU`.
+Group job names and multi parents have no series. Tables take scalar
+numbers or text. Records panels require records. Rates, deltas and both
+ratio inputs require counters. Signed changes require gauges. Match
+sampled thresholds to scalar gauges, resets to gauge families and
+status and omission names to the same family's declarations.
+The loader checks ratio units, byte conversions and time bases. Verify
+literal unit labels against the SQL yourself. OS panels use their own
+catalog even when local collection is off.
+
 ```yaml
 graphs:
   - name: "Active Sessions"

@@ -6,6 +6,18 @@ import (
 	"path/filepath"
 )
 
+// InputError identifies a known field, one-based list entry or YAML line.
+// Check commands can report these without formatting the underlying error.
+type InputError struct {
+	Field string
+	Index int
+	Line  int
+	Err   error
+}
+
+func (e *InputError) Error() string { return e.Err.Error() }
+func (e *InputError) Unwrap() error { return e.Err }
+
 // Load validates both configurations and resolves enabled SQL file references
 // before the agent starts any services.
 func Load(agentPath, metricsPath string, log *slog.Logger) (*AgentConfig, *MetricsConfig, error) {
@@ -35,7 +47,7 @@ func (agent *AgentConfig) ResolveMetrics(agentPath, metricsPath string, metrics 
 	if agent.SQLDir != "" {
 		dir, err = openSQLDir(agent.SQLDir)
 		if err != nil {
-			return fmt.Errorf("agent config %q: sql_dir %q: %w", agentPath, agent.SQLDir, err)
+			return &InputError{Field: "sql_dir", Err: fmt.Errorf("agent config %q: sql_dir %q: %w", agentPath, agent.SQLDir, err)}
 		}
 		defer dir.Close()
 	}
@@ -54,15 +66,15 @@ func (agent *AgentConfig) ResolveMetrics(agentPath, metricsPath string, metrics 
 				continue
 			}
 			if dir == nil {
-				return fmt.Errorf("metrics config %q: metric %q: query.file %q requires sql_dir in %q",
-					metricsPath, metric.Name, file, agentPath)
+				return &InputError{Field: "query.file", Index: i + 1, Err: fmt.Errorf(
+					"metrics config %q: metric %q: query.file %q requires sql_dir in %q", metricsPath, metric.Name, file, agentPath)}
 			}
 			query, ok := cache[file]
 			if !ok {
 				query, err = dir.read(file)
 				if err != nil {
-					return fmt.Errorf("metrics config %q: metric %q: query.file %q: %w",
-						metricsPath, metric.Name, filepath.Join(dir.path, file), err)
+					return &InputError{Field: "query.file", Index: i + 1, Err: fmt.Errorf(
+						"metrics config %q: metric %q: query.file %q: %w", metricsPath, metric.Name, filepath.Join(dir.path, file), err)}
 				}
 				cache[file] = query
 			}

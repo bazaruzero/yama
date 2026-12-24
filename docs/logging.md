@@ -8,6 +8,33 @@ With the [agent example](../configs/config.yaml.example), look for
 log file errors. The agent and dashboard use separate configurations.
 Both programs share the same [archive rules](#manage-archives).
 
+## Read check results
+
+The [template and fixture checks](agent.md#check-monitoring-files) in
+`yama` 0.31.0+ print plain text to stdout. They report the first failure
+on stderr and exit nonzero. Service log level, format, destination and
+`include_sql` do not change this output. There are no repeat or recovery
+events. For example, on PostgreSQL 16 two jobs might produce
+
+```text
+job=1 status=checked
+job=2 status=skipped reason=role
+mode=fixture status=ok graphs=1 major=16 checked=1 skipped=1
+```
+
+Job and graph numbers start at 1 in YAML order. `checked` counts only
+successful fixture statements. `disabled`, `version` and `role` explain
+skips. An unknown major appears as `major=0` and excludes versioned jobs.
+Offline checks report `executed=0`.
+
+On failure, use `file=config`, `file=metrics` or `file=graphs` to find the
+input selected by that flag. Look for a YAML `line` number, entry or
+field when available. For example, `field=query.file` calls for checking `sql_dir`,
+filenames and permissions, including unselected variants. For database
+errors, match the job and any `sqlstate` to the fixture. The reports omit
+credentials, connection strings, SQL, driver messages, returned aliases,
+row values and extension names.
+
 ## Choose a destination
 
 The example selects `file` and sets `log.dir` to `./logs`. Choose `both`

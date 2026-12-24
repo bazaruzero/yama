@@ -122,3 +122,10 @@ func (e resultError) Error() string { return string(e) }
 func invalidResult(format string, args ...any) error {
 	return resultError(fmt.Sprintf(format, args...))
 }
+
+// AliasMismatch marks a result error whose details can include untrusted
+// column names. Keep the collector's diagnostic and redact it during checks.
+type AliasMismatch string
+
+func (e AliasMismatch) Error() string { return string(e) }
+func (e AliasMismatch) Unwrap() error { return resultError(e) }

@@ -35,14 +35,33 @@ import (
 func main() {
 	configPath := flag.String("config", "config.yaml", "path to the agent config YAML")
 	metricsPath := flag.String("metrics", "metrics.yaml", "path to the metrics config YAML")
+	graphsPath := flag.String("graphs", "graphs.yaml", "path to the graphs YAML for template or fixture checks")
+	template := flag.Bool("check-template", false, "check monitoring files offline and exit")
+	fixture := flag.Bool("check-fixture", false, "check files and run eligible SQL on a read-only fixture, then exit")
 	showVersion := flag.Bool("version", false, "print the build identity and exit")
 	flag.Parse()
+	check := *template || *fixture
+	var checkFlags bool
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "graphs" || f.Name == "check-template" || f.Name == "check-fixture" {
+			checkFlags = true
+		}
+	})
+	if flag.NArg() != 0 || checkFlags && !check || *template && *fixture || *showVersion && check {
+		fmt.Fprintln(os.Stderr, "invalid arguments: use --check-template or --check-fixture alone with optional --config, --metrics and --graphs")
+		os.Exit(2)
+	}
 	if *showVersion {
 		fmt.Println(yama.CurrentBuild("yama"))
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	status := run(ctx, *configPath, *metricsPath, os.Stderr)
+	var status int
+	if check {
+		status = checkMonitoring(ctx, *configPath, *metricsPath, *graphsPath, *fixture, os.Stdout, os.Stderr)
+	} else {
+		status = run(ctx, *configPath, *metricsPath, os.Stderr)
+	}
 	stop()
 	os.Exit(status)
 }

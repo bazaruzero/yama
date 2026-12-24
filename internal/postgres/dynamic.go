@@ -40,8 +40,8 @@ func readDynamicRows(rows valueRows, keyColumn, valueColumn string) ([]dynamic.O
 	}
 	keyField, valueField := fields[keyIndex], fields[valueIndex]
 	if keyColumn == valueColumn || keyField.Name != keyColumn || valueField.Name != valueColumn {
-		return nil, invalidResult("query must return exact aliases %q and %q once each, got %q and %q",
-			keyColumn, valueColumn, fields[0].Name, fields[1].Name)
+		return nil, AliasMismatch(fmt.Sprintf("query must return exact aliases %q and %q once each, got %q and %q",
+			keyColumn, valueColumn, fields[0].Name, fields[1].Name))
 	}
 	switch keyField.DataTypeOID {
 	case pgtype.TextOID, pgtype.VarcharOID, pgtype.BPCharOID, pgtype.NameOID:
