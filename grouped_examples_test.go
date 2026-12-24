@@ -160,6 +160,7 @@ func TestGroupedTemplates(t *testing.T) {
 		t.Error("no panel for wait_events")
 	}
 	checkOmissionExamples(t, metrics, graphs.Graphs)
+	checkTableRankingExample(t, metrics, graphs.Graphs)
 	checkTransactionRateExample(t, metrics, graphs.Graphs)
 	checkAvailabilityExamples(t, metrics, graphs.Graphs)
 	checkDerivedExamples(t, graphs.Graphs)
@@ -189,6 +190,7 @@ func checkOmissionExamples(t *testing.T, metrics *config.MetricsConfig, panels [
 		"checksum_failures":        "checksum_omitted",
 		"database_size_mb":         "size_omitted",
 		"xid_age_by_database":      "age_omitted",
+		"table_live_rows":          "table_rows_omitted",
 	}
 	for _, g := range panels {
 		if g.OmittedMetric != expected[g.Family] {
@@ -213,6 +215,25 @@ func checkOmissionExamples(t *testing.T, metrics *config.MetricsConfig, panels [
 	}
 	if len(expected) != 0 {
 		t.Errorf("missing bounded examples %v", expected)
+	}
+}
+
+func checkTableRankingExample(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
+	t.Helper()
+	if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+		return g.Family == "table_live_rows" && g.IdentityKeys && g.FamilyLines && g.Unit == "rows" &&
+			g.Rank != nil && g.Rank.Limit == 5 && g.Rank.By == "max" && g.Rank.Contains == ""
+	}) {
+		t.Error("missing ranked live row estimates by table")
+	}
+	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+		_, older := m.ForVersion(11)
+		job, ok := m.ForVersion(12)
+		return m.Name == "pg_stat_user_tables" && m.Type == config.MetricTypeGroup && !older && ok &&
+			len(job.Outputs) == 2 && job.Outputs[0].Name == "table_live_rows" && job.Outputs[0].ValueType == dynamic.Gauge &&
+			!job.Outputs[0].ChangesOnly && job.Outputs[1].Name == "table_rows_omitted" && job.Outputs[1].ChangesOnly
+	}) {
+		t.Error("missing PostgreSQL 12+ table family with change-filtered omission count")
 	}
 }
 

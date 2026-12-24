@@ -132,6 +132,12 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With `yama-web` 0.27.0+, [rank a family over the selected period](docs/graphs.md#rank-a-family).
+Enable the [table estimates](docs/metrics.md#track-tables-indexes-and-queries)
+example with PostgreSQL 12+ and `yama` 0.26.0+. **Table Live Rows** follows
+the five retained tables with the highest estimated live row counts.
+Zoom in to rank the tables again for that interval.
+
 With `yama` and `yama-web` 0.26.0 or later, [bound large families in SQL](docs/metrics.md#bound-large-families).
 For 257 eligible databases, the example keeps the first 256 by OID,
 counts one omission and records transactions across all 257. Open

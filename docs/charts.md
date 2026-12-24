@@ -107,6 +107,25 @@ Hiding a series leaves the count unchanged. Rates, percentages and
 Their tooltip can report partial coverage for other reasons such as resets.
 Zoom, **Reset** and refresh read the count again in both views.
 
+## Inspect a ranked family
+
+On a [ranked panel](graphs.md#rank-a-family), **Top 5 by max** means
+the legend lists up to five series in descending order of their peaks
+over the whole period. A peak can be higher than the displayed
+interval mean. Check [peak omissions](#read-family-omissions) to see
+whether the collector excluded members.
+
+Hover to compare readings at a particular time. The same series stay
+in the legend, even when one has a gap at that instant. Click a row
+to isolate it or Ctrl+click (Cmd+click on macOS) to hide it. Hidden
+members keep their places and colors. No replacement moves up.
+Use **Show all series** if the selection leaves the plot empty.
+
+Zoom, **Reset** and refresh verify the range again in both views.
+A different table can enter the list as the period or observations
+change. Its line follows its own readings, including any gaps. A new
+counter needs its own baseline before it can show a rate or delta.
+
 ## Inspect metric history
 
 To investigate a failover, find the [Server State table](graphs.md#metric-tables)
@@ -522,7 +541,8 @@ Each chart reuses complete original readings from the verified source when
 available. A local redraw keeps the last successful fetch time. A chart
 with only interval summaries or incomplete coverage requests the exact period.
 Charts with sampled thresholds, [family status](#read-family-status),
-[omission counts](#read-family-omissions) or [derived values](#read-derived-values)
+[omission counts](#read-family-omissions), [ranked families](#inspect-a-ranked-family)
+or [derived values](#read-derived-values)
 fetch the required inputs together for each selection, zoom and **Reset**,
 including in a separate tab.
 As you narrow the window, each chart shows original values and timestamps

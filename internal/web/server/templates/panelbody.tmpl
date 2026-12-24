@@ -11,6 +11,7 @@
 </div>{{end}}
 {{if .FamilyStatus}}<div class="family-status">{{with .StatusAt}}Last reported <time datetime="{{.}}">{{.}}</time> · {{end}}{{.FamilyStatus}}</div>{{end}}
 {{if .FamilyOmissions}}<div class="family-omissions">{{.FamilyOmissions}}</div>{{end}}
+{{with .Graph.Rank}}<div class="family-rank">Top {{.Limit}} by {{.By}}{{if .Contains}} · Label contains “{{.Contains}}”{{end}}</div>{{end}}
 {{.Legend}}{{with .SelfNote}}<div class="self-note">{{.}}</div>{{end}}</div>
 {{end -}}
 

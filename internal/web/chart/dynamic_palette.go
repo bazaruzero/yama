@@ -124,6 +124,7 @@ func (p *DynamicPlot) prepareColors(ctx context.Context, palette *DynamicPalette
 		if ctx.Err() != nil {
 			return nil, time.Time{}, 0
 		}
+		c.escapedName, c.escapedLabel = escapedIdentity(c.key), escapedIdentity(c.label)
 		ordered = append(ordered, c)
 	}
 	if p.opts.StackGroups != nil {
@@ -139,6 +140,10 @@ func (p *DynamicPlot) prepareColors(ctx context.Context, palette *DynamicPalette
 	palette.assign(ctx, source, ordered, neighbors)
 	if ctx.Err() == nil {
 		p.ordered = ordered
+		if p.ranked != nil {
+			// Rank the legend only. The palette and area order are unchanged.
+			p.ordered = p.ranked
+		}
 	}
 	return stacks, earliest, high
 }

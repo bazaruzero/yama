@@ -71,6 +71,13 @@ func (p *DynamicPlot) AddRatio(first, second *dynamic.Snapshot) {
 		return
 	}
 	if first == nil {
+		if p.ranking != nil {
+			// A denominator-only timestamp invalidates both adjacent pairs.
+			// Retain no synthetic primary frames across verified splits.
+			p.members(second.Observations)
+			p.rates.previous, p.denominator.previous, p.latest = nil, nil, nil
+			return
+		}
 		first = &dynamic.Snapshot{Timestamp: second.Timestamp, ValueType: dynamic.Counter}
 	}
 	p.add(*first, p.members(second.Observations))

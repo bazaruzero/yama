@@ -102,6 +102,33 @@ metrics:
   #         FROM pg_stat_database
   #         WHERE datname = current_database()
 
+  # Optional table estimates (yama 0.26.0+). Keep a stable collection order.
+  # The dashboard ranks only the retained tables over the selected period.
+  # - name: pg_stat_user_tables
+  #   type: group
+  #   interval: 1m
+  #   query_timeout: 3s
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         WITH tables AS (
+  #           SELECT relid, schemaname, relname, n_live_tup,
+  #                  row_number() OVER (ORDER BY relid) <= 256 AS selected
+  #           FROM pg_catalog.pg_stat_user_tables
+  #         )
+  #         SELECT COALESCE(jsonb_object_agg(
+  #                  pg_catalog.format('v1:%s::%s.%s', relid, schemaname, relname), n_live_tup)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS table_live_rows,
+  #                count(*) FILTER (WHERE NOT selected) AS table_rows_omitted
+  #         FROM tables
+  #   outputs:
+  #     - name: table_live_rows
+  #       type: dynamic
+  #       value_type: gauge
+  #       member_limit: 256
+  #       omitted_metric: table_rows_omitted
+  #     - {name: table_rows_omitted, type: gauge, changes_only: true}
+
   # Optional Database XID Age chart (yama 0.26.0+). Keep settings out of
   # the database keys. Match the SQL cutoff to member_limit in each group.
   # - name: pg_database

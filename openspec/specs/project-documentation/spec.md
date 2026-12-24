@@ -516,3 +516,11 @@ The operator guides SHALL document minimum versions, migration, candidate order,
 #### Scenario: Large installation
 - **WHEN** a DBA adapts the example to a 257th database
 - **THEN** the guide shows how to select, count and check coverage in one job
+
+### Requirement: Ranked dashboard guidance
+
+The guides SHALL describe version requirements, collection versus presentation selection, scoring, gaps, bounds, zoom and stable keys for relations and queries without storing SQL text. Include a loadable reusable example.
+
+#### Scenario: Table activity
+- **WHEN** a DBA enables a ranked table example
+- **THEN** the guide explains how to keep identity across renames and how coverage affects eligibility

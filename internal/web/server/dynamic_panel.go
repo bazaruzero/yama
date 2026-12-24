@@ -103,6 +103,9 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 
 	plot := chart.NewDynamicPlot(view.Graph.Family, filter.visible, window)
 	err := s.foldDynamicHistory(ctx, plot, sourceID, view.Graph, window.InputFrom(), window.To)
+	if err == nil {
+		err = plot.FinalizeRank(ctx)
+	}
 	var budget agent.GaugeBudget
 	if err == nil && plot.HasSelectedReadings() {
 		// The plot uses this window's map only when rendering the verified data.
@@ -284,9 +287,16 @@ func (s *Server) foldDynamicHistory(ctx context.Context, plot *chart.DynamicPlot
 				plot.Add(snapshots[0])
 				snapshots = snapshots[1:]
 			}
+			if plot.RankLimitExceeded() {
+				// The accumulated input cannot be made smaller by splitting.
+				return dynamic.ErrRangeLimit
+			}
 		}
 		return ctx.Err()
 	})
+	if errors.Is(err, dynamic.ErrRangeLimit) {
+		err = agent.ErrDynamicRange
+	}
 
 	// A failed window aborts its peer. Only the affected family should
 	// open an incident, and neither history can confirm recovery yet.

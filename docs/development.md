@@ -131,6 +131,7 @@ node --test internal/web/server/testdata/counter_identity.cjs
 node --test internal/web/server/testdata/derived_metrics.cjs
 node --test internal/web/server/testdata/metric_availability.cjs
 node --test internal/web/server/testdata/family_omissions.cjs
+node --test internal/web/server/testdata/rank_family.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
 node --test internal/web/server/testdata/dense_column_opacity.cjs
 node --test internal/web/server/testdata/graph_thresholds.cjs
@@ -144,6 +145,17 @@ to use Playwright from another location, or `CHROME_PATH` to use an installed
 Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
+
+For [ranked families](graphs.md#rank-a-family), run
+`go test ./internal/web/... -run Rank` and `go test . -run TestGroupedTemplates`.
+The browser fixture checks inspection, visibility, colors and exact
+range requests on both views. On a disposable PostgreSQL 12+ database,
+enable the [table group](metrics.md#track-tables-indexes-and-queries)
+as the monitoring role. As the table owner, populate several tables,
+run `ANALYZE` and rename one between polls. Verify that the renamed
+table keeps its identity and that its latest label appears in the
+selected period. Compare a peak with a sustained increase under
+`by: max` and `by: mean`. Check the omission count with 257 tables.
 
 For [bounded families](metrics.md#bound-large-families), run
 `go test ./internal/config ./internal/postgres ./internal/web/... -run Omission`

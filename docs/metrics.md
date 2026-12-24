@@ -9,7 +9,7 @@
 
 Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
 [agent settings](agent.md#agent-settings). The template requires **agent
-0.18.0 or later**. The optional bounded database groups require **0.26.0+**.
+0.18.0 or later**. Groups with a member limit require **0.26.0+**.
 Only `select_1` runs by default. To enable an optional
 query, remove the first `# ` from each line of the item, including its
 version ranges, SQL and any outputs. Restart `yama` after editing.
@@ -402,6 +402,33 @@ Restart `yama`, check the first successful poll, then enable the
 Earlier history has no count until the first reading. Before downgrading,
 remove the graph binding and restore the old SQL and output definitions
 together. Restart both programs. Stored data needs no conversion.
+
+### Track tables, indexes and queries
+
+On PostgreSQL 12+ with **`yama` 0.26.0+**, enable the complete
+`pg_stat_user_tables` group in [metrics.yaml.example](../configs/metrics.yaml.example)
+and restart the agent. Each minute it reads the estimated live row count
+(`n_live_tup`) for user tables in the monitored database. It retains the
+first 256 by `relid` in the `table_live_rows` gauge family and records the
+number left out in `table_rows_omitted` whenever that count changes.
+The [ranked chart](graphs.md#rank-a-family) can compare only retained readings.
+Ordering collection by a changing value such as row count can discard a
+future winner's earlier readings. To focus on one schema, restrict the
+eligible rows in the query before assigning row numbers.
+
+Use a stable [identity key](graphs.md#database-identity-and-totals)
+and a readable label. For example, `v1:16402::public.orders` and
+`v1:16402::archive.old_orders` describe one table across a rename
+or schema move. Relation OIDs are local to a database. For indexes use
+`indexrelid` and a schema-qualified index label, for example
+`v1:16405::public.orders_pkey`. The table example leaves the generation
+empty. Include a stable generation when available to distinguish a
+replacement if PostgreSQL reuses an OID.
+
+For query statistics use a database, user and query ID tuple, such as
+`v1:16384/10/4711::monthly report`. Include any extra dimensions needed
+to distinguish rows in your source. Keep raw SQL out of both the key
+and the label, which travel with the stored snapshot.
 
 ### Family availability
 

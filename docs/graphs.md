@@ -6,7 +6,7 @@
 [Colors](#colors-and-transparency) · [Thresholds](#thresholds) ·
 [Smoothing](#area-smoothing) · [Rates](#counter-rates) · [Event counts](#event-counts) · [Sparse history](#plot-sparse-history) ·
 [Database identity and totals](#database-identity-and-totals) · [Derived values](#derived-values) ·
-[Families](#dynamic-families) · [Group colors](#inherit-group-colors) · [Upgrade](#upgrade-stacked-areas)
+[Families](#dynamic-families) · [Ranking](#rank-a-family) · [Group colors](#inherit-group-colors) · [Upgrade](#upgrade-stacked-areas)
 
 Edit the file selected by [yama-web](dashboard.md#configure-multiple-agents)
 and restart `yama-web`. Invalid graph definitions stop startup. For a
@@ -59,6 +59,7 @@ use a fixed set of names, units and chart types.
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. Tables also show the **As of** cutoff there, even without a description. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name in place of `metric` on a chart |
+| `rank` | Optional [selection by maximum or mean](#rank-a-family) on a PostgreSQL family chart in 0.27.0+ |
 | `status_metric` | Optional [text history for a PostgreSQL family](#family-status) in 0.25.0+ |
 | `omitted_metric` | Optional [gauge counting members excluded by SQL selection](#family-omissions) on a PostgreSQL family chart in 0.26.0+ |
 | `unit` | Optional caption beside the Y axis. [Derived values](#derived-values) can supply a calculated unit. On other charts omit the field or use a blank string to leave the axis unlabeled. |
@@ -189,7 +190,7 @@ one metric. The dashboard trims surrounding spaces and rejects blank labels.
 This table and its history show the label or, by default, the full name.
 Lookups and duplicate checks always use the original name.
 
-Omit `family`, `chart`, `column_chart`, `stack_order`, `stack_groups`,
+Omit `family`, `rank`, `chart`, `column_chart`, `stack_order`, `stack_groups`,
 `smoothing_px`, `smoothing_missing`, `rate`, `delta`, `reset_family`, `identity_keys`,
 `sum_members`, `aggregate_only`, `status_metric`, `omitted_metric`, `transparency`, `thresholds`
 and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
@@ -900,6 +901,63 @@ a type change or exceeds the required plot detail.
 See [dynamic SQL results](metrics.md#dynamic-metric-families) for the
 input format and [series visibility](charts.md#series-visibility) for
 category selection.
+
+### Rank a family
+
+In **`yama-web` 0.27.0+**, use `rank` to follow one set of members over
+the entire selected period. An agent that already serves the required
+[family history](api.md#read-a-dynamic-family) needs no changes.
+For the **Table Live Rows** example, first enable the
+[bounded table query](metrics.md#track-tables-indexes-and-queries) with
+`yama` 0.26.0+ and PostgreSQL 12+. Enable its panel in
+[graphs.yaml.example](../configs/graphs.yaml.example) and restart `yama-web`.
+
+```yaml
+graphs:
+  - name: Table Live Rows
+    category: "Databases & Workload"
+    family: table_live_rows
+    omitted_metric: table_rows_omitted
+    chart: line
+    identity_keys: true
+    rank: {limit: 5, by: max}
+    unit: rows
+```
+
+This selects up to five tables by their highest estimated live row count.
+Try `rank: {limit: 5, by: mean, contains: "public."}` for the five largest
+sample means among labels containing `public.` anywhere.
+
+- Both `limit` (a YAML integer from 1 through 256) and `by` (`max` or
+  `mean`) are required. The optional `contains` is a nonblank, literal,
+  case-sensitive substring. It matches the most recent nonempty label in
+  the period or the key if no label is available. Quoted spaces matter.
+- The dashboard ranks the original readings in the inclusive period.
+  With rates, deltas, ratios or signed changes, it ranks the valid
+  per-member results. A zero counts. Missing readings, invalid pairs
+  and thresholds contribute nothing. Each valid reading has equal weight
+  in the mean. Only members with a score qualify.
+- Scores determine descending [legend order](charts.md#inspect-a-ranked-family).
+  Ties use ascending UTF-8 bytes of the exact key, or ID and generation
+  with [structured keys](#database-identity-and-totals). Ranking precedes
+  rounding, interval reduction, stacking and smoothing. Lines can show
+  signed values. Areas and columns keep their usual layer order and
+  require nonnegative visible values.
+
+Use `rank` only on PostgreSQL family charts with `sum_members` omitted
+or false. Named metrics, tables and OS panels reject it at startup.
+The selection affects display only. It cannot recover members lost to
+[collection limits](#family-omissions).
+
+Across all verified subranges a ranked panel accepts up to **100,000
+primary snapshots, 500,000 primary observations and 48,000 distinct
+identities**. Empty snapshots, baseline history and unusable pairs count
+toward these limits, even when you filter the legend. The usual API,
+auxiliary history and display limits still apply. A request over the
+ranking limits asks for a shorter range and displays no partial result.
+
+Remove `rank` and restart `yama-web` to show the full family or before
+downgrading below 0.27.0. Stored history stays intact.
 
 ### Family omissions
 

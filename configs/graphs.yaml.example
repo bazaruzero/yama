@@ -376,6 +376,18 @@ graphs:
   #   precision: 2
   #   thresholds: [{value: 1, label: "Warning"}]
 
+  # Enable pg_stat_user_tables in metrics.yaml (yama 0.26.0+, yama-web 0.27.0+).
+  # To filter labels first, try rank: {limit: 5, by: mean, contains: "public."}.
+  # - name: "Table Live Rows"
+  #   category: "Databases & Workload"
+  #   family: table_live_rows
+  #   omitted_metric: table_rows_omitted
+  #   chart: line
+  #   identity_keys: true
+  #   rank: {limit: 5, by: max}
+  #   unit: rows
+  #   description: "Tables with the highest estimated live row counts over this period, among those retained."
+
   # Enable the pg_database group in metrics.yaml
   # and the separate effective_vacuum_failsafe_age gauge for PostgreSQL 14+.
   # - name: "Database XID Age"

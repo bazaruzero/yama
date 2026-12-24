@@ -49,8 +49,9 @@ PostgreSQL sample and check it with curl.
   and [diagnose a failed request](logging.md#diagnose-an-agent-request).
 - [Configure graphs](graphs.md) — [map series to panels](graphs.md#graph-fields),
   [add a role and version table](graphs.md#metric-tables),
-  [set thresholds](graphs.md#thresholds), [plot counter rates](graphs.md#counter-rates)
-  and [derive percentages and signed changes](graphs.md#derived-values).
+  [set thresholds](graphs.md#thresholds), [plot counter rates](graphs.md#counter-rates),
+  [derive percentages and signed changes](graphs.md#derived-values)
+  and [rank tables over a period](graphs.md#rank-a-family).
 - [Explore charts](charts.md) — [change the time range](charts.md#chart-time-ranges),
   [show hidden series](charts.md#series-visibility) and [check refresh timing](charts.md#refresh-cadence).
 - [Inspect metric history](charts.md#inspect-metric-history) — check the role at
@@ -64,9 +65,9 @@ Restart the listed process after editing its files.
 | Template | Purpose | Process |
 | --- | --- | --- |
 | [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, optional Linux metrics, collection, logging, storage and API | `yama` |
-| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges and server roles | `yama` 0.18.0+, 0.26.0+ for bounded database groups |
+| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges and server roles | `yama` 0.18.0+, 0.26.0+ for bounded families |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
-| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for charts with omission counts |
+| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts |
 
 ## Contribute
 

@@ -204,6 +204,7 @@ func SafeLogName(name string) bool {
 // ResetFamily names an optional gauge reporting per-key reset times.
 // StatusMetric names the text history paired with a PostgreSQL family.
 // OmittedMetric names the gauge counting members excluded from each snapshot.
+// Rank selects family members over the entire verified window.
 // IdentityKeys separates structured family keys from their display labels.
 // SumMembers totals compatible member changes before display reduction.
 // AggregateOnly warns about unknown membership in stored counter totals.
@@ -234,6 +235,7 @@ type Graph struct {
 	ResetFamily      string            `yaml:"reset_family,omitempty"`
 	StatusMetric     string            `yaml:"status_metric,omitempty"`
 	OmittedMetric    string            `yaml:"omitted_metric,omitempty"`
+	Rank             *FamilyRank       `yaml:"rank,omitempty"`
 	IdentityKeys     bool              `yaml:"identity_keys,omitempty"`
 	SumMembers       bool              `yaml:"sum_members,omitempty"`
 	AggregateOnly    bool              `yaml:"aggregate_only,omitempty"`
@@ -311,6 +313,7 @@ type graphDefinition struct {
 	ResetFamily      yaml.Node `yaml:"reset_family"`
 	StatusMetric     yaml.Node `yaml:"status_metric"`
 	OmittedMetric    yaml.Node `yaml:"omitted_metric"`
+	Rank             yaml.Node `yaml:"rank"`
 	IdentityKeys     yaml.Node `yaml:"identity_keys"`
 	SumMembers       yaml.Node `yaml:"sum_members"`
 	AggregateOnly    yaml.Node `yaml:"aggregate_only"`
@@ -579,6 +582,15 @@ func (d graphDefinition) graph() (Graph, error) {
 	}
 	if err := graphBool(&d.SumMembers, "sum_members", &graph.SumMembers); err != nil {
 		return Graph{}, err
+	}
+	if d.Rank.Kind != 0 {
+		if graph.OS || graph.Table || graph.Family == "" || graph.SumMembers {
+			return Graph{}, fmt.Errorf("rank requires a PostgreSQL family chart without sum_members")
+		}
+		graph.Rank, err = parseFamilyRank(&d.Rank)
+		if err != nil {
+			return Graph{}, err
+		}
 	}
 	if err := graphBool(&d.AggregateOnly, "aggregate_only", &graph.AggregateOnly); err != nil {
 		return Graph{}, err
