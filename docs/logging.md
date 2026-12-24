@@ -535,6 +535,14 @@ If the counter read fails first, the reset read can be skipped. A failure
 in either history leaves the panel unavailable. A successful empty reset
 history supplies no reset evidence and opens no incident.
 
+For [derived charts](graphs.md#derived-values), look for `operation=history`
+per named input and `operation=family` per dynamic input, including a
+ratio denominator or reset gauge. A page failure withholds the required
+history. A local page limit gives `range_limit` at DEBUG. Shorten the range
+or lookback. If reads succeed but the chart has gaps, check the stored
+types, timestamps, membership and denominator. An undefined result alone
+opens no incident.
+
 For [sampled thresholds](graphs.md#sampled-thresholds), `operation=history`
 covers all pages of one configured gauge in a panel request. A missing
 reading in a verified empty history is a success. A failed page discards

@@ -105,7 +105,7 @@ func makeValueAxis(low, high float64, opts Options, fit, threeDecimals bool) val
 		value := (first + float64(i)) * step * scale
 		if threeDecimals {
 			value = math.Round(value*1000) / 1000
-		} else if opts.Sparse {
+		} else if opts.Sparse || opts.Derived != nil {
 			// Suppress multiplication noise (3 × 0.05). The minimum
 			// relative span above keeps distinct ticks well separated.
 			if rounded, err := strconv.ParseFloat(strconv.FormatFloat(value, 'g', 14, 64), 64); err == nil {
@@ -255,7 +255,9 @@ func writeThresholds(b *strings.Builder, axis valueAxis, opts Options) {
 	b.WriteString(`<g class="threshold-lines">`)
 	for i, threshold := range axis.thresholds {
 		caption := decimalValue(threshold.Value)
-		if opts.Rate {
+		if opts.Derived != nil {
+			caption = opts.derivedFormat(false)(threshold.Value) + opts.derivedSuffix()
+		} else if opts.Rate {
 			caption += "/s"
 		}
 		if threshold.Label != "" {

@@ -128,6 +128,7 @@ node --test internal/web/server/testdata/dynamic_rate.cjs
 node --test internal/web/server/testdata/graph_rate.cjs
 node --test internal/web/server/testdata/counter_delta.cjs
 node --test internal/web/server/testdata/counter_identity.cjs
+node --test internal/web/server/testdata/derived_metrics.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
 node --test internal/web/server/testdata/dense_column_opacity.cjs
 node --test internal/web/server/testdata/graph_thresholds.cjs
@@ -141,6 +142,12 @@ to use Playwright from another location, or `CHROME_PATH` to use an installed
 Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
+
+For [derived lines](graphs.md#derived-values), run
+`go test ./internal/web/... -run Derived` and `go test . -run TestGroupedTemplates`.
+The browser fixture checks source-bound reads, weighted percentages,
+signed gauge changes, MB/s, tooltip precision, zoom, **Reset**, refresh
+and standalone views. Rebuild the embedded assets before rerunning it.
 
 For [sampled thresholds](graphs.md#sampled-thresholds), run
 `go test . -run TestGroupedTemplates` to check the optional gauge and chart

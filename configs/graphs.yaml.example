@@ -33,7 +33,8 @@
 # Use transparency: 70 to keep the previous area opacity.
 # Add optional thresholds at graph level. Use a finite numeric value or
 # (PostgreSQL charts, yama-web 0.23.0+) a metric naming a gauge or gauge
-# multi child. Match Y-axis units, such as 80 for percentages or 0.8 for ratios.
+# multi child. Use displayed units, such as 80 for a percentage or 0.8
+# for an unconverted fraction.
 # The default is a gray dashed line. Choose a quoted "#RRGGBB" color and
 # line_style: dashed or solid. An optional label appears with the value on
 # hover, keyboard focus or tap. The Y axis includes the configured levels.
@@ -319,6 +320,56 @@ graphs:
   #   rate: true
   #   unit: "transactions/second"  # Optional Y-axis caption in yama-web 0.12.0+.
   #   smoothing_px: 0
+
+  # Optional in yama-web 0.24.0+. Use the existing database_stats multi
+  # and active_sessions gauge. Keep both inputs on every poll.
+  # - name: Rollback Share
+  #   category: Activity
+  #   metric: database_stats.rollbacks
+  #   ratio: {denominator: database_stats.commits, mode: sum, numerator_unit: tx, denominator_unit: tx}
+  #   unit: "%"
+  #   precision: 2
+
+  # - name: Active Session Change per Hour
+  #   category: Activity
+  #   metric: active_sessions
+  #   change: {lookback: 2h, tolerance: 5m, per: 1h}
+  #   unit: sessions/h
+  #   precision: 2
+
+  # Optional in yama-web 0.24.0+ with the pg_stat_database group in metrics.yaml.
+  # Divide matched totals once. A reset can leave a partial percentage.
+  # - name: Cache Hit Percentage
+  #   category: "Databases & Workload"
+  #   family: hits_by_database
+  #   chart: line
+  #   identity_keys: true
+  #   sum_members: true
+  #   reset_family: database_stats_reset
+  #   ratio: {denominator: reads_by_database, mode: sum, numerator_unit: blocks, denominator_unit: blocks}
+  #   precision: 2
+
+  # Reuse the same byte counter for cumulative levels and total throughput.
+  # - name: Temporary Files by Database
+  #   category: "Databases & Workload"
+  #   family: temp_bytes_by_database
+  #   chart: line
+  #   identity_keys: true
+  #   convert: {from: bytes, to: MB}
+  #   precision: 2
+
+  # - name: Temporary File Throughput
+  #   category: "Databases & Workload"
+  #   family: temp_bytes_by_database
+  #   chart: line
+  #   identity_keys: true
+  #   rate: true
+  #   sum_members: true
+  #   reset_family: database_stats_reset
+  #   convert: {from: bytes, to: MB}
+  #   unit: MB/s
+  #   precision: 2
+  #   thresholds: [{value: 1, label: "Warning"}]
 
   # Optional in yama-web 0.23.0+. Enable the pg_database group in metrics.yaml
   # and the separate effective_vacuum_failsafe_age gauge for PostgreSQL 14+.

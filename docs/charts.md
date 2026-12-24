@@ -156,6 +156,32 @@ Three hours of ten-second samples across three synchronized series fit as
 samples across the same series use 2,160 ten-second intervals showing 6,480
 means. Visibility changes recalculate both budgets for the selected series.
 
+## Read derived values
+
+On a [derived line](graphs.md#derived-values), the axis, inspection,
+thresholds and legend share the result's scale. For example, **1.00 MB/s**
+means the byte counter increased by 5,000,000 in five seconds. The level
+chart for that counter still shows accumulated MB. A negative signed
+change means the gauge fell over the lookback.
+
+For percentages, hover over a point to check coverage.
+**Partial** means only compatible members contributed to the total.
+For example, if one database resets while a second records nine hits
+and one read, the chart shows **partial 90.00 %** at precision 2.
+An interval with no eligible pairs or a zero denominator has no percentage.
+**Current** shows a dash if the latest result is unknown. A measured zero
+still contributes to the statistics.
+
+If a family switches between gauges and counters, its derived chart
+keeps the series controls available and withholds statistics. Select a
+period with a consistent input type.
+
+Dense charts average valid percentages or signed changes in each display
+interval. The legend uses the individual results before display grouping
+and rounding. Zoom to see a shorter period. Counter percentages need
+two aligned readings inside it. A gauge change can use an earlier
+baseline within its configured tolerance.
+
 ## Read event counts
 
 On a [Deadlocks chart](graphs.md#event-counts), hover over a column to see
@@ -330,8 +356,9 @@ target apply only to this panel. Other open tabs keep their own settings.
 
 A configured chart unit, such as `%` or `calls/second`, reads from bottom to top
 beside the Y-axis numbers. Hover over a shortened unit to read the full text.
-The caption applies to the entire chart. Numeric values, compact tick labels,
-rate suffixes, tooltips, legends and thresholds keep their usual formatting.
+The caption applies to the entire chart. Outside [derived values](#read-derived-values),
+numeric values, compact tick labels, rate suffixes, tooltips, legends and
+thresholds keep their usual formatting.
 
 ## Compact Y-axis labels
 
@@ -372,7 +399,8 @@ Each row uses the series color. A dash means the statistic is unavailable.
 Each visible series has its own minimum, maximum and arithmetic mean for
 the panel's selected period. These statistics use the original observations
 before display averaging, even in a stack. Measured zeros count. Missing
-observations are excluded. **Mean** shows two decimal places.
+observations are excluded. **Mean** normally shows two decimal places.
+On derived lines, `precision` sets the number of places for all four statistics.
 
 For [counter rates](graphs.md#counter-rates), all three statistics use the valid
 per-second rates in the selected period, rounded only for display. If the
@@ -446,8 +474,9 @@ categories wait until you open them.
 Each chart reuses complete original readings from the verified source when
 available. A local redraw keeps the last successful fetch time. A chart
 with only interval summaries or incomplete coverage requests the exact period.
-Charts with sampled thresholds fetch the data and settings together for
-each selection, zoom and **Reset**, including in a separate tab.
+Charts with sampled thresholds or [derived values](#read-derived-values)
+fetch the required inputs together for each selection, zoom and **Reset**,
+including in a separate tab.
 As you narrow the window, each chart shows original values and timestamps
 once it fits both [display limits](#display-limits-and-averaging). A covered
 period without readings shows a no-data message.

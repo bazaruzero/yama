@@ -66,6 +66,8 @@ type Options struct {
 	IdentityKeys bool
 	// SumMembers combines valid member changes over the same two snapshots.
 	SumMembers bool
+	// Derived selects typed line calculations and exact range requests.
+	Derived *config.Derived
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold
 	// GaugeHistory contains complete ascending settings for this window,
@@ -81,6 +83,8 @@ type Series struct {
 	// Label is the display name. An empty label uses Name.
 	Label  string
 	Points []agent.Point
+	// Denominator contains the second verified counter for a named ratio.
+	Denominator []agent.Point
 	// ColorHex is an optional #RRGGBB override validated by the graph loader.
 	ColorHex string
 	// Dashed draws a historical guide without an area fill.
@@ -251,7 +255,7 @@ func Render(series []Series, opts Options) View {
 		}
 	}
 	if first {
-		return View{Legend: namedLegend(in, true, opts.Sparse)}
+		return View{Legend: namedLegend(in, true, opts)}
 	}
 
 	if opts.Delta && math.IsInf(vmax, 0) {
@@ -320,7 +324,9 @@ func Render(series []Series, opts Options) View {
 	if reduced {
 		format.value = decimalValue
 	}
-	if in[0].ThreeDecimals {
+	if opts.Derived != nil {
+		format.value = opts.derivedFormat(false)
+	} else if in[0].ThreeDecimals {
 		format.value = formatThreeDecimals
 	} else if opts.Sparse || in[0].UnitScale != nil {
 		format.value = formatScaled
@@ -334,17 +340,17 @@ func Render(series []Series, opts Options) View {
 	}
 	writeThresholds(&b, axis, opts)
 	writeChartEnd(&b)
-	return View{Chart: b.String(), Legend: namedLegend(in, false, opts.Sparse)}
+	return View{Chart: b.String(), Legend: namedLegend(in, false, opts)}
 }
 
 // Legend returns the configured chips and the visible series' summaries.
 // Pass the same window-clipped points used to render the chart. A multi-series
 // panel can also use this legend to change selection while it has no data.
 func Legend(series []Series) string {
-	return namedLegend(series, false, false)
+	return namedLegend(series, false, Options{})
 }
 
-func namedLegend(series []Series, emptyWindow, sparse bool) string {
+func namedLegend(series []Series, emptyWindow bool, opts Options) string {
 	if len(series) == 0 {
 		return ""
 	}
@@ -372,12 +378,15 @@ func namedLegend(series []Series, emptyWindow, sparse bool) string {
 			format := decimalValue
 			if s.ThreeDecimals {
 				format = formatThreeDecimals
-			} else if sparse || s.UnitScale != nil {
+			} else if opts.Sparse || s.UnitScale != nil {
 				format = formatScaled
 			}
 			if s.rate {
 				suffix = "/s"
 				format = formatTwoDecimals
+			}
+			if opts.Derived != nil {
+				format, suffix = opts.derivedFormat(false), escapedIdentity(opts.derivedSuffix())
 			}
 			current := "—"
 			if len(s.Points) > 0 && !s.MissingCurrent {
@@ -395,7 +404,7 @@ func namedLegend(series []Series, emptyWindow, sparse bool) string {
 				}
 				fmt.Fprintf(&b, ` <span class="legend-min">min %s%s</span> <span class="legend-max">max %s%s</span>`,
 					format(low), suffix, format(high), suffix)
-				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s, sparse), suffix)
+				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s, opts), suffix)
 			}
 		}
 		if interactive {
@@ -412,15 +421,18 @@ func decimalValue(value float64) string {
 }
 
 // meanValue uses all selected-window readings before display averaging.
-func meanValue(s Series, sparse bool) string {
+func meanValue(s Series, opts Options) string {
 	var mean valueMean
 	for _, point := range s.Points {
 		mean.add(point.Value)
 	}
+	if opts.Derived != nil {
+		return opts.derivedFormat(true)(mean.average())
+	}
 	if s.ThreeDecimals {
 		return formatThreeDecimals(mean.average())
 	}
-	if sparse || s.UnitScale != nil {
+	if opts.Sparse || s.UnitScale != nil {
 		return formatScaled(mean.average())
 	}
 	return formatTwoDecimals(mean.average())
@@ -440,17 +452,33 @@ func formatScaled(value float64) string {
 func formatThreeDecimals(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
 
 func formatTwoDecimals(value float64) string {
+	return formatDecimalPlaces(value, 2)
+}
+
+// Round the shortest decimal representation, so 1.005 displays as 1.01.
+// Carry through the digits directly to avoid scaling large values.
+func formatDecimalPlaces(value float64, places int) string {
 	whole, fraction, _ := strings.Cut(decimalValue(math.Abs(value)), ".")
-	fraction += "000"
-	text := whole + "." + fraction[:2]
-	if fraction[2] >= '5' {
-		// A float with fractional cents is small enough for a uint64 cent
-		// count. Use the decimal digits so 1.005 rounds to 1.01.
-		cents, _ := strconv.ParseUint(whole+fraction[:2], 10, 64)
-		cents++
-		text = fmt.Sprintf("%d.%02d", cents/100, cents%100)
+	fraction += strings.Repeat("0", places+1)
+	text := whole
+	if places > 0 {
+		text += "." + fraction[:places]
 	}
-	if value < 0 && text != "0.00" {
+	if fraction[places] >= '5' {
+		digits := []byte("0" + text)
+		for i := len(digits) - 1; i >= 0; i-- {
+			if digits[i] == '.' {
+				continue
+			}
+			if digits[i] != '9' {
+				digits[i]++
+				break
+			}
+			digits[i] = '0'
+		}
+		text = strings.TrimPrefix(string(digits), "0")
+	}
+	if value < 0 && strings.Trim(text, "0.") != "" {
 		return "-" + text
 	}
 	return text

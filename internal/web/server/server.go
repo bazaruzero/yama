@@ -492,7 +492,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		StackedArea: g.StackedArea, StackOrder: g.StackOrder, StackGroups: g.StackGroups,
 		AreaSmoothing: g.SmoothingPx != nil && *g.SmoothingPx > 0,
 		FamilyLines:   g.FamilyLines, Rate: g.Rate, Delta: g.Delta, Thresholds: g.Thresholds,
-		IdentityKeys: g.IdentityKeys, SumMembers: g.SumMembers,
+		IdentityKeys: g.IdentityKeys, SumMembers: g.SumMembers, Derived: g.Derived,
 	}
 	if g.OS {
 		view = s.fetchOS(ctx, view, window, q, sourceID)
@@ -510,6 +510,9 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 
 	if s.self {
 		return s.fetchSelf(ctx, view, window, q, sourceID)
+	}
+	if g.Derived != nil {
+		return s.fetchDerivedSeries(ctx, cancel, view, window, sourceID)
 	}
 	if window.GaugeHistory != nil {
 		var stop context.CancelFunc

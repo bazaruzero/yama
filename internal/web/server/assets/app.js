@@ -318,14 +318,17 @@
     }
     const rows = document.createDocumentFragment();
     const rate = chart.closest("[data-rate]") !== null;
-    const unit = chart.closest("[data-display-unit]")?.dataset.displayUnit ??
+    const derivedUnit = chart.closest("[data-derived-unit]")?.dataset.derivedUnit;
+    const unit = derivedUnit ?? chart.closest("[data-display-unit]")?.dataset.displayUnit ??
       (panel.hasAttribute("data-os") ? panel.querySelector(".chart-unit")?.textContent : undefined);
     function addReading(sample, label = sample.dataset.series, color) {
       const row = document.createElement("span");
       row.className = "reading-row";
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
-      const value = inspectionValue(sample, rate);
+      // Typed lines already carry presentation precision from the server.
+      const value = derivedUnit === undefined ? inspectionValue(sample, rate)
+        : sample.dataset.value + (rate && !derivedUnit ? "/s" : "");
       const start = sample.dataset.observedStart;
       // Named counters can reach the same endpoint on different schedules.
       const period = start && start !== hit.dataset.observedStart ? " · " + intervalTime(start, time) : "";

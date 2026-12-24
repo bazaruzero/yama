@@ -205,6 +205,7 @@ func SafeLogName(name string) bool {
 // IdentityKeys separates structured family keys from their display labels.
 // SumMembers totals compatible member changes before display reduction.
 // AggregateOnly warns about unknown membership in stored counter totals.
+// Derived selects a typed calculation or presentation for one line chart.
 // Unit is the optional display label for the shared Y axis.
 // A nil Transparency uses the chart type's default appearance.
 // Thresholds define reference levels on the shared Y axis.
@@ -232,6 +233,7 @@ type Graph struct {
 	IdentityKeys     bool              `yaml:"identity_keys,omitempty"`
 	SumMembers       bool              `yaml:"sum_members,omitempty"`
 	AggregateOnly    bool              `yaml:"aggregate_only,omitempty"`
+	Derived          *Derived          `yaml:"-"`
 	Unit             string            `yaml:"unit,omitempty"`
 	Transparency     *int              `yaml:"transparency,omitempty"`
 	Thresholds       []Threshold       `yaml:"thresholds,omitempty" json:"thresholds,omitempty"`
@@ -306,6 +308,10 @@ type graphDefinition struct {
 	IdentityKeys     yaml.Node `yaml:"identity_keys"`
 	SumMembers       yaml.Node `yaml:"sum_members"`
 	AggregateOnly    yaml.Node `yaml:"aggregate_only"`
+	Ratio            yaml.Node `yaml:"ratio"`
+	Change           yaml.Node `yaml:"change"`
+	Convert          yaml.Node `yaml:"convert"`
+	Precision        yaml.Node `yaml:"precision"`
 	Unit             yaml.Node `yaml:"unit"`
 	Transparency     yaml.Node `yaml:"transparency"`
 	Thresholds       yaml.Node `yaml:"thresholds"`
@@ -348,6 +354,9 @@ func LoadGraphs(path string) (*GraphsConfig, error) {
 			return nil, fmt.Errorf("graphs config %q: duplicate graph name %q", path, definition.Name)
 		}
 		graph, err := definition.graph()
+		if err == nil {
+			err = definition.loadDerived(&graph)
+		}
 		if err == nil && graph.OS {
 			err = graph.validateOS()
 		}
@@ -544,15 +553,15 @@ func (d graphDefinition) graph() (Graph, error) {
 	if graph.IdentityKeys && (graph.OS || graph.Family == "") {
 		return Graph{}, fmt.Errorf("identity_keys requires a PostgreSQL family chart")
 	}
-	if graph.SumMembers && (graph.OS || graph.Family == "" || !(graph.Rate || graph.Delta)) {
-		return Graph{}, fmt.Errorf("sum_members requires a PostgreSQL family chart with rate: true or delta: true")
+	if graph.SumMembers && (graph.OS || graph.Family == "" || !(graph.Rate || graph.Delta || d.Ratio.Kind != 0)) {
+		return Graph{}, fmt.Errorf("sum_members requires a PostgreSQL family chart with rate: true, delta: true or ratio")
 	}
 	if graph.AggregateOnly && (graph.OS || graph.Family != "" || !(graph.Rate || graph.Delta)) {
 		return Graph{}, fmt.Errorf("aggregate_only requires a named PostgreSQL metric chart with rate: true or delta: true")
 	}
 	if d.ResetFamily.Kind != 0 {
-		if graph.OS || graph.Family == "" || !(graph.Rate || graph.Delta) {
-			return Graph{}, fmt.Errorf("reset_family requires a PostgreSQL family chart with rate: true or delta: true")
+		if graph.OS || graph.Family == "" || !(graph.Rate || graph.Delta || d.Ratio.Kind != 0) {
+			return Graph{}, fmt.Errorf("reset_family requires a PostgreSQL family chart with rate: true, delta: true or ratio")
 		}
 		reset, ok := graphString(&d.ResetFamily)
 		if !ok || strings.TrimSpace(reset) == "" || reset == graph.Family {

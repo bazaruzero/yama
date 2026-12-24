@@ -7,7 +7,9 @@ import (
 
 const nonFiniteDeltaMessage = "Cannot plot a non-finite interval sum. Select a shorter range"
 
-func (o Options) counter() bool { return o.Rate || o.Delta }
+func (o Options) ratio() bool { return o.Derived != nil && o.Derived.Denominator != "" }
+
+func (o Options) counter() bool { return o.Rate || o.Delta || o.ratio() }
 
 func (o Options) aggregation() string {
 	if o.Delta {

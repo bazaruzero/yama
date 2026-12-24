@@ -5,7 +5,7 @@
 [Fields](#graph-fields) · [OS panels](#os-panels) · [Placement](#panel-placement) · [Tables](#metric-tables) ·
 [Colors](#colors-and-transparency) · [Thresholds](#thresholds) ·
 [Smoothing](#area-smoothing) · [Rates](#counter-rates) · [Event counts](#event-counts) · [Sparse history](#plot-sparse-history) ·
-[Database identity and totals](#database-identity-and-totals) ·
+[Database identity and totals](#database-identity-and-totals) · [Derived values](#derived-values) ·
 [Families](#dynamic-families) · [Group colors](#inherit-group-colors) · [Upgrade](#upgrade-stacked-areas)
 
 Edit the file selected by [yama-web](dashboard.md#configure-multiple-agents)
@@ -59,12 +59,16 @@ use a fixed set of names, units and chart types.
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. Tables also show the **As of** cutoff there, even without a description. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name in place of `metric` on a chart |
-| `unit` | Optional chart-wide string, such as `"%"` or `"calls/second"`, shown beside the Y axis. Omit it or use a blank string to leave the axis unlabeled. |
+| `unit` | Optional caption beside the Y axis. [Derived values](#derived-values) can supply a calculated unit. On other charts omit the field or use a blank string to leave the axis unlabeled. |
 | `rate` | Optional YAML Boolean, defaults to `false`. Set `true` for named counters or a [dynamic counter family](#rates-by-database) to show each series' increase per second |
 | `delta` | Optional YAML Boolean, defaults to `false`. Use `true` for [event counts](#event-counts) on PostgreSQL charts (0.21.0+). Only one of `rate` and `delta` can be enabled. |
-| `reset_family` | Optional nonblank name of a different dynamic gauge family. Only PostgreSQL `family` charts with `rate: true` (0.20.0+) or `delta: true` (0.21.0+) accept it. |
+| `reset_family` | Optional nonblank name of a different dynamic gauge family. Use on PostgreSQL `family` charts with `rate: true` (0.20.0+), `delta: true` (0.21.0+) or `ratio` (0.24.0+). |
 | `identity_keys` | Boolean, default `false`. Match [structured PostgreSQL family keys](#database-identity-and-totals) by ID and generation (0.22.0+). |
-| `sum_members` | Boolean, default `false`. Total valid member changes for a PostgreSQL family with `rate` or `delta` enabled (0.22.0+). |
+| `sum_members` | Boolean, default `false`. Total valid member changes for a PostgreSQL family with `rate` or `delta` enabled (0.22.0+), or combine matched inputs before dividing for a `ratio` (0.24.0+). |
+| `ratio` | [Percentage](#counter-percentages) of aligned counter increases (0.24.0+) |
+| `change` | [Signed gauge difference](#signed-gauge-changes) with required lookback and optional tolerance and time basis (0.24.0+) |
+| `convert` | [Display bytes](#byte-units-and-precision) in decimal MB or GB, including rates (0.24.0+) |
+| `precision` | Display 0 through 6 decimal places on a [derived line](#derived-values). Use a YAML integer (0.24.0+). |
 | `aggregate_only` | Boolean, default `false`. Warn that named PostgreSQL counter totals may hide individual resets and membership changes. Requires `rate` or `delta` (0.22.0+). |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
@@ -268,7 +272,8 @@ graphs:
 
 Each entry needs exactly one source. Use `value` for a finite number or
 [`metric`](#sampled-thresholds) for a sampled gauge on a PostgreSQL chart.
-Match the plotted units. The dashboard performs no unit conversion.
+Use the plotted units. Thresholds stay in those units even when the chart
+[converts byte measurements](#byte-units-and-precision).
 For a percentage-valued metric, `80` means 80%. For a metric reporting
 a ratio from 0 to 1, set the same level to `0.8`. The optional `color_hex`
 defaults to gray (`"#6B7280"`). Set `line_style` to `dashed` (default) or
@@ -393,7 +398,8 @@ configuration error.
 
 A category line plots its own recorded values, including signed readings and
 measured zeros. Dynamic counters use their recorded units unless
-[rates](#rates-by-database) or [event counts](#event-counts) are enabled. The line and its
+[rates](#rates-by-database), [event counts](#event-counts) or
+[derived values](#derived-values) are enabled. The line and its
 gradient fill connect consecutive snapshots that report the category. Isolated
 readings have a visible mark. An absent category breaks its line and fill, and
 a successful empty snapshot breaks every line. In dense history, each line uses
@@ -525,7 +531,7 @@ increase is a measured zero. At least one valid pair is needed to draw the
 chart. In dense ranges the panel averages the calculated rates in each display
 interval. Legend statistics use the rates before that averaging. Configure
 thresholds in the same units per second. The legend and hover readings
-display rates with two decimal places.
+display rates with two decimal places by default.
 
 ### Rates by database
 
@@ -616,7 +622,8 @@ Use `yama-web` 0.22.0+ with an agent serving
 uses `yama` 0.18.0+ and PostgreSQL 12+. Enable the whole group and
 restart `yama`. If you already query this view, extend that group to
 keep a single poll. The example includes databases accepting connections.
-It uses the same key for transactions, deadlocks and known reset times.
+It uses the same key for transactions, deadlocks, block hits and reads,
+temporary bytes and known reset times.
 
 ```sql
 'v1:' || s.datid::text || '::' || s.datname::text AS member_key
@@ -671,6 +678,157 @@ a baseline. If old keys used the reserved `v1:` prefix, choose new family
 names. To roll back, restore the old queries and chart definitions
 together, remove all three new fields before downgrading and restart
 both processes. Stored history needs no conversion.
+
+## Derived values
+
+Use **`yama-web` 0.24.0+** with one named PostgreSQL line (a scalar or a
+`multi` child) or a dynamic `family` with `chart: line`. The four options
+`ratio`, `change`, `convert` and `precision` require typed history.
+Named inputs use [scalar history](api.md#page-through-metric-history)
+from `yama` 0.7.0+. Families need an agent serving
+[dynamic snapshots](api.md#read-a-dynamic-family). Tables, OS panels,
+multiple named lines, columns and stacked charts reject these options.
+
+Enable the matching items in [metrics.yaml.example](../configs/metrics.yaml.example)
+and [graphs.yaml.example](../configs/graphs.yaml.example) or use existing
+outputs with the same types and units. The example metrics require `yama`
+0.18.0+ and the `pg_stat_database` group requires PostgreSQL 12+.
+Extend an existing query to collect related values on the same poll.
+Restart `yama` if its inputs changed, then restart `yama-web`. Graph
+validation runs offline. Each opened panel checks types and source identity
+when it reads history.
+
+### Counter percentages
+
+Use the exact name of a second counter of the same shape for
+`denominator`. Both unit strings must be nonempty and equal. Check the
+underlying SQL units yourself. The dashboard supplies `%` as the unit.
+
+```yaml
+graphs:
+  - name: Rollback Share
+    metric: database_stats.rollbacks
+    ratio: {denominator: database_stats.commits, mode: sum, numerator_unit: tx, denominator_unit: tx}
+    precision: 2
+  - name: Cache Hit Percentage
+    family: hits_by_database
+    chart: line
+    identity_keys: true
+    sum_members: true
+    reset_family: database_stats_reset
+    ratio: {denominator: reads_by_database, mode: sum, numerator_unit: blocks, denominator_unit: blocks}
+    precision: 2
+```
+
+For increases A and B over the same two consecutive observations,
+`mode: sum` gives **100 × A / (A + B)**. Two rollbacks and 98 commits
+give 2%. If your query already returns all transactions, use
+`ratio: {denominator: transactions.total, mode: total, numerator_unit: tx, denominator_unit: tx}`
+with your rollback metric. This gives **100 × A / B**. Leave `rate`,
+`delta`, `change` and `convert` off for percentages.
+
+Both endpoints must match exactly within the selected window. A missed
+poll on both sides can extend the interval. A sample on just one side
+breaks alignment. A decrease on either side, a reported
+[member reset](#rates-by-database), an absent member or a zero denominator
+leaves a gap. A measured zero numerator with a positive denominator gives 0%.
+
+Use `sum_members: true` for a weighted percentage. Each side sums changes
+for the same eligible [identities](#database-identity-and-totals) before
+division. For databases with 9 hits in 10 accesses and 1 hit in 90,
+the combined reading is **10%**. Excluded members can leave a
+[partial result](charts.md#read-derived-values). Omit `sum_members`
+for separate database lines.
+
+### Signed gauge changes
+
+For a size gauge already stored in bytes, the following chart shows the
+hourly change over two hours. The example configuration also demonstrates
+a signed change using the `active_sessions` gauge.
+
+```yaml
+graphs:
+  - name: Storage Change
+    metric: storage_bytes
+    change: {lookback: 2h, tolerance: 5m, per: 1h}
+    convert: {from: bytes, to: GB}
+    unit: GB/h
+    precision: 2
+```
+
+At each endpoint, subtract the latest actual reading at or before
+**endpoint − lookback**. A positive `lookback` is required. The baseline
+can precede the target by at most `tolerance`, a nonnegative duration
+that defaults to zero. At 14:00 the example accepts a baseline from
+11:55 through 12:00. Earlier history can supply the baseline only.
+Missing or stale evidence and a break in family identity leave a gap.
+Keep regular readings for changes, including unchanged values.
+
+With `per: 1h`, divide by the actual elapsed hours. A drop from 10 GB
+to 9 GB in two hours gives **−0.50 GB/h**. Remove `per` and `unit` for the
+signed difference **−1.00 GB**. Use positive duration strings such as
+`1s`, `1m` or `1h` for `per`. Their suffixes are `/s`, `/min` and `/h`.
+Other bases use the normalized duration, such as `/30s`.
+Leave `rate` and `delta` off for gauges.
+
+### Byte units and precision
+
+```yaml
+graphs:
+  - name: Temporary Files by Database
+    family: temp_bytes_by_database
+    chart: line
+    identity_keys: true
+    convert: {from: bytes, to: MB}
+    precision: 2
+  - name: Temporary File Throughput
+    family: temp_bytes_by_database
+    chart: line
+    identity_keys: true
+    rate: true
+    sum_members: true
+    reset_family: database_stats_reset
+    convert: {from: bytes, to: MB}
+    precision: 2
+    thresholds: [{value: 1, label: Slow}]
+```
+
+Use raw bytes from a gauge or counter for levels. For a counter, add
+`rate: true` or `delta: true` for throughput or interval amounts. The
+dashboard calculates in original units, totals compatible members if
+requested and divides once by 1,000,000 for MB or 1,000,000,000 for GB.
+An increase of 5,000,000 bytes in five seconds gives **1.00 MB/s**.
+A threshold of `1` stays at 1 MB/s. A sampled reference must already
+use MB/s. Explicit `unit` labels must match the calculated units.
+
+`precision` also works alone on a numeric line. It rounds displayed
+readings, summaries and threshold captions. Decimal ties round away
+from zero. With `precision: 0`, 0.5 displays as 1 and −0.5 as −1.
+Calculations, chart positions and stored values retain their original
+precision.
+
+For a rate with `precision` and no `convert`, a base label such as
+`unit: calls` becomes `calls/s` throughout the chart. You can also supply
+`calls/s` or `calls/second` directly. Other slash suffixes are invalid.
+Rate charts without derived options keep their original free-form labels.
+
+### History limits and rollback
+
+Each named input can read up to **128 pages** of 25 records, with a
+64 KiB limit per page, plus an opening value only when measured exactly
+at the requested start. Include the lookback and tolerance when sizing
+the period. Three hours at five-second intervals need about 87 pages.
+Family reads use the existing [history limits](api.md#read-a-dynamic-family)
+and can split a large request. Family changes retain at most 100,000
+readings per member and 500,000 across members for the lookback.
+All inputs share the panel timeout. A failed or incomplete required read
+withholds the chart. Shorten the period or lookback on a limit notice.
+
+Keep existing MB outputs and their history. If you need raw bytes,
+add a separate output under a new name and point the new charts to it.
+To downgrade, restore the previous graph entries and restart the dashboard
+before removing any added outputs and their SQL aliases together. Keep
+the previous schedules and stored history.
 
 ## Plot sparse history
 

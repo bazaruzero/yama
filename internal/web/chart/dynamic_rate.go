@@ -48,6 +48,8 @@ func (p *DynamicPlot) rateTypeMessage() string {
 	mode := "Rates"
 	if p.opts.Delta {
 		mode = "Deltas"
+	} else if p.opts.ratio() {
+		mode = "Ratios"
 	}
 	switch {
 	case p.rates.wrongCounter && p.mixed:

@@ -492,3 +492,11 @@ The operator guide SHALL show an XID freeze reference, an optional effective fai
 #### Scenario: Migrate the age chart
 - **WHEN** a DBA follows the documented configuration
 - **THEN** the settings are separate from the database family and earlier history is not backfilled
+
+### Requirement: Derived calculations guidance
+
+Operator guidance SHALL include the percentage, byte and gauge change examples, input types and units, precision, zero and gap handling, time tolerance, history limits, required versions and migration.
+
+#### Scenario: Choose a display
+- **WHEN** one byte input supplies multiple charts
+- **THEN** the guide explains one conversion per presentation and how to preserve old MB history

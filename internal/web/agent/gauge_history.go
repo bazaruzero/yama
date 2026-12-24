@@ -10,6 +10,12 @@ import (
 // ErrGaugeRange indicates a local limit, not an agent outage.
 var ErrGaugeRange = errors.New("gauge history exceeds the chart budget")
 
+// ErrNumericRange means a derived input exceeded the local page limit.
+var ErrNumericRange = errors.New("numeric history exceeds the chart budget")
+
+// ErrNumericType indicates incompatible stored types for a derived chart.
+var ErrNumericType = errors.New("incompatible numeric history")
+
 // GaugeBudget counts requests across the successive settings on one panel.
 type GaugeBudget struct{ pages int }
 
@@ -19,6 +25,16 @@ func (b *GaugeBudget) Exhausted() bool { return b.pages >= 64 }
 // SourceGaugeHistory returns ascending gauge evidence, clipping the opening
 // reading to from. Discard all pages if the result cannot be verified.
 func (c *Client) SourceGaugeHistory(ctx context.Context, sourceID, name string, from, to time.Time, budget *GaugeBudget) ([]Point, error) {
+	return c.numericHistory(ctx, sourceID, name, from, to, "gauge", budget)
+}
+
+// SourceNumericHistory reads actual samples in [from, to]. An empty kind
+// accepts one consistent numeric type. A page failure discards the input.
+func (c *Client) SourceNumericHistory(ctx context.Context, sourceID, name string, from, to time.Time, kind string) ([]Point, error) {
+	return c.numericHistory(ctx, sourceID, name, from, to, kind, nil)
+}
+
+func (c *Client) numericHistory(ctx context.Context, sourceID, name string, from, to time.Time, kind string, settings *GaugeBudget) ([]Point, error) {
 	ctx, cancel := c.tableContext(ctx)
 	defer cancel()
 	var points []Point
@@ -29,19 +45,35 @@ func (c *Client) SourceGaugeHistory(ctx context.Context, sourceID, name string, 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if budget.Exhausted() || len(seen) >= 32 {
-			return nil, ErrGaugeRange
+		if settings != nil {
+			if settings.Exhausted() || len(seen) >= 32 {
+				return nil, ErrGaugeRange
+			}
+			settings.pages++
+		} else if len(seen) >= 128 {
+			return nil, ErrNumericRange
 		}
 		seen[cursor] = true
-		budget.pages++
 		// A numeric page of 25 readings needs only a fraction of the table's
 		// allowance for text. Limit even malformed replies before decoding.
 		_, page, err := c.historyPage(ctx, sourceID, name, from, to, cursor, 64<<10)
 		if err != nil {
 			return nil, err
 		}
-		if !page.validReadings(func(p *Scalar) bool { return p.Type == "gauge" }) || page.next != "" && seen[page.next] {
+		if page.next != "" && seen[page.next] {
 			return nil, errTableResponse
+		}
+		if !page.validReadings(func(p *Scalar) bool {
+			// An as-of state before the range is evidence for a setting only.
+			if settings == nil && p.Timestamp.Before(from) {
+				return true
+			}
+			if kind == "" {
+				kind = p.Type
+			}
+			return p.Type == kind && (kind == "counter" || kind == "gauge")
+		}) {
+			return nil, ErrNumericType
 		}
 		if first == nil {
 			first = page
@@ -57,7 +89,7 @@ func (c *Client) SourceGaugeHistory(ctx context.Context, sourceID, name string, 
 		}
 		cursor = page.next
 	}
-	if first.start != nil {
+	if first.start != nil && (settings != nil || first.start.Timestamp.Equal(from)) {
 		points = append(points, Point{Timestamp: from, Value: first.start.Value.(float64)})
 	}
 	slices.Reverse(points)

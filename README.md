@@ -132,6 +132,11 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With `yama-web` 0.24.0 or later, [plot rollback and cache hit percentages](docs/graphs.md#derived-values),
+reuse one byte counter for MB and MB/s or compare a gauge with its value
+two hours earlier. The optional examples use stored observations. Open a
+panel to load its inputs and inspect the result in the chart's units.
+
 With `yama-web` 0.23.0 or later, [compare database XID ages with recorded settings](docs/graphs.md#sampled-thresholds).
 Use `thresholds: [{metric: autovacuum_freeze_max_age}]` to draw the freeze
 limit as it changed. Each database keeps its own line and legend entry.

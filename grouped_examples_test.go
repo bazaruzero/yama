@@ -160,6 +160,7 @@ func TestGroupedTemplates(t *testing.T) {
 		t.Error("no panel for wait_events")
 	}
 	checkTransactionRateExample(t, metrics, graphs.Graphs)
+	checkDerivedExamples(t, graphs.Graphs)
 	checkXIDThresholdExample(t, metrics, graphs.Graphs)
 	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
 		job, ok := m.ForVersion(12)
@@ -201,6 +202,31 @@ func checkXIDThresholdExample(t *testing.T, metrics *config.MetricsConfig, panel
 	}
 }
 
+func checkDerivedExamples(t *testing.T, panels []webconfig.Graph) {
+	t.Helper()
+	for _, tc := range []struct {
+		input, denominator, unit string
+		total, rate              bool
+		lookback                 time.Duration
+	}{
+		{"database_stats.rollbacks", "database_stats.commits", "%", false, false, 0},
+		{"hits_by_database", "reads_by_database", "%", true, false, 0},
+		{"temp_bytes_by_database", "", "MB", false, false, 0},
+		{"temp_bytes_by_database", "", "MB/s", true, true, 0},
+		{"active_sessions", "", "sessions/h", false, false, 2 * time.Hour},
+	} {
+		if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+			d := g.Derived
+			return d != nil && (g.Family == tc.input || slices.Equal(g.Metric, []string{tc.input})) &&
+				d.Denominator == tc.denominator && d.SumInputs == (tc.denominator != "") &&
+				g.Unit == tc.unit && d.Lookback == tc.lookback && g.Rate == tc.rate && g.SumMembers == tc.total &&
+				(!tc.total || g.IdentityKeys && g.ResetFamily == "database_stats_reset")
+		}) {
+			t.Errorf("missing derived %s chart for %s", tc.unit, tc.input)
+		}
+	}
+}
+
 func checkTransactionRateExample(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
 	t.Helper()
 	const family, events, resets = "transactions_by_database", "deadlocks_by_database", "database_stats_reset"
@@ -220,10 +246,11 @@ func checkTransactionRateExample(t *testing.T, metrics *config.MetricsConfig, pa
 			continue
 		}
 		job, ok := m.ForVersion(12)
-		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != 3 {
-			t.Fatal("expected a three-output pg_stat_database group for PostgreSQL 12+")
+		want := map[string]dynamic.ValueType{family: dynamic.Counter, events: dynamic.Counter, resets: dynamic.Gauge,
+			"hits_by_database": dynamic.Counter, "reads_by_database": dynamic.Counter, "temp_bytes_by_database": dynamic.Counter}
+		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != len(want) {
+			t.Fatal("expected a six-output pg_stat_database group for PostgreSQL 12+")
 		}
-		want := map[string]dynamic.ValueType{family: dynamic.Counter, events: dynamic.Counter, resets: dynamic.Gauge}
 		for _, out := range job.Outputs {
 			if out.Type != config.MetricTypeDynamic || out.ValueType != want[out.Name] || out.ChangesOnly != (out.Name == resets) {
 				t.Errorf("unexpected pg_stat_database output %+v", out)
@@ -487,9 +514,18 @@ func checkPanelSources(t *testing.T, metrics *config.MetricsConfig, panels []web
 				t.Errorf("%s requires a gauge for threshold %q", panel.Name, name)
 			}
 		}
+		if panel.Derived != nil && panel.Derived.Denominator != "" {
+			want := config.MetricTypeCounter
+			if panel.Family != "" {
+				want = config.MetricTypeDynamic
+			}
+			if name := panel.Derived.Denominator; series[name] != want {
+				t.Errorf("%s references incompatible ratio denominator %q", panel.Name, name)
+			}
+		}
 		for _, name := range panel.Metric {
 			kind := series[name]
-			if kind == "" || kind == config.MetricTypeDynamic || (panel.Rate && kind != config.MetricTypeCounter) {
+			if kind == "" || kind == config.MetricTypeDynamic || (panel.InputType() != "" && string(kind) != panel.InputType()) {
 				t.Errorf("%s references incompatible metric %q (%s)", panel.Name, name, kind)
 			}
 			seen[name] = true

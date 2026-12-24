@@ -49,7 +49,7 @@ func RenderMetricStack(series []Series, opts Options) View {
 		return chartState(View{Legend: Legend(series)}, invalid, opts)
 	}
 	frames, averaged, fits := plot.result()
-	view := View{Legend: namedLegend(series, fits && len(frames) == 0, opts.Sparse)}
+	view := View{Legend: namedLegend(series, fits && len(frames) == 0, opts)}
 	if !fits {
 		return chartState(view, plotSeriesLimitMessage, opts)
 	}

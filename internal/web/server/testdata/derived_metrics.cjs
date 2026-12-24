@@ -1,0 +1,136 @@
+const assert = require('node:assert/strict');
+const {after, before, test} = require('node:test');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {showGraphs, dragChart} = require('./dashboard_fixture.cjs');
+const {from, snapshot} = require('./dynamic_fixture.cjs');
+const {launch} = require('./web_fixture.cjs');
+const {serveSource, pointHeaders, fixtureSource} = require('./source_fixture.cjs');
+
+let browser;
+before(async () => { browser = await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true}); });
+after(async () => { await browser?.close(); });
+
+const time = s => new Date(Date.parse(from) + 1000 * s).toISOString().replace('.000Z', 'Z');
+const times = [0, 5, 10, 15, 20, 25];
+const series = (value, type = 'counter', offset = 0) => times.map((s, i) => ({timestamp: time(s + offset), type, value: value(i)}));
+const metrics = {
+  calls: series(i => i * 10),
+  half_mb: series(i => i * 2500000),
+  temp_bytes: series(i => 12345 + 5000000 * i),
+  rollbacks: series(i => 2 * i),
+  transactions: series(i => 100 * Math.min(i, 4)),
+  sizes: [...series(() => 1e10, 'gauge', -7200), ...series(() => 9e9, 'gauge')],
+};
+const families = {
+  hits: times.map((s, i) => snapshot(time(s), [['v1:1::a', 9 * i], ['v1:2::b', i]], 'counter')),
+  reads: times.map((s, i) => snapshot(time(s), [['v1:1::old', i], ['v1:2::b', 89 * i]], 'counter')),
+  resets: [snapshot(time(10), [['v1:2::renamed', Date.parse(time(8)) / 1000]])],
+};
+
+async function open(t, graph) {
+  const reads = [];
+  const origin = await launch(t, [graph], (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (serveSource(url, res)) return;
+    const q = url.searchParams, start = q.get('from'), end = q.get('to');
+    reads.push({start, end, source: q.get('source')});
+    const low = Date.parse(start), high = Date.parse(end);
+    const family = q.get('family');
+    const records = metrics[/^\/api\/v1\/metrics\/(\w+)\/history$/.exec(url.pathname)?.[1]];
+    const at = bound => records.findLast(p => Date.parse(p.timestamp) <= bound) ?? null;
+    if (!records && !families[family]) return res.writeHead(404).end();
+    const data = family
+      ? {family, snapshots: families[family].filter(p => low <= Date.parse(p.timestamp) && Date.parse(p.timestamp) <= high)}
+      : {at_start: at(low), at_end: at(high), next: '',
+        records: records.filter(p => low < Date.parse(p.timestamp) && Date.parse(p.timestamp) <= high).reverse()};
+    res.writeHead(200, pointHeaders()).end(JSON.stringify(data));
+  });
+  const page = await browser.newPage({viewport: {width: 1280, height: 850}});
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  page.setDefaultTimeout(5000);
+  t.after(async () => {
+    await page.close();
+    assert.deepEqual(errors, []);
+    assert.ok(reads.every(r => r.source === fixtureSource.source_id), 'every read is source-bound');
+  });
+  await page.goto(origin + '/agents/default/?' + new URLSearchParams({from, to: time(25), refresh: 'off'}));
+  assert.equal(reads.length, 0, 'closed panels do not read inputs');
+  await showGraphs(page);
+  return {page, reads};
+}
+
+const values = page => page.locator('svg.chart .hit[data-value]').evaluateAll(nodes => nodes.map(n => n.dataset.value));
+
+async function redraw(page, action) {
+  const previous = await page.locator('svg.chart').elementHandle();
+  await action();
+  await previous.waitForElementState('hidden');
+  await page.locator('svg.chart').waitFor();
+}
+
+for (const {graph, expected} of [
+  {graph: {name: 'Calls', metric: 'calls', rate: true, precision: 3, unit: 'calls', thresholds: [{value: 2}]},
+    expected: '2.000 calls/s'},
+  {graph: {name: 'Half', metric: 'half_mb', rate: true, precision: 0, convert: {from: 'bytes', to: 'MB'},
+    thresholds: [{value: 0.5}]}, expected: '1 MB/s'},
+]) {
+  test(graph.name + ' keeps rounded rates and units consistent in inspection and summaries', async t => {
+    const {page} = await open(t, graph);
+    assert.equal(await page.locator('.chart-unit').textContent(), expected.split(' ')[1]);
+    for (const field of ['current', 'min', 'max', 'mean']) {
+      assert.equal(await page.locator('.legend-' + field).textContent(), expected);
+    }
+    assert.equal(await page.locator('.threshold-line').getAttribute('aria-label'), expected);
+    await page.locator('svg.chart .hit').first().hover();
+    assert.equal(await page.locator('.reading-row').innerText(), graph.metric + ' · ' + expected);
+  });
+}
+
+for (const {graph, unit, full, zoom, current, inputs} of [
+  {graph: {name: 'Throughput', metric: 'temp_bytes', rate: true, aggregate_only: true, convert: {from: 'bytes', to: 'MB'},
+    precision: 3, thresholds: [{value: 1, label: 'Slow'}]}, unit: 'MB/s', full: Array(5).fill('1.000'), zoom: ['1.000', '1.000'], inputs: 1},
+  {graph: {name: 'Rollback', metric: 'rollbacks', ratio: {denominator: 'transactions', mode: 'total',
+    numerator_unit: 'tx', denominator_unit: 'tx'}, precision: 2}, unit: '%', full: Array(4).fill('2.00'), zoom: ['2.00', '2.00'], current: '—', inputs: 2},
+  {graph: {name: 'Cache', family: 'hits', chart: 'line', identity_keys: true, sum_members: true, reset_family: 'resets',
+    ratio: {denominator: 'reads', mode: 'sum', numerator_unit: 'blocks', denominator_unit: 'blocks'}, precision: 0},
+    unit: '%', full: ['10', '90', '10', '10', '10'], zoom: ['90', '10'], inputs: 3},
+  {graph: {name: 'Storage', metric: 'sizes', change: {lookback: '2h', per: '1h'},
+    convert: {from: 'bytes', to: 'GB'}, precision: 2}, unit: 'GB/h', full: Array(6).fill('-0.50'), zoom: Array(3).fill('-0.50'), inputs: 1},
+]) {
+  test(graph.name + ' uses typed evidence on fresh load, zoom, Reset, refresh and standalone', async t => {
+    const {page, reads} = await open(t, graph);
+    const chart = page.locator('svg.chart');
+    assert.deepEqual(await values(page), full);
+    assert.equal(await page.locator('.chart-unit').textContent(), unit);
+    assert.equal(await page.locator('.legend-current').textContent(), current ?? full.at(-1) + ' ' + unit);
+    assert.equal(await page.locator('.zoom-data, .dynamic-zoom-data').count(), 0);
+    if (graph.rate) {
+      assert.equal(await page.locator('.threshold-line').getAttribute('aria-label'), 'Slow · 1.000 MB/s');
+      assert.equal(await page.locator('.aggregate-notice').isVisible(), true);
+    }
+    const before = reads.length;
+    await redraw(page, () => dragChart(page, chart, 0.16, 0.64));
+    assert.deepEqual(await values(page), zoom);
+    const start = Date.parse(await chart.getAttribute('data-from')) - (graph.change ? 7200000 : 0);
+    const end = await chart.getAttribute('data-to');
+    assert.equal(reads.length - before, inputs);
+    assert.ok(reads.slice(before).every(r => Date.parse(r.start) === start && r.end === end));
+    const inspect = async () => {
+      await chart.locator('.hit').first().hover();
+      const expected = (graph.family ? 'partial ' : '') + zoom[0] + ' ' + unit;
+      assert.equal(await page.locator('.reading-row').innerText(), (graph.family ? 'Total' : graph.metric) + ' · ' + expected);
+    };
+    await inspect();
+    const link = await page.locator('.chart-open').evaluate(a => a.href);
+    await redraw(page, () => page.locator('#dashboard-reset').click());
+    assert.deepEqual(await values(page), full);
+    await redraw(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
+    assert.deepEqual(await values(page), full);
+    await page.goto(link);
+    assert.deepEqual(await values(page), zoom);
+    await inspect();
+    await redraw(page, () => page.locator('.zoom-reset').click());
+    assert.deepEqual(await values(page), full);
+  });
+}

@@ -19,8 +19,8 @@ func (s *Server) fetchThresholds(ctx context.Context, window chart.Options, grap
 	deadline, _ := ctx.Deadline()
 	ctx, cancel := context.WithTimeout(ctx, time.Until(deadline)*3/4)
 	defer cancel()
-	if graph.Family == "" {
-		// Family panels already hold a history slot through rendering.
+	if graph.Family == "" && graph.Derived == nil {
+		// Family and typed panels hold a history slot through rendering.
 		select {
 		case s.dynamicSlots <- struct{}{}:
 			defer func() { <-s.dynamicSlots }()

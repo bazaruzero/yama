@@ -15,6 +15,7 @@ import (
 
 	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/source"
+	"github.com/bazaruzero/yama/internal/web/agent"
 )
 
 const nonFiniteStackMessage = "Cannot stack a non-finite total. Change the series selection or time range"
@@ -66,6 +67,9 @@ type DynamicPlot struct {
 	baseType        dynamic.ValueType
 	previous        time.Time
 	rates           dynamicRate
+	denominator     dynamicRate
+	gauges          map[string][]agent.Point
+	changeError     string
 	invalidIdentity bool
 
 	seen, selected, mixed, negative, overflow bool
@@ -98,6 +102,9 @@ func NewDynamicPlot(family string, visible func(string) bool, opts Options) *Dyn
 		originals:  make([]dynamic.Snapshot, 0),
 	}
 	p.plot.aggregation = opts.aggregation()
+	if opts.Derived != nil {
+		p.originals = nil
+	}
 	if opts.counter() {
 		p.rates.coverage = make([][]*float64, 0)
 	}
@@ -171,7 +178,11 @@ func (p *DynamicPlot) record(category *stackCategory, value float64) {
 
 // Add appends a verified snapshot in ascending time order.
 func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
-	if p.invalidIdentity || snapshot.Timestamp.Before(p.opts.From) || snapshot.Timestamp.After(p.opts.To) {
+	p.add(snapshot, nil)
+}
+
+func (p *DynamicPlot) add(snapshot dynamic.Snapshot, other []dynamic.Observation) {
+	if p.invalidIdentity || snapshot.Timestamp.Before(p.opts.InputFrom()) || snapshot.Timestamp.After(p.opts.To) {
 		return
 	}
 	if p.opts.counter() && (p.originals != nil || p.opts.SumMembers) {
@@ -181,9 +192,19 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 	if p.invalidIdentity {
 		return
 	}
+	var changes map[string]float64
+	if p.opts.change() {
+		if p.changeError == "" {
+			changes = p.gaugeChanges(snapshot.Timestamp, snapshot.ValueType, members)
+		}
+		if snapshot.Timestamp.Before(p.opts.From) {
+			return
+		}
+	}
 	p.seen = true
 	p.ordered = nil
 	var previous map[string]rateBaseline
+	var previousOther map[string]rateBaseline
 	var rateReset bool
 	var elapsed float64
 	var rates []*float64
@@ -193,17 +214,22 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 			rates = make([]*float64, len(members))
 		}
 		previous = p.rates.advance(members)
+		if p.opts.ratio() {
+			previousOther = p.denominator.advance(other)
+		}
 		elapsed = elapsedNanoseconds(p.previous, snapshot.Timestamp)
+	}
+	if p.opts.counter() || p.opts.Derived != nil {
 		p.latest = p.latest[:0]
 	} else {
 		p.latest = members
 	}
-	if len(snapshot.Observations) > 0 {
+	if len(snapshot.Observations) > 0 || p.opts.Derived != nil {
 		p.mixed = p.mixed || p.baseType != "" && p.baseType != snapshot.ValueType
 		p.baseType = snapshot.ValueType
 	}
 	p.readings = p.readings[:0]
-	var total float64
+	var total, otherTotal float64
 	var valid int
 	var category *stackCategory
 	if p.opts.SumMembers && len(members) > 0 {
@@ -212,6 +238,10 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 	for i, observation := range members {
 		if !p.opts.SumMembers {
 			category = p.category(observation.Key, snapshot.Observations[i].Key[len(observation.Key):])
+		}
+		if p.changeError != "" {
+			// Keep the selected range's identities available for filtering.
+			continue
 		}
 		if p.opts.counter() {
 			baseline, present := previous[observation.Key]
@@ -223,6 +253,22 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 				rateReset = rateReset || category.visible
 				continue
 			}
+			if p.opts.ratio() {
+				start, wasPresent := previousOther[observation.Key]
+				end, isPresent := p.denominator.previous[observation.Key]
+				change, ok := dynamicPair(start, end.value, elapsed, false)
+				if !wasPresent || !isPresent || !ok || !p.opts.Derived.SumInputs && change == 0 && value > 0 {
+					continue
+				}
+				if p.opts.SumMembers {
+					otherTotal += change
+				} else {
+					value, ok = percentage(value, change, p.opts.Derived.SumInputs)
+					if !ok {
+						continue
+					}
+				}
+			}
 			observation.Value = value
 			if rates != nil {
 				rates[i] = &value
@@ -232,12 +278,30 @@ func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
 				valid++
 				continue
 			}
+		} else if changes != nil {
+			value, ok := changes[observation.Key]
+			if !ok {
+				continue
+			}
+			observation.Value = value
+		}
+		if p.opts.counter() || p.opts.Derived != nil {
+			observation.Value = p.opts.convert(observation.Value)
 			p.latest = append(p.latest, observation)
 		}
 		p.record(category, observation.Value)
 	}
 	partial := valid > 0 && (valid != len(previous) || valid != len(members))
+	if p.opts.ratio() && valid > 0 {
+		partial = partial || valid != len(previousOther) || valid != len(other)
+		var ok bool
+		total, ok = percentage(total, otherTotal, p.opts.Derived.SumInputs)
+		if !ok {
+			valid = 0
+		}
+	}
 	if valid > 0 {
+		total = p.opts.convert(total)
 		if math.IsInf(total, 0) {
 			p.overflow = p.overflow || category.visible
 		} else {
@@ -301,13 +365,13 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		return chartState(view, "Invalid time range", p.opts)
 	case p.invalidIdentity:
 		return chartState(view, "Invalid or duplicate family identity", p.opts)
-	case p.rateTypeMessage() != "":
+	case p.changeError != "" || p.rateTypeMessage() != "":
 		p.prepareColors(ctx, palette, sourceID, nil)
 		view.Legend = p.stackedLegend(ctx)
 		if ctx.Err() != nil {
 			return View{}
 		}
-		return chartState(view, p.rateTypeMessage(), p.opts)
+		return chartState(view, cmp.Or(p.changeError, p.rateTypeMessage()), p.opts)
 	case !p.seen:
 		return chartState(view, "No data in the selected period", p.opts)
 	case len(p.categories) == 0:
@@ -337,7 +401,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		return chartState(view, "Cannot plot mixed value types. Select a shorter range", p.opts)
 	case p.overflow && p.opts.SumMembers:
 		return chartState(view, nonFiniteDeltaMessage, p.opts)
-	case !p.selected && p.opts.counter():
+	case !p.selected && (p.opts.counter() || p.opts.change()):
 		return chartState(view, "No data in the selected period", p.opts)
 	case !p.selected:
 		return chartState(view, "No selected categories", p.opts)
@@ -490,9 +554,14 @@ func FamilyDataAttributes(family string) string {
 
 func (p *DynamicPlot) stackedLegend(ctx context.Context) string {
 	opts := p.opts
-	valid := p.rateTypeMessage() == ""
+	valid := p.rateTypeMessage() == "" && p.changeError == "" && !(p.opts.Derived != nil && p.mixed)
 	format, mean := decimalValue, formatTwoDecimals
-	if opts.Rate {
+	if opts.Derived != nil {
+		suffix := escapedIdentity(opts.derivedSuffix())
+		label, average := opts.derivedFormat(false), opts.derivedFormat(true)
+		format = func(v float64) string { return label(v) + suffix }
+		mean = func(v float64) string { return average(v) + suffix }
+	} else if opts.Rate {
 		format = func(v float64) string { return formatTwoDecimals(v) + "/s" }
 		mean = format
 	} else if opts.Sparse || opts.UnitScale != nil {
@@ -555,7 +624,7 @@ func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic
 	if family == "" || !utf8.ValidString(family) || opts.Panel == "" || !source.ValidID(sourceID) || !opts.From.Before(opts.To) {
 		return nil, errors.New("invalid stacked coverage identity or bounds")
 	}
-	if opts.GaugeHistory != nil || len(snapshots) > maxPlotTimes {
+	if opts.GaugeHistory != nil || opts.Derived != nil || len(snapshots) > maxPlotTimes {
 		return nil, nil
 	}
 	coverage := stackedCoverage{

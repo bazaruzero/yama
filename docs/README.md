@@ -45,7 +45,8 @@ PostgreSQL sample and check it with curl.
   and [diagnose a failed request](logging.md#diagnose-an-agent-request).
 - [Configure graphs](graphs.md) — [map series to panels](graphs.md#graph-fields),
   [add a role and version table](graphs.md#metric-tables),
-  [set thresholds](graphs.md#thresholds) and [plot counter rates](graphs.md#counter-rates).
+  [set thresholds](graphs.md#thresholds), [plot counter rates](graphs.md#counter-rates)
+  and [derive percentages and signed changes](graphs.md#derived-values).
 - [Explore charts](charts.md) — [change the time range](charts.md#chart-time-ranges),
   [show hidden series](charts.md#series-visibility) and [check refresh timing](charts.md#refresh-cadence).
 - [Inspect metric history](charts.md#inspect-metric-history) — check the role at

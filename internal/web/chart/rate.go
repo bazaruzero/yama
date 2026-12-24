@@ -13,24 +13,46 @@ import (
 // coverage. Rates and deltas use only the samples inside this selection.
 func namedPlotSeries(series []Series, opts Options) ([]Series, string) {
 	clipped := Clip(series, opts)
-	if !opts.counter() {
-		return clipped, ""
+	if opts.change() {
+		for i := range clipped {
+			deriveGaugeChanges(&clipped[i], series[i].Points, opts)
+		}
+	} else if opts.counter() {
+		if invalid := deriveCounterSeries(clipped, opts); invalid != "" {
+			return nil, invalid
+		}
 	}
+	if opts.Derived != nil && opts.Derived.ByteDivisor > 0 {
+		for i := range clipped {
+			for j := range clipped[i].Points {
+				point := &clipped[i].Points[j]
+				point.Value = opts.convert(point.Value)
+			}
+		}
+	}
+	return clipped, ""
+}
+
+func deriveCounterSeries(clipped []Series, opts Options) string {
 	remaining := maxPlotValues
 	for i := range clipped {
 		if !clipped[i].Hidden {
+			if opts.ratio() {
+				deriveRatio(&clipped[i], opts)
+				continue
+			}
 			// Sorting after subtraction would detach observed starts and
 			// sorting before it would invent pairs across a clock reversal.
 			if opts.Delta && !slices.IsSortedFunc(clipped[i].Points, func(a, b agent.Point) int {
 				return a.Timestamp.Compare(b.Timestamp)
 			}) {
-				return nil, "Cannot plot deltas. Counter timestamps are out of order"
+				return "Cannot plot deltas. Counter timestamps are out of order"
 			}
 			deriveChanges(&clipped[i], opts.Rate, remaining)
 			remaining -= len(clipped[i].pairStarts)
 		}
 	}
-	return clipped, ""
+	return ""
 }
 
 // deriveChanges replaces the clipped copy in place with one result per valid pair.
@@ -100,13 +122,18 @@ func ratePerSecond(delta, elapsedNanos float64) float64 {
 	if math.Mod(elapsedNanos, float64(time.Second)) == 0 {
 		return delta / (elapsedNanos / float64(time.Second))
 	}
-	// Keep the interval in nanoseconds to avoid rounding short durations
-	// before division. Large deltas can overflow the scaled numerator.
-	scaled := delta * float64(time.Second)
+	return scaledQuotient(delta, elapsedNanos, float64(time.Second))
+}
+
+// Scale before dividing so that rounding an intermediate fraction cannot
+// move a halfway value below the display boundary. If the product overflows,
+// scale the denominator instead.
+func scaledQuotient(numerator, denominator, scale float64) float64 {
+	scaled := numerator * scale
 	if math.IsInf(scaled, 0) {
-		return delta / (elapsedNanos / float64(time.Second))
+		return numerator / (denominator / scale)
 	}
-	return scaled / elapsedNanos
+	return scaled / denominator
 }
 
 func (s Series) rateBreakBetween(previous, next plottedPoint) bool {

@@ -181,7 +181,7 @@ func requestResult(ctx context.Context, err error) (string, requestFailure) {
 	if errors.Is(err, agent.ErrOSQueue) {
 		return "queued", requestFailure{}
 	}
-	if errors.Is(err, agent.ErrDynamicRange) || errors.Is(err, agent.ErrGaugeRange) {
+	if errors.Is(err, agent.ErrDynamicRange) || errors.Is(err, agent.ErrGaugeRange) || errors.Is(err, agent.ErrNumericRange) {
 		return "range_limit", requestFailure{}
 	}
 

@@ -101,7 +101,7 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	}
 
 	plot := chart.NewDynamicPlot(view.Graph.Family, filter.visible, window)
-	err := s.foldDynamicHistory(ctx, plot, sourceID, view.Graph, window.From, window.To)
+	err := s.foldDynamicHistory(ctx, plot, sourceID, view.Graph, window.InputFrom(), window.To)
 	if err == nil && plot.HasSelectedReadings() {
 		// The plot uses this window's map only when rendering the verified data.
 		if conflict := s.fetchThresholds(ctx, window, view.Graph, sourceID); conflict != nil {
@@ -161,32 +161,51 @@ func (s *Server) renderDynamic(ctx context.Context, view panelView, plot *chart.
 }
 
 func (s *Server) foldDynamicHistory(ctx context.Context, plot *chart.DynamicPlot, sourceID string, graph config.Graph, from, to time.Time) error {
-	finish := s.observe(ctx, "family", graph.Name, graph.Family)
-	var finishReset func(error)
+	// One diagnostic per logical family, even if the shared window splits.
+	var names []string
+	observers := make(map[string]func(error))
+	read := func(name string, start, end time.Time) ([]dynamic.Snapshot, error) {
+		if observers[name] == nil {
+			names = append(names, name)
+			observers[name] = s.observe(ctx, "family", graph.Name, name)
+		}
+		return s.client.DynamicHistory(ctx, sourceID, name, start, end)
+	}
 	err := foldDynamicWindows(ctx, from, to, func(start, end time.Time) error {
-		snapshots, err := s.client.DynamicHistory(ctx, sourceID, graph.Family, start, end)
+		snapshots, err := read(graph.Family, start, end)
 		if err != nil {
 			return err
 		}
+		var other []dynamic.Snapshot
+		if graph.Derived != nil && graph.Derived.Denominator != "" {
+			other, err = read(graph.Derived.Denominator, start, end)
+			if err != nil {
+				return err
+			}
+		}
 		var resets []dynamic.Snapshot
 		if graph.ResetFamily != "" {
-			if finishReset == nil {
-				finishReset = s.observe(ctx, "family", graph.Name, graph.ResetFamily)
-			}
-			resets, err = s.client.DynamicHistory(ctx, sourceID, graph.ResetFamily, start, end)
+			resets, err = read(graph.ResetFamily, start, end)
 			if err != nil {
 				return err
 			}
 		}
 		// The client verifies ascending timestamps. A tied marker belongs
 		// to the pair ending at this counter, not the following pair.
-		for len(snapshots) > 0 || len(resets) > 0 {
+		for len(snapshots) > 0 || len(other) > 0 || len(resets) > 0 {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if len(resets) > 0 && (len(snapshots) == 0 || !resets[0].Timestamp.After(snapshots[0].Timestamp)) {
+			if len(resets) > 0 && (len(snapshots) == 0 || !resets[0].Timestamp.After(snapshots[0].Timestamp)) &&
+				(len(other) == 0 || !resets[0].Timestamp.After(other[0].Timestamp)) {
 				plot.AddReset(resets[0])
 				resets = resets[1:]
+			} else if len(other) > 0 && (len(snapshots) == 0 || other[0].Timestamp.Before(snapshots[0].Timestamp)) {
+				plot.AddRatio(nil, &other[0])
+				other = other[1:]
+			} else if len(other) > 0 && other[0].Timestamp.Equal(snapshots[0].Timestamp) {
+				plot.AddRatio(&snapshots[0], &other[0])
+				snapshots, other = snapshots[1:], other[1:]
 			} else {
 				plot.Add(snapshots[0])
 				snapshots = snapshots[1:]
@@ -197,17 +216,13 @@ func (s *Server) foldDynamicHistory(ctx context.Context, plot *chart.DynamicPlot
 
 	// A failed window aborts its peer. Only the affected family should
 	// open an incident, and neither history can confirm recovery yet.
-	if finishReset == nil {
-		finish(err)
-	} else if err == nil {
-		finish(nil)
-		finishReset(nil)
-	} else if failure, ok := errors.AsType[*agent.Error](err); ok && failure.Metric == graph.ResetFamily {
-		finish(context.Canceled)
-		finishReset(err)
-	} else {
-		finish(err)
-		finishReset(context.Canceled)
+	failure, _ := errors.AsType[*agent.Error](err)
+	for _, name := range names {
+		if failure != nil && failure.Metric != name {
+			observers[name](context.Canceled)
+		} else {
+			observers[name](err)
+		}
 	}
 	return err
 }

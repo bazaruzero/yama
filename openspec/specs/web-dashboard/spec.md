@@ -12,7 +12,7 @@ The vertical chart domain SHALL reserve at least eight percent of the observed v
 - **THEN** its upper tick is above 2 and its reported maximum remains 2
 
 ### Requirement: Decimal chart summaries and range mean
-Tooltip and legend values SHALL display large numbers in full decimal notation. For recorded metric values, the current, minimum, maximum and tooltip displays SHALL retain their existing precision. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible named series or dynamic category with readings SHALL show its minimum, maximum and arithmetic mean over its own observations within the effective panel range, before display averaging. A named rate series SHALL use valid unrounded rates from pairs inside that range. A stacked series SHALL use its individual values, independent of the other layers. A measured zero SHALL count. A named series with no usable observations SHALL have no numeric range statistics. The effective range SHALL use the active dashboard zoom first, then a valid panel override, then the dashboard selection. Means SHALL display two decimal places, with halfway values rounded away from zero. Out-of-range readings and missing observations SHALL NOT contribute.
+Tooltip and legend values SHALL display large numbers in full decimal notation. For recorded metric values, the current, minimum, maximum and tooltip displays SHALL retain their existing precision unless an explicit presentation precision applies. Y-axis captions SHALL use the existing display by default and MAY use the explicitly selected per-panel compact view. Caption formatting SHALL NOT alter metric values, axis domains or summary arithmetic. Each visible named series or dynamic category with readings SHALL show its minimum, maximum and arithmetic mean over its own observations within the effective panel range, before display averaging. A named rate series SHALL use valid unrounded rates from pairs inside that range. A stacked series SHALL use its individual values, independent of the other layers. A measured zero SHALL count. A named series with no usable observations SHALL have no numeric range statistics. The effective range SHALL use the active dashboard zoom first, then a valid panel override, then the dashboard selection. Means SHALL display two decimal places by default. An explicit presentation precision SHALL apply to readings, means and threshold captions. Halfway values SHALL round away from zero. Out-of-range readings and missing observations SHALL NOT contribute.
 
 #### Scenario: Large current value
 - **WHEN** a visible series has a current value of 1809010
@@ -1155,7 +1155,7 @@ These behaviors SHALL apply to named lines, named single and adjacent columns, n
 
 For each visible series on a rate graph, the dashboard and standalone chart SHALL calculate a rate for two consecutive original readings from the same verified source and within the inclusive effective range. The first reading SHALL establish a baseline. For a valid pair, the plotted value SHALL be the increase divided by the elapsed seconds, including fractional seconds, at the later timestamp. Missed collections SHALL extend the elapsed interval. A decrease SHALL establish a new baseline and create a gap in the line and fill or omit the column segment. A non-increasing timestamp or a non-finite computed rate SHALL yield no rate for that pair. A measured zero SHALL remain inspectable.
 
-Full-resolution positions and display budgets SHALL use valid rates. Completeness for local zoom SHALL use original readings. Dense views SHALL average valid rates assigned by their later timestamps using the existing interval rules. A rate line and its fill SHALL break across a reset, including when consecutive display intervals have their last and first contributing rates on opposite sides of a reset. A dense column SHALL contain a series segment only when its interval has a valid rate. Thresholds and axis scale SHALL use the plotted units per second. The legend and hover readings SHALL display rates with two decimal places and identify the units per second. Halfway values SHALL round away from zero. Rate calculations, interval aggregation, and plot geometry SHALL use the original precision.
+Full-resolution positions and display budgets SHALL use valid rates. Completeness for local zoom SHALL use original readings. Dense views SHALL average valid rates assigned by their later timestamps using the existing interval rules. A rate line and its fill SHALL break across a reset, including when consecutive display intervals have their last and first contributing rates on opposite sides of a reset. A dense column SHALL contain a series segment only when its interval has a valid rate. Thresholds and axis scale SHALL use the plotted units per second. The legend and hover readings SHALL display rates with the configured presentation precision, defaulting to two decimal places, and identify the units per second. Halfway values SHALL round away from zero. Rate calculations, interval aggregation, and plot geometry SHALL use the original precision.
 
 The legend SHALL use valid rates before averaging. The current value for each visible series SHALL be available when its latest reading completes a valid pair. An effective range containing no valid pair across the visible series SHALL show a no-data state. A local zoom and a fetched view of the same effective bounds SHALL yield the same rates, gaps, and summaries. Zoom, refresh, series selection and history SHALL preserve these semantics.
 
@@ -1818,7 +1818,7 @@ With active smoothing_missing zero the family area SHALL use the same window of 
 
 A dashboard or standalone chart with a configured unit and a value axis SHALL display the unit once as plain text. It SHALL read from bottom to top, centered vertically beside the plot, to the left of the Y tick numbers. Charts without a unit SHALL retain their existing layout and reserve no space for a label. Views without a value axis SHALL omit the label.
 
-A unit SHALL remain independent of compact labels, legends, tooltips, thresholds, rate formatting and numeric calculations. Refreshes, series changes, zoom and resize SHALL retain the correct label without obscuring values or disrupting plot alignment, inspection or drag selection. Long text SHALL stay within the space for the label and the full text SHALL remain available.
+Outside explicit typed presentation settings a unit SHALL remain independent of compact labels, legends, tooltips, thresholds, rate formatting and numeric calculations. Refreshes, series changes, zoom and resize SHALL retain the correct label without obscuring values or disrupting plot alignment, inspection or drag selection. Long text SHALL stay within the space for the label and the full text SHALL remain available.
 
 #### Scenario: Chart units beside the ticks
 
@@ -2113,3 +2113,43 @@ Reads SHALL respect the panel deadline, cancellation, admission and a bounded hi
 #### Scenario: Optional failsafe
 - **WHEN** no gauge exists for the failsafe but database ages and a literal wraparound boundary exist
 - **THEN** the database readings and literal boundary remain visible without a fabricated reference
+
+### Requirement: Aligned counter percentages
+
+A counter ratio SHALL combine increases only on identical consecutive intervals, identities and verified sources. The denominator SHALL be either the second increase or both increases added. The dashboard SHALL multiply the fraction by 100. A decrease, reported member reset, invalid pair, absent input or zero total denominator SHALL produce no invented percentage. With member aggregation the dashboard SHALL sum the eligible numerators and denominators over the same members before dividing and identify partial coverage.
+
+#### Scenario: Rollback share
+- **WHEN** two rollbacks occur within 100 transactions over the same interval
+- **THEN** the result is 2 percent
+
+#### Scenario: Weighted hit percentage
+- **WHEN** matched databases contribute 9 hits out of 10 accesses and 1 hit out of 90
+- **THEN** the hit percentage from the combined counts is 10
+
+#### Scenario: Mismatched endpoints
+- **WHEN** two pairs have the same end but different starts
+- **THEN** the chart has no ratio for that interval
+
+### Requirement: Signed gauge lookback
+
+A signed change SHALL use the most recent actual gauge sample at or before the target lookback time within its age tolerance. The default tolerance SHALL be zero. Pre-selection samples MAY supply baselines only. A missing or stale baseline or interrupted family identity SHALL yield no result. The optional time basis SHALL divide the signed difference by the actual elapsed time measured in those units.
+
+#### Scenario: A falling gauge
+- **WHEN** a gauge falls from 10 to 9 GB in two hours
+- **THEN** the change is -1 GB, or -0.5 GB per hour when normalized
+
+#### Scenario: Stale sample
+- **WHEN** the only baseline is older than the target plus permitted age
+- **THEN** the result remains unknown
+
+### Requirement: Derived chart presentation and coverage
+
+The dashboard SHALL calculate over original samples before reduction and presentation rounding. It SHALL convert bytes to decimal MB or GB exactly once, including per-second displays, with thresholds in the resulting units. Precision SHALL affect presentation without changing the input or arithmetic. Summaries, displayed levels, inspection and axes SHALL use the same scale. Typed histories SHALL be bounded and source-verified and SHALL discard incomplete reads. Range changes, refresh, Reset and standalone views SHALL use complete verified evidence for their selection or request it again.
+
+#### Scenario: Throughput
+- **WHEN** the counter rises by 5000000 bytes over five seconds
+- **THEN** the display is 1 MB/s and a threshold of 1 remains 1
+
+#### Scenario: Wrong type or source
+- **WHEN** a typed input has an incompatible type or a different source
+- **THEN** no derived value is shown from the incompatible data
