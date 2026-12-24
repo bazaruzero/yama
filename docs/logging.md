@@ -118,6 +118,18 @@ whole job. A verified connection outage still covers the source. In
 [dashboard logs](#diagnose-an-agent-request), look for the series or
 family that the panel requested.
 
+For a [family with a status metric](metrics.md#family-availability), a
+rejected group can still record a separate reason in its text history.
+Only a successful group resolves a collection failure. If a standalone
+reason cannot be stored, look for `component=collector` and the parent
+`metric`. **`availability_write_failed`** (ERROR) reports a storage failure
+at most once per minute, including at DEBUG. A reminder includes `repeats`.
+**`availability_write_recovered`** (INFO) reports `failed_attempts` and
+`outage_ms` once a later marker or complete group succeeds. These events
+add no job outcomes or statistics. Check the last status timestamp because
+history can still contain an earlier reason. Shutdown cancellation alone
+opens no incident.
+
 For a sparse series, use [a cutoff](api.md#read-the-latest-value) to find
 the last stored state before or at the end of a window. An empty
 [text range](api.md#read-text-history) can be normal. A failed storage
@@ -557,6 +569,13 @@ or family. Only a later complete success for that operation clears one.
 Host changes, disabled groups, missing capability, local queue waits and
 range limits do not open incidents. Check the [agent's OS events](#diagnose-linux-host-sampling)
 if a reading is missing despite a successful request.
+
+For [family status](graphs.md#family-status), `operation=latest` identifies
+the configured text metric. A verified absence is a successful read.
+An unknown code or wrong type gives `cause=invalid_response`. These failures
+follow the ordinary operation repeat and recovery rules. The chart keeps
+verified readings and reports **No confirmed status**. A source conflict
+invalidates the entire panel. Logs omit returned values and status text.
 
 For a SQL [metric table](charts.md#inspect-metric-history), look for
 `component=agent` with `operation=latest` for a row or `operation=history`

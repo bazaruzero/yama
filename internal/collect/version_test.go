@@ -134,7 +134,7 @@ func TestVersionWorkerLimitAcrossUpgrades(t *testing.T) {
 	defer finish()
 	for _, tc := range []struct{ major, workers int }{{11, 1}, {17, 2}, {25, 2}} {
 		q.major = tc.major
-		s.selectVersion(enabled, r)
+		s.selectVersion(t.Context(), enabled, r)
 		checkTelemetry(t, tel.Sample(time.Now()), map[string]float64{"workers": float64(tc.workers), "max_connections": 2})
 	}
 }

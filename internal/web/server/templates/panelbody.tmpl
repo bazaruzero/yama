@@ -8,7 +8,9 @@
   {{else if eq .State "nodata"}}<div class="state nodata">No data in {{.WindowLabel}}</div>
   {{else}}<div class="state error">Data unavailable</div>
   {{end}}{{if .ShowAllDynamicSeries}}<button class="dynamic-show-all" type="button">Show all series</button>{{end}}
-</div>{{end}}{{.Legend}}{{with .SelfNote}}<div class="self-note">{{.}}</div>{{end}}</div>
+</div>{{end}}
+{{if .FamilyStatus}}<div class="family-status">{{with .StatusAt}}Last reported <time datetime="{{.}}">{{.}}</time> · {{end}}{{.FamilyStatus}}</div>{{end}}
+{{.Legend}}{{with .SelfNote}}<div class="self-note">{{.}}</div>{{end}}</div>
 {{end -}}
 
 {{define "chart-unit"}}<span class="chart-unit" title="{{.}}">{{.}}</span>{{end}}

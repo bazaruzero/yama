@@ -216,6 +216,7 @@ type panelView struct {
 	AutoUnit                bool
 	SelfNote                string
 	Message                 string
+	FamilyStatus, StatusAt  string
 	ShowAllDynamicSeries    bool
 	filter                  dynamicFilter
 	selected                timeRange

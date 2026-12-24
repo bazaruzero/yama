@@ -77,6 +77,51 @@ func TestGroupConfig(t *testing.T) {
 	})
 }
 
+func TestGroupAvailabilityBinding(t *testing.T) {
+	const family = "{name: sizes, type: dynamic, value_type: gauge, status_metric: "
+	const status = "{name: state, type: text, changes_only: true}"
+	for _, tc := range []struct {
+		name, outputs string
+		valid         bool
+	}{
+		{"later sibling", family + "state}, " + status, true},
+		{"earlier sibling", status + ", " + family + "state}", true},
+		{"missing", family + "missing}", false},
+		{"outside", family + "other}", false},
+		{"self", family + "sizes}", false},
+		{"shared", family + "state}, " + status + ", {name: counts, type: dynamic, value_type: counter, status_metric: state}", false},
+		{"numeric sibling", family + "state}, {name: state, type: gauge}", false},
+		{"blank", family + "'  '}", false},
+		{"null", family + "null}", false},
+		{"number", family + "2}, {name: '2', type: text}", false},
+		{"private alias", family + "*sql}", false},
+		{"wrong type", "{name: sizes, type: counter, status_metric: state}, " + status, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeTemp(t, "metrics:\n  - {name: other, type: text, query: SELECT 1}\n  - {name: shared, enabled: false, type: group, query: &sql private_sql, outputs: ["+tc.outputs+"]}\n")
+			cfg, err := LoadMetrics(path)
+			if tc.valid {
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, out := range cfg.Metrics[1].Outputs {
+					if out.Name == "sizes" && out.StatusMetric != "state" {
+						t.Fatal("family lost status binding")
+					}
+				}
+				return
+			}
+			requireStartupError(t, err, path, "shared", "status_metric")
+			if strings.Contains(err.Error(), "private_sql") {
+				t.Errorf("status error exposed SQL: %v", err)
+			}
+		})
+	}
+	path := writeTemp(t, "metrics:\n  - {name: standalone, type: dynamic, value_type: gauge, query: SELECT 1, key_column: k, value_column: v, status_metric: state}\n")
+	_, err := LoadMetrics(path)
+	requireStartupError(t, err, path, "standalone", "status_metric")
+}
+
 func TestGroupConfigRejectsInvalidDefinitions(t *testing.T) {
 	const valid = "outputs: [{name: a, type: gauge}]"
 	for _, tc := range []struct{ name, fields, want string }{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -42,16 +43,24 @@ func (d *dispatch) enqueue(job collectJob) {
 func (d *dispatch) take() (collectJob, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for len(d.ready) == 0 && !d.stopped() {
+	for !d.stopped() {
+		// Leave a recovering group in the queue until its last status
+		// is committed. It remains subject to withdrawal and rechecks.
+		for i, job := range d.ready {
+			if _, busy := d.roles.writes[job.metric.Name]; busy {
+				continue
+			}
+			job.generation = d.roles.generation
+			if i == 0 {
+				d.ready = d.ready[1:]
+			} else {
+				d.ready = slices.Delete(d.ready, i, i+1)
+			}
+			return job, true
+		}
 		d.available.Wait()
 	}
-	if d.stopped() {
-		return collectJob{}, false
-	}
-	job := d.ready[0]
-	job.generation = d.roles.generation
-	d.ready = d.ready[1:]
-	return job, true
+	return collectJob{}, false
 }
 
 func (d *dispatch) finish(name string) {
@@ -153,13 +162,17 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 		}
 		return
 	}
-	enabled = s.selectVersion(enabled, r)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	enabled, record := s.selectVersion(ctx, enabled, r)
+	if record != nil {
+		workerWG.Go(record)
+	}
 	if len(enabled) == 0 {
 		s.waitForRestart(ctx, failed)
 		return
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
 	stopped := func() bool {
 		select {
 		case <-failed:
@@ -171,7 +184,7 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 	d := &dispatch{pending: make(map[string]bool), telemetry: s.telemetry, stopped: stopped}
 	d.available = sync.NewCond(&d.mu)
 	pool, _ := s.collector.q.(rolePool)
-	d.roles = roleSelection{checks: &workerWG, reporter: r, enabled: enabled, pool: pool, ctx: ctx, timeout: s.collector.globalTimeout}
+	d.roles = roleSelection{checks: &workerWG, reporter: r, enabled: enabled, pool: pool, ctx: ctx, timeout: s.collector.globalTimeout, collector: s.collector}
 	defer func() {
 		cancel()
 		d.mu.Lock()
@@ -268,6 +281,7 @@ func (s *Scheduler) runPeriod(ctx context.Context, enabled []config.Metric, r *r
 func (s *Scheduler) collectAndLog(ctx context.Context, job collectJob, r *reporter) {
 	result := s.collector.collect(ctx, job.metric, job.ts)
 	logResult(ctx, job, r, result)
+	s.collector.failedPoll(ctx, job, result, r)
 }
 
 func logResult(ctx context.Context, job collectJob, r *reporter, result jobResult) {

@@ -71,6 +71,56 @@ func TestGroupRows(t *testing.T) {
 	}
 }
 
+func TestGroupAvailabilityEvidence(t *testing.T) {
+	outputs := []config.MetricOutput{
+		{Name: "sizes", Type: "dynamic", ValueType: "gauge", StatusMetric: "state"},
+		{Name: "commits", Type: "counter"},
+		{Name: "state", Type: "text"},
+	}
+	const zero = `{"db":0}`
+	for _, tc := range []struct {
+		state, family, peer any
+		cause               string
+	}{
+		{"ok", zero, "42", ""},
+		{"partial_privileges", zero, "42", ""},
+		{"checksums_disabled", "{}", "42", ""},
+		{"insufficient_privileges", "{}", "42", ""},
+		{"unavailable", "{}", "42", ""},
+		{"empty", "{}", "42", ""},
+		{"private_text", "{}", "42", "status"},
+		{"poll_failed", "{}", "42", "status"},
+		{"ok", "{}", "42", "status"},
+		{"partial_privileges", "{}", "42", "status"},
+		{"empty", zero, "42", "status"},
+		{"checksums_disabled", zero, "42", "status"},
+		{"insufficient_privileges", zero, "42", "status"},
+		{"unavailable", zero, "42", "status"},
+		{nil, "{}", "42", "NULL"},
+		{"unavailable", nil, "42", "NULL"},
+		{"unavailable", "null", "42", "NULL"},
+		{"checksums_disabled", "{}", nil, "NULL"},
+	} {
+		t.Run(fmt.Sprint(tc.state, tc.family, tc.peer), func(t *testing.T) {
+			rows := &dynamicResult{
+				fields: []pgconn.FieldDescription{dynamicField("state", pgtype.TextOID), dynamicField("sizes", pgtype.JSONBOID), dynamicField("commits", pgtype.Int8OID)},
+				data:   [][]any{{tc.state, tc.family, tc.peer}},
+			}
+			if tc.cause != "" {
+				requireInvalidGroup(t, rows, outputs, tc.cause)
+				return
+			}
+			row, err := readGroupRows(rows, outputs)
+			if err != nil || row["commits"].Number != 42 || row["state"].Text != tc.state {
+				t.Fatalf("group = %+v, error = %v", row, err)
+			}
+			if v, found := row["sizes"].Values["db"]; v != 0 || found != (tc.family == zero) {
+				t.Errorf("family = %v, want %s", row["sizes"].Values, tc.family)
+			}
+		})
+	}
+}
+
 func TestGroupRowsPreserveReplacementCharacter(t *testing.T) {
 	outputs := []config.MetricOutput{
 		{Name: "waits", Type: "dynamic", ValueType: "gauge"},

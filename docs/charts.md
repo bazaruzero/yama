@@ -60,6 +60,28 @@ graph names and timestamp offsets. Invalid or conflicting panel selections
 inherit the dashboard range. The dashboard and standalone panels use a rolling
 15-minute window when the dashboard range is absent or invalid.
 
+## Read family status
+
+On a [panel with a status metric](graphs.md#family-status), **Last reported**
+shows the most recent confirmed state through the selected end. Read its
+timestamp in your browser's timezone, including the UTC offset. It can
+predate the chart, particularly when the agent stores only changes.
+The timestamp stays fixed when you inspect another point. The notice
+describes that report alone.
+
+For example, a chart ending at 12:05 can show **Successful empty snapshot**
+from 12:00. A **Poll failed** marker at 12:06 appears only when you extend
+the end to 12:06 or later. Earlier readings remain visible. An absent
+database has no reading, while a measured zero remains inspectable.
+**Checksums disabled** explains a known empty result. **Partial coverage
+due to limited privileges** means the size query retained only the
+readable subset.
+
+An empty plot can still show a [version, role or poll decision](metrics.md#selection-and-poll-failures).
+**No confirmed status** means the status was missing, unrecognized or
+unreadable. A gap alone cannot establish a reason. To inspect the changes,
+add the text metric to a [metric table](graphs.md#metric-tables).
+
 ## Inspect metric history
 
 To investigate a failover, find the [Server State table](graphs.md#metric-tables)
@@ -474,7 +496,7 @@ categories wait until you open them.
 Each chart reuses complete original readings from the verified source when
 available. A local redraw keeps the last successful fetch time. A chart
 with only interval summaries or incomplete coverage requests the exact period.
-Charts with sampled thresholds or [derived values](#read-derived-values)
+Charts with sampled thresholds, [family status](#read-family-status) or [derived values](#read-derived-values)
 fetch the required inputs together for each selection, zoom and **Reset**,
 including in a separate tab.
 As you narrow the window, each chart shows original values and timestamps

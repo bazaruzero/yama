@@ -165,7 +165,7 @@ func (i *incident) remind(key incidentKey, now time.Time, out []notice) []notice
 		}
 	} else if i.slowAttrs != nil {
 		event, level = "slow_query", slog.LevelInfo
-	} else if key.event == "role_check_failed" {
+	} else if key.event == "role_check_failed" || key.event == "availability_write_failed" {
 		event = key.event
 	}
 	if i.reason.Timeout && i.retryAt.IsZero() {
@@ -194,6 +194,9 @@ func (r *reporter) recover(key incidentKey, now time.Time, out []notice) []notic
 	} else if key.event == "role_check_failed" {
 		event = "role_check_recovered"
 	} else {
+		if key.event == "availability_write_failed" {
+			event = "availability_write_recovered"
+		}
 		attrs = append(attrs, "metric", key.metric)
 	}
 	return append(out, notice{slog.LevelInfo, event, attrs})

@@ -195,6 +195,9 @@
   const localizedIntervals = new WeakSet();
 
   function localizeCharts(root) {
+    for (const time of root.querySelectorAll(".family-status time")) {
+      time.textContent = readingTime(time.dateTime);
+    }
     for (const chart of root.querySelectorAll("svg.chart, svg.empty-chart")) {
       for (const tick of chart.querySelectorAll(".label-x[data-time]")) {
         const date = localDate(tick.dataset.time);

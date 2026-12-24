@@ -132,6 +132,12 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With `yama` and `yama-web` 0.25.0 or later, [pair a family with a status metric](docs/metrics.md#family-availability).
+The **Checksum Failures** example distinguishes zero failures from disabled
+checksums. **Database Size** keeps readable databases visible and flags
+partial access. Both charts show the [last reported status](docs/charts.md#read-family-status)
+through the selected end, even for an empty period.
+
 With `yama-web` 0.24.0 or later, [plot rollback and cache hit percentages](docs/graphs.md#derived-values),
 reuse one byte counter for MB and MB/s or compare a gauge with its value
 two hours earlier. The optional examples use stored observations. Open a

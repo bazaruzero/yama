@@ -384,6 +384,25 @@ graphs:
   #     - {value: 2147483647, label: "XID Wraparound", color_hex: "#C63D49"}
   #   description: "Compare database ages with the recorded instance limits and theoretical wraparound boundary."
 
+  # Optional family status (yama and yama-web 0.25.0+). Enable pg_stat_database
+  # and pg_database_size respectively. The dated status may predate the range.
+  # - name: "Checksum Failures"
+  #   category: "Databases & Workload"
+  #   family: checksum_failures
+  #   chart: line
+  #   identity_keys: true
+  #   status_metric: checksum_status
+  #   unit: failures
+  #   description: "Zero means no reported failures. Check the dated status for disabled checksums."
+
+  # - name: "Database Size"
+  #   category: "Databases & Workload"
+  #   family: database_size_mb
+  #   chart: line
+  #   status_metric: database_size_status
+  #   unit: MB
+  #   description: "Sizes in decimal MB for readable databases. Partial coverage can exclude other databases."
+
   # Fallback for a stored aggregate in yama-web 0.22.0+. Remove aggregate_only
   # on 0.21.0. Omit the panel if using the per-database group below.
   # - name: Deadlocks

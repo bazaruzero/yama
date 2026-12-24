@@ -160,6 +160,7 @@ func TestGroupedTemplates(t *testing.T) {
 		t.Error("no panel for wait_events")
 	}
 	checkTransactionRateExample(t, metrics, graphs.Graphs)
+	checkAvailabilityExamples(t, metrics, graphs.Graphs)
 	checkDerivedExamples(t, graphs.Graphs)
 	checkXIDThresholdExample(t, metrics, graphs.Graphs)
 	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
@@ -173,6 +174,36 @@ func TestGroupedTemplates(t *testing.T) {
 			g.ColumnChart && g.Delta && !g.Rate && g.AggregateOnly && g.Unit == "events per interval"
 	}) {
 		t.Error("missing Deadlocks fallback with a stored aggregate warning")
+	}
+}
+
+func checkAvailabilityExamples(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
+	t.Helper()
+	for _, tc := range []struct {
+		job, family, status string
+		kind                dynamic.ValueType
+	}{
+		{"pg_database_size", "database_size_mb", "database_size_status", dynamic.Gauge},
+		{"pg_stat_database", "checksum_failures", "checksum_status", dynamic.Counter},
+	} {
+		if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+			return g.Family == tc.family && g.StatusMetric == tc.status && g.FamilyLines
+		}) {
+			t.Errorf("missing status panel for %s", tc.family)
+		}
+		if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+			job, ok := m.ForVersion(12)
+			if !ok || m.Name != tc.job || m.Type != config.MetricTypeGroup || tc.job == "pg_database_size" && m.Interval.Duration != 5*time.Minute {
+				return false
+			}
+			return slices.ContainsFunc(job.Outputs, func(out config.MetricOutput) bool {
+				return out.Name == tc.family && out.ValueType == tc.kind && out.StatusMetric == tc.status && !out.ChangesOnly
+			}) && slices.ContainsFunc(job.Outputs, func(out config.MetricOutput) bool {
+				return out.Name == tc.status && out.Type == config.MetricTypeText && out.ChangesOnly
+			})
+		}) {
+			t.Errorf("missing paired history for %s", tc.family)
+		}
 	}
 }
 
@@ -248,11 +279,12 @@ func checkTransactionRateExample(t *testing.T, metrics *config.MetricsConfig, pa
 		job, ok := m.ForVersion(12)
 		want := map[string]dynamic.ValueType{family: dynamic.Counter, events: dynamic.Counter, resets: dynamic.Gauge,
 			"hits_by_database": dynamic.Counter, "reads_by_database": dynamic.Counter, "temp_bytes_by_database": dynamic.Counter}
-		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != len(want) {
-			t.Fatal("expected a six-output pg_stat_database group for PostgreSQL 12+")
+		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != len(want)+2 {
+			t.Fatal("expected the six existing pg_stat_database outputs and the checksum pair for PostgreSQL 12+")
 		}
 		for _, out := range job.Outputs {
-			if out.Type != config.MetricTypeDynamic || out.ValueType != want[out.Name] || out.ChangesOnly != (out.Name == resets) {
+			if out.Name != "checksum_failures" && out.Name != "checksum_status" &&
+				(out.Type != config.MetricTypeDynamic || out.ValueType != want[out.Name] || out.ChangesOnly != (out.Name == resets)) {
 				t.Errorf("unexpected pg_stat_database output %+v", out)
 			}
 			alias := regexp.MustCompile(`(?i)\bas\s+` + regexp.QuoteMeta(out.Name) + `\b`)

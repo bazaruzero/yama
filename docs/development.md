@@ -129,6 +129,7 @@ node --test internal/web/server/testdata/graph_rate.cjs
 node --test internal/web/server/testdata/counter_delta.cjs
 node --test internal/web/server/testdata/counter_identity.cjs
 node --test internal/web/server/testdata/derived_metrics.cjs
+node --test internal/web/server/testdata/metric_availability.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
 node --test internal/web/server/testdata/dense_column_opacity.cjs
 node --test internal/web/server/testdata/graph_thresholds.cjs
@@ -142,6 +143,16 @@ to use Playwright from another location, or `CHROME_PATH` to use an installed
 Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
+
+For [family status](metrics.md#family-availability), run
+`go test ./internal/config ./internal/postgres ./internal/web/... -run Availability`,
+`go test -race ./internal/collect -run Availability` and
+`go test . -run TestGroupedTemplates`. The browser test checks the cutoff
+on zoom, **Reset**, refresh and standalone views, including empty plots.
+On a designated PostgreSQL 12+ fixture, run the two optional group queries
+as the monitoring role. Compare checksums off with an enabled database
+reporting zero failures, then check partial size coverage with access
+to only some databases.
 
 For [derived lines](graphs.md#derived-values), run
 `go test ./internal/web/... -run Derived` and `go test . -run TestGroupedTemplates`.

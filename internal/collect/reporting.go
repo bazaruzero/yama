@@ -122,6 +122,9 @@ func (r *reporter) observe(m config.Metric, result jobResult) {
 		out = r.recover(source, now, out)
 	}
 	out = r.recover(incidentKey{"collection_failed", m.Name}, now, out)
+	if hasStatus(m) {
+		out = r.recover(incidentKey{"availability_write_failed", m.Name}, now, out)
+	}
 	out = r.performance(m, result, now, out)
 	r.unlockAndEmit(out)
 }

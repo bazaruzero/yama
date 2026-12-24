@@ -59,6 +59,7 @@ use a fixed set of names, units and chart types.
 | `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. Tables also show the **As of** cutoff there, even without a description. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series |
 | `family` | One dynamic metric name in place of `metric` on a chart |
+| `status_metric` | Optional [text history for a PostgreSQL family](#family-status) in 0.25.0+ |
 | `unit` | Optional caption beside the Y axis. [Derived values](#derived-values) can supply a calculated unit. On other charts omit the field or use a blank string to leave the axis unlabeled. |
 | `rate` | Optional YAML Boolean, defaults to `false`. Set `true` for named counters or a [dynamic counter family](#rates-by-database) to show each series' increase per second |
 | `delta` | Optional YAML Boolean, defaults to `false`. Use `true` for [event counts](#event-counts) on PostgreSQL charts (0.21.0+). Only one of `rate` and `delta` can be enabled. |
@@ -189,7 +190,7 @@ Lookups and duplicate checks always use the original name.
 
 Omit `family`, `chart`, `column_chart`, `stack_order`, `stack_groups`,
 `smoothing_px`, `smoothing_missing`, `rate`, `delta`, `reset_family`, `identity_keys`,
-`sum_members`, `aggregate_only`, `transparency`, `thresholds`
+`sum_members`, `aggregate_only`, `status_metric`, `transparency`, `thresholds`
 and all `color_hex` fields on tables. Even `rate: false` or `thresholds: []`
 stops startup. Before [rolling back](dashboard.md#upgrade-and-rollback)
 to a dashboard older than 0.7.0, remove table entries and any explicit
@@ -619,7 +620,8 @@ thresholds accordingly. Stored history needs no migration.
 Use `yama-web` 0.22.0+ with an agent serving
 [dynamic snapshots](api.md#read-a-dynamic-family). The commented
 `pg_stat_database` group in [metrics.yaml.example](../configs/metrics.yaml.example)
-uses `yama` 0.18.0+ and PostgreSQL 12+. Enable the whole group and
+uses `yama` 0.25.0+ and PostgreSQL 12+ with the [checksum pair](metrics.md#family-availability).
+Enable the whole group and
 restart `yama`. If you already query this view, extend that group to
 keep a single poll. The example includes databases accepting connections.
 It uses the same key for transactions, deadlocks, block hits and reads,
@@ -692,7 +694,8 @@ multiple named lines, columns and stacked charts reject these options.
 Enable the matching items in [metrics.yaml.example](../configs/metrics.yaml.example)
 and [graphs.yaml.example](../configs/graphs.yaml.example) or use existing
 outputs with the same types and units. The example metrics require `yama`
-0.18.0+ and the `pg_stat_database` group requires PostgreSQL 12+.
+0.18.0+ and the `pg_stat_database` example with checksum status requires
+`yama` 0.25.0+ and PostgreSQL 12+.
 Extend an existing query to collect related values on the same poll.
 Restart `yama` if its inputs changed, then restart `yama-web`. Graph
 validation runs offline. Each opened panel checks types and source identity
@@ -887,6 +890,39 @@ a type change or exceeds the required plot detail.
 See [dynamic SQL results](metrics.md#dynamic-metric-families) for the
 input format and [series visibility](charts.md#series-visibility) for
 category selection.
+
+### Family status
+
+Use **`yama` and `yama-web` 0.25.0+**. Set `status_metric` to the exact
+name of the [paired text output](metrics.md#family-availability). The
+[examples](../configs/graphs.yaml.example) use these bindings.
+
+```yaml
+graphs:
+  - name: Checksum Failures
+    family: checksum_failures
+    identity_keys: true
+    chart: line
+    status_metric: checksum_status
+  - name: Database Size
+    family: database_size_mb
+    chart: line
+    unit: MB
+    status_metric: database_size_status
+```
+
+The field accepts a nonblank string on PostgreSQL family charts only.
+Keep the name distinct from the family, reset family, ratio denominator
+and sampled thresholds. The loader checks those references offline.
+Check that the agent publishes the corresponding text history.
+
+Opening the panel adds one [latest read](api.md#read-the-latest-value)
+through the inclusive end on the same source. This uses the family
+request slot and remaining timeout. It adds no PostgreSQL query.
+The [dated notice](charts.md#read-family-status) stays separate from
+series, legends and calculations. Narrowing the period or choosing
+**Reset** reloads both inputs. Remove the field and restart `yama-web`
+before downgrading.
 
 ### Inherit group colors
 

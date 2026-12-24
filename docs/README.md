@@ -23,6 +23,8 @@ PostgreSQL sample and check it with curl.
 - [Collect related metrics in one query](metrics.md#grouped-queries) — [compare wait totals and events](metrics.md#compare-wait-totals-and-events),
   [read six activity outputs](metrics.md#sandbox-activity-query) or
   [preserve existing history](metrics.md#keep-or-rename-existing-series).
+- [Record family availability](metrics.md#family-availability) — distinguish disabled checksums,
+  partial size coverage and failed polls with [dated chart notices](charts.md#read-family-status).
 - [Use the HTTP API](api.md) — [read a time range](api.md#read-a-series),
   [read a value as of a cutoff](api.md#read-the-latest-value),
   [inspect text history](api.md#read-text-history),
@@ -60,7 +62,7 @@ Restart the listed process after editing its files.
 | Template | Purpose | Process |
 | --- | --- | --- |
 | [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, optional Linux metrics, collection, logging, storage and API | `yama` |
-| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges and server roles | `yama` 0.18.0+ |
+| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges and server roles | `yama` 0.18.0+, 0.25.0+ for optional family status |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
 | [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` |
 

@@ -113,9 +113,16 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	var zoomErr error
 	if err == nil {
 		rendered = plot.RenderWithPalette(ctx, s.palettes[view.Graph.Name], sourceID)
-		if err = ctx.Err(); err == nil {
+		// Local zoom cannot supply a new status cutoff. Reuse the full
+		// server fetch path for every range of a bound family.
+		if err = ctx.Err(); err == nil && view.Graph.StatusMetric == "" {
 			snapshot, zoomErr = plot.ZoomSnapshot(ctx, sourceID)
 			err = ctx.Err()
+		}
+	}
+	if err == nil && view.Graph.StatusMetric != "" {
+		if conflict := s.fetchFamilyStatus(ctx, &view, sourceID); conflict != nil {
+			err = conflict
 		}
 	}
 	if err != nil {
@@ -138,6 +145,41 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	}
 
 	return s.renderDynamic(ctx, view, plot, rendered, snapshot, zoomErr)
+}
+
+var statusLabels = map[string]string{
+	dynamic.StatusOK:                     "Measurements available",
+	dynamic.StatusPartialPrivileges:      "Partial coverage due to limited privileges",
+	dynamic.StatusChecksumsDisabled:      "Checksums disabled",
+	dynamic.StatusInsufficientPrivileges: "Insufficient privileges",
+	dynamic.StatusEmpty:                  "Successful empty snapshot",
+	dynamic.StatusUnavailable:            "Feature unavailable",
+	dynamic.StatusUnsupportedVersion:     "Unsupported PostgreSQL version",
+	dynamic.StatusUnknownVersion:         "PostgreSQL version unknown",
+	dynamic.StatusExcludedRole:           "Server role excluded",
+	dynamic.StatusUnknownRole:            "Server role unknown",
+	dynamic.StatusPollFailed:             "Poll failed",
+}
+
+// Read under the family slot and remaining panel deadline even when no
+// observations were returned. Only a source change invalidates the plot.
+func (s *Server) fetchFamilyStatus(ctx context.Context, view *panelView, sourceID string) *agent.SourceConflict {
+	view.FamilyStatus = "No confirmed status"
+	name := view.Graph.StatusMetric
+	finish := s.observe(ctx, "latest", view.Graph.Name, name)
+	reading, err := s.client.SourceLatest(ctx, sourceID, name, view.to)
+	if err == nil && reading != nil {
+		code, _ := reading.Value.(string)
+		if label, known := statusLabels[code]; known && reading.Type == "text" {
+			view.FamilyStatus = label
+			view.StatusAt = reading.Timestamp.UTC().Format(time.RFC3339Nano)
+		} else {
+			err = errors.New("invalid family status")
+		}
+	}
+	finish(err)
+	conflict, _ := errors.AsType[*agent.SourceConflict](err)
+	return conflict
 }
 
 func (s *Server) renderDynamic(ctx context.Context, view panelView, plot *chart.DynamicPlot, rendered chart.View, snapshot []byte, zoomErr error) panelView {

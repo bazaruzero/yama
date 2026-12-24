@@ -83,13 +83,17 @@ func (result *jobResult) finishQuery(start time.Time) {
 }
 
 func (c *Collector) collect(ctx context.Context, m config.Metric, ts time.Time) jobResult {
+	return c.collectWithLease(ctx, m, ts, nil)
+}
+
+func (c *Collector) collectWithLease(ctx context.Context, m config.Metric, ts time.Time, releaseGroup func()) jobResult {
 	start := time.Now()
 	result := jobResult{timeout: m.EffectiveQueryTimeout(c.globalTimeout)}
 	runCtx, cancel := context.WithTimeout(ctx, result.timeout)
 	defer cancel()
 	switch m.Type {
 	case config.MetricTypeGroup:
-		result.err = c.collectGroup(runCtx, m, ts, &result)
+		result.err = c.collectGroup(runCtx, m, ts, &result, releaseGroup)
 	case config.MetricTypeMulti:
 		result.err = c.collectMulti(runCtx, m, ts, &result)
 	case config.MetricTypeDynamic:

@@ -84,6 +84,11 @@ func readGroupRows(rows groupRows, outputs []config.MetricOutput) (result map[st
 		}
 		result[out.Name] = value
 	}
+	for _, out := range outputs {
+		if out.StatusMetric != "" && !dynamic.MatchesSnapshot(result[out.StatusMetric].Text, len(result[out.Name].Values)) {
+			return nil, invalidResult("invalid or inconsistent group status")
+		}
+	}
 	if rows.Next() {
 		return nil, invalidResult("group query returned more than 1 row")
 	}

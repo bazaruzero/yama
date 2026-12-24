@@ -21,7 +21,7 @@ type groupWriter interface {
 	WriteGroup(context.Context, store.Group) error
 }
 
-func (c *Collector) collectGroup(ctx context.Context, m config.Metric, ts time.Time, result *jobResult) error {
+func (c *Collector) collectGroup(ctx context.Context, m config.Metric, ts time.Time, result *jobResult, release func()) error {
 	q, ok := c.q.(groupQuerier)
 	if !ok {
 		return fmt.Errorf("metric %q: group collection requires a group querier", m.Name)
@@ -36,6 +36,9 @@ func (c *Collector) collectGroup(ctx context.Context, m config.Metric, ts time.T
 	result.finishQuery(start)
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
+	}
+	if release != nil {
+		release()
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)

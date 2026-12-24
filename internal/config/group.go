@@ -10,11 +10,12 @@ import (
 
 // MetricOutput describes a named result column of a group query.
 type MetricOutput struct {
-	Name        string                `yaml:"name"`
-	Type        MetricType            `yaml:"type"`
-	ChangesOnly bool                  `yaml:"changes_only"`
-	Columns     map[string]MetricType `yaml:"columns"`
-	ValueType   dynamic.ValueType     `yaml:"value_type"`
+	Name         string                `yaml:"name"`
+	Type         MetricType            `yaml:"type"`
+	ChangesOnly  bool                  `yaml:"changes_only"`
+	Columns      map[string]MetricType `yaml:"columns"`
+	ValueType    dynamic.ValueType     `yaml:"value_type"`
+	StatusMetric string                `yaml:"status_metric"`
 }
 
 func (m *Metric) readOutputs(node *yaml.Node) error {
@@ -23,10 +24,24 @@ func (m *Metric) readOutputs(node *yaml.Node) error {
 		return fmt.Errorf("outputs must be a non-empty sequence")
 	}
 	m.Outputs = make([]MetricOutput, len(node.Content))
+	text := make(map[string]bool)
 	for i, entry := range node.Content {
 		if err := m.Outputs[i].read(entry, fmt.Sprintf("outputs[%d]", i)); err != nil {
 			return err
 		}
+		if out := m.Outputs[i]; out.Type == MetricTypeText {
+			text[out.Name] = true
+		}
+	}
+	// Allow either declaration order. Each companion describes one family.
+	for i, out := range m.Outputs {
+		if out.StatusMetric == "" {
+			continue
+		}
+		if out.Type != MetricTypeDynamic || !text[out.StatusMetric] {
+			return fmt.Errorf("outputs[%d].status_metric requires a dynamic output and a unique sibling text output", i)
+		}
+		delete(text, out.StatusMetric)
 	}
 	return nil
 }
@@ -38,6 +53,14 @@ func (out *MetricOutput) read(node *yaml.Node, path string) error {
 		"type":         logString(&kind),
 		"changes_only": logBool(&out.ChangesOnly),
 		"columns":      out.readColumns,
+		"status_metric": func(node *yaml.Node, field string) error {
+			value, _ := yamlString(node)
+			if strings.TrimSpace(value) == "" {
+				return fmt.Errorf("%s must be a nonblank string", field)
+			}
+			out.StatusMetric = value
+			return nil
+		},
 		"value_type": func(node *yaml.Node, field string) error {
 			value, _ := yamlString(node)
 			out.ValueType = dynamic.ValueType(value)

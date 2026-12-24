@@ -500,3 +500,11 @@ Operator guidance SHALL include the percentage, byte and gauge change examples, 
 #### Scenario: Choose a display
 - **WHEN** one byte input supplies multiple charts
 - **THEN** the guide explains one conversion per presentation and how to preserve old MB history
+
+### Requirement: Availability operator guidance
+
+The guides SHALL explain paired outputs, exact state rules, the difference between a successful empty result and absence, marker scope, retained observations, minimum versions, migration and rollback. Include checksum and partial size examples.
+
+#### Scenario: Inspect last-known state
+- **WHEN** a DBA reads the example
+- **THEN** the observed state has an explicit timestamp and does not claim to explain the entire selection

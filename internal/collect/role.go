@@ -20,6 +20,8 @@ type rolePool interface {
 // The dispatch mutex protects selection and the queue together. Role
 // reads use the same pool as metric SQL, without holding this lock.
 type roleSelection struct {
+	collector   *Collector
+	writes      map[string]*roleMarker
 	reporter    *reporter
 	enabled     []config.Metric
 	logged      config.MetricRole
@@ -160,6 +162,7 @@ func (d *dispatch) selectRole(id uint64, role config.MetricRole, err error, time
 			a.cancelCheck()
 		}
 	}
+	record := d.roleStatus(role)
 	if role != a.role {
 		a.generation++
 		a.role = role
@@ -180,7 +183,12 @@ func (d *dispatch) selectRole(id uint64, role config.MetricRole, err error, time
 	}
 	emit := a.reporter.roleResult(role, err, selection, a.enabled, a.skips, timeout)
 	a.skips = nil
-	return emit
+	return func() {
+		emit()
+		if record != nil {
+			record()
+		}
+	}
 }
 
 // Pull restricted jobs out of the ready queue before another worker can
@@ -300,25 +308,28 @@ func (d *dispatch) observeLease(job collectJob, id uint64, observed config.Metri
 	return d.selectRole(id, observed, nil, timeout)
 }
 
-func (d *dispatch) admit(job collectJob, id uint64, observed config.MetricRole, err error, timeout time.Duration) bool {
+// Run the returned callback after releasing the lease. A new role decision
+// invalidates this attempt before any other job can use its session.
+func (d *dispatch) admit(job collectJob, id uint64, observed config.MetricRole, err error, timeout time.Duration) (bool, func()) {
 	d.mu.Lock()
-	if emit := d.observeLease(job, id, observed, err, timeout); emit != nil {
-		d.mu.Unlock()
-		emit()
-		d.mu.Lock()
-	}
 	defer d.mu.Unlock()
-	// Synchronous output can block. Revalidate after all I/O, immediately
-	// before beginning the metric.
+	emit := d.observeLease(job, id, observed, err, timeout)
 	if !d.eligible(job) {
-		return false
+		return false, emit
 	}
 	if err != nil || observed != "" && observed != job.metric.Role {
 		d.telemetry.withdraw(1)
 		delete(d.pending, job.metric.Name)
-		return false
+		return false, emit
 	}
-	return d.telemetry.begin(job.queued, d.stopped)
+	if !d.telemetry.begin(job.queued, d.stopped) {
+		return false, emit
+	}
+	if hasStatus(job.metric) {
+		d.roles.reserveStatus(job.metric.Name, nil)
+		return true, func() { d.publishStatus(job.metric) }
+	}
+	return true, nil
 }
 
 func (s *Scheduler) runRestricted(ctx context.Context, d *dispatch, job collectJob, r *reporter) {
@@ -335,18 +346,26 @@ func (s *Scheduler) runRestricted(ctx context.Context, d *dispatch, job collectJ
 	if err == nil {
 		err = lease.Err()
 	}
-	if !d.admit(job, id, observed, err, timeout) {
+	admitted, finish := d.admit(job, id, observed, err, timeout)
+	if finish != nil {
+		defer finish()
+	}
+	if !admitted {
 		if release != nil {
 			release()
 		}
 		return
 	}
-	result := s.collector.collect(bound, job.metric, job.ts)
+	if job.metric.Type == config.MetricTypeGroup {
+		release = sync.OnceFunc(release)
+	}
+	result := s.collector.collectWithLease(bound, job.metric, job.ts, release)
 	if result.err != nil && !result.storage && postgres.Diagnose(result.err).SQLState == "55000" {
 		d.recheck(job.cycle)
 	}
 	release()
 	logResult(ctx, job, r, result)
+	s.collector.failedPoll(ctx, job, result, r)
 	s.telemetry.end()
 	d.finish(job.metric.Name)
 }

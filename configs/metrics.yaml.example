@@ -1,5 +1,6 @@
 # Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
-# Requires yama 0.18.0+. Remove the first "# " from every line of an
+# Requires yama 0.18.0+, or 0.25.0+ for the two status_metric groups.
+# Remove the first "# " from every line of an
 # optional list item, including nested ranges, SQL and outputs.
 # For optional chart metrics, also enable the matching panels in graphs.yaml.
 # Names and derived series names must be distinct. Names and SQL aliases match
@@ -144,8 +145,42 @@ metrics:
   #     - min: 12
   #       query: SELECT sum(deadlocks) FROM pg_catalog.pg_stat_database
 
-  # Optional group for transaction rates, deadlock totals, cache hits and
-  # temporary file I/O. Use one stable key for all counters and the reset gauge.
+  # Optional database sizes in decimal MB (yama 0.25.0+, PostgreSQL 12+).
+  # Keep expensive size reads separate. Call the size function only for
+  # databases the monitoring role may inspect and report omitted databases.
+  # - name: pg_database_size
+  #   type: group
+  #   interval: 5m
+  #   query_timeout: 30s
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         WITH eligible AS (
+  #           SELECT pg_catalog.quote_ident(d.datname) AS database_name, d.oid,
+  #                  (pg_catalog.has_database_privilege(d.oid, 'CONNECT')
+  #                   OR pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')) AS readable
+  #           FROM pg_catalog.pg_database AS d
+  #           WHERE NOT d.datistemplate AND d.datconnlimit <> -2
+  #         ), sizes AS MATERIALIZED (
+  #           SELECT database_name, readable,
+  #                  CASE WHEN readable THEN pg_catalog.pg_database_size(oid) END AS bytes
+  #           FROM eligible
+  #         )
+  #         SELECT COALESCE(jsonb_object_agg(database_name, bytes / 1000000.0)
+  #                  FILTER (WHERE bytes IS NOT NULL), '{}'::jsonb) AS database_size_mb,
+  #                CASE WHEN count(*) = 0 THEN 'empty'
+  #                     WHEN NOT bool_or(readable) THEN 'insufficient_privileges'
+  #                     WHEN count(bytes) = 0 THEN 'unavailable'
+  #                     WHEN NOT bool_and(readable) THEN 'partial_privileges'
+  #                     ELSE 'ok'
+  #                END AS database_size_status
+  #         FROM sizes
+  #   outputs:
+  #     - {name: database_size_mb, type: dynamic, value_type: gauge, status_metric: database_size_status}
+  #     - {name: database_size_status, type: text, changes_only: true}
+
+  # Optional group for transactions, deadlocks, cache hits, temporary I/O
+  # and checksums (yama 0.25.0+). Use one key for counters and reset times.
   # This query has no generation value. Database OIDs can eventually be reused.
   # If you already collect these families, update the existing group instead.
   # Keep every counter sample. The reset gauge stores changes in Unix seconds.
@@ -157,7 +192,7 @@ metrics:
   #         WITH stats AS (
   #           SELECT 'v1:' || s.datid::text || '::' || s.datname::text AS member_key,
   #                  s.xact_commit, s.xact_rollback, s.deadlocks, s.stats_reset,
-  #                  s.blks_hit, s.blks_read, s.temp_bytes
+  #                  s.blks_hit, s.blks_read, s.temp_bytes, s.checksum_failures
   #           FROM pg_catalog.pg_stat_database AS s
   #           JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
   #           WHERE d.datallowconn
@@ -172,6 +207,17 @@ metrics:
   #                         '{}'::jsonb) AS reads_by_database,
   #                COALESCE(jsonb_object_agg(member_key, temp_bytes),
   #                         '{}'::jsonb) AS temp_bytes_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, checksum_failures)
+  #                  FILTER (WHERE checksum_failures IS NOT NULL
+  #                          AND pg_catalog.current_setting('data_checksums') = 'on'),
+  #                  '{}'::jsonb) AS checksum_failures,
+  #                CASE WHEN pg_catalog.current_setting('data_checksums') = 'off'
+  #                          THEN 'checksums_disabled'
+  #                     WHEN count(*) = 0 THEN 'empty'
+  #                     WHEN pg_catalog.current_setting('data_checksums') = 'on'
+  #                          AND count(checksum_failures) > 0 THEN 'ok'
+  #                     ELSE 'unavailable'
+  #                END AS checksum_status,
   #                COALESCE(jsonb_object_agg(member_key, extract(epoch FROM stats_reset))
   #                  FILTER (WHERE stats_reset IS NOT NULL), '{}'::jsonb) AS database_stats_reset
   #         FROM stats
@@ -191,6 +237,13 @@ metrics:
   #     - name: temp_bytes_by_database
   #       type: dynamic
   #       value_type: counter
+  #     - name: checksum_failures
+  #       type: dynamic
+  #       value_type: counter
+  #       status_metric: checksum_status
+  #     - name: checksum_status
+  #       type: text
+  #       changes_only: true
   #     - name: database_stats_reset
   #       type: dynamic
   #       value_type: gauge

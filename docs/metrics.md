@@ -4,12 +4,13 @@
 
 [Version and role](#select-sql-by-version-and-role) · [SQL files](#queries-in-sql-files) ·
 [Types](#metric-types) · [Grouped queries](#grouped-queries) ·
-[Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
+[Family availability](#family-availability) · [Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
 [Changes only](#save-only-changes) · [Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
 
 Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
 [agent settings](agent.md#agent-settings). The template requires **agent
-0.18.0 or later**. Only `select_1` runs by default. To enable an optional
+0.18.0 or later**. The optional groups with `status_metric` require **0.25.0+**.
+Only `select_1` runs by default. To enable an optional
 query, remove the first `# ` from each line of the item, including its
 version ranges, SQL and any outputs. Restart `yama` after editing.
 
@@ -303,7 +304,7 @@ and normally limits them to 63 bytes. Quote mixed-case aliases in SQL.
 | `gauge`, `counter` | None | Finite `smallint`, `integer`, `bigint`, `real`, `double precision` or `numeric` | Output name |
 | `text` | None | Valid UTF-8 `text`, `varchar`, `char(n)` or `name`, including empty strings | Output name |
 | `multi` | Nonempty `columns` map of keys to `gauge` or `counter` | One `jsonb` object with exactly those keys | `output.key` for each key |
-| `dynamic` | `value_type: gauge` or `value_type: counter` | One `jsonb` object with up to 256 category keys | Output name as a family |
+| `dynamic` | `value_type: gauge` or `value_type: counter`, optional [`status_metric`](#family-availability) | One `jsonb` object with up to 256 category keys | Output name as a family |
 
 Set PostgreSQL `client_encoding` to `UTF8` for groups that return text or
 JSONB. YAMA rejects the entire group if either contains invalid UTF-8.
@@ -332,6 +333,93 @@ distinct user key in the sandbox also prevents saving that poll's wait counts.
 an output filters each scalar, each multi child or the complete dynamic
 snapshot independently. A repeated total can retain its previous timestamp
 even when the event breakdown changes.
+
+### Family availability
+
+Use **`yama` 0.25.0+** to record why a family is empty or incomplete. Add
+`status_metric` to a dynamic group output and declare a distinct `text`
+output in the same group. Each status belongs to one family. Use the exact
+name in either declaration order. Standalone metrics, other output types,
+blank names and shared companions fail startup even on disabled groups.
+
+For example, include both outputs in the group that already reads
+`pg_stat_database`. Match the SQL aliases in every version variant.
+
+```yaml
+outputs:
+  - {name: checksum_failures, type: dynamic, value_type: counter, status_metric: checksum_status}
+  - {name: checksum_status, type: text, changes_only: true}
+```
+
+Both columns are mandatory. Return one of these exact, case-sensitive
+codes with the matching JSONB object.
+
+| Text code | Family | Evidence from the query |
+| --- | --- | --- |
+| `ok` | Populated | Measurements are available, including any measured zeros. |
+| `partial_privileges` | Populated | The query retained readable members and confirmed that permissions excluded others. |
+| `empty` | `{}` | The successful query found no members. |
+| `checksums_disabled` | `{}` | The checksum setting is off. |
+| `insufficient_privileges` | `{}` | Permissions prevented reading the family. |
+| `unavailable` | `{}` | The query established that no measurement was available. |
+
+For example, `{"db":0}` with `ok` records zero failures. With checksums off,
+return `{}` and `checksums_disabled`. The group still saves valid transaction
+counts. Each successful empty snapshot breaks continuity for every member.
+Omitting just one key breaks that member's sequence. SQL NULL, JSON null,
+an unknown or contradictory code, or any invalid peer rejects the whole row.
+
+The [metrics example](../configs/metrics.yaml.example) has two complete
+PostgreSQL 12+ queries. Enable the matching [family charts](graphs.md#family-status)
+after restarting the agent.
+
+- **`pg_stat_database`** reads `current_setting('data_checksums')` alongside
+  counters. It keeps non-NULL failure counts, including zero, when enabled.
+  Extend an existing group to avoid a second statistics poll.
+- **`pg_database_size`** runs every five minutes. It checks `CONNECT` or
+  inherited `pg_read_all_stats` access before calling `pg_database_size`.
+  It reports the readable subset in decimal MB and distinguishes partial
+  access from a complete lack of permission. A failed statement still
+  rejects the entire row.
+
+#### Selection and poll failures
+
+The scheduler can write just the paired text histories under the same
+source, independently of a successful group. It uses the decision time
+for [version or role exclusions](#select-sql-by-version-and-role) and the
+cycle timestamp for a failed poll. These markers add no measurement,
+empty snapshot or successful job. They do not break a counter pair.
+
+If role changes arrive faster than storage can record them, each group
+keeps only the latest pending decision while a poll or marker write is
+in progress. Intermediate transitions can be absent from history. A
+recovering group waits in the queue for its earlier writes to finish.
+Other jobs can still use the available SQL workers.
+
+| Stored code | What the agent observed |
+| --- | --- |
+| `unsupported_version` | No SQL variant matched the known PostgreSQL major. |
+| `unknown_version` | Version selection required a major that the server did not provide. |
+| `excluded_role` | The confirmed server role did not match the configured role. |
+| `unknown_role` | The role check could not establish the required role. |
+| `insufficient_privileges` | The poll failed with PostgreSQL SQLSTATE `42501`. This code can also accompany a successful empty family from SQL. |
+| `poll_failed` | Another error prevented publication, including a timeout or rejected result. |
+
+Only the six codes in the first table can come from SQL. An overlapping
+wake, suspension pending a check or shutdown alone supplies no new reason.
+A later successful row reports its own status. The ordinary
+[`changes_only` rules](#save-only-changes) apply independently to the
+family and its companion, including repeated markers. With the example
+settings, the text timestamp dates the last change. Check [agent logs](logging.md#investigate-a-missing-sample)
+if it seems stale. An interrupted or failed marker write can leave older
+evidence in place.
+
+To upgrade, keep the existing family name and units, update the SQL and
+output declarations together, then add the graph binding. To roll back,
+remove the graph binding first. Remove `status_metric` from the output
+before using an older agent. If removing the text output too, remove its
+SQL column in the same edit. Restart each affected program after editing.
+Existing source histories remain readable under ordinary retention.
 
 ### Sandbox activity query
 

@@ -82,11 +82,11 @@ func TestDirectoryAssets(t *testing.T) {
 	}, nil)
 	page := directoryRequest(h, "/").Body.String()
 	for path, mime := range map[string]string{
-		"/static/app.css?v=copper-3":    "text/css",
-		"/static/agents.css?v=copper-2": "text/css",
-		"/static/agents.js?v=copper-1":  "text/javascript",
-		"/static/yama.svg?v=4":          "image/svg+xml",
-		"/static/favicon.svg?v=2":       "image/svg+xml",
+		"/static/app.css?v=availability-1": "text/css",
+		"/static/agents.css?v=copper-2":    "text/css",
+		"/static/agents.js?v=copper-1":     "text/javascript",
+		"/static/yama.svg?v=4":             "image/svg+xml",
+		"/static/favicon.svg?v=2":          "image/svg+xml",
 	} {
 		if !strings.Contains(page, `="`+path+`"`) {
 			t.Errorf("missing local asset %s", path)
