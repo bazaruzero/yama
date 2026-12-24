@@ -23,16 +23,18 @@ import (
 // The peer counts actual StartupMessages separately from TLS probes and
 // CancelRequests. A callback can hold a login past the acquiring job's deadline.
 type loginPeer struct {
-	startup func(int) string
-	version func(int) string
-	setup   func(int, string, []string) string
-	query   func() string
-	role    func(int) (bool, string)
-	ping    func(net.Conn)
-	cancel  func(uint32)
-	tls     *tls.Config
-	starts  atomic.Int32
-	probes  atomic.Int32
+	startup  func(int) string
+	database func(int, string)
+	terminal string
+	version  func(int) string
+	setup    func(int, string, []string) string
+	query    func() string
+	role     func(int) (bool, string)
+	ping     func(net.Conn)
+	cancel   func(uint32)
+	tls      *tls.Config
+	starts   atomic.Int32
+	probes   atomic.Int32
 }
 
 func (s *loginPeer) listen(t *testing.T, limit int) config.PostgresConfig {
@@ -98,6 +100,9 @@ func (s *loginPeer) handle(c net.Conn) {
 		return
 	}
 	n := int(s.starts.Add(1))
+	if s.database != nil {
+		s.database(n, msg.(*pgproto3.StartupMessage).Parameters["database"])
+	}
 	if s.startup != nil {
 		if code := s.startup(n); code != "" {
 			b.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: code, Message: "secret server text"})
@@ -118,6 +123,7 @@ func (s *loginPeer) handle(c net.Conn) {
 	}
 	var sql string
 	var params []string
+	var bound bool
 	for {
 		msg, err := b.Receive()
 		if err != nil {
@@ -133,6 +139,7 @@ func (s *loginPeer) handle(c net.Conn) {
 			sql = m.Query
 			continue
 		case *pgproto3.Bind:
+			bound = true
 			for _, value := range m.Parameters {
 				params = append(params, string(value))
 			}
@@ -171,6 +178,20 @@ func (s *loginPeer) handle(c net.Conn) {
 					return
 				default:
 					b.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: code, Message: "secret setup response"})
+				}
+				break
+			}
+			if s.terminal != "" {
+				if !bound {
+					b.Send(&pgproto3.ParseComplete{})
+					b.Send(&pgproto3.ParameterDescription{})
+					b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("value"), DataTypeOID: 23}}})
+				} else {
+					b.Send(&pgproto3.BindComplete{})
+					b.Send(&pgproto3.DataRow{Values: [][]byte{{0, 0, 0, 1}}})
+					b.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: s.terminal, Message: "secret cursor failure"})
+					_ = b.Flush()
+					return
 				}
 				break
 			}

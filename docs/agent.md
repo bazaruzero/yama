@@ -69,13 +69,13 @@ and port in `webui.yaml` if using a dashboard.
 | `log.file_mask` | `yama-{agent.name}-{date}-{seq}.log` | [Filename template](logging.md#choose-a-destination) with the agent identity, UTC date and numeric sequence. |
 | `postgres.host` | Required | Monitored PostgreSQL host |
 | `postgres.port` | `5432` | PostgreSQL port from 1 to 65535 |
-| `postgres.database` | `postgres` | Database used for collection |
+| `postgres.database` | `postgres` | Anchor for startup, source identity, cycle role checks and [jobs without a database](metrics.md#choose-a-database-for-a-job) |
 | `postgres.user` | Required | Role with permission to execute the configured queries |
 | `postgres.password` | Omitted | On Linux, a nonempty value starts [local import or rotation](#local-postgresql-passwords). Without a local credential, empty or omitted uses `PG_PASSWORD`. |
 | `postgres.sslmode` | `prefer` | PostgreSQL connection SSL mode |
 | `postgres.session_params` | Inherit settings except for the application name | [Overrides for each new PostgreSQL session](#postgresql-session-parameters) |
 | `postgres.session_params.application_name` | `PGAPPNAME`, then `yama monitoring` | [Session name in `pg_stat_activity`](#finding-agent-sessions) |
-| `postgres.max_db_connections` | `1` | Maximum concurrent PostgreSQL connections, integer at least 1 |
+| `postgres.max_db_connections` | `1` | Maximum concurrent PostgreSQL connections across all databases, integer at least 1 |
 | `postgres.connect_timeout` | `5s` | Time limit for one connection attempt, including session setup and the initial ping |
 | `postgres.reconnect.initial_delay` | `2s` | First retry delay before jitter |
 | `postgres.reconnect.max_delay` | `30s` | Retry delay cap, at least `initial_delay` |
@@ -329,7 +329,7 @@ the [connection budget](postgres-connections.md#retry-timing).
 
 ## Start and stop
 
-Use a monitoring role that can connect to the selected database and read
+Use a monitoring role that can connect to the anchor and each selected database and read
 the views needed by the enabled SQL. Run the queries as that role to check
 what it can see. For example, a successful `SELECT 1` says nothing about
 which other sessions are visible in `pg_stat_activity`.
@@ -355,7 +355,7 @@ of a series saved on every poll, such as the default `select_1`.
 | --- | --- |
 | `0` | Normal stop. Start again when needed. |
 | `1` | Check operational failures such as an unwritable log, unavailable storage or a busy API port. |
-| `77` | PostgreSQL rejected access during login. Check the role, password, database access and applicable server rules before restarting. |
+| `77` | PostgreSQL rejected authentication or denied access to the anchor. Check the role, password, database access and applicable server rules before restarting. |
 | `78` | Check the reported configuration or session parameter, required SQL files, database name, certificate verification or another permanent connection error. |
 
 Check stderr for early failures and [the current log](logging.md#find-the-current-log)
@@ -485,6 +485,14 @@ jobs there is no role check SQL. The check uses the existing pool and
 session still unverified at first restricted use needs an additional check
 within the job's own timeout, on the same connection as its query.
 
+For [database-specific jobs](metrics.md#choose-a-database-for-a-job), the
+cycle check uses `postgres.database`. The job verifies a new session in
+its own database before executing restricted SQL. All sessions share
+one pool. Switching a slot to another database closes the old connection
+and repeats login, major version verification and session setup. The
+job's timeout includes waiting for that slot. Keep related work together
+where practical and group compatible outputs to reduce switches.
+
 Waiting for the shared check holds no worker. Unrestricted jobs can run
 as capacity permits. During a slow check the scheduler keeps only the first
 pending wake time per job. Excluded jobs keep their normal due times.
@@ -521,18 +529,51 @@ counts as a successful poll even though the stored timestamp stays the same.
 ## Keep history across restarts
 
 Reuse the same parent directory and agent identity. Badger separates SQL readings by
-the exact effective PostgreSQL host, port and database. Even switching between
+the exact effective PostgreSQL host, port and anchor database. Even switching between
 `localhost` and `127.0.0.1` changes the source ID. Restoring the original
 settings brings the retained history back into view. Replacing a cluster
 behind an unchanged address continues the same history. For capacity
 planning, one series saved every ten seconds adds 8,640 points per full
 day. A shorter chart window leaves stored data intact.
 
+A job's `database` leaves that source ID unchanged. Each published name
+within the source belongs to one database. This includes scalar and
+records readings, individual multi children, dynamic families, status
+outputs and omission counts. The same name on a different source has
+its own history.
+
+At startup the agent checks all enabled jobs together, before login,
+version or role selection and API service. It treats existing readings
+without an explicit binding as anchor data, including sealed segments
+and comparison values kept after retention. It reserves names for
+alternate databases even if the first query never runs. These reservations
+survive disabling or removing a job, rotation, retention and restart.
+A conflicting assignment exits 78. Choose a fresh output name or a
+separate directory instead of editing the catalog. Use the same precaution
+if a database is recreated under its old name or a proxy changes clusters.
+
 [OS history](os-metrics.md#identify-the-host) follows the agent host within
 that directory. Set a stable `agent.name` before changing the PostgreSQL
 port to keep the same directory. Self history spans the entire directory.
 
 ## Upgrade and rollback
+
+**Database selection requires agent 0.29.0+.** No dashboard upgrade is
+needed. Jobs using the default database, including an explicit match for
+`postgres.database`, keep the existing storage format.
+
+1. Before enabling another database, stop the agent and save a protected
+   copy of the binary, configuration and entire closed agent directory.
+2. Upgrade `yama`, add [distinct database jobs](metrics.md#choose-a-database-for-a-job)
+   and restart. The first registration of an enabled alternate database
+   upgrades the directory catalog to version 2, even if login then fails.
+   Older agents reject the directory.
+3. To stop targeting a database on the current version, disable or remove
+   its jobs and restart. Keep the directory to read retained history.
+4. To run an older binary, stop the agent, preserve the upgraded directory
+   separately and restore a matching configuration without per-job
+   `database`. Use the pre-upgrade backup or a fresh directory. Readings
+   collected since the backup stay in the upgraded directory.
 
 For [records group outputs](metrics.md#record-vacuum-progress), upgrade
 both programs to 0.28.0 or later. Remove the panel, output and SQL column

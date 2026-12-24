@@ -380,7 +380,7 @@ history. One page can contain several schemas.
 
 ## Verify the source
 
-Discover the effective PostgreSQL host, port, database, and source ID
+Discover the effective PostgreSQL host, port, anchor database and source ID
 with this request.
 
 ```sh
@@ -388,6 +388,10 @@ curl "http://127.0.0.1:19260/api/v1/source"
 ```
 
 Pass the returned `source_id` as `source` to require that specific source.
+With [per-job database selection](metrics.md#choose-a-database-for-a-job),
+the descriptor still reports `postgres.database`. Use the distinct metric
+or family name to read a database's series. There is no per-job database
+parameter on HTTP requests.
 
 ```sh
 source_id='paste the returned source_id here'

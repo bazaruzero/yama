@@ -6,8 +6,10 @@
 
 From **0.5.0**, every new connection must complete
 [session setup](agent.md#postgresql-session-parameters) before collecting.
-The agent still waits through temporary outages and stops on the first
-confirmed access denial at login. Review the
+The agent waits through temporary outages and stops on the first
+authentication rejection or anchor access denial at login. With
+[per-job databases](metrics.md#choose-a-database-for-a-job) in 0.29.0+,
+an alternate `CONNECT` denial affects just that job. Review the
 [configuration migration and restart policy](agent.md#upgrade-and-rollback).
 
 For both PostgreSQL Community and Postgres Pro, the agent classifies
@@ -115,8 +117,8 @@ stay unchanged while the retry runs.
 The connection budget can exceed a metric's interval. Each metric keeps
 its own [query timeout](agent.md#agent-settings), including time spent
 waiting for a session. A one-second job can time out while a five-second
-connection attempt continues. A later explicit login or session parameter
-rejection still stops the agent.
+connection attempt continues. A later authentication rejection, anchor
+access denial or session parameter rejection still stops the agent.
 
 ## When the agent keeps running
 
@@ -139,17 +141,18 @@ if a metric stays quiet after a switchover.
 | --- | --- | --- |
 | DNS or network failure, refused TCP connection, lost connection or unanswered attempt | Retry. A timeout alone gives no proof of rejected access. | Check the configured host, port, name resolution and network path. A lost rejection reply can result in another attempt. |
 | Server reports a connection error (`08000`, `08001`, `08003`, `08004`, `08006`) | Retry. | Check the target, server logs and network path at the reported time. |
-| PostgreSQL stopping, recovering or starting (`57P01`, `57P02`, `57P03`) | Retry. | Check service availability. Watch for recovery after maintenance. |
+| PostgreSQL stopping, recovering or starting (`57P01` on the anchor, `57P02`, `57P03`) | Retry. | Check service availability. Watch for recovery after maintenance. |
+| Alternate database missing (`3D000`), denying `CONNECT` (`42501`), disallowing login (`55000`) or terminating its session (`57P01`, `57P04`) | Only that job fails. It tries the same database when next due. Other jobs continue. | [Check the parent metric](logging.md#check-a-database-job) and the role's access. The agent never substitutes the anchor for this query. |
 | Server cancels a setup statement (`57014`) | Retry. The agent discards the incomplete session. | Check server cancellations. A very short `statement_timeout` can repeatedly interrupt setup of later settings. Raise it or put it last, then restart. |
 | No usable session and no free connection slots (`53300`) | Retry. | Check server capacity and connection use by other clients. |
 | An extra login hits `53300` while sessions remain usable | Existing sessions continue. Further expansion waits at least `initial_delay` after a refusal, without exponential backoff or jitter. | Individual jobs can fail or time out. Check `collection_failed` and the connection budget before raising concurrency. |
-| Password rotates while sessions are open | Existing sessions can keep working. The next new login uses the credentials read at startup. | Update the protected credential and restart in coordination with the change. An access denial on a replacement or additional login stops the whole agent. |
+| Password rotates while sessions are open | Existing sessions can keep working. The next new login uses the credentials read at startup. | Update the protected credential and restart in coordination with the change. An authentication failure on any login stops the whole agent. |
 | A metric query on an established session returns class `28` (including `28P01` or `28000`) or `42501` | Only that job fails. `collection_failed` names the metric. Scheduling continues. | Check the SQL and the role's privileges for the referenced objects. |
 | Query timeout, other ordinary SQL error, invalid result or sample write failure | The failed job leaves a gap. The metric runs again when due. | Check `query_timeout_ms`, result shape and storage health. A metric timeout alone does not trigger reconnect. |
 
 Only one login and its session setup can be in progress, including for
 background and replacement connections. Even if several workers need a
-session, the first confirmed access denial or rejected parameter blocks
+session, the first authentication rejection, anchor denial or rejected parameter blocks
 all waiting logins. Queries on established sessions can run in
 parallel up to [`postgres.max_db_connections`](agent.md#how-collection-is-scheduled).
 
@@ -180,11 +183,12 @@ manually and verify a fresh sample.
 | --- | --- | --- |
 | Login rejected with `28P01` | 77 | Verify the selected role and password. Update the credential used by the actual service or foreground process. |
 | Login rejected with `28000` or another class `28` code | 77 | Check the role's login rights and applicable `pg_hba.conf` rules for the client, database and SSL mode. A missing rule is one possible cause. |
-| Login rejected with `42501` | 77 | Check the role's permission to connect to the database. |
+| Anchor login rejected with `42501` | 77 | Check the role's permission to connect to `postgres.database`. |
 | Unknown parameter (`42704`) or unregistered dotted name | 78 | Check the spelling in the [reported field](logging.md#diagnose-a-rejected-session-parameter). An extension setting must be visible to this session before setup. |
 | Invalid value (`22023`) or parameter that cannot change in this session (`55P02`) | 78 | Check the units, allowed values and whether the setting can change after login. Remove startup-only settings. |
 | Session setup denied with `42501` | 78 | Check the monitoring role's permission to set the named parameter. For a dotted name, also check `SELECT` on `pg_catalog.pg_settings`. The agent reads this view to verify registration before applying the setting. Remove the override if unnecessary. |
-| Invalid connection settings or missing database (`3D000`) | 78 | Check the host, database name and SSL configuration. |
+| Invalid connection settings or missing anchor (`3D000`) | 78 | Check the host, `postgres.database` and SSL configuration. |
+| A published name conflicts with its stored database | 78 | Check the definition number in `startup_failed` and [preserve separate histories](agent.md#keep-history-across-restarts). |
 | TLS certificate verification fails | 78 | Check trust roots, certificate validity and the server name. Keep verification enabled. |
 | Unrecognized server error at login | 78 | Use the SQLSTATE and timestamp to investigate on the server before retrying. |
 | Missing or invalid agent configuration, metric definitions or required SQL input | 78 | Check `startup_failed` with `component=config`, filenames, permissions and fields. No login occurs. |
@@ -192,8 +196,8 @@ manually and verify a fresh sample.
 | Ctrl+C, SIGTERM or planned service stop | 0 on clean shutdown | The agent interrupts waits and attempts, drains work and closes the API and storage. Allow up to ten seconds for HTTP shutdown. A confirmed rejection still takes precedence. |
 
 With `sslmode: prefer`, negotiation can fall back when TLS is unsupported.
-An explicit login denial, including `28000`, stops the process before it
-tries another transport or address. Select the intended target and SSL mode
+An explicit authentication denial, including `28000`, stops the process
+before it tries another transport or address. Select the intended target and SSL mode
 in advance.
 
 The protection covers one process and refusals it receives. It cannot

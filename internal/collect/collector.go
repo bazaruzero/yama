@@ -10,6 +10,7 @@ import (
 
 	"github.com/bazaruzero/yama/internal/config"
 	"github.com/bazaruzero/yama/internal/dynamic"
+	"github.com/bazaruzero/yama/internal/postgres"
 	"github.com/bazaruzero/yama/internal/store"
 )
 
@@ -83,7 +84,7 @@ func (result *jobResult) finishQuery(start time.Time) {
 }
 
 func (c *Collector) collect(ctx context.Context, m config.Metric, ts time.Time) jobResult {
-	return c.collectWithLease(ctx, m, ts, nil)
+	return c.collectWithLease(postgres.WithDatabase(ctx, m.Database), m, ts, nil)
 }
 
 func (c *Collector) collectWithLease(ctx context.Context, m config.Metric, ts time.Time, releaseGroup func()) jobResult {

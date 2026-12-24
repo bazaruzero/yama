@@ -1,5 +1,6 @@
 # Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
 # Requires yama 0.18.0+, 0.26.0+ for member_limit and 0.28.0+ for records.
+# Optional per-job database selection requires yama 0.29.0+.
 # Remove the first "# " from every line of an
 # optional list item, including nested ranges, SQL and outputs.
 # For optional chart metrics, also enable the matching panels in graphs.yaml.
@@ -29,6 +30,25 @@ metrics:
   # nested query above with query: {file: select_1.sql}. The agent checks
   # every definition and reads files only for enabled metrics.
   # Restart yama after editing a SQL file.
+
+  # Optional database-local table counts (yama 0.29.0+). Back up the
+  # closed store before enabling these jobs. See docs/agent.md for rollback.
+  # From the repository root set sql_dir: ./configs/sql in config.yaml.
+  # Replace the database names before first use. Grant the monitoring role
+  # CONNECT and read access in each. Both jobs share max_db_connections.
+  # - name: sales_tables
+  #   database: sales
+  #   type: gauge
+  #   pg_version:
+  #     - min: 1
+  #       query: {file: pg_stat_user_tables.sql}
+
+  # - name: warehouse_tables
+  #   database: warehouse
+  #   type: gauge
+  #   pg_version:
+  #     - min: 1
+  #       query: {file: pg_stat_user_tables.sql}
 
   # Use duration strings or integer seconds for interval and query_timeout.
   # The effective timeout must be at most the effective interval, even for

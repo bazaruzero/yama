@@ -132,11 +132,17 @@ func TestGroupedTemplates(t *testing.T) {
 			t.Errorf("missing unrestricted SELECT 1 for PostgreSQL %d", major)
 		}
 	}
-	_, metrics, err := config.Load(agent, enableExampleItems(t, "metrics"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	metrics := enabledMetricExamples(t)
 	checkSQLExamples(t, cfg, metrics)
+	for name, database := range map[string]string{"sales_tables": "sales", "warehouse_tables": "warehouse"} {
+		if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+			job, ok := m.ForVersion(17)
+			return ok && job.Name == name && job.Database == database && job.Type == config.MetricTypeGauge &&
+				job.QueryFile() == "pg_stat_user_tables.sql" && strings.TrimSpace(job.Query) == "SELECT count(*) FROM pg_catalog.pg_stat_user_tables"
+		}) {
+			t.Errorf("missing shared SQL example for %s", name)
+		}
+	}
 	i := slices.IndexFunc(metrics.Metrics, func(m config.Metric) bool { return m.Name == "active_sessions" })
 	if i < 0 {
 		t.Fatal("missing active_sessions template")
@@ -181,10 +187,7 @@ func TestGroupedTemplates(t *testing.T) {
 }
 
 func TestVacuumRecordsExample(t *testing.T) {
-	_, cfg, err := config.Load("configs/config.yaml.example", enableExampleItems(t, "metrics"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := enabledMetricExamples(t)
 	fields := []records.Field{
 		{Name: "operation", Type: "text"}, {Name: "phase", Type: "text"},
 		{Name: "total", Type: "number"}, {Name: "scanned", Type: "number"},
@@ -453,6 +456,21 @@ func TestGroupInAgentTemplate(t *testing.T) {
 		"client_sessions": config.MetricTypeGauge,
 		"active_clients":  config.MetricTypeGauge,
 	})
+}
+
+// The two optional database jobs share a file under the sample SQL directory.
+func enabledMetricExamples(t *testing.T) *config.MetricsConfig {
+	t.Helper()
+	data, err := os.ReadFile("configs/config.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := writeExample(t, "config", string(data)+"\nsql_dir: ./configs/sql\n")
+	_, metrics, err := config.Load(agent, enableExampleItems(t, "metrics"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return metrics
 }
 
 // Follow the templates' instructions to enable each optional list item.

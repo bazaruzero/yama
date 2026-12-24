@@ -39,7 +39,7 @@ func Diagnose(err error) Diagnostic {
 	if server && sqlState.MatchString(pg.Code) {
 		d.SQLState = pg.Code
 	}
-	if setup, ok := errors.AsType[sessionError](err); ok && setup.rejected() {
+	if setup, ok := errors.AsType[sessionError](err); ok && !IsDatabaseError(err) && setup.rejected() {
 		d.ConfigFile, d.Field, d.Connection = setup.file, setup.field, true
 		switch d.SQLState {
 		case "42704":
@@ -95,6 +95,9 @@ func Diagnose(err error) Diagnostic {
 			d.Cause = "PostgreSQL connection limit reached"
 		case d.SQLState == "3D000":
 			d.Cause = "PostgreSQL database does not exist"
+		}
+		if IsDatabaseError(err) {
+			d.Connection = false
 		}
 	case LoginStatus(err) == 78: // parse and server errors were handled above
 		d.Cause = "PostgreSQL TLS certificate verification failed"

@@ -64,7 +64,7 @@ The optional top-level `sql_dir` SHALL be a nonblank string when present. An omi
 - **THEN** the agent exits with a non-zero status and reports the configuration file, `postgres.session_params.application_name` and the cause before opening storage or connecting to PostgreSQL
 
 ### Requirement: Metrics configuration file
-The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, exactly one of `query` or `pg_version`, and a type of `counter`, `gauge`, `text`, `multi`, `dynamic`, or `group`. A definition MAY set `enabled` (default enabled), a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Every standalone metric and every group output MAY set `changes_only` to a YAML boolean (default false). All definitions, even disabled ones, SHALL reject explicit null or non-boolean values with a startup error naming the file, metric and field. Unknown fields SHALL be rejected.
+The system SHALL load a separate metrics YAML file. Each definition SHALL include a unique name, exactly one of `query` or `pg_version`, and a type of `counter`, `gauge`, `text`, `multi`, `dynamic`, or `group`. A definition MAY set `enabled` (default enabled), a database, a per-metric collection interval, and a per-metric query timeout as a duration string or integer seconds. Every standalone metric and every group output MAY set `changes_only` to a YAML boolean (default false). All definitions, even disabled ones, SHALL reject explicit null or non-boolean values with a startup error naming the file, metric and field. Unknown fields SHALL be rejected.
 
 A `query` SHALL be either an inline SQL string or a mapping with exactly one `file` key and a nonblank string value. A string SHALL always be treated as inline SQL, including block scalars and strings ending in `.sql`. A file reference SHALL name a single entry ending in `.sql` inside the configured directory. Absolute paths, volume-qualified names, path separators, colons and parent traversal SHALL be rejected on all platforms. The structure and filename SHALL be validated for all metrics, including those with `enabled: false`.
 
@@ -442,7 +442,7 @@ startup if it cannot bind.
 - **THEN** startup fails without trying a neighboring port
 
 ### Requirement: Group output declarations
-A top-level `group` SHALL have exactly one of `query` and `pg_version`, optionally role, enabled, interval and query_timeout, and a nonempty `outputs` sequence. It SHALL reject changes_only and all fields specific to other types. Only groups SHALL accept outputs. Validate disabled groups and the effective timeout and SQL file policy as for other jobs.
+A top-level `group` SHALL have exactly one of `query` and `pg_version`, optionally database, role, enabled, interval and query_timeout, and a nonempty `outputs` sequence. It SHALL reject changes_only and all fields specific to other types. Only groups SHALL accept outputs. Validate disabled groups and the effective timeout and SQL file policy as for other jobs.
 
 Each output MUST have a nonblank name, a type of gauge, counter, text, multi, dynamic or records and MAY set changes_only. Only multi outputs MUST declare a nonempty map of columns to gauge or counter. Only dynamic outputs MUST declare value_type of gauge or counter. A dynamic group output MAY set `status_metric` to a nonblank name of a distinct, uniquely assigned sibling text output. A dynamic group output MAY pair `member_limit` and `omitted_metric` to declare a bounded selection. A records output MUST include fields and record_key. Reject any other field including query, enabled, timing, key_column, value_column or outputs, explicit nulls, invalid shapes and duplicate keys. Group names, output names, standalone names and all multi child names MUST share one collision-free namespace. Startup errors SHALL identify the metrics file and offending definition and field or collision.
 
@@ -712,3 +712,15 @@ Only a records group output SHALL accept fields and record_key. Require one thro
 #### Scenario: Invalid key
 - **WHEN** an operation group declares a numeric row key or an unknown field
 - **THEN** validation fails before any connection
+
+### Requirement: Database target on a job
+
+A standalone metric or group MAY select a database by exact name with `database`. Omission SHALL use `postgres.database`. Accept only a nonblank NUL-free UTF-8 string through 63 bytes, including on disabled jobs. Reject the field in variants and outputs. A name SHALL select only a database, leaving host, authentication and source identity unchanged.
+
+#### Scenario: Reuse a SQL file
+- **WHEN** two jobs have distinct output names, the same file and different databases
+- **THEN** each uses its declared database for every selected variant and output
+
+#### Scenario: Invalid selector
+- **WHEN** a disabled job declares a null or oversized database
+- **THEN** validation rejects it with safe file and field context

@@ -54,6 +54,8 @@ func (p *Pool) fail(err error) {
 // or zero if the source can be retried. Do not use it for statement errors.
 func LoginStatus(err error) int {
 	switch e := err.(type) {
+	case databaseError:
+		return 0
 	case sessionError:
 		if e.rejected() {
 			return 78
@@ -111,7 +113,8 @@ func (p *Pool) beforeConnect(ctx context.Context, cfg *pgx.ConnConfig) error {
 	}
 
 	// TraceConnectEnd releases login after observing the actual outcome.
-	a := &attempt{pool: p}
+	cfg.Database = p.database(ctx)
+	a := &attempt{pool: p, alternate: cfg.Database != p.anchor}
 	cfg.Tracer = a
 	cfg.ConnectTimeout = 0 // the tracer supplies one deadline across all addresses
 	cfg.AfterConnect = p.afterConnect
@@ -159,9 +162,10 @@ const (
 )
 
 type attempt struct {
-	pool   *Pool
-	cancel context.CancelFunc
-	phase  atomic.Uint32
+	pool      *Pool
+	alternate bool
+	cancel    context.CancelFunc
+	phase     atomic.Uint32
 }
 
 func (a *attempt) TraceConnectStart(ctx context.Context, _ pgx.TraceConnectStartData) context.Context {
@@ -183,6 +187,9 @@ func (a *attempt) TraceConnectEnd(ctx context.Context, data pgx.TraceConnectEndD
 	if canceled && LoginStatus(data.Err) == 0 {
 		return
 	}
+	if a.alternate && targetFailure(data.Err) {
+		return
+	}
 	if pg, ok := errors.AsType[*pgconn.PgError](data.Err); ok && pg.Code == "53300" {
 		stats := p.pool.Stat()
 		if stats.IdleConns()+stats.AcquiredConns() > 0 {
@@ -200,7 +207,7 @@ func (a *attempt) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQ
 // pgx calls TraceQueryEnd on immediate errors and on cursor close, including
 // failures while consuming any of the three metric result shapes.
 func (a *attempt) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if data.Err != nil && Diagnose(data.Err).Connection {
+	if data.Err != nil && !(a.alternate && targetFailure(data.Err)) && Diagnose(data.Err).Connection {
 		a.pool.fail(data.Err)
 	}
 }
@@ -213,14 +220,25 @@ func (p *Pool) query(ctx context.Context, sql string) (pgx.Rows, error) {
 	if lease, ok := ctx.Value(roleLeaseKey{p}).(*pgxpool.Conn); ok {
 		query = lease.Query
 	}
-	rows, err := query(ctx, sql)
-	if err != nil {
-		return nil, p.connectionError(err)
+	for {
+		rows, err := query(ctx, sql)
+		if err == errDatabaseMismatch {
+			continue
+		}
+		if err != nil {
+			return nil, p.connectionError(ctx, err)
+		}
+		if p.database(ctx) != p.anchor {
+			return targetRows{rows}, nil
+		}
+		return rows, nil
 	}
-	return rows, nil
 }
 
-func (p *Pool) connectionError(err error) error {
+func (p *Pool) connectionError(ctx context.Context, err error) error {
+	if p.database(ctx) != p.anchor && targetFailure(err) {
+		return databaseError{connectionError{cause: err}}
+	}
 	pg, server := errors.AsType[*pgconn.PgError](err)
 	partial := server && pg.Code == "53300" && p.Err() == nil
 	return connectionError{cause: err, partial: partial}

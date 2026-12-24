@@ -18,7 +18,8 @@ import (
 
 // Pool wraps a pgx connection pool for the monitored database.
 type Pool struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	anchor string
 
 	// Only physical session creation takes login. Established sessions
 	// can execute queries and report a loss while a login is in flight.
@@ -87,11 +88,13 @@ func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration)
 		return nil, connectionError{cause: err, probe: true}
 	}
 	p := &Pool{
+		anchor: poolCfg.ConnConfig.Database,
 		failed: make(chan struct{}), timeout: timeout,
 		expansionDelay: cfg.Reconnect.InitialDelay.Duration,
 		sessionParams:  cfg.SessionParams, configFile: cfg.ConfigFile,
 	}
 	poolCfg.BeforeConnect = p.beforeConnect
+	poolCfg.PrepareConn = p.prepareConn
 	// AfterConnect verifies startup. An extra ping on Acquire can silently
 	// replace a stale session before a query reports the loss to the supervisor.
 	poolCfg.ShouldPing = func(context.Context, pgxpool.ShouldPingParams) bool { return false }
@@ -101,7 +104,7 @@ func Open(ctx context.Context, cfg config.PostgresConfig, timeout time.Duration)
 	}
 	// The first constructor includes the ping. Close waits for its final
 	// result even if Acquire returned early due to cancellation.
-	conn, err := p.pool.Acquire(ctx)
+	conn, err := p.acquire(ctx)
 	if err != nil {
 		p.Close()
 		if failure := p.Err(); LoginStatus(failure) != 0 {
@@ -120,7 +123,12 @@ func (p *Pool) MajorVersion() int { return p.major }
 // CheckConnection keeps idle, version-excluded periods under the same
 // connection supervision as periods where metric queries can detect loss.
 func (p *Pool) CheckConnection(ctx context.Context) {
-	if err := p.pool.Ping(ctx); err != nil && ctx.Err() != context.Canceled {
+	conn, err := p.acquire(ctx)
+	if err == nil {
+		err = conn.Ping(ctx)
+		conn.Release()
+	}
+	if err != nil && ctx.Err() != context.Canceled {
 		p.fail(err)
 	}
 }

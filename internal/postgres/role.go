@@ -17,7 +17,7 @@ const roleCheckedKey = "yama.roleChecked"
 // Call release when dispatch has applied or invalidated the result, including
 // on read errors. Only failure to acquire a session returns a nil release.
 func (p *Pool) CheckRole(ctx context.Context) (config.MetricRole, func(), error) {
-	conn, err := p.acquireRoleConn(ctx)
+	conn, err := p.acquire(ctx)
 	if err != nil {
 		return "", nil, err
 	}
@@ -28,30 +28,26 @@ func (p *Pool) CheckRole(ctx context.Context) (config.MetricRole, func(), error)
 // AcquireForRole leases a session until release. An empty observation means
 // the session was verified earlier and the current cycle decision applies.
 func (p *Pool) AcquireForRole(ctx context.Context) (context.Context, func(), config.MetricRole, error) {
-	conn, err := p.acquireRoleConn(ctx)
+	conn, err := p.acquire(ctx)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", p.leaseError(ctx, err)
 	}
 	var role config.MetricRole
 	if _, checked := conn.Conn().PgConn().CustomData()[roleCheckedKey]; !checked {
 		role, err = readRole(ctx, conn)
 		if err != nil {
 			conn.Release()
-			return nil, nil, "", err
+			return nil, nil, "", p.leaseError(ctx, err)
 		}
 	}
 	return context.WithValue(ctx, roleLeaseKey{p}, conn), conn.Release, role, nil
 }
 
-func (p *Pool) acquireRoleConn(ctx context.Context) (*pgxpool.Conn, error) {
-	if err := p.Err(); err != nil {
-		return nil, err
+func (p *Pool) leaseError(ctx context.Context, err error) error {
+	if p.database(ctx) != p.anchor && p.Err() == nil && !IsDatabaseError(err) {
+		return databaseError{connectionError{cause: err}}
 	}
-	conn, err := p.pool.Acquire(ctx)
-	if err != nil {
-		return nil, p.connectionError(err)
-	}
-	return conn, nil
+	return err
 }
 
 func readRole(ctx context.Context, conn *pgxpool.Conn) (config.MetricRole, error) {

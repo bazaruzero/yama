@@ -18,15 +18,16 @@ import (
 )
 
 type segmentCatalog struct {
-	Version  int
-	Identity string
-	Active   uint64
-	Closed   []segmentInfo
-	Pending  *segmentInfo
-	Pressure *sizePressure `json:",omitempty"`
-	Sources  map[string]source.Descriptor
-	Through  *int64
-	State    []savedReading
+	Version   int
+	Identity  string
+	Active    uint64
+	Closed    []segmentInfo
+	Pending   *segmentInfo
+	Pressure  *sizePressure `json:",omitempty"`
+	Sources   map[string]source.Descriptor
+	Databases map[string]map[string]string `json:",omitempty"` // source ID -> published name -> alternate database
+	Through   *int64
+	State     []savedReading
 }
 
 // Only size-triggered removals carry a low-watermark pass across restart.
@@ -56,7 +57,7 @@ var errOwnership = errors.New("invalid segment ownership or catalog")
 
 func (cat *segmentCatalog) valid() bool {
 	token, err := hex.DecodeString(cat.Identity)
-	if err != nil || len(token) != 16 || cat.Version != 1 || cat.Active == 0 || cat.Sources == nil {
+	if err != nil || len(token) != 16 || !cat.validDatabases() || cat.Active == 0 || cat.Sources == nil {
 		return false
 	}
 	for id, d := range cat.Sources {

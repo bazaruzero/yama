@@ -166,7 +166,7 @@ Each metric query execution SHALL be bounded by that metric's effective query ti
 - **THEN** each startup or recovery attempt has five seconds and each metric retains its one-second deadline
 
 ### Requirement: Source attribution at collection time
-Every new observation SHALL be bound to the source of the collecting agent's PostgreSQL connection. This applies to scalar gauges, counters, text readings, each multi-metric child, and complete dynamic snapshots including successful empty results. Collection SHALL preserve existing names, values, types, cycle timestamps, schedules, timeouts, and connection limits. A failed source-bound write SHALL count as a collection failure and SHALL follow existing failure reporting and subsequent scheduling behavior.
+Every new observation SHALL be bound to the source defined by the agent's PostgreSQL host, port and anchor database. This applies to scalar gauges, counters, text readings, each multi-metric child, and complete dynamic snapshots including successful empty results. Collection SHALL preserve existing names, values, types, cycle timestamps, schedules, timeouts, and connection limits. A failed source-bound write SHALL count as a collection failure and SHALL follow existing failure reporting and subsequent scheduling behavior.
 
 #### Scenario: Multi and scalar measurements share a source
 - **WHEN** an agent collects a scalar metric and a multi metric in one cycle
@@ -209,9 +209,9 @@ All rows SHALL validate before publication. The snapshot SHALL record the execut
 
 Across all metrics the agent SHALL allow only one physical login at a
 time while retaining concurrent work on established sessions. At any
-explicit class 28 or 42501 refusal during login it SHALL prevent further
+explicit class 28 refusal or an anchor database 42501 refusal during login it SHALL prevent further
 connections in this process, report the refusal once, shut down and exit
-77. Invalid settings, a missing database (3D000), certificate verification
+77. Invalid settings, a missing anchor database (3D000), certificate verification
 failure and unrecognized permanent server login errors SHALL exit 78
 without retries. A controlled signal stop SHALL exit 0 and ordinary
 operational failures SHALL exit 1.
@@ -237,9 +237,9 @@ operational failures SHALL exit 1.
 
 The agent SHALL enforce one connection attempt budget including DNS,
 TCP, TLS, authentication, transport alternatives and initial ping.
-During network loss, connection timeout, PostgreSQL restart (57P01,
+For a source outage including network loss, connection timeout, PostgreSQL restart (57P01,
 57P02 or 57P03) or slot exhaustion at login (53300), one retry schedule
-SHALL govern the source indefinitely. Delay SHALL double after each
+SHALL govern the source indefinitely. A failure confined to an optional database SHALL follow that job's schedule. Delay SHALL double after each
 failure up to max_delay, starting at initial_delay. With jitter enabled
 the actual wait SHALL lie between half the current delay and the full
 delay. Confirmed recovery SHALL reset the delay and start a fresh cycle.
@@ -680,3 +680,16 @@ The agent SHALL accept up to 256 rows with exact, non-null finite numbers and UT
 #### Scenario: Broken peer
 - **WHEN** a later object has an extra field, null, duplicate key or wrong type
 - **THEN** the group publishes no measurements from that poll and remains eligible to retry
+
+### Requirement: Database-specific collection within the shared ceiling
+
+A job SHALL use its selected database for the whole query, including any session role verification. Sessions SHALL use the configured application name, settings and major checks under the same serialized login and `max_db_connections` limit, even when switching databases. Preserve shared cycle times, atomic groups, existing deadlines and cancellation. A missing, disabled or CONNECT-denied alternate database or termination of its session SHALL prevent incorrect SQL and measurements for that job, without suspending peers or invalidating the source role. Keep ordinary status and retry-on-next-due behavior. Preserve source supervision for anchor failures, shared login rejections and source outages.
+
+#### Scenario: One connection
+- **WHEN** two database jobs and a default job are due with a ceiling of one
+- **THEN** each uses the intended database in turn within the single connection limit
+
+#### Scenario: Scoped refusal
+- **WHEN** a secondary database stops accepting connections while role-restricted work is scheduled
+- **THEN** the affected job reports a failure without switching to the default database
+- **AND** other jobs continue and the affected job can collect at a later due time once access returns

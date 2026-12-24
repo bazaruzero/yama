@@ -62,7 +62,7 @@ os_metrics:
 postgres:
   host: "localhost"    # required
   port: 5432           # default 5432
-  database: "postgres" # default postgres
+  database: "postgres" # Anchor for startup, source identity and jobs without a database.
   user: "yama"         # required, with access to run the configured queries
   # password: ""
   sslmode: "prefer"    # default prefer
@@ -77,7 +77,7 @@ postgres:
     # lock_timeout: "2s"
     # jit: off
     # search_path: "pg_catalog,public"
-  # max_db_connections: 1  # connection ceiling, integer at least 1
+  # max_db_connections: 1  # shared across all databases, integer at least 1
   # These optional settings show the defaults. Use positive durations or integer seconds.
   connect_timeout: 5s  # limit for one connection attempt, independent of query_timeout
   reconnect:

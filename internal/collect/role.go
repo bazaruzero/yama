@@ -340,13 +340,20 @@ func (s *Scheduler) runRestricted(ctx context.Context, d *dispatch, job collectJ
 	// The session wait, its first verification, and SQL share the existing
 	// per-metric deadline. Cancellation of this period also releases the lease.
 	timeout := job.metric.EffectiveQueryTimeout(s.collector.globalTimeout)
-	lease, cancel := context.WithTimeout(ctx, timeout)
+	start := time.Now()
+	lease, cancel := context.WithTimeout(postgres.WithDatabase(ctx, job.metric.Database), timeout)
 	defer cancel()
 	bound, release, observed, err := d.roles.pool.AcquireForRole(lease)
 	if err == nil {
 		err = lease.Err()
 	}
-	admitted, finish := d.admit(job, id, observed, err, timeout)
+	// A denied database has no role observation. Account the failed poll
+	// under the parent, preserving the current decision for other jobs.
+	admissionErr := err
+	if postgres.IsDatabaseError(err) {
+		admissionErr = nil
+	}
+	admitted, finish := d.admit(job, id, observed, admissionErr, timeout)
 	if finish != nil {
 		defer finish()
 	}
@@ -356,14 +363,20 @@ func (s *Scheduler) runRestricted(ctx context.Context, d *dispatch, job collectJ
 		}
 		return
 	}
-	if job.metric.Type == config.MetricTypeGroup {
-		release = sync.OnceFunc(release)
+	result := jobResult{err: err, timeout: timeout}
+	if err != nil {
+		result.finishQuery(start)
+		result.total = result.query
+	} else {
+		if job.metric.Type == config.MetricTypeGroup {
+			release = sync.OnceFunc(release)
+		}
+		result = s.collector.collectWithLease(bound, job.metric, job.ts, release)
+		if result.err != nil && !result.storage && postgres.Diagnose(result.err).SQLState == "55000" {
+			d.recheck(job.cycle)
+		}
+		release()
 	}
-	result := s.collector.collectWithLease(bound, job.metric, job.ts, release)
-	if result.err != nil && !result.storage && postgres.Diagnose(result.err).SQLState == "55000" {
-		d.recheck(job.cycle)
-	}
-	release()
 	logResult(ctx, job, r, result)
 	s.collector.failedPoll(ctx, job, result, r)
 	s.telemetry.end()

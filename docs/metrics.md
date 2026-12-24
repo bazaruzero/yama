@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-[Version and role](#select-sql-by-version-and-role) · [SQL files](#queries-in-sql-files) ·
+[Database](#choose-a-database-for-a-job) · [Version and role](#select-sql-by-version-and-role) · [SQL files](#queries-in-sql-files) ·
 [Types](#metric-types) · [Grouped queries](#grouped-queries) · [Records](#record-vacuum-progress) ·
 [Large families](#bound-large-families) · [Family availability](#family-availability) · [Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
 [Changes only](#save-only-changes) · [Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
@@ -10,7 +10,8 @@
 Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
 [agent settings](agent.md#agent-settings). The template requires **agent
 0.18.0 or later**. Groups with a member limit require **0.26.0+**.
-Groups with a records output require **0.28.0+**.
+Groups with a records output require **0.28.0+**. A job with `database`
+requires **0.29.0+**.
 Only `select_1` runs by default. To enable an optional
 query, remove the first `# ` from each line of the item, including its
 version ranges, SQL and any outputs. Restart `yama` after editing.
@@ -56,6 +57,78 @@ Uncomment **Active Sessions** in your copy of
 [dashboard](dashboard.md). The [graph settings](graphs.md) control the
 panel title, thresholds and appearance.
 
+## Choose a database for a job
+
+With **`yama` 0.29.0+**, set `database` on a standalone metric or group
+to read a view local to that database. Omit it to use `postgres.database`,
+the **anchor** used for startup, source identity and cycle role checks.
+The anchor must remain accessible even when every job selects another database.
+Each job selects one database on the same host and port with the same
+credentials, TLS policy and [session settings](agent.md#postgresql-session-parameters).
+
+For example, count user tables in `sales` and `warehouse`. First
+[back up the closed agent directory](agent.md#upgrade-and-rollback).
+Verify that the monitoring role has `CONNECT` on the anchor and both
+targets. Give it only the schema, view and function access the queries
+need. Test the SQL as that role in each database.
+
+From the checkout root, set `sql_dir: ./configs/sql` in `config.yaml`,
+or copy [pg_stat_user_tables.sql](../configs/sql/pg_stat_user_tables.sql)
+to your existing [SQL directory](#queries-in-sql-files). The file contains
+one query that counts the rows visible in the current database's view.
+
+```sql
+SELECT count(*) FROM pg_catalog.pg_stat_user_tables
+```
+
+Enable these two items in [metrics.yaml.example](../configs/metrics.yaml.example)
+or append them to the existing `metrics` list. Choose your database names
+and distinct public metric names **before the first start**.
+
+```yaml
+metrics:
+  - name: sales_tables
+    database: sales
+    type: gauge
+    pg_version:
+      - min: 1
+        query: {file: pg_stat_user_tables.sql}
+
+  - name: warehouse_tables
+    database: warehouse
+    type: gauge
+    pg_version:
+      - min: 1
+        query: {file: pg_stat_user_tables.sql}
+```
+
+Restart `yama` and compare the readings with the count in each database.
+Both requests use the same [source ID](api.md#verify-the-source).
+
+```sh
+curl -i http://127.0.0.1:19260/api/v1/metrics/sales_tables/latest
+curl -i http://127.0.0.1:19260/api/v1/metrics/warehouse_tables/latest
+```
+
+Use the exact database name as a nonblank UTF-8 YAML string of up to
+63 bytes without NUL. Case and spaces are significant. Quote names such
+as `"123"` or `"true"`. Nulls, lists and nested `database` fields fail
+validation even on disabled jobs. All version variants and group outputs
+use the parent's database. Keep YAML anchors for SQL and database names
+separate from identifiers used in logs.
+
+The [shared connection limit](agent.md#how-collection-is-scheduled)
+applies across all databases. With one slot, switching targets costs a
+new login. If a target disappears or refuses `CONNECT`, that job fails
+without running its SQL elsewhere. Other jobs continue. Check
+[the parent metric in the log](logging.md#check-a-database-job) and look
+for a new reading after restoring access.
+
+To monitor another database, add a job with new published names. Changing
+the target of an existing series can [prevent startup](agent.md#keep-history-across-restarts).
+When copying a group, rename its outputs and match their SQL aliases.
+Renaming only the group leaves its published names unchanged.
+
 ## Select SQL by version and role
 
 With **agent 0.18.0 or later**, use one `metrics.yaml` on both hosts.
@@ -89,7 +162,7 @@ requires a `query` and accepts only two other fields, `min` and `max`.
 Use positive YAML integers for PostgreSQL major versions. Both ends are
 inclusive. Omit either bound to leave that end open. Keep ranges disjoint
 and `min` at or below `max`. Order is immaterial. Gaps are allowed.
-All variants share the parent's role, result shape, schedule and storage
+All variants share the parent's database, role, result shape, schedule and storage
 settings. For a group, set `role` and the query source only on the parent.
 The supplied metrics files specify `min` on every variant. They use `min: 1`
 to match any known major for queries such as `SELECT 1`.
@@ -281,7 +354,7 @@ It creates no series or prefix.
 Set `name`, `type: group`, a nonempty `outputs` list and either `query`
 or [`pg_version`](#select-sql-by-version-and-role) on the parent. Each
 query can use inline SQL or a [file](#queries-in-sql-files).
-Only the parent accepts `role`, `enabled`, `interval` and `query_timeout`. One
+Only the parent accepts `database`, `role`, `enabled`, `interval` and `query_timeout`. One
 poll uses one connection slot and one deadline. Omitted durations inherit
 `collector.interval` and `collector.query_timeout` independently. Keep
 the effective timeout within the interval. The [scheduler](agent.md#how-collection-is-scheduled)

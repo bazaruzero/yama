@@ -179,6 +179,26 @@ At INFO and DEBUG, a later successful job emits `collection_recovered`
 for that metric with `failed_attempts` and `outage_ms`. A faster success
 emits `query_performance_recovered` after a slow period.
 
+### Check a database job
+
+With [agent 0.29.0+](metrics.md#choose-a-database-for-a-job), look up the
+`metric` in the metrics YAML to identify its database. The agent omits the
+selector value from diagnostics. An alternate database that refuses
+`CONNECT` (`42501`), is missing (`3D000`), disallows connections
+(`55000` during login) or terminates the session (`57P01` or `57P04`)
+produces `collection_failed` for the parent. Check the database name,
+availability and privileges as the monitoring role.
+
+The job counts as a failed poll and can publish a configured
+[family status](metrics.md#selection-and-poll-failures). Other jobs
+continue. The same repeat rules apply. Only a later successful poll of
+that parent produces `collection_recovered` at INFO or DEBUG.
+
+For a startup conflict, find `startup_failed` with `component=config`,
+`metrics_file` and `field=database`. Count definitions from 1, including
+disabled jobs, to locate the reported metric number. Restore its previous
+target or choose [new published names](agent.md#keep-history-across-restarts).
+
 ### Check version and role selection
 
 In the agent log, filter for `component=postgres`. Compare the job's
@@ -239,10 +259,10 @@ The agent logs one ERROR in text or JSON at any level. A rejection during
 recovery, expansion or replacement produces `connection_failed` and closes
 the API. Session setup adds no metric jobs to [statistics](#read-a-report).
 
-For `42501`, check the phase. A login denial exits 77. A denied
+For `42501`, check the phase. An anchor login denial exits 77. A denied
 [session setting](agent.md#postgresql-session-parameters) exits 78 and
-identifies the field. In `collection_failed` the code concerns one metric
-and the agent keeps running.
+identifies the field. In `collection_failed` check `CONNECT` on the
+alternate database and privileges required by the query.
 
 ### Check the wait before a retry
 

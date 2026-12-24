@@ -12,6 +12,11 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+With **agent 0.29.0+**, [reuse one SQL file across databases](docs/metrics.md#choose-a-database-for-a-job)
+on the same PostgreSQL server. Give each job distinct series names.
+All jobs share one connection limit. [Back up the closed store](docs/agent.md#upgrade-and-rollback)
+before enabling an alternate database. Older agents cannot open the upgraded directory.
+
 **Linux upgrade to 0.19.0.** At startup, `yama` removes a nonempty
 `postgres.password` from the configuration after saving and verifying an
 encrypted copy in the agent directory. Import requires write

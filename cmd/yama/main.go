@@ -247,6 +247,17 @@ func (a agent) start(ctx context.Context, cfg *config.AgentConfig, mcfg *config.
 		startup.Error("startup_failed", "component", "storage", "data_dir", dir, "cause", "cannot register source")
 		return 1
 	}
+	if err := st.RegisterDatabases(ctx, mcfg.Metrics); err != nil {
+		if errors.Is(err, store.ErrDatabaseConflict) {
+			startup.Error("startup_failed", "component", "config", "metrics_file", metricsPath, "field", "database", "cause", err)
+			return 78
+		}
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return 0
+		}
+		startup.Error("startup_failed", "component", "storage", "data_dir", dir, "cause", "cannot register metric databases")
+		return 1
+	}
 	events.Info("storage_opened", "component", "storage", "compression_method", cfg.Storage.CompressionMethod, "data_dir", dir)
 	if out.Err() != nil {
 		return 1
