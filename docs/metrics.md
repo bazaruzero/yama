@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-[Database](#choose-a-database-for-a-job) · [Version and role](#select-sql-by-version-and-role) · [SQL files](#queries-in-sql-files) ·
+[Database](#choose-a-database-for-a-job) · [Version and role](#select-sql-by-version-and-role) · [Extensions](#require-postgresql-extensions) · [SQL files](#queries-in-sql-files) ·
 [Types](#metric-types) · [Grouped queries](#grouped-queries) · [Records](#record-vacuum-progress) ·
 [Large families](#bound-large-families) · [Family availability](#family-availability) · [Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
 [Changes only](#save-only-changes) · [Multi](#multi-metrics) · [Dynamic families](#dynamic-metric-families)
@@ -11,7 +11,7 @@ Start with [metrics.yaml.example](../configs/metrics.yaml.example) and the
 [agent settings](agent.md#agent-settings). The template requires **agent
 0.18.0 or later**. Groups with a member limit require **0.26.0+**.
 Groups with a records output require **0.28.0+**. A job with `database`
-requires **0.29.0+**.
+requires **0.29.0+**. A job with `extensions` requires **0.30.0+**.
 Only `select_1` runs by default. To enable an optional
 query, remove the first `# ` from each line of the item, including its
 version ranges, SQL and any outputs. Restart `yama` after editing.
@@ -162,7 +162,7 @@ requires a `query` and accepts only two other fields, `min` and `max`.
 Use positive YAML integers for PostgreSQL major versions. Both ends are
 inclusive. Omit either bound to leave that end open. Keep ranges disjoint
 and `min` at or below `max`. Order is immaterial. Gaps are allowed.
-All variants share the parent's database, role, result shape, schedule and storage
+All variants share the parent's database, role, required extensions, result shape, schedule and storage
 settings. For a group, set `role` and the query source only on the parent.
 The supplied metrics files specify `min` on every variant. They use `min: 1`
 to match any known major for queries such as `SELECT 1`.
@@ -213,6 +213,77 @@ Suspended jobs leave gaps. They add no zero, empty snapshot or job outcome.
 Existing readings and open failures remain. Check sample
 timestamps, [Metric Health](self-monitoring.md#interpret-the-charts) and
 [selection events](logging.md#check-version-and-role-selection).
+
+## Require PostgreSQL extensions
+
+With **`yama` 0.30.0+**, set `extensions` on a standalone metric or group.
+Every listed extension must be installed in the [job's database](#choose-a-database-for-a-job).
+For example, inventory the entries tracked by `pg_stat_statements` in
+that database every five minutes, independently of faster activity queries.
+
+1. Check that PostgreSQL has preloaded `pg_stat_statements` and that the
+   extension is installed in the intended database. As the monitoring
+   role, check `CONNECT`, read access to `pg_catalog.pg_extension`, schema
+   access and permission to read the statistics view.
+2. From the repository root, set `sql_dir: ./configs/sql` in `config.yaml`
+   or copy [pg_stat_statements.sql](../configs/sql/pg_stat_statements.sql)
+   into your [SQL directory](#queries-in-sql-files). Adjust the `public`
+   schema in the file if necessary. Run it as the monitoring role.
+3. Enable the matching group in [metrics.yaml.example](../configs/metrics.yaml.example)
+   or add this item to your metrics list. Restart `yama`.
+
+```yaml
+metrics:
+  - name: pg_stat_statements
+    type: group
+    role: any
+    interval: 5m
+    query_timeout: 10s
+    extensions: [pg_stat_statements]
+    pg_version:
+      - min: 12
+        query: {file: pg_stat_statements.sql}
+    outputs:
+      - {name: statement_entries, type: gauge}
+      - name: statement_frequency
+        type: dynamic
+        value_type: gauge
+        status_metric: statement_status
+      - {name: statement_status, type: text, changes_only: true}
+```
+
+On PostgreSQL 12+ the query counts tracked entries and groups them by
+call count. Entries can expire or reset, so both counts are gauges. No
+statement text goes into the result. Check the two histories below and
+enable [Statement Entries by Call Count](graphs.md#family-status).
+
+```sh
+curl -i http://127.0.0.1:19260/api/v1/metrics/statement_entries/latest
+curl -i http://127.0.0.1:19260/api/v1/metrics/statement_status/latest
+```
+
+Use 1–32 distinct, nonblank UTF-8 strings of up to 63 bytes each without
+NUL. Names match exactly, including case and spaces. Quote strings such
+as `"true"`. Nulls, empty lists, duplicates and nested declarations fail
+startup even for disabled jobs. Keep the list on the parent. Each variant
+uses the same requirements and [result contract](#group-result-contract).
+Other jobs can reuse the file with their own schedule and selectors.
+For groups, keep names and SQL aliases [unique](#choose-a-database-for-a-job).
+
+After version and role selection, each eligible attempt adds one
+parameterized catalog read on the same session and deadline as the
+configured query. Omit `extensions` for jobs that need no check.
+The agent checks installation only. It makes no changes to PostgreSQL
+and assumes no extension version, schema, preload setting or grants.
+
+If a name is missing, the agent skips the configured SQL and reports one
+[failed poll](logging.md#check-extension-requirements) for the parent.
+Only paired status histories can receive `missing_extension`. A successful
+empty inventory instead records zero entries, an empty family and `empty`.
+A failed check or a query error after a successful check follows the
+[usual failure rules](#selection-and-poll-failures). The next due poll
+checks again, so restoring the extension needs no agent restart. Before
+downgrading, [remove the field or the guarded job](agent.md#upgrade-and-rollback).
 
 ## Queries in SQL files
 
@@ -354,7 +425,7 @@ It creates no series or prefix.
 Set `name`, `type: group`, a nonempty `outputs` list and either `query`
 or [`pg_version`](#select-sql-by-version-and-role) on the parent. Each
 query can use inline SQL or a [file](#queries-in-sql-files).
-Only the parent accepts `database`, `role`, `enabled`, `interval` and `query_timeout`. One
+Only the parent accepts `database`, `extensions`, `role`, `enabled`, `interval` and `query_timeout`. One
 poll uses one connection slot and one deadline. Omitted durations inherit
 `collector.interval` and `collector.query_timeout` independently. Keep
 the effective timeout within the interval. The [scheduler](agent.md#how-collection-is-scheduled)
@@ -642,6 +713,7 @@ Other jobs can still use the available SQL workers.
 | `unknown_version` | Version selection required a major that the server did not provide. |
 | `excluded_role` | The confirmed server role did not match the configured role. |
 | `unknown_role` | The role check could not establish the required role. |
+| `missing_extension` | The job's database lacked a [required extension](#require-postgresql-extensions) at the check (agent 0.30.0+). |
 | `insufficient_privileges` | The poll failed with PostgreSQL SQLSTATE `42501`. This code can also accompany a successful empty family from SQL. |
 | `poll_failed` | Another error prevented publication, including a timeout or rejected result. |
 

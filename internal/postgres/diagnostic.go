@@ -76,6 +76,8 @@ func Diagnose(err error) Diagnostic {
 		}
 	case parse:
 		d.Cause = "invalid PostgreSQL connection settings"
+	case errors.Is(err, ErrMissingExtension):
+		d.Cause = ErrMissingExtension.Error()
 	case server:
 		d.Cause = "PostgreSQL error"
 		// The same server code may come from a metric query or from

@@ -493,6 +493,12 @@ and repeats login, major version verification and session setup. The
 job's timeout includes waiting for that slot. Keep related work together
 where practical and group compatible outputs to reduce switches.
 
+For [jobs with `extensions`](metrics.md#require-postgresql-extensions),
+each eligible poll adds one catalog query. The wait for a slot, any
+first-use role check, the catalog read and the configured SQL share the
+job's deadline. All run on the same session. A missing extension counts
+as a failed poll. The job stays on its own schedule.
+
 Waiting for the shared check holds no worker. Unrestricted jobs can run
 as capacity permits. During a slow check the scheduler keeps only the first
 pending wake time per job. Excluded jobs keep their normal due times.
@@ -557,6 +563,14 @@ that directory. Set a stable `agent.name` before changing the PostgreSQL
 port to keep the same directory. Self history spans the entire directory.
 
 ## Upgrade and rollback
+
+**Extension checks require agent 0.30.0+.** Upgrade before adding
+[`extensions`](metrics.md#require-postgresql-extensions). Upgrade
+`yama-web` to 0.30.0+ for the dated missing extension label. To revert,
+remove the optional panels and jobs or remove `extensions` wherever
+the SQL is safe to run unconditionally. Remove the field even from
+disabled jobs. Restart each affected program. The setting alone leaves
+the storage format unchanged. Existing markers remain text history.
 
 **Database selection requires agent 0.29.0+.** No dashboard upgrade is
 needed. Jobs using the default database, including an explicit match for

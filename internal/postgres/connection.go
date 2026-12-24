@@ -212,7 +212,7 @@ func (a *attempt) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQu
 	}
 }
 
-func (p *Pool) query(ctx context.Context, sql string) (pgx.Rows, error) {
+func (p *Pool) query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	if err := p.Err(); err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func (p *Pool) query(ctx context.Context, sql string) (pgx.Rows, error) {
 		query = lease.Query
 	}
 	for {
-		rows, err := query(ctx, sql)
+		rows, err := query(ctx, sql, args...)
 		if err == errDatabaseMismatch {
 			continue
 		}

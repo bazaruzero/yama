@@ -184,7 +184,7 @@ type metricNames struct {
 	anchoredValues map[string]bool // value indicates use by a job with selectors
 }
 
-// YAML resolves aliases in job names before validation. Index query and database
+// YAML resolves aliases in job names before validation. Index query and selector
 // anchors so they cannot become job identifiers in diagnostics or logs.
 func newMetricNames(definitions []metricDefinition) (metricNames, error) {
 	names := metricNames{owners: make(map[string]string), anchoredValues: make(map[string]bool)}
@@ -208,11 +208,16 @@ func newMetricNames(definitions []metricDefinition) (metricNames, error) {
 				return metricNames{}, fmt.Errorf("metric #%d: %w", i+1, err)
 			}
 		}
+		for _, entry := range extensionNodes(&raw.Extensions) {
+			if err := visitPrivateAnchors(entry, true, index); err != nil {
+				return metricNames{}, fmt.Errorf("metric #%d: extensions: %w", i+1, err)
+			}
+		}
 	}
 	return names, nil
 }
 
-// Keep selector SQL and databases out of names and file metadata,
+// Keep selector SQL, databases and extensions out of names and file metadata,
 // including references from a different parent.
 func (names metricNames) privateValue(value string, restricted bool) bool {
 	selected, anchored := names.anchoredValues[value]

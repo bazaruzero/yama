@@ -378,6 +378,15 @@ graphs:
   #   precision: 2
   #   thresholds: [{value: 1, label: "Warning"}]
 
+  # Enable pg_stat_statements in metrics.yaml (yama and yama-web 0.30.0+).
+  # - name: "Statement Entries by Call Count"
+  #   category: "Databases & Workload"
+  #   family: statement_frequency
+  #   status_metric: statement_status
+  #   chart: line
+  #   unit: entries
+  #   description: "Tracked entries in this database grouped by calls recorded since each entry began tracking."
+
   # Enable pg_stat_user_tables in metrics.yaml (yama 0.26.0+, yama-web 0.27.0+).
   # To filter labels first, try rank: {limit: 5, by: mean, contains: "public."}.
   # - name: "Table Live Rows"

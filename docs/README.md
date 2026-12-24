@@ -20,6 +20,8 @@ PostgreSQL sample and check it with curl.
   or [record changes to server role and version](metrics.md#record-server-role-and-version).
 - [Select SQL by PostgreSQL version and role](metrics.md#select-sql-by-version-and-role) —
   share a metrics file across hosts and [diagnose missing readings after a switchover](logging.md#check-version-and-role-selection).
+- [Require PostgreSQL extensions](metrics.md#require-postgresql-extensions) —
+  schedule a statement inventory and [diagnose a missing extension](logging.md#check-extension-requirements).
 - [Choose a database for a job](metrics.md#choose-a-database-for-a-job) —
   reuse [one SQL file](../configs/sql/pg_stat_user_tables.sql) for two databases,
   share the connection limit and [keep histories separate](agent.md#keep-history-across-restarts).
@@ -71,9 +73,9 @@ Restart the listed process after editing its files.
 | Template | Purpose | Process |
 | --- | --- | --- |
 | [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, optional Linux metrics, collection, logging, storage and API | `yama` |
-| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges, roles and databases | `yama` 0.18.0+, 0.26.0+ for bounded families, 0.28.0+ for records, 0.29.0+ for database selection |
+| [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges, roles, databases and extensions | `yama` 0.18.0+, 0.26.0+ for bounded families, 0.28.0+ for records, 0.29.0+ for database selection, 0.30.0+ for extensions |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
-| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts |
+| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts, 0.30.0+ for the missing extension label |
 
 ## Contribute
 

@@ -16,6 +16,7 @@ const (
 	StatusUnknownVersion     = "unknown_version"
 	StatusExcludedRole       = "excluded_role"
 	StatusUnknownRole        = "unknown_role"
+	StatusMissingExtension   = "missing_extension"
 	StatusPollFailed         = "poll_failed"
 )
 

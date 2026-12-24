@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/config"
@@ -24,6 +25,10 @@ type Querier interface {
 
 type textQuerier interface {
 	QueryText(ctx context.Context, query string) (string, error)
+}
+
+type extensionQuerier interface {
+	AcquireForExtensions(context.Context, []string) (context.Context, func(), error)
 }
 
 type changeWriter interface {
@@ -92,22 +97,55 @@ func (c *Collector) collectWithLease(ctx context.Context, m config.Metric, ts ti
 	result := jobResult{timeout: m.EffectiveQueryTimeout(c.globalTimeout)}
 	runCtx, cancel := context.WithTimeout(ctx, result.timeout)
 	defer cancel()
+	var releaseQuery func()
+	if m.Type == config.MetricTypeGroup {
+		releaseQuery = releaseGroup
+	}
+	if len(m.Extensions) != 0 {
+		q, ok := c.q.(extensionQuerier)
+		if !ok {
+			result.err = fmt.Errorf("metric %q: extension checks unavailable", m.Name)
+			return result
+		}
+		checked, release, err := q.AcquireForExtensions(runCtx, m.Extensions)
+		if release != nil {
+			releaseQuery = sync.OnceFunc(release)
+			defer releaseQuery()
+		}
+		if err == nil {
+			err = runCtx.Err()
+		}
+		if err != nil {
+			result.finishQuery(start)
+			result.err = fmt.Errorf("metric %q: %w", m.Name, err)
+			result.total = result.query
+			return result
+		}
+		runCtx = checked
+	}
+	// Release a checked session before writing. On query failure a role
+	// lease must stay with the scheduler until it has handled SQLSTATE.
+	finish := func(err error) {
+		result.finishQuery(start)
+		if err == nil && releaseQuery != nil {
+			releaseQuery()
+		}
+	}
 	switch m.Type {
 	case config.MetricTypeGroup:
-		result.err = c.collectGroup(runCtx, m, ts, &result, releaseGroup)
+		result.err = c.collectGroup(runCtx, m, ts, &result, finish)
 	case config.MetricTypeMulti:
-		result.err = c.collectMulti(runCtx, m, ts, &result)
+		result.err = c.collectMulti(runCtx, m, ts, &result, finish)
 	case config.MetricTypeDynamic:
-		result.err = c.collectDynamic(runCtx, m, ts, &result)
+		result.err = c.collectDynamic(runCtx, m, ts, &result, finish)
 	default:
-		result.err = c.collectScalar(runCtx, m, ts, &result)
+		result.err = c.collectScalar(runCtx, m, ts, &result, finish)
 	}
 	result.total = time.Since(start)
 	return result
 }
 
-func (c *Collector) collectScalar(ctx context.Context, m config.Metric, ts time.Time, result *jobResult) error {
-	start := time.Now()
+func (c *Collector) collectScalar(ctx context.Context, m config.Metric, ts time.Time, result *jobResult, finish func(error)) error {
 	p := store.Point{Name: m.Name, Type: string(m.Type), Timestamp: ts.UTC()}
 	var err error
 	if m.Type == config.MetricTypeText {
@@ -119,7 +157,7 @@ func (c *Collector) collectScalar(ctx context.Context, m config.Metric, ts time.
 	} else {
 		p.Value, err = c.q.QueryValue(ctx, m.Query)
 	}
-	result.finishQuery(start)
+	finish(err)
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
@@ -157,15 +195,14 @@ func (c *Collector) writePoint(ctx context.Context, m config.Metric, p store.Poi
 	return nil
 }
 
-func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time.Time, result *jobResult) error {
+func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time.Time, result *jobResult, finish func(error)) error {
 	querier, canQuery := c.q.(dynamicQuerier)
 	writer, canWrite := c.st.(snapshotWriter)
 	if !canQuery || !canWrite {
 		return fmt.Errorf("metric %q: dynamic collection requires a dynamic querier and a snapshot writer", m.Name)
 	}
-	start := time.Now()
 	observations, err := querier.QueryDynamic(ctx, m.Query, m.KeyColumn, m.ValueColumn)
-	result.finishQuery(start)
+	finish(err)
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}
@@ -202,10 +239,9 @@ func (c *Collector) collectDynamic(ctx context.Context, m config.Metric, ts time
 // declared column, sharing ts across all of them. The returned column set
 // must exactly match the declared one; any mismatch fails the run without
 // writing any points.
-func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.Time, result *jobResult) error {
-	start := time.Now()
+func (c *Collector) collectMulti(ctx context.Context, m config.Metric, ts time.Time, result *jobResult, finish func(error)) error {
 	row, err := c.q.QueryRow(ctx, m.Query)
-	result.finishQuery(start)
+	finish(err)
 	if err != nil {
 		return fmt.Errorf("metric %q: %w", m.Name, err)
 	}

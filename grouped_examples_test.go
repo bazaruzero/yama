@@ -134,6 +134,15 @@ func TestGroupedTemplates(t *testing.T) {
 	}
 	metrics := enabledMetricExamples(t)
 	checkSQLExamples(t, cfg, metrics)
+	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+		_, older := m.ForVersion(11)
+		job, ok := m.ForVersion(12)
+		return m.Name == "pg_stat_statements" && ok && !older && slices.Equal(job.Extensions, []string{"pg_stat_statements"}) &&
+			job.Interval.Duration == 5*time.Minute && job.QueryFile() == "pg_stat_statements.sql" && strings.TrimSpace(job.Query) != "" &&
+			len(job.Outputs) == 3 && job.Outputs[0].Name == "statement_entries" && job.Outputs[0].Type == config.MetricTypeGauge
+	}) {
+		t.Error("missing guarded statement group with its own interval and SQL file")
+	}
 	for name, database := range map[string]string{"sales_tables": "sales", "warehouse_tables": "warehouse"} {
 		if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
 			job, ok := m.ForVersion(17)
@@ -280,6 +289,7 @@ func checkAvailabilityExamples(t *testing.T, metrics *config.MetricsConfig, pane
 	}{
 		{"pg_database_size", "database_size_mb", "database_size_status", dynamic.Gauge},
 		{"pg_stat_database", "checksum_failures", "checksum_status", dynamic.Counter},
+		{"pg_stat_statements", "statement_frequency", "statement_status", dynamic.Gauge},
 	} {
 		if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
 			return g.Family == tc.family && g.StatusMetric == tc.status && g.FamilyLines

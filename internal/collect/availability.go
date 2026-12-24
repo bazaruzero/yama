@@ -109,7 +109,9 @@ func (c *Collector) failedPoll(ctx context.Context, job collectJob, result jobRe
 		return
 	}
 	status := dynamic.StatusPollFailed
-	if !result.storage && postgres.Diagnose(result.err).SQLState == "42501" {
+	if !result.storage && errors.Is(result.err, postgres.ErrMissingExtension) {
+		status = dynamic.StatusMissingExtension
+	} else if !result.storage && postgres.Diagnose(result.err).SQLState == "42501" {
 		status = dynamic.StatusInsufficientPrivileges
 	}
 	c.writeStatus(ctx, r, job.metric, job.ts, status)

@@ -1030,6 +1030,14 @@ name of the [paired text output](metrics.md#family-availability). The
 [examples](../configs/graphs.yaml.example) also include separate
 [omission counts](#family-omissions) for both programs at 0.26.0+.
 
+With **both programs at 0.30.0+**, enable the
+[statement inventory](metrics.md#require-postgresql-extensions) and
+uncomment **Statement Entries by Call Count** in the graphs template.
+Restart `yama-web` and open **Databases & Workload**. The panel pairs
+`family: statement_frequency` with `status_metric: statement_status`.
+The agent checks the extension once per eligible poll. Opening the
+chart reads stored entries and their last reported status.
+
 ```yaml
 graphs:
   - name: Checksum Failures

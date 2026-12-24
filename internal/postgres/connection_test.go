@@ -167,7 +167,11 @@ func (s *loginPeer) handle(c net.Conn) {
 				params = nil
 				b.Send(&pgproto3.ParseComplete{})
 				b.Send(&pgproto3.BindComplete{})
-				b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("result"), DataTypeOID: 25, DataTypeSize: -1}}})
+				oid := uint32(25)
+				if strings.Contains(sql, "pg_catalog.pg_extension") {
+					oid = 20 // count(*) returns int8
+				}
+				b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("result"), DataTypeOID: oid, DataTypeSize: -1}}})
 				switch code {
 				case "":
 					b.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("1")}})

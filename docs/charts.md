@@ -78,6 +78,12 @@ database has no reading, while a measured zero remains inspectable.
 due to limited privileges** means the size query retained only the
 readable subset.
 
+With both programs at 0.30.0+, **Required PostgreSQL extension missing**
+means the agent confirmed at least one [required extension](metrics.md#require-postgresql-extensions)
+was absent in the selected database. The job sent no measurement query
+for that poll. Check the date and the [agent log](logging.md#check-extension-requirements)
+to distinguish this from a permission error or a later successful poll.
+
 An empty plot can still show a [version, role or poll decision](metrics.md#selection-and-poll-failures).
 **No confirmed status** means the status was missing, unrecognized or
 unreadable. A gap alone cannot establish a reason. To inspect the changes,

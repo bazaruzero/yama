@@ -289,6 +289,7 @@ type Metric struct {
 	Type         MetricType            `yaml:"type"`
 	Role         MetricRole            `yaml:"role,omitempty"`
 	Database     string                `yaml:"database,omitempty"` // Empty selects the configured database.
+	Extensions   []string              `yaml:"extensions,omitempty"`
 	Columns      map[string]MetricType `yaml:"columns"`
 	ValueType    dynamic.ValueType     `yaml:"value_type"`
 	KeyColumn    string                `yaml:"key_column"`
@@ -342,6 +343,7 @@ type metricDefinition struct {
 	Type         MetricType `yaml:"type"`
 	Role         yaml.Node  `yaml:"role"`
 	Database     yaml.Node  `yaml:"database"`
+	Extensions   yaml.Node  `yaml:"extensions"`
 	Enabled      *bool      `yaml:"enabled"`
 	ChangesOnly  yaml.Node  `yaml:"changes_only"`
 	Interval     Duration   `yaml:"interval"`
@@ -356,7 +358,7 @@ type metricDefinition struct {
 }
 
 func (raw *metricDefinition) hasSelector() bool {
-	return !raw.Role.IsZero() || !raw.PGVersion.IsZero() || !raw.Database.IsZero()
+	return !raw.Role.IsZero() || !raw.PGVersion.IsZero() || !raw.Database.IsZero() || !raw.Extensions.IsZero()
 }
 
 // effectiveWithSource resolves a metric duration against its global fallback,
@@ -387,7 +389,30 @@ func ValidateQueryTimeouts(agent *AgentConfig, mcfg *MetricsConfig) error {
 
 // ValidDatabaseName checks a job's literal PostgreSQL database selector.
 func ValidDatabaseName(value string) bool {
+	return validPostgresName(value)
+}
+
+func validPostgresName(value string) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= 63 && utf8.ValidString(value) && strings.IndexByte(value, 0) < 0
+}
+
+func readExtensions(node *yaml.Node) ([]string, error) {
+	node = resolveYAMLAlias(node)
+	if node.Kind != yaml.SequenceNode || node.ShortTag() != "!!seq" || len(node.Content) == 0 || len(node.Content) > 32 {
+		return nil, fmt.Errorf("extensions must be a sequence of 1 to 32 distinct names")
+	}
+	names := make([]string, 0, len(node.Content))
+	for i, entry := range node.Content {
+		name, ok := yamlString(entry)
+		if !ok || !validPostgresName(name) {
+			return nil, fmt.Errorf("extensions[%d] must be a nonblank UTF-8 string of at most 63 bytes without NUL", i)
+		}
+		if slices.Contains(names, name) {
+			return nil, fmt.Errorf("extensions[%d] duplicates an earlier name", i)
+		}
+		names = append(names, name)
+	}
+	return names, nil
 }
 
 // LoadMetrics reads and validates the metrics configuration file.
@@ -421,7 +446,7 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 			return nil, fmt.Errorf("metrics config %q: metric #%d is missing a name", path, i+1)
 		}
 		if names.privateValue(m.Name, m.Type == MetricTypeGroup || m.Type == MetricTypeRecords || raw.hasSelector()) {
-			return nil, fmt.Errorf("metrics config %q: metric #%d: name must not reuse an anchored SQL query or database", path, i+1)
+			return nil, fmt.Errorf("metrics config %q: metric #%d: name must not reuse an anchored SQL query, database or extension", path, i+1)
 		}
 		if !raw.Fields.IsZero() || !raw.RecordKey.IsZero() {
 			return nil, fmt.Errorf("metrics config %q: metric %q: fields and record_key are only valid for records group outputs", path, names.display(m.Name))
@@ -436,6 +461,12 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 				return nil, fmt.Errorf("metrics config %q: metric %q: database must be a nonblank UTF-8 string of at most 63 bytes without NUL", path, names.display(m.Name))
 			}
 			m.Database = value
+		}
+		if !raw.Extensions.IsZero() {
+			m.Extensions, err = readExtensions(&raw.Extensions)
+			if err != nil {
+				return nil, fmt.Errorf("metrics config %q: metric %q: %w", path, names.display(m.Name), err)
+			}
 		}
 		if node := &raw.Role; !node.IsZero() {
 			value, _ := yamlString(node)
@@ -452,7 +483,7 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 		}
 		for file := range m.EnabledQueries() {
 			if names.privateValue(file, raw.hasSelector()) {
-				return nil, fmt.Errorf("metrics config %q: metric %q: query.file must not reuse an anchored SQL query or database", path, names.display(m.Name))
+				return nil, fmt.Errorf("metrics config %q: metric %q: query.file must not reuse an anchored SQL query, database or extension", path, names.display(m.Name))
 			}
 		}
 		if !raw.ChangesOnly.IsZero() {
@@ -468,7 +499,7 @@ func LoadMetrics(path string) (*MetricsConfig, error) {
 			return nil, fmt.Errorf("metrics config %q: %w", path, err)
 		}
 		if field := names.privateResultField(m, raw.hasSelector()); field != "" {
-			return nil, fmt.Errorf("metrics config %q: metric %q: %s must not reuse an anchored SQL query or database", path, names.display(m.Name), field)
+			return nil, fmt.Errorf("metrics config %q: metric %q: %s must not reuse an anchored SQL query, database or extension", path, names.display(m.Name), field)
 		}
 		if m.QueryTimeout.Duration < 0 {
 			return nil, fmt.Errorf("metrics config %q: metric %q has negative query_timeout %s", path, m.Name, m.QueryTimeout.Duration)
@@ -664,11 +695,11 @@ var yamlLine = regexp.MustCompile(`\bline ([0-9]+):`)
 var fieldName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9-]*$`)
 
 // Show ordinary misspellings. Both an alias and its anchor can expose a
-// password, database or inline query when used as a mapping key.
+// password, database, extension or inline query when used as a mapping key.
 func safeFieldName(node *yaml.Node) string {
 	if node.Kind == yaml.AliasNode || node.Anchor != "" {
 		switch key, _ := yamlString(node); key {
-		case "role", "pg_version", "database":
+		case "role", "pg_version", "database", "extensions":
 			return key
 		}
 		return "<invalid>"
@@ -681,6 +712,16 @@ func safeFieldName(node *yaml.Node) string {
 
 func yamlDiagnostic(data []byte, err error) error {
 	return yamlDiagnosticFor(data, err, false)
+}
+
+// A list may be shared by several jobs. Its entries (or a malformed
+// replacement for the list) must stay private in diagnostics.
+func extensionNodes(node *yaml.Node) []*yaml.Node {
+	node = resolveYAMLAlias(node)
+	if node.Kind == yaml.SequenceNode {
+		return node.Content
+	}
+	return []*yaml.Node{node}
 }
 
 // Even a malformed selector may supply another field through a YAML alias.
@@ -702,7 +743,7 @@ func visitPrivateAnchors(root *yaml.Node, private bool, visit func(*yaml.Node)) 
 			}
 			seen[pos] = true
 			if private && node.Kind != yaml.ScalarNode {
-				err = fmt.Errorf("database or inline query cannot reference a YAML collection")
+				err = fmt.Errorf("database, extension name or inline query cannot reference a YAML collection")
 				return
 			}
 			if private && node.Value != "" {
@@ -719,6 +760,10 @@ func visitPrivateAnchors(root *yaml.Node, private bool, visit func(*yaml.Node)) 
 					// Names in result schemas are ordinary identifiers.
 				case "database":
 					walk(child, true)
+				case "extensions":
+					for _, entry := range extensionNodes(child) {
+						walk(entry, true)
+					}
 				case "query":
 					walk(child, resolveYAMLAlias(child).Kind != yaml.MappingNode)
 				default:
@@ -794,7 +839,8 @@ func yamlDiagnosticFor(data []byte, err error, dashboard bool) error {
 						if key := metric.Content[i]; key.Kind == yaml.ScalarNode && key.Value == "name" {
 							name := metric.Content[i+1]
 							display := safeFieldName(name)
-							selector := slices.Contains(fields[before:], "role") || slices.Contains(fields[before:], "pg_version") || slices.Contains(fields[before:], "database")
+							selector := slices.Contains(fields[before:], "role") || slices.Contains(fields[before:], "pg_version") ||
+								slices.Contains(fields[before:], "database") || slices.Contains(fields[before:], "extensions")
 							if privateNames[name] {
 								display = "<aliased name>"
 							} else if selector && name.Kind == yaml.ScalarNode && name.ShortTag() == "!!str" {

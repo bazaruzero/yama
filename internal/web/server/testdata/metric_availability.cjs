@@ -62,6 +62,9 @@ test('family status follows the cutoff on dashboard, zoom, Reset, refresh and st
   await redraw(() => page.locator('.zoom-reset').click());
   assert.equal(await page.locator('.empty-chart').isVisible(), true);
   assert.match(await status.innerText(), /Checksums disabled/);
+  state = 'missing_extension';
+  await refresh();
+  assert.match(await status.innerText(), /09:50:00 UTC\+09:00.*Required PostgreSQL extension missing/);
   state = 'SECRET';
   await refresh();
   assert.equal(await status.innerText(), 'No confirmed status');

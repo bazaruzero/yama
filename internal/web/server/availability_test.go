@@ -30,6 +30,7 @@ func TestFamilyAvailabilityCutoff(t *testing.T) {
 		{"unknown_version", "PostgreSQL version unknown", false},
 		{"excluded_role", "Server role excluded", false},
 		{"unknown_role", "Server role unknown", false},
+		{"missing_extension", "Required PostgreSQL extension missing", false},
 		{"poll_failed", "Poll failed", true},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
@@ -54,6 +55,9 @@ func TestFamilyAvailabilityCutoff(t *testing.T) {
 			}, []config.Graph{graph})
 			for _, path := range []string{"/panels/Sizes?", "/chart?panel=Sizes&"} {
 				body := getBound(t, ts.URL+path+rateQuery)
+				if strings.Contains(body, "missing_extension") {
+					t.Errorf("%s emitted raw status", path)
+				}
 				if !strings.Contains(body, tc.label) || !strings.Contains(body, `datetime="`+earlier+`"`) || strings.Contains(body, "dynamic-zoom-data") {
 					t.Errorf("%s missing dated %q or unsafe zoom cache", path, tc.label)
 				}

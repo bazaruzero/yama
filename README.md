@@ -12,6 +12,12 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+With **agent 0.30.0+**, [require PostgreSQL extensions](docs/metrics.md#require-postgresql-extensions)
+before running a query. The optional `pg_stat_statements` group checks
+the selected database every five minutes. With **`yama-web` 0.30.0+**,
+its [chart](docs/graphs.md#family-status) distinguishes a missing extension
+from a successful empty result.
+
 With **agent 0.29.0+**, [reuse one SQL file across databases](docs/metrics.md#choose-a-database-for-a-job)
 on the same PostgreSQL server. Give each job distinct series names.
 All jobs share one connection limit. [Back up the closed store](docs/agent.md#upgrade-and-rollback)

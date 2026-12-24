@@ -1,6 +1,6 @@
 # Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
 # Requires yama 0.18.0+, 0.26.0+ for member_limit and 0.28.0+ for records.
-# Optional per-job database selection requires yama 0.29.0+.
+# Optional database selection requires yama 0.29.0+ and extensions require 0.30.0+.
 # Remove the first "# " from every line of an
 # optional list item, including nested ranges, SQL and outputs.
 # For optional chart metrics, also enable the matching panels in graphs.yaml.
@@ -49,6 +49,26 @@ metrics:
   #   pg_version:
   #     - min: 1
   #       query: {file: pg_stat_user_tables.sql}
+
+  # Optional statement inventory in the selected database (yama 0.30.0+).
+  # Set sql_dir: ./configs/sql and check the extension schema in the SQL file.
+  # The extension must also be preloaded. See docs/metrics.md for privileges.
+  # - name: pg_stat_statements
+  #   type: group
+  #   role: any
+  #   interval: 5m
+  #   query_timeout: 10s
+  #   extensions: [pg_stat_statements]
+  #   pg_version:
+  #     - min: 12
+  #       query: {file: pg_stat_statements.sql}
+  #   outputs:
+  #     - {name: statement_entries, type: gauge}
+  #     - name: statement_frequency
+  #       type: dynamic
+  #       value_type: gauge
+  #       status_metric: statement_status
+  #     - {name: statement_status, type: text, changes_only: true}
 
   # Use duration strings or integer seconds for interval and query_timeout.
   # The effective timeout must be at most the effective interval, even for

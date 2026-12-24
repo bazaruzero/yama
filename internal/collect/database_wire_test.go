@@ -3,6 +3,7 @@ package collect
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"slices"
 	"strings"
@@ -50,11 +51,13 @@ func databasePeer(t *testing.T) (*postgres.Pool, <-chan string) {
 					return
 				}
 				b.Send(&pgproto3.AuthenticationOk{})
+				b.Send(&pgproto3.ParameterStatus{Name: "server_version", Value: "16.1"})
 				b.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
 				if b.Flush() != nil {
 					return
 				}
 				var value []byte
+				var catalog bool
 				for {
 					msg, err := b.Receive()
 					if err != nil {
@@ -66,6 +69,13 @@ func databasePeer(t *testing.T) (*postgres.Pool, <-chan string) {
 					case *pgproto3.Parse:
 						b.Send(&pgproto3.ParseComplete{})
 						sql := m.Query
+						catalog = strings.Contains(sql, "pg_catalog.pg_extension")
+						if catalog {
+							if !strings.Contains(sql, "$1") || strings.Contains(sql, "private_ext") {
+								t.Errorf("non-parameterized catalog SQL: %q", sql)
+							}
+							sql = "extensions"
+						}
 						if sql == "SELECT pg_catalog.pg_is_in_recovery()" {
 							sql = "check"
 						}
@@ -73,6 +83,9 @@ func databasePeer(t *testing.T) (*postgres.Pool, <-chan string) {
 						continue
 					case *pgproto3.Describe:
 						oid := uint32(16)
+						if catalog {
+							oid = 20
+						}
 						if m.ObjectType == 'S' {
 							b.Send(&pgproto3.ParameterDescription{})
 							oid = 23
@@ -82,11 +95,24 @@ func databasePeer(t *testing.T) (*postgres.Pool, <-chan string) {
 					case *pgproto3.Bind:
 						b.Send(&pgproto3.BindComplete{})
 						value = []byte("f")
+						if catalog {
+							if len(m.Parameters) != 1 || string(m.Parameters[0]) != `{private_ext,"A ' B"}` {
+								t.Errorf("unexpected extension parameters %q", m.Parameters)
+							}
+							value = []byte("2")
+							if db == "missing" {
+								value = []byte("1")
+							}
+						}
 						if m.PreparedStatement != "" {
 							value = []byte{0, 0, 0, 7}
 						}
 						continue
 					case *pgproto3.Execute:
+						if catalog && db == "catalog_denied" {
+							b.Send(&pgproto3.ErrorResponse{Severity: "ERROR", Code: "42501", Message: "secret catalog denial"})
+							continue
+						}
 						b.Send(&pgproto3.DataRow{Values: [][]byte{value}})
 						b.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
 						continue
@@ -114,12 +140,66 @@ func databasePeer(t *testing.T) (*postgres.Pool, <-chan string) {
 	return pool, traffic
 }
 
+func TestExtensionWireRouting(t *testing.T) {
+	pool, traffic := databasePeer(t)
+	ctx, stop := context.WithTimeout(t.Context(), 2*time.Second)
+	defer stop()
+	st := &databaseHistory{stop: stop, pool: pool}
+	c := NewCollector(pool, st, time.Second)
+	required := []string{"private_ext", "A ' B"}
+	plain := roleMetric("plain", "")
+	plain.Database, plain.Extensions = "sales", required
+	if err := c.CollectOnce(ctx, plain, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	missing, denied := availabilityMetric(), availabilityMetric()
+	missing.Database, missing.Extensions = "missing", required
+	denied.Name, denied.Database, denied.Role, denied.Extensions = "denied", "catalog_denied", config.RoleMaster, required
+	denied.Outputs[1].StatusMetric, denied.Outputs[2].Name = "denied_status", "denied_status"
+	guarded := roleMetric("restricted", config.RoleMaster)
+	guarded.Database, guarded.Extensions = "other", required
+	excluded := roleMetric("excluded", config.RoleReplica)
+	excluded.Extensions = required
+	future := versionMetrics(t)[2]
+	future.Extensions = required
+	ms := []config.Metric{missing, denied, guarded, excluded, future, roleMetric("last", config.RoleMaster)}
+	var logs bytes.Buffer
+	log, _ := logging.New(config.LogConfig{Level: "info", Format: "text"}, "test", &logs)
+	s := NewScheduler(c, ms, time.Hour, 1, log)
+	s.Run(ctx)
+	var got []string
+	for len(traffic) > 0 {
+		got = append(got, <-traffic)
+	}
+	// The anchor check and unrestricted job may acquire the single slot in either order.
+	if len(got) >= 4 && got[2] == "missing extensions" {
+		got[2], got[3] = got[3], got[2]
+	}
+	want := []string{"sales extensions", "sales plain", "anchor check", "missing extensions",
+		"catalog_denied check", "catalog_denied extensions", "other check", "other extensions", "other restricted", "anchor check", "anchor last"}
+	if !slices.Equal(got, want) || pool.Err() != nil || pool.Stat().AcquiredConns() != 0 {
+		t.Fatalf("unexpected SQL or lease state: %q, %v, %d", got, pool.Err(), pool.Stat().AcquiredConns())
+	}
+	if len(st.points) != 5 || st.points[1].Text != "missing_extension" || st.points[2].Text != "insufficient_privileges" ||
+		st.points[3].Value != 7 || st.points[1].Timestamp != st.points[3].Timestamp {
+		t.Fatalf("unexpected history: %+v", st.points)
+	}
+	out := logs.String()
+	if strings.Count(out, "collection_failed") != 2 || !strings.Contains(out, "42501") || strings.Contains(out, "role_check_failed") || strings.Contains(out, "secret") || strings.Contains(out, "private_ext") {
+		t.Fatalf("unexpected log: %s", out)
+	}
+}
+
 type databaseHistory struct {
 	roleHistory
 	stop context.CancelFunc
+	pool *postgres.Pool
 }
 
 func (h *databaseHistory) Write(p store.Point) error {
+	if h.pool != nil && p.Name == "plain" && h.pool.Stat().AcquiredConns() != 0 {
+		return errors.New("plain job held the check session during storage")
+	}
 	if p.Name == "last" {
 		defer h.stop()
 	}

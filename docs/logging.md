@@ -106,6 +106,7 @@ failure, skip and recovery events for polling health. A failed comparison
 or write follows the usual `collection_failed` reporting and retry rules.
 For a job with `pg_version` or `role`, [check selection](#check-version-and-role-selection)
 before looking for a failed query.
+For `extensions`, [check the selected database](#check-extension-requirements).
 
 For a [group](metrics.md#grouped-queries), search the agent log for the
 parent, such as `metric=postgres_activity`. A failure in one output leaves
@@ -198,6 +199,32 @@ For a startup conflict, find `startup_failed` with `component=config`,
 `metrics_file` and `field=database`. Count definitions from 1, including
 disabled jobs, to locate the reported metric number. Restore its previous
 target or choose [new published names](agent.md#keep-history-across-restarts).
+
+### Check extension requirements
+
+With [agent 0.30.0+](metrics.md#require-postgresql-extensions), an ERROR
+event `collection_failed` with `component=collector` and
+`cause="required PostgreSQL extension missing"` means the catalog check
+confirmed at least one missing name. Look up the parent `metric` in
+`metrics.yaml` and compare its list with the query below in that database
+as the monitoring role. The diagnostic omits extension values and SQL.
+
+```sql
+SELECT extname FROM pg_catalog.pg_extension ORDER BY extname;
+```
+
+This costs one failed job in `stats` and leaves other jobs running. At
+INFO and ERROR, repeats for that parent are grouped by minute. DEBUG
+shows each failure. The next eligible poll checks again. Only a complete
+success emits `collection_recovered` at INFO or DEBUG. A status write
+alone leaves the incident open.
+
+For `sqlstate=42501`, check access to the catalog and to the configured
+query's objects. If the extension is installed, verify its preload
+requirements and schema, then test the query as the monitoring role.
+A catalog error or a failing query retains its own safe cause and
+available SQLSTATE. The dashboard uses its existing status read and
+[request diagnostics](#diagnose-an-agent-request).
 
 ### Check version and role selection
 

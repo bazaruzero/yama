@@ -90,6 +90,8 @@ func TestGroupAvailabilityEvidence(t *testing.T) {
 		{"empty", "{}", "42", ""},
 		{"private_text", "{}", "42", "status"},
 		{"poll_failed", "{}", "42", "status"},
+		{"missing_extension", "{}", "42", "status"},
+		{"missing_extension", zero, "42", "status"},
 		{"ok", "{}", "42", "status"},
 		{"partial_privileges", "{}", "42", "status"},
 		{"empty", zero, "42", "status"},

@@ -167,6 +167,7 @@ var statusLabels = map[string]string{
 	dynamic.StatusUnknownVersion:         "PostgreSQL version unknown",
 	dynamic.StatusExcludedRole:           "Server role excluded",
 	dynamic.StatusUnknownRole:            "Server role unknown",
+	dynamic.StatusMissingExtension:       "Required PostgreSQL extension missing",
 	dynamic.StatusPollFailed:             "Poll failed",
 }
 
