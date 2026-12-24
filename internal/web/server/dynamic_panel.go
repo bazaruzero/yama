@@ -102,6 +102,12 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 
 	plot := chart.NewDynamicPlot(view.Graph.Family, filter.visible, window)
 	err := s.foldDynamicHistory(ctx, plot, sourceID, view.Graph, window.From, window.To)
+	if err == nil && plot.HasSelectedReadings() {
+		// The plot uses this window's map only when rendering the verified data.
+		if conflict := s.fetchThresholds(ctx, window, view.Graph, sourceID); conflict != nil {
+			err = conflict
+		}
+	}
 	var rendered chart.View
 	var snapshot []byte
 	var zoomErr error

@@ -131,6 +131,7 @@ node --test internal/web/server/testdata/counter_identity.cjs
 node --test internal/web/server/testdata/graph_transparency.cjs
 node --test internal/web/server/testdata/dense_column_opacity.cjs
 node --test internal/web/server/testdata/graph_thresholds.cjs
+node --test internal/web/server/testdata/sampled_thresholds.cjs
 CHROME_PATH=$(node -p 'require(process.env.PLAYWRIGHT_MODULE).chromium.executablePath()') \
   node --test internal/web/server/testdata/stacked_vectors.cjs
 ```
@@ -140,6 +141,11 @@ to use Playwright from another location, or `CHROME_PATH` to use an installed
 Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
+
+For [sampled thresholds](graphs.md#sampled-thresholds), run
+`go test . -run TestGroupedTemplates` to check the optional gauge and chart
+examples. The browser check covers sparse settings, touch and keyboard
+inspection, zoom, **Reset**, refresh, standalone charts and area rescaling.
 
 To check the shared smoothing window on family areas, run the numerical
 and browser cases together. They cover recorded zeros, missing values,

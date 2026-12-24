@@ -519,6 +519,11 @@
       const pos = coord(fitted.y(thresholds[i].value));
       line.setAttribute("y1", pos);
       line.setAttribute("y2", pos);
+      if (line.hasAttribute("data-until-step")) {
+        const step = line.nextElementSibling;
+        step.setAttribute("y1", pos);
+        step.setAttribute("y2", coord(fitted.y(thresholds[i + 1].value)));
+      }
     });
     layout?.refreshTicks(chart, fitted !== axis);
     return fitted;

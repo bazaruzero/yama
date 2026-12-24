@@ -31,8 +31,9 @@
 # Named and dynamic line fills keep a light, scaled gradient.
 # Hover honors the setting. Areas default to 100% in yama-web 0.10.0+.
 # Use transparency: 70 to keep the previous area opacity.
-# Add optional thresholds at graph level. Each entry needs a finite numeric
-# value in Y-axis units. Use 80 for percentages or 0.8 for ratios from 0 to 1.
+# Add optional thresholds at graph level. Use a finite numeric value or
+# (PostgreSQL charts, yama-web 0.23.0+) a metric naming a gauge or gauge
+# multi child. Match Y-axis units, such as 80 for percentages or 0.8 for ratios.
 # The default is a gray dashed line. Choose a quoted "#RRGGBB" color and
 # line_style: dashed or solid. An optional label appears with the value on
 # hover, keyboard focus or tap. The Y axis includes the configured levels.
@@ -318,6 +319,19 @@ graphs:
   #   rate: true
   #   unit: "transactions/second"  # Optional Y-axis caption in yama-web 0.12.0+.
   #   smoothing_px: 0
+
+  # Optional in yama-web 0.23.0+. Enable the pg_database group in metrics.yaml
+  # and the separate effective_vacuum_failsafe_age gauge for PostgreSQL 14+.
+  # - name: "Database XID Age"
+  #   category: "Databases & Workload"
+  #   family: xid_age_by_database
+  #   chart: line
+  #   unit: XIDs
+  #   thresholds:
+  #     - {metric: autovacuum_freeze_max_age, label: "Anti-wraparound Vacuum", color_hex: "#A15C00", line_style: solid}
+  #     - {metric: effective_vacuum_failsafe_age, label: "Vacuum Failsafe", color_hex: "#8036AD"}
+  #     - {value: 2147483647, label: "XID Wraparound", color_hex: "#C63D49"}
+  #   description: "Compare database ages with the recorded instance limits and theoretical wraparound boundary."
 
   # Fallback for a stored aggregate in yama-web 0.22.0+. Remove aggregate_only
   # on 0.21.0. Omit the panel if using the per-database group below.

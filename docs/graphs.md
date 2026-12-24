@@ -68,7 +68,7 @@ use a fixed set of names, units and chart types.
 | `aggregate_only` | Boolean, default `false`. Warn that named PostgreSQL counter totals may hide individual resets and membership changes. Requires `rate` or `delta` (0.22.0+). |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
-| `thresholds` | Optional list of horizontal reference lines for the graph |
+| `thresholds` | Optional [fixed levels](#thresholds) or [sampled settings](#sampled-thresholds) in Y-axis units |
 | `column_chart` | YAML boolean, defaults to `false` |
 | `chart` | Named series accept `stacked_area`. Families accept `line`, `stacked_area` and `stacked_bar`. See [chart types](#series-names-and-chart-types). |
 | `stack_order` | Optional priorities for a [family area](#dynamic-families). List exact keys, or group names when using `stack_groups`. |
@@ -266,7 +266,9 @@ graphs:
         line_style: solid
 ```
 
-Only `value` is required. Use a finite number in the metric's plotted units.
+Each entry needs exactly one source. Use `value` for a finite number or
+[`metric`](#sampled-thresholds) for a sampled gauge on a PostgreSQL chart.
+Match the plotted units. The dashboard performs no unit conversion.
 For a percentage-valued metric, `80` means 80%. For a metric reporting
 a ratio from 0 to 1, set the same level to `0.8`. The optional `color_hex`
 defaults to gray (`"#6B7280"`). Set `line_style` to `dashed` (default) or
@@ -278,6 +280,61 @@ readings, so quiet intervals can still show the distance to a limit. On a
 stacked chart, compare the top of the stack with the reference line. The
 lines keep their own colors at any `transparency` setting. Omit
 `thresholds` or use `thresholds: []` for the ordinary data-only scale.
+
+### Sampled thresholds
+
+In `yama-web` 0.23.0+, a named or family chart can draw a setting from
+the same PostgreSQL source. Set `metric` to the exact name of a gauge or
+a gauge child such as `settings.freeze`. Tables and OS panels cannot use
+sampled thresholds. Startup checks the declaration offline. The dashboard
+checks the type when it reads [scalar history](api.md#page-through-metric-history)
+from `yama` 0.7.0+. The setting must already use the displayed units, even
+on a rate or delta chart.
+
+For **Database XID Age**, enable the optional `pg_database` group in
+[metrics.yaml.example](../configs/metrics.yaml.example) and the matching
+chart in [graphs.yaml.example](../configs/graphs.yaml.example). These
+versioned queries require `yama` 0.18.0+. The group records database ages
+and the instance freeze limit together every minute on PostgreSQL 12+.
+On PostgreSQL 14+, also enable `effective_vacuum_failsafe_age` at the same
+cadence. This separate gauge takes the higher of `vacuum_failsafe_age`
+and 105% of the freeze limit. Earlier versions can still collect the group.
+
+```yaml
+graphs:
+  - name: Database XID Age
+    family: xid_age_by_database
+    chart: line
+    unit: XIDs
+    thresholds:
+      - {metric: autovacuum_freeze_max_age, label: Freeze, color_hex: "#A15C00", line_style: solid}
+      - {metric: effective_vacuum_failsafe_age, label: Failsafe, color_hex: "#8036AD"}
+      - {value: 2147483647, label: Theoretical wraparound, color_hex: "#C63D49"}
+```
+
+The literal marks a theoretical boundary. PostgreSQL can stop assigning
+XIDs earlier. Keep both settings out of the database family. They use no
+category slots and contribute nothing to rankings, stacks or statistics.
+
+Enable `changes_only: true` on the settings to keep repeated polls out of
+history. Each loaded panel reads at most 32 pages per distinct setting
+and 64 pages in total, in configuration order. Each page holds up to 25
+records after the start and must fit in 64 KiB. Duplicate references
+share a read. Requests share the panel timeout and dashboard history
+slots. If a setting is missing, has the wrong type, exceeds a limit or
+fails partway through, its line is omitted. Shorten the range or
+[check the history logs](logging.md#diagnose-an-agent-request). Verified
+database readings and literal levels remain visible. See
+[how to read the steps](charts.md#read-sampled-thresholds).
+
+**Migration and rollback.** If an older age query stored settings as
+database keys, switch the graph and query to a fresh family name so
+old keys stay out of new plots. Keep the old history. Add the freeze gauge
+to the existing group and keep the optional failsafe separate. Restart
+`yama` and then `yama-web`. Earlier settings are never backfilled.
+For rollback, restore the saved graph and query configurations together
+and restart both programs. Remove sampled entries before downgrading
+`yama-web`. Literal thresholds still work.
 
 ## Series names and chart types
 

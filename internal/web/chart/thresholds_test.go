@@ -112,6 +112,55 @@ func TestThresholdsRequireObservationsButAcceptRecordedZero(t *testing.T) {
 	}
 }
 
+func TestUnverifiedSampledThreshold(t *testing.T) {
+	series := []Series{{Name: "db", Points: []agent.Point{{Timestamp: winFrom, Value: 42}}}}
+	opts := Options{From: winFrom, To: winTo}
+	plain := Render(series, opts)
+	opts.Thresholds = []config.Threshold{{Metric: "missing"}}
+	if Render(series, opts) != plain {
+		t.Error("an absent reference changed the chart or legend")
+	}
+}
+
+func TestSampledThresholdSteps(t *testing.T) {
+	middle := winFrom.Add(30 * time.Minute)
+	opts := Options{From: winFrom, To: winTo, Thresholds: []config.Threshold{
+		{Metric: "freeze", Label: "Freeze", ColorHex: "#AB6800", LineStyle: "solid"},
+		{Metric: "late", Label: "Late", ColorHex: "#666666", LineStyle: "dashed"},
+		{Value: 100, Label: "Limit"},
+	}, GaugeHistory: map[string][]agent.Point{
+		"freeze": {{Timestamp: winFrom, Value: 20}, {Timestamp: middle, Value: 80}, {Timestamp: winTo, Value: 80}},
+		"late":   {{Timestamp: middle, Value: 0}},
+	}}
+	series := []Series{{Name: "db", Points: []agent.Point{{Timestamp: winFrom, Value: 42}}}}
+	rows := []dynamic.Snapshot{{Timestamp: winFrom, ValueType: dynamic.Gauge, Observations: []dynamic.Observation{{Key: "db", Value: 42}}}}
+	views := []View{Render(series, opts), RenderStacked("ages", rows, nil, opts)}
+	opts.FamilyLines = true
+	views = append(views, RenderStacked("ages", rows, nil, opts))
+	for i, view := range views {
+		lines := regexp.MustCompile(`<line class="threshold-(line|step)"[^>]*>`).FindAllString(view.Chart, -1)
+		// The observed 42 and all effective references share the [0,150] axis.
+		want := []string{
+			`x1="48" x2="418" y1="201.2" y2="201.2"`,
+			`x1="418" x2="418" y1="201.2" y2="114.8"`,
+			`x1="418" x2="788" y1="114.8" y2="114.8"`,
+			`x1="418" x2="788" y1="230" y2="230"`,
+			`x1="48" x2="788" y1="86" y2="86"`,
+		}
+		if len(lines) != len(want) {
+			t.Fatalf("view %d: got %d marks, want 4 spans and one step", i, len(lines))
+		}
+		for j, attrs := range want {
+			if !strings.Contains(lines[j], attrs) {
+				t.Errorf("view %d: %s lacks %s", i, lines[j], attrs)
+			}
+		}
+		if !strings.Contains(lines[3], `data-threshold-caption="Late · 0"`) || !strings.Contains(lines[3], `stroke-dasharray=`) || strings.Contains(view.Legend, "Freeze") {
+			t.Errorf("view %d lost zero or style, or exposed a setting as a member", i)
+		}
+	}
+}
+
 func TestThresholdScaleUsesActualZeroStackBounds(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

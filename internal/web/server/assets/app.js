@@ -419,7 +419,11 @@
       const plotY = line.y1.baseVal.value;
       const start = new DOMPoint(line.x1.baseVal.value, plotY).matrixTransform(matrix);
       const end = new DOMPoint(line.x2.baseVal.value, plotY).matrixTransform(matrix);
-      if (x < Math.min(start.x, end.x) || x > Math.max(start.x, end.x)) continue;
+      const exclusive = line.hasAttribute("data-until-step");
+      // A reading exactly at the inclusive end can fall between pointer pixels.
+      const toleranceX = !exclusive && start.x === end.x ? 1 : 0;
+      if (x < Math.min(start.x, end.x) - toleranceX || x > Math.max(start.x, end.x) + toleranceX) continue;
+      if (exclusive && x >= end.x) continue;
       const distance = Math.abs(y - start.y);
       if (distance > thresholdTolerance) continue;
       if (distance < nearestDistance) {
@@ -449,12 +453,23 @@
     const tapped = tapFraction !== undefined;
     const x = tapped ? bounds.left + bounds.width * tapFraction : (left + right) / 2;
     const y = bounds.top;
-    if (left >= right || x < left || x > right || y < 0 || y >= clientHeight) return clear();
+    if (left > right || x < left || x > right || y < 0 || y >= clientHeight) return clear();
     const chart = line.ownerSVGElement;
     const hit = tapped ? plotTarget(x, y)?.closest("rect.hit") : undefined;
-    const thresholds = tapped ? Array.from(chart.querySelectorAll(thresholdSelector))
-      .filter(peer => peer.y1.baseVal.value === line.y1.baseVal.value) : [line];
+    const thresholds = tapped ? nearestThresholds(chart, x, y) : [line];
     showTooltip(line.closest(".panel"), x, y, hit?.ownerSVGElement === chart ? hit : undefined, thresholds);
+  }
+
+  // A sampled setting may disappear or have a different number of steps
+  // after a refresh. Its old position can now belong to another line.
+  function thresholdSelection(root, line) {
+    const index = Array.from(root.querySelectorAll(thresholdSelector)).indexOf(line);
+    return {index, caption: line.dataset.thresholdCaption};
+  }
+
+  function selectedThreshold(root, selection) {
+    const line = root.querySelectorAll(thresholdSelector)[selection.index];
+    return line?.dataset.thresholdCaption === selection.caption ? line : undefined;
   }
 
   function restore(target) {
@@ -462,7 +477,7 @@
     if (focusedThreshold && !focusedThreshold.line.isConnected) focusedThreshold = undefined;
     if (focusedThreshold && !focusedThreshold.dismissed) return showThreshold(focusedThreshold.line);
     if (touch) {
-      const line = touch.panel.querySelectorAll(thresholdSelector)[touch.index];
+      const line = selectedThreshold(touch.panel, touch);
       if (line) return showThreshold(line, touch.fraction);
       touch = undefined;
     }
@@ -624,7 +639,11 @@
   }
 
   function graphThresholds(owner) {
-    return JSON.parse(owner.querySelector(":scope > script.graph-thresholds")?.textContent ?? "[]");
+    const fixed = owner.querySelector(":scope > script.graph-thresholds");
+    if (fixed) return JSON.parse(fixed.textContent);
+    // Sampled charts carry only effective levels in the current fragment.
+    return Array.from(owner.querySelectorAll(".threshold-line[data-threshold-value]"),
+      line => ({value: Number(line.dataset.thresholdValue)}));
   }
 
   function installSnapshot(body) {
@@ -652,8 +671,7 @@
     const active = document.activeElement;
     if (!body.contains(active)) return;
     if (active.matches(thresholdSelector)) {
-      const index = Array.from(body.querySelectorAll(thresholdSelector)).indexOf(active);
-      panelFocus.set(body, {index, dismissed: focusedThreshold?.dismissed});
+      panelFocus.set(body, {...thresholdSelection(body, active), dismissed: focusedThreshold?.dismissed});
     } else if (active.matches(".dynamic-show-all")) panelFocus.set(body, showAllFocus);
     else if (active.matches(".legend-toggle")) panelFocus.set(body, legendFocus);
     else if (active.matches(".legend button")) {
@@ -667,7 +685,7 @@
     panelFocus.delete(body);
     if (document.activeElement !== document.body) return;
     if (member !== null && typeof member === "object") {
-      const line = body.querySelectorAll(thresholdSelector)[member.index];
+      const line = selectedThreshold(body, member);
       if (line) {
         focusedThreshold = {line, dismissed: member.dismissed};
         line.focus({preventScroll: true});
@@ -1403,8 +1421,8 @@
       touch = undefined;
       if (line) {
         const {left, width} = line.getBoundingClientRect();
-        const index = Array.from(chart.querySelectorAll(thresholdSelector)).indexOf(line);
-        touch = {panel: chart.closest(".panel"), index, fraction: (event.clientX - left) / width};
+        touch = {panel: chart.closest(".panel"), ...thresholdSelection(chart, line),
+          fraction: width ? (event.clientX - left) / width : 0};
       }
       if (focusedThreshold) focusedThreshold.dismissed = true;
       pointer = undefined;

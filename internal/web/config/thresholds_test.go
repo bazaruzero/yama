@@ -85,6 +85,30 @@ graphs:
 	}
 }
 
+func TestSampledThresholds(t *testing.T) {
+	path := writeConfig(t, "graphs.yaml", `
+graphs:
+  - name: Named
+    metric: xid_age
+    thresholds: &limits
+      - {metric: settings.freeze, label: ' Freeze ', line_style: solid, color_hex: '#FFA000'}
+      - {value: 0}
+  - name: Family
+    family: xid_age_by_database
+    thresholds: *limits
+`)
+	cfg, err := LoadGraphs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, graph := range cfg.Graphs {
+		got := graph.Thresholds
+		if len(got) != 2 || got[0].Metric != "settings.freeze" || got[0].Label != "Freeze" || got[0].LineStyle != "solid" || got[0].ColorHex != "#FFA000" {
+			t.Errorf("%s thresholds = %+v", graph.Name, got)
+		}
+	}
+}
+
 func TestLoadGraphThresholdErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name, fields, location, detail string
@@ -98,6 +122,13 @@ func TestLoadGraphThresholdErrors(t *testing.T) {
 		{"sequence entry", "thresholds: [[95]]", "thresholds entry 1", "must be a mapping"},
 		{"mapping tagged as string", "thresholds: [!!str {value: 80}]", "thresholds entry 1", "must be a mapping"},
 		{"missing value", "thresholds: [{label: Warning}]", "thresholds entry 1", "missing value"},
+		{"both sources", "thresholds: [{metric: freeze, value: 0}]", "thresholds entry 1", "both value and metric"},
+		{"blank metric", "thresholds: [{metric: '  '}]", "thresholds entry 1", "metric must be a nonempty string"},
+		{"numeric metric", "thresholds: [{metric: 1}]", "thresholds entry 1", "metric must be a nonempty string"},
+		{"null metric", "thresholds: [{metric: null}]", "thresholds entry 1", "metric must be a nonempty string"},
+		{"duplicate metric", "thresholds: [{metric: freeze, metric: freeze}]", "thresholds entry 1", `duplicate field "metric"`},
+		{"OS metric", "source: os\n    metric: cpu.total\n    thresholds: [{value: 30}, {metric: freeze}]", "thresholds entry 2", "PostgreSQL"},
+		{"table", "format: table\n    metric: role\n    thresholds: [{metric: freeze}]", "thresholds", "format table"},
 		{"null value", "thresholds: [{value: null}]", "thresholds entry 1", "value must be a finite number"},
 		{"quoted value", "thresholds: [{value: '80'}]", "thresholds entry 1", "value must be a finite number"},
 		{"boolean value", "thresholds: [{value: true}]", "thresholds entry 1", "value must be a finite number"},

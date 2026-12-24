@@ -68,6 +68,9 @@ type Options struct {
 	SumMembers bool
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold
+	// GaugeHistory contains complete ascending settings for this window,
+	// including their opening readings clipped to From when known.
+	GaugeHistory map[string][]agent.Point
 }
 
 // Series is one named metric series.

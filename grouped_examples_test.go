@@ -160,6 +160,7 @@ func TestGroupedTemplates(t *testing.T) {
 		t.Error("no panel for wait_events")
 	}
 	checkTransactionRateExample(t, metrics, graphs.Graphs)
+	checkXIDThresholdExample(t, metrics, graphs.Graphs)
 	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
 		job, ok := m.ForVersion(12)
 		return m.Name == "deadlocks" && ok && job.Type == config.MetricTypeCounter && job.Query == "SELECT sum(deadlocks) FROM pg_catalog.pg_stat_database"
@@ -171,6 +172,32 @@ func TestGroupedTemplates(t *testing.T) {
 			g.ColumnChart && g.Delta && !g.Rate && g.AggregateOnly && g.Unit == "events per interval"
 	}) {
 		t.Error("missing Deadlocks fallback with a stored aggregate warning")
+	}
+}
+
+func checkXIDThresholdExample(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
+	t.Helper()
+	const family, freeze, failsafe = "xid_age_by_database", "autovacuum_freeze_max_age", "effective_vacuum_failsafe_age"
+	if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+		return g.Family == family && g.FamilyLines && g.Unit == "XIDs" && len(g.Thresholds) == 3 &&
+			g.Thresholds[0].Metric == freeze && g.Thresholds[1].Metric == failsafe && g.Thresholds[2].Value == 2147483647
+	}) {
+		t.Error("missing XID age chart with two settings and a literal wraparound boundary")
+	}
+	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+		job, ok := m.ForVersion(12)
+		return ok && job.Type == config.MetricTypeGroup && job.Interval.Duration == time.Minute && len(job.Outputs) == 2 &&
+			job.Outputs[0].Name == family && job.Outputs[0].ValueType == dynamic.Gauge && !job.Outputs[0].ChangesOnly &&
+			job.Outputs[1].Name == freeze && job.Outputs[1].Type == config.MetricTypeGauge && job.Outputs[1].ChangesOnly
+	}) {
+		t.Error("missing grouped database ages and change-filtered freeze gauge")
+	}
+	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+		_, old := m.ForVersion(13)
+		job, ok := m.ForVersion(14)
+		return m.Name == failsafe && !old && ok && job.Type == config.MetricTypeGauge && job.ChangesOnly && job.Interval.Duration == time.Minute
+	}) {
+		t.Error("missing optional PostgreSQL 14+ failsafe gauge")
 	}
 }
 
@@ -454,6 +481,11 @@ func checkPanelSources(t *testing.T, metrics *config.MetricsConfig, panels []web
 	for _, panel := range panels {
 		if panel.OS {
 			continue
+		}
+		for _, threshold := range panel.Thresholds {
+			if name := threshold.Metric; name != "" && series[name] != config.MetricTypeGauge {
+				t.Errorf("%s requires a gauge for threshold %q", panel.Name, name)
+			}
 		}
 		for _, name := range panel.Metric {
 			kind := series[name]

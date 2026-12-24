@@ -535,6 +535,13 @@ If the counter read fails first, the reset read can be skipped. A failure
 in either history leaves the panel unavailable. A successful empty reset
 history supplies no reset evidence and opens no incident.
 
+For [sampled thresholds](graphs.md#sampled-thresholds), `operation=history`
+covers all pages of one configured gauge in a panel request. A missing
+reading in a verified empty history is a success. A failed page discards
+the entire reference. A wrong type gives `invalid_response`. The local
+page budget appears as `range_limit` at DEBUG and leaves incidents unchanged.
+The chart can still display the observations and other references.
+
 For [OS panels](graphs.md#os-panels), `os_history` reads a
 chart, `os_info` reads the table and `os_info_history` reads a drawer page.
 Operation failures are tracked per agent, graph and applicable metric

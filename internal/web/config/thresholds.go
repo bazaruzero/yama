@@ -11,12 +11,23 @@ import (
 // Threshold defines a horizontal reference line in the graph's Y-axis units.
 type Threshold struct {
 	Value     float64 `yaml:"value" json:"value"`
+	Metric    string  `yaml:"metric,omitempty" json:"metric,omitempty"`
 	Label     string  `yaml:"label" json:"label"`
 	ColorHex  string  `yaml:"color_hex" json:"color_hex"`
 	LineStyle string  `yaml:"line_style" json:"line_style"`
 }
 
-func graphThresholds(list *yaml.Node) ([]Threshold, error) {
+// HasSampledThresholds identifies charts that need setting history for each window.
+func (g Graph) HasSampledThresholds() bool {
+	for _, threshold := range g.Thresholds {
+		if threshold.Metric != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func graphThresholds(list *yaml.Node, os bool) ([]Threshold, error) {
 	if list.Kind == 0 {
 		return nil, nil
 	}
@@ -32,6 +43,9 @@ func graphThresholds(list *yaml.Node) ([]Threshold, error) {
 		threshold, err := graphThresholdEntry(entry)
 		if err != nil {
 			return nil, fmt.Errorf("thresholds entry %d: %w", i+1, err)
+		}
+		if os && threshold.Metric != "" {
+			return nil, fmt.Errorf("thresholds entry %d: metric requires a PostgreSQL chart", i+1)
 		}
 		thresholds = append(thresholds, threshold)
 	}
@@ -68,6 +82,12 @@ func graphThresholdEntry(entry *yaml.Node) (Threshold, error) {
 				value.Decode(&threshold.Value) != nil || math.IsNaN(threshold.Value) || math.IsInf(threshold.Value, 0) {
 				return Threshold{}, fmt.Errorf("value must be a finite number")
 			}
+		case "metric":
+			name, ok := graphString(value)
+			if !ok || strings.TrimSpace(name) == "" {
+				return Threshold{}, fmt.Errorf("metric must be a nonempty string")
+			}
+			threshold.Metric = name
 		case "label":
 			label, ok := graphString(value)
 			if !ok {
@@ -90,8 +110,11 @@ func graphThresholdEntry(entry *yaml.Node) (Threshold, error) {
 			return Threshold{}, unknownGraphField(key)
 		}
 	}
-	if !seen["value"] {
-		return Threshold{}, fmt.Errorf("missing value")
+	if seen["value"] && seen["metric"] {
+		return Threshold{}, fmt.Errorf("cannot use both value and metric")
+	}
+	if !seen["value"] && !seen["metric"] {
+		return Threshold{}, fmt.Errorf("missing value or metric")
 	}
 	return threshold, nil
 }

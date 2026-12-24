@@ -132,6 +132,11 @@ On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.
 
+With `yama-web` 0.23.0 or later, [compare database XID ages with recorded settings](docs/graphs.md#sampled-thresholds).
+Use `thresholds: [{metric: autovacuum_freeze_max_age}]` to draw the freeze
+limit as it changed. Each database keeps its own line and legend entry.
+The dashboard uses scalar history from agent 0.7.0 or later.
+
 With `yama-web` 0.22.0 or later, [track databases through renames](docs/graphs.md#database-identity-and-totals)
 using `identity_keys: true`. Set `sum_members: true` to total valid
 per-database changes. If one database resets, the tooltip marks the

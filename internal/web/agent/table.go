@@ -31,7 +31,7 @@ func (c *Client) SourceLatest(ctx context.Context, sourceID, name string, to tim
 	ctx, cancel := c.tableContext(ctx)
 	defer cancel()
 	q := url.Values{"to": {to.UTC().Format(time.RFC3339Nano)}}
-	body, err := c.readTable(ctx, sourceID, name, "latest", q)
+	body, err := c.readTable(ctx, sourceID, name, "latest", q, dynamic.MaxHistoryBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -50,27 +50,32 @@ func (c *Client) SourceLatest(ctx context.Context, sourceID, name string, to tim
 
 // SourceHistory verifies a single page before returning its original JSON.
 func (c *Client) SourceHistory(ctx context.Context, sourceID, name string, from, to time.Time, cursor string) (json.RawMessage, error) {
-	if !from.Before(to) {
-		return nil, errors.New("invalid history window")
-	}
 	ctx, cancel := c.tableContext(ctx)
 	defer cancel()
+	body, _, err := c.historyPage(ctx, sourceID, name, from, to, cursor, dynamic.MaxHistoryBytes)
+	return body, err
+}
+
+func (c *Client) historyPage(ctx context.Context, sourceID, name string, from, to time.Time, cursor string, limit int64) ([]byte, *scalarPage, error) {
+	if !from.Before(to) {
+		return nil, nil, errors.New("invalid history window")
+	}
 	q := url.Values{"from": {from.UTC().Format(time.RFC3339Nano)}, "to": {to.UTC().Format(time.RFC3339Nano)}}
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
-	body, err := c.readTable(ctx, sourceID, name, "history", q)
+	body, err := c.readTable(ctx, sourceID, name, "history", q, limit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	valid := validScalarPage(ctx, body, from, to, cursor, nil)
+	page := decodeScalarPage(ctx, body, from, to, cursor)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
-	if !valid {
-		return nil, errTableResponse
+	if page == nil {
+		return nil, nil, errTableResponse
 	}
-	return body, nil
+	return body, page, nil
 }
 
 // Include validation in the configured request timeout.
@@ -88,7 +93,7 @@ type tableTransportError struct{ err error }
 func (e tableTransportError) Error() string { return "agent scalar request failed" }
 func (e tableTransportError) Unwrap() error { return e.err }
 
-func (c *Client) readTable(ctx context.Context, sourceID, name, operation string, q url.Values) ([]byte, error) {
+func (c *Client) readTable(ctx context.Context, sourceID, name, operation string, q url.Values, limit int64) ([]byte, error) {
 	if !source.ValidID(sourceID) || name == "" || !utf8.ValidString(name) {
 		return nil, errors.New("invalid scalar request")
 	}
@@ -131,14 +136,14 @@ func (c *Client) readTable(ctx context.Context, sourceID, name, operation string
 	default:
 		return nil, HTTPStatusError(resp.StatusCode)
 	}
-	if resp.ContentLength > dynamic.MaxHistoryBytes {
+	if resp.ContentLength > limit {
 		return nil, errTableResponse
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, dynamic.MaxHistoryBytes+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, tableTransportError{err}
 	}
-	if len(body) > dynamic.MaxHistoryBytes {
+	if int64(len(body)) > limit {
 		return nil, errTableResponse
 	}
 	if resp.StatusCode == http.StatusNotFound {
@@ -201,7 +206,25 @@ func decodeScalar(body []byte) (*Scalar, error) {
 
 const scalarPageSize = 25
 
-func validScalarPage(ctx context.Context, body []byte, from, to time.Time, cursor string, valid func(*Scalar) bool) bool {
+type scalarPage struct {
+	start, end *Scalar
+	records    []Scalar
+	next       string
+}
+
+func (p *scalarPage) validReadings(valid func(*Scalar) bool) bool {
+	if p == nil || p.start != nil && !valid(p.start) || p.end != nil && !valid(p.end) {
+		return false
+	}
+	for i := range p.records {
+		if !valid(&p.records[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func decodeScalarPage(ctx context.Context, body []byte, from, to time.Time, cursor string) *scalarPage {
 	d := json.NewDecoder(bytes.NewReader(body))
 	var start, end *Scalar
 	var records []Scalar
@@ -232,26 +255,20 @@ func validScalarPage(ctx context.Context, body []byte, from, to time.Time, curso
 		}
 	})
 	if err != nil || !endOfJSON(d) || (start != nil && start.Timestamp.After(from)) || (end != nil && end.Timestamp.After(to)) {
-		return false
+		return nil
 	}
 	if next != "" && (len(records) != scalarPageSize || next == cursor) {
-		return false
-	}
-	if valid != nil {
-		if start != nil && !valid(start) || end != nil && !valid(end) {
-			return false
-		}
-		for i := range records {
-			if !valid(&records[i]) {
-				return false
-			}
-		}
+		return nil
 	}
 	if len(records) == 0 {
-		return (start == nil && end == nil) || (start != nil && end != nil && *start == *end)
+		if (start == nil) != (end == nil) || start != nil && *start != *end {
+			return nil
+		}
+	} else if end == nil || records[0].Timestamp.After(end.Timestamp) || cursor == "" && records[0] != *end {
+		// On the first page the latest write is also the closing state.
+		return nil
 	}
-	// On the first page the latest write is also the closing state.
-	return end != nil && !records[0].Timestamp.After(end.Timestamp) && (cursor != "" || records[0] == *end)
+	return &scalarPage{start: start, end: end, records: records, next: next}
 }
 
 func decodeScalarRecords(ctx context.Context, d *json.Decoder, from, to time.Time) ([]Scalar, error) {

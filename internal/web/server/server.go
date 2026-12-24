@@ -501,12 +501,20 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		}
 		return view
 	}
+	if g.HasSampledThresholds() {
+		window.GaugeHistory = make(map[string][]agent.Point)
+	}
 	if g.Family != "" {
 		return s.fetchDynamicPanel(ctx, cancel, view, view.filter, window, sourceID)
 	}
 
 	if s.self {
 		return s.fetchSelf(ctx, view, window, q, sourceID)
+	}
+	if window.GaugeHistory != nil {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, s.cfg.Agent.EffectiveTimeout())
+		defer stop()
 	}
 	visible := visibleSeries(q, g.Name, g.Metric)
 	series := make([]chart.Series, len(g.Metric))
@@ -548,6 +556,10 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 		}
 	}
 
+	if conflict := s.fetchThresholds(ctx, window, g, sourceID); conflict != nil {
+		cancel(conflict)
+		return view
+	}
 	return s.renderSeries(ctx, view, window, series, sourceID)
 }
 

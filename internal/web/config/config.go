@@ -444,7 +444,7 @@ func (d graphDefinition) graph() (Graph, error) {
 			graph.Ungrouped = true
 		}
 	}
-	thresholds, err := graphThresholds(&d.Thresholds)
+	thresholds, err := graphThresholds(&d.Thresholds, graph.OS)
 	if err != nil {
 		return Graph{}, err
 	}

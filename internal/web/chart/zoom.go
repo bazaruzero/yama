@@ -52,6 +52,10 @@ type zoomPoint struct {
 // successfully for opts. Reusable coverage includes all visible originals
 // across the inclusive bounds, within both panel drawing limits.
 func ZoomSnapshot(series []Series, opts Options, sourceID string) ([]byte, error) {
+	if opts.GaugeHistory != nil {
+		// The sample cache cannot prove the setting at a new left boundary.
+		return nil, nil
+	}
 	series = Clip(series, opts)
 	times, values := 0, 0
 	visitNamedFrames(series, func(_ time.Time, readings []plotReading[int]) bool {

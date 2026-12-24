@@ -329,7 +329,7 @@ func (c *Client) OSInfoHistory(ctx context.Context, sourceID, hostID, name strin
 	}
 	var page json.RawMessage
 	err := c.readOS(ctx, sourceID, hostID, "info/"+name+"/history", q, func(ctx context.Context, body []byte) error {
-		if !validScalarPage(ctx, body, from, to, cursor, func(p *Scalar) bool { return validOSField(name, p) }) {
+		if !decodeScalarPage(ctx, body, from, to, cursor).validReadings(func(p *Scalar) bool { return validOSField(name, p) }) {
 			return errOSResponse
 		}
 		page = body

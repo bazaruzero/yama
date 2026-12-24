@@ -20,14 +20,49 @@ type valueAxis struct {
 	full, captions []string
 	left           float64
 	y              func(float64) float64
+	thresholds     []thresholdSpan
+}
+
+type thresholdSpan struct {
+	config.Threshold
+	from, to time.Time
+	changes  bool
+}
+
+// Use the same effective values for scale, painting and inspection. A
+// successful empty read leaves no span. Repeated observations stay flat.
+func (opts Options) thresholdSpans() []thresholdSpan {
+	var spans []thresholdSpan
+	for _, threshold := range opts.Thresholds {
+		if threshold.Metric == "" {
+			spans = append(spans, thresholdSpan{Threshold: threshold, from: opts.From, to: opts.To})
+			continue
+		}
+		first := len(spans)
+		for _, point := range opts.GaugeHistory[threshold.Metric] {
+			if len(spans) > first {
+				last := &spans[len(spans)-1]
+				if last.Value == point.Value {
+					continue
+				}
+				last.to, last.changes = point.Timestamp, true
+			}
+			threshold.Value = point.Value
+			spans = append(spans, thresholdSpan{Threshold: threshold, from: point.Timestamp, to: opts.To})
+		}
+	}
+	return spans
 }
 
 func plotValueAxis(low, high float64, opts Options, fit, threeDecimals bool) valueAxis {
-	low, high = thresholdBounds(low, high, opts.Thresholds)
-	return makeValueAxis(low, high, opts, fit || len(opts.Thresholds) > 0, threeDecimals)
+	spans := opts.thresholdSpans()
+	low, high = thresholdBounds(low, high, spans)
+	axis := makeValueAxis(low, high, opts, fit || len(spans) > 0, threeDecimals)
+	axis.thresholds = spans
+	return axis
 }
 
-func thresholdBounds(low, high float64, thresholds []config.Threshold) (float64, float64) {
+func thresholdBounds(low, high float64, thresholds []thresholdSpan) (float64, float64) {
 	for _, threshold := range thresholds {
 		low = min(low, threshold.Value)
 		high = max(high, threshold.Value)
@@ -213,11 +248,12 @@ func writeTimeLabels(b *strings.Builder, x func(time.Time) float64, tickAt func(
 }
 
 func writeThresholds(b *strings.Builder, axis valueAxis, opts Options) {
-	if len(opts.Thresholds) == 0 {
+	if len(axis.thresholds) == 0 {
 		return
 	}
+	x, _ := timeScale(opts.From, opts.To, axis.left)
 	b.WriteString(`<g class="threshold-lines">`)
-	for _, threshold := range opts.Thresholds {
+	for i, threshold := range axis.thresholds {
 		caption := decimalValue(threshold.Value)
 		if opts.Rate {
 			caption += "/s"
@@ -227,12 +263,30 @@ func writeThresholds(b *strings.Builder, axis valueAxis, opts Options) {
 		}
 		caption = escapedIdentity(caption)
 		y := coord(axis.y(threshold.Value))
+		left, right := coord(x(threshold.from)), coord(x(threshold.to))
 		fmt.Fprintf(b, `<line class="threshold-line" x1="%s" x2="%s" y1="%s" y2="%s" stroke="%s" stroke-width="1.5" vector-effect="non-scaling-stroke" pointer-events="none" tabindex="0" role="img" aria-label="%s" data-threshold-caption="%s"`,
-			coord(axis.left), coord(plotRight), y, y, threshold.ColorHex, caption, caption)
+			left, right, y, y, threshold.ColorHex, caption, caption)
+		if opts.GaugeHistory != nil {
+			fmt.Fprintf(b, ` data-threshold-value="%g"`, threshold.Value)
+		}
+		if threshold.changes {
+			b.WriteString(` data-until-step=""`)
+		}
+		if left == right {
+			b.WriteString(` stroke-linecap="round"`)
+		}
 		if threshold.LineStyle == "dashed" {
 			b.WriteString(` stroke-dasharray="7 5"`)
 		}
 		b.WriteString(`/>`)
+		if threshold.changes {
+			nextY := coord(axis.y(axis.thresholds[i+1].Value))
+			fmt.Fprintf(b, `<line class="threshold-step" x1="%s" x2="%s" y1="%s" y2="%s" stroke="%s" stroke-width="1.5" vector-effect="non-scaling-stroke" pointer-events="none" aria-hidden="true"`, right, right, y, nextY, threshold.ColorHex)
+			if threshold.LineStyle == "dashed" {
+				b.WriteString(` stroke-dasharray="7 5"`)
+			}
+			b.WriteString(`/>`)
+		}
 	}
 	b.WriteString(`</g>`)
 }

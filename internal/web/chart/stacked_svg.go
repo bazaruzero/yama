@@ -21,11 +21,13 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 	if ctx.Err() != nil {
 		return ""
 	}
-	low, high := thresholdBounds(0, high, opts.Thresholds)
+	spans := opts.thresholdSpans()
+	low, high := thresholdBounds(0, high, spans)
 	if low == 0 && high == 0 {
 		high = 1 // Keep the nonnegative axis usable when the entire range is zero.
 	}
 	axis := makeValueAxis(low, high, opts, true, false)
+	axis.thresholds = spans
 	var b strings.Builder
 	x := writeFrameAxes(&b, axis, family, earliest, opts, frames[0].interval.present())
 	hitMode := stackAreaHits

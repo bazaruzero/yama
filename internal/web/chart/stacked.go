@@ -555,7 +555,7 @@ func stackedZoomSnapshot(ctx context.Context, family string, snapshots []dynamic
 	if family == "" || !utf8.ValidString(family) || opts.Panel == "" || !source.ValidID(sourceID) || !opts.From.Before(opts.To) {
 		return nil, errors.New("invalid stacked coverage identity or bounds")
 	}
-	if len(snapshots) > maxPlotTimes {
+	if opts.GaugeHistory != nil || len(snapshots) > maxPlotTimes {
 		return nil, nil
 	}
 	coverage := stackedCoverage{

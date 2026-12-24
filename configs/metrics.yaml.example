@@ -101,6 +101,41 @@ metrics:
   #         FROM pg_stat_database
   #         WHERE datname = current_database()
 
+  # Optional Database XID Age chart. Add the freeze gauge to your existing
+  # age group if available. Keep settings out of the database keys.
+  # - name: pg_database
+  #   type: group
+  #   interval: 1m
+  #   query_timeout: 3s
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         SELECT jsonb_object_agg(pg_catalog.quote_ident(d.datname), pg_catalog.age(d.datfrozenxid))
+  #                    AS xid_age_by_database,
+  #                pg_catalog.current_setting('autovacuum_freeze_max_age')::bigint
+  #                    AS autovacuum_freeze_max_age
+  #         FROM pg_catalog.pg_database AS d
+  #         WHERE d.datconnlimit <> -2
+  #   outputs:
+  #     - name: xid_age_by_database
+  #       type: dynamic
+  #       value_type: gauge
+  #     - name: autovacuum_freeze_max_age
+  #       type: gauge
+  #       changes_only: true
+
+  # PostgreSQL 14+ applies a minimum of 105% of the freeze limit.
+  # - name: effective_vacuum_failsafe_age
+  #   type: gauge
+  #   changes_only: true
+  #   interval: 1m
+  #   query_timeout: 3s
+  #   pg_version:
+  #     - min: 14
+  #       query: |
+  #         SELECT greatest(pg_catalog.current_setting('vacuum_failsafe_age')::bigint,
+  #                         pg_catalog.current_setting('autovacuum_freeze_max_age')::bigint * 105 / 100)
+
   # Optional fallback for Deadlocks if you only collect the stored total.
   # Skip this query when using the per-database group below.
   # - name: deadlocks

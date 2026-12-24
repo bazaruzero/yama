@@ -106,7 +106,7 @@ end, newest first, including repetitions. A reading at the start goes in
 **At start** and is excluded from the list. Scroll through up to 25
 readings per page. **Records 1–25** shows the positions on that page.
 Use **Older** to go back and **Newer** to return. The dashboard requests
-history only when you open the drawer or change pages.
+table history only when you open the drawer or change pages.
 
 The drawer keeps the exact period it opened with, even if the table's
 rolling range advances. Use **Close history**, press **Escape** or click
@@ -120,6 +120,23 @@ clears the old readings and closes the drawer.
 | This agent does not support metric history. | Upgrade `yama` to 0.7.0 or later. The table still works with 0.6.0. |
 | History exceeds the response limit. | Try a shorter period. The [32 MiB limit](api.md#page-through-metric-history) includes both endpoint values. |
 | History unavailable. | Check the [dashboard log](logging.md#diagnose-an-agent-request) and retry. A failed page request leaves the previous page visible. |
+
+## Read sampled thresholds
+
+On a [chart with a sampled setting](graphs.md#sampled-thresholds), hover
+over a horizontal span, tap it or focus it with the keyboard to read its
+value. A step marks the timestamp of a new reading. The last known gauge
+at or before the left edge applies until the next change. If retention or
+a new metric leaves no opening reading, the line starts at its first
+recorded value. A missing line can also mean an unavailable setting or a
+failed read. Zero is a measurement.
+
+For example, suppose the freeze limit was 200 million XIDs before noon
+and the first 400 million reading arrived at 12:30. A noon to 13:00 chart
+shows 200 million until 12:30 and 400 million from then on. Zooming to
+12:40–12:50 still shows 400 million with no new writes. Steps show the
+last recorded setting, even through a missed poll. A verified source
+change invalidates the whole view.
 
 ## Display limits and averaging
 
@@ -429,6 +446,8 @@ categories wait until you open them.
 Each chart reuses complete original readings from the verified source when
 available. A local redraw keeps the last successful fetch time. A chart
 with only interval summaries or incomplete coverage requests the exact period.
+Charts with sampled thresholds fetch the data and settings together for
+each selection, zoom and **Reset**, including in a separate tab.
 As you narrow the window, each chart shows original values and timestamps
 once it fits both [display limits](#display-limits-and-averaging). A covered
 period without readings shows a no-data message.
