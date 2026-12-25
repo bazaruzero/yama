@@ -216,8 +216,10 @@ type panelView struct {
 	AutoUnit                bool
 	SelfNote                string
 	Message                 string
-	FamilyStatus, StatusAt  string
-	FamilyOmissions         string
+	FamilyStatus            familyStatus
+	StatusAt                string
+	FamilyOmissions         *omissionPeak
+	emptyReason             string
 	ShowAllDynamicSeries    bool
 	filter                  dynamicFilter
 	selected                timeRange

@@ -409,10 +409,12 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		}
 		return chartState(view, cmp.Or(p.changeError, p.rateTypeMessage(), "Cannot plot mixed value types. Select a shorter range"), p.opts)
 	case !p.seen:
+		view.NoObservations = true
 		return chartState(view, "No data in the selected period", p.opts)
 	case len(p.categories) == 0 && p.opts.Rank != nil && p.observed > 0:
 		return chartState(view, "No matching series with valid readings", p.opts)
 	case len(p.categories) == 0:
+		view.NoObservations = true
 		return chartState(view, "No categories observed", p.opts)
 	}
 	frames, averaged, fits := p.plot.result()

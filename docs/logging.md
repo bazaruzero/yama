@@ -665,7 +665,10 @@ For [family status](graphs.md#family-status), `operation=latest` identifies
 the configured text metric. A verified absence is a successful read.
 An unknown code or wrong type gives `cause=invalid_response`. These failures
 follow the ordinary operation repeat and recovery rules. The chart keeps
-verified readings and reports **No confirmed status**. A source conflict
+verified readings and reports **No confirmed status** in the
+[title details](charts.md#open-chart-details). A stored **Poll failed**
+can accompany a successful latest read. Check the agent's logs for the
+collection failure. A source conflict
 invalidates the entire panel. Logs omit returned values and status text.
 
 For a SQL [metric table](charts.md#inspect-metric-history) or

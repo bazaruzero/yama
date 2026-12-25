@@ -194,10 +194,33 @@
 
   const localizedIntervals = new WeakSet();
 
-  function localizeCharts(root) {
+  function localizeReports(root) {
     for (const time of root.querySelectorAll(".family-status time")) {
-      time.textContent = readingTime(time.dateTime);
+      time.textContent = readingTime(time.dateTime).replace(/\.\d+ UTC/, " UTC");
     }
+  }
+
+  // Only an accepted body supplies a report. Keep the trigger, configured
+  // context and open popup when the selected data is replaced or discarded.
+  function updateChartReport(body, {report, loading} = {}) {
+    const panel = body.closest(".panel[data-family]");
+    const details = panel?.querySelector(".chart-diagnostics");
+    if (!details) return;
+    if (report) {
+      details.replaceChildren(report.content);
+      report.remove();
+      localizeReports(details);
+    } else {
+      details.textContent = loading ? "Awaiting data" : "Data unavailable";
+    }
+    const button = panel.querySelector(".panel-description-button");
+    const severity = report?.dataset.severity || (loading ? "Information" : "Warning");
+    button.dataset.severity = severity;
+    button.setAttribute("aria-label", severity + " for " + panel.dataset.panel);
+    button.closest(".panel-description").dispatchEvent(new Event("detailschange"));
+  }
+
+  function localizeCharts(root) {
     for (const chart of root.querySelectorAll("svg.chart, svg.empty-chart")) {
       for (const tick of chart.querySelectorAll(".label-x[data-time]")) {
         const date = localDate(tick.dataset.time);
@@ -576,6 +599,7 @@
     delete body.dataset.lastSuccess;
     clearReadings(body);
     if (body.closest("[data-table]")) tables.restore(body);
+    else updateChartReport(body, {loading: true});
   }
 
   // htmx keeps only the last queued event per target. Track it by target
@@ -1500,6 +1524,7 @@
       if (action) message.after(action);
       previous.replaceWith(...root.children);
     } else body.replaceChildren(root);
+    if (!table) updateChartReport(body, {loading});
     localizeCharts(body);
     chartLayout?.refresh(body);
   }
@@ -2031,6 +2056,7 @@
     for (const {target} of entries) refreshPlot(target);
     restore();
   });
+  localizeReports(document);
   for (const body of document.querySelectorAll(".panel-body")) {
     if (Number(body.closest(".panel")?.dataset.smoothingPx) > 0) areaResize?.observe(body);
     restorePanelView(body);
@@ -2082,14 +2108,27 @@
   document.addEventListener("htmx:beforeRequest", event => {
     const body = event.detail.target;
     if (suspended || !displayed(body)) event.preventDefault();
-    else if (body.matches(".panel-body") && !body.firstElementChild?.dataset.updatedAt) panelMessage(body, true);
+    else if (body.matches(".panel-body")) {
+      // An empty diagnosis belongs to the old selection. Real measurements
+      // stay inspectable while the new report is pending.
+      const staleReport = stalePanels.has(body) && body.closest(".panel").querySelector(".chart-diagnostics");
+      if (!body.firstElementChild?.dataset.updatedAt || (staleReport && body.querySelector(".state.nodata"))) {
+        panelMessage(body, true);
+      } else if (staleReport) updateChartReport(body, {loading: true});
+    }
   });
   document.addEventListener("htmx:afterRequest", event => {
     const body = event.detail.target;
+    if (suspended || abortingPanels.has(body) || !displayed(body) || drag?.body === body) return;
     const message = body.matches(".panel-body") && body.querySelector(".state.loading");
-    if (!suspended && message) {
+    if (message) {
       message.classList.replace("loading", "error");
       message.textContent = "Data unavailable";
+      updateChartReport(body);
+    } else if (stalePanels.has(body) && body.firstElementChild?.dataset.updatedAt) {
+      // A 204 or rejected source leaves the old readings without a new report.
+      // An accepted replacement already cleared stalePanels in recordSuccess.
+      updateChartReport(body);
     }
   });
   document.addEventListener("change", event => {
@@ -2153,7 +2192,10 @@
   }
   document.addEventListener("htmx:afterSwap", event => {
     const body = event.detail.target;
-    if (body.matches(".panel-body")) installSnapshot(body);
+    if (body.matches(".panel-body")) {
+      updateChartReport(body, {report: body.querySelector("template.chart-report")});
+      installSnapshot(body);
+    }
     restorePanelView(body);
   });
   window.addEventListener("resize", () => restore());

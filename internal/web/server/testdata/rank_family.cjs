@@ -3,6 +3,7 @@ const {test} = require('node:test');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const {showGraphs, dragChart} = require('./dashboard_fixture.cjs');
 const {first, launch, snapshot, times, view} = require('./dynamic_fixture.cjs');
+const {launch: launchWeb} = require('./web_fixture.cjs');
 
 test('ranked lines inspect one stable set and refetch every range on both views', async t => {
   const fixture = await launch(t, 'sizes', {graphsYAML: `graphs:
@@ -34,7 +35,8 @@ test('ranked lines inspect one stable set and refetch every range on both views'
   const color = key => row(key).evaluate(el => getComputedStyle(el).getPropertyValue('--series-color'));
   const winners = async expected => {
     assert.deepEqual(await page.locator('.legend-chip').evaluateAll(chips => chips.map(c => c.dataset.series)), expected);
-    assert.match(await page.locator('.family-rank').innerText(), /Top 2 by max/);
+    assert.equal(await page.locator('.panel-body .family-rank').count(), 0);
+    assert.equal(await page.locator('.panel-description-popup .family-rank').textContent(), 'Top 2 by max · Label contains “App<”');
     assert.equal(await page.locator('.dynamic-zoom-data, .legend-name img').count(), 0);
   };
   const verify = async (action, expected) => {
@@ -57,6 +59,9 @@ test('ranked lines inspect one stable set and refetch every range on both views'
     if (standalone) await page.goto(link);
     else await page.locator('.legend-toggle').click();
     await winners([a, b]);
+    await page.getByRole('button', {name: 'Information for Sizes'}).click();
+    assert.ok(await page.locator('.family-rank').isVisible());
+    await page.keyboard.press('Escape');
     const kept = await color(b);
     assert.equal(await row(a).locator('.legend-name').innerText(), label);
     await svg.locator('.hit[data-value="90"]').hover();
@@ -79,4 +84,29 @@ test('ranked lines inspect one stable set and refetch every range on both views'
     await verify(refresh, [c, a]);
   }
   assert.deepEqual(errors, []);
+});
+
+test('a blank description still offers static chart details offline on a narrow touch screen', async t => {
+  const label = '<b> & ' + 'x'.repeat(60);
+  const origin = await launchWeb(t, [
+    {name: 'Sizes', family: 'sizes', chart: 'line', rank: {limit: 2, by: 'mean', contains: label}, description: '  '},
+    {name: 'Totals', metric: 'total', rate: true, aggregate_only: true},
+  ], (req, res) => res.writeHead(503).end());
+  const browser = await chromium.launch({executablePath: process.env.CHROME_PATH, headless: true});
+  t.after(() => browser.close());
+  const page = await browser.newPage({viewport: {width: 320, height: 640}, hasTouch: true, isMobile: true});
+  page.setDefaultTimeout(5000);
+  for (const [name, text] of [['Sizes', 'Top 2 by mean · Label contains “' + label + '”'], ['Totals', 'Stored totals can hide membership changes and individual resets.']]) {
+    await page.goto(origin + '/agents/default/chart?panel=' + name + '&refresh=off');
+    const button = page.getByRole('button', {name: 'Information for ' + name});
+    const popup = page.locator('.panel-description-popup');
+    assert.equal(await button.count(), 1);
+    await button.tap();
+    assert.equal(await popup.innerText(), text);
+    assert.equal(await popup.locator('b').count(), 0);
+    const rect = await popup.boundingBox();
+    assert.ok(rect.x >= 0 && rect.x + rect.width <= 320);
+    await button.tap();
+    assert.ok(await popup.isHidden());
+  }
 });

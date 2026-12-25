@@ -10,6 +10,26 @@ Use [series visibility](#series-visibility) to investigate missing values,
 [zoom](#drag-to-zoom) for more detail and [refresh](#refresh-cadence)
 to check for newer readings.
 
+## Open chart details
+
+In `yama-web` 0.32.0+, hover over the symbol beside a chart title or
+focus it with **Tab**. Click, tap or press **Enter** or **Space** to keep
+the details open. Repeat the action, press **Escape** or tap outside to
+dismiss them. This works on the dashboard and in a standalone chart.
+
+| Symbol | What to check |
+| --- | --- |
+| Circled **i** | Read the description, ranking rule or limitations of a stored total. Normal readings, a successful empty result, disabled checksums, an excluded role and an unsupported PostgreSQL version are informational. |
+| Amber triangle | Check for positive omissions, limited privileges, a missing extension, an unavailable feature or an unconfirmed version, role, status or omission count. |
+| Red cross | The last reported poll failed. Check the report time and any omissions. The error takes priority, and both details remain available. |
+
+The button appears when a chart has details, even without a description.
+Opening it leaves the range, plot and legend in place and sends no request.
+While waiting for a new range, the button shows **i** and the details say
+**Awaiting data**. Pinned details update with the displayed readings.
+The description, ranking rule and aggregate caveat remain available even
+when the agent cannot supply data.
+
 ## Chart time ranges
 
 Choose **1m, 5m, 15m, 30m, 1h, 3h, 6h, 12h or 24h** for the dashboard. Each panel
@@ -63,18 +83,21 @@ inherit the dashboard range. The dashboard and standalone panels use a rolling
 
 ## Read family status
 
-On a [panel with a status metric](graphs.md#family-status), **Last reported**
-shows the most recent confirmed state through the selected end. Read its
-timestamp in your browser's timezone, including the UTC offset. It can
+On a [panel with a status metric](graphs.md#family-status), open the title
+details for the most recent confirmed state through the selected end.
+**Last reported** dates that report to the second in your browser's
+timezone, including the UTC offset. Hover over the time for the exact UTC
+timestamp, including any fractional seconds. It can
 predate the chart, particularly when the agent stores only changes.
-The timestamp stays fixed when you inspect another point. The notice
-describes that report alone.
+The timestamp stays fixed when you inspect another point.
 
 For example, a chart ending at 12:05 can show **Successful empty snapshot**
 from 12:00. A **Poll failed** marker at 12:06 appears only when you extend
 the end to 12:06 or later. Earlier readings remain visible. An absent
 database has no reading, while a measured zero remains inspectable.
-**Checksums disabled** explains a known empty result. **Partial coverage
+When the agent confirms **Checksums disabled** and the period has no
+measurements, the empty plot shows that reason. Earlier measurements and
+the option to restore hidden series remain available. **Partial coverage
 due to limited privileges** means the size query retained only the
 readable subset.
 
@@ -91,7 +114,7 @@ add the text metric to a [metric table](graphs.md#metric-tables).
 
 ## Read family omissions
 
-On a [bounded family chart](graphs.md#family-omissions), **Peak omissions
+In the title details of a [bounded family chart](graphs.md#family-omissions), **Peak omissions
 per snapshot** shows the largest number of eligible members the query
 excluded at any one observation in the selected range. For example, if
 the opening count is 1 and changes to 0 at 12:05, the peak is 1. Zoom
@@ -99,8 +122,8 @@ to a period starting at 12:05 and the peak is 0 if it stays there.
 Repeated polls with one omission still give a peak of 1.
 
 - **Opening count unknown** means the first available count came after
-  the range began. The peak covers only the recorded part. Even a
-  recorded zero leaves the opening period unverified.
+  the range began. **Peak recorded omissions per snapshot · 0** stays
+  informational on its own. The opening period remains unverified.
 - **Omissions unknown** means no usable count was available. Check the
   gauge name and [history logs](logging.md#diagnose-an-agent-request).
   Try a shorter range if the gauge exhausted its page budget.
@@ -116,7 +139,8 @@ Zoom, **Reset** and refresh read the count again in both views.
 
 ## Inspect a ranked family
 
-On a [ranked panel](graphs.md#rank-a-family), **Top 5 by max** means
+Open the title details on a [ranked panel](graphs.md#rank-a-family)
+to check the rule and any label filter. **Top 5 by max** means
 the legend lists up to five series in descending order of their peaks
 over the whole period. A peak can be higher than the displayed
 interval mean. Check [peak omissions](#read-family-omissions) to see
@@ -306,6 +330,11 @@ coverage. Missing or returning family keys can also make their sums
 partial. A bucket with no valid pair for a series has no reading for it.
 
 ### Read a member total
+
+For a stored counter total marked `aggregate_only`, the title details
+explain how increases in one member can hide another member's reset or
+departure. This limitation applies to every period. The circled **i**
+alone gives no evidence of a reset or membership change.
 
 On a [member total](graphs.md#database-identity-and-totals), inspect
 **Total** to see what the continuing counters recorded. Suppose A rises

@@ -51,7 +51,7 @@ func TestRankAcrossSplitsBeforeThresholds(t *testing.T) {
 			}
 			body := getBound(t, url)
 			if strings.Count(body, `class="legend-chip"`) != 1 || !strings.Contains(body, ">X&amp;&lt;two<") ||
-				!strings.Contains(body, "Top 1 by mean") || strings.Contains(body, "zoom-data") {
+				strings.Contains(body, "Top 1 by mean · Label contains “X&amp;&lt;”") != strings.HasPrefix(path, "/chart?") || strings.Contains(body, "zoom-data") {
 				t.Errorf("%s hidden=%t missing single ranked winner with latest escaped label and rule", path, hidden)
 			}
 			if hidden {

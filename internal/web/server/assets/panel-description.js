@@ -70,12 +70,12 @@
       popup.removeAttribute("popover");
       button.removeAttribute("popovertarget");
       button.setAttribute("aria-expanded", "false");
-      wrapper.addEventListener("detailschange", () => {
-        if (active !== description) return;
-        if (wrapper.hidden) close();
-        else position();
-      });
     }
+    wrapper.addEventListener("detailschange", () => {
+      if (active !== description) return;
+      if (wrapper.hidden) close();
+      else position();
+    });
     let hovering = false;
     wrapper.addEventListener("pointerenter", event => {
       if (event.pointerType === "touch") return;

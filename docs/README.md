@@ -37,7 +37,7 @@ PostgreSQL sample and check it with curl.
   [configure a records panel](graphs.md#records-panels) and
   [inspect completed work](charts.md#inspect-operation-snapshots).
 - [Record family availability](metrics.md#family-availability) — distinguish disabled checksums,
-  partial size coverage and failed polls with [dated chart notices](charts.md#read-family-status).
+  partial size coverage and failed polls with [dated chart details](charts.md#read-family-status).
 - [Use the HTTP API](api.md) — [read a time range](api.md#read-a-series),
   [read a value as of a cutoff](api.md#read-the-latest-value),
   [inspect text history](api.md#read-text-history),
@@ -63,7 +63,8 @@ PostgreSQL sample and check it with curl.
   [set thresholds](graphs.md#thresholds), [plot counter rates](graphs.md#counter-rates),
   [derive percentages and signed changes](graphs.md#derived-values)
   and [rank tables over a period](graphs.md#rank-a-family).
-- [Explore charts](charts.md) — [change the time range](charts.md#chart-time-ranges),
+- [Explore charts](charts.md) — [read title details](charts.md#open-chart-details),
+  [change the time range](charts.md#chart-time-ranges),
   [show hidden series](charts.md#series-visibility) and [check refresh timing](charts.md#refresh-cadence).
 - [Inspect metric history](charts.md#inspect-metric-history) — check the role at
   each end of an incident and look for changes in between.
@@ -78,7 +79,7 @@ Restart the listed process after editing its files.
 | [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, optional Linux metrics, collection, logging, storage and API | `yama` |
 | [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges, roles, databases and extensions | `yama` 0.18.0+, 0.26.0+ for bounded families, 0.28.0+ for records, 0.29.0+ for database selection, 0.30.0+ for extensions |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
-| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts, 0.30.0+ for the missing extension label |
+| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts, 0.30.0+ for the missing extension label, 0.32.0+ for chart details beside the title |
 
 ## Contribute
 

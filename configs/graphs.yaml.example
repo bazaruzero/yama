@@ -11,7 +11,9 @@
 # In yama-web 0.9.0+, dragging across a chart selects one period for all
 # charts and tables. Closed groups load that period when opened.
 # In 0.11.1+, start inside the plot and release past an edge to zoom to it.
-# Read the optional description from the info button beside the panel title.
+# In yama-web 0.32.0+, open the symbol beside a chart title for its description,
+# ranking rule, aggregate limitations, dated status and omission peak when set.
+# An amber triangle flags a warning. A red cross marks a failed poll.
 # Enable the matching optional metrics in metrics.yaml first.
 # metric accepts a string or a nonempty ordered list of distinct series names.
 # For format: records, supply one PostgreSQL output name as a string.
@@ -417,6 +419,8 @@ graphs:
 
   # Optional family status. Enable pg_stat_database
   # and pg_database_size respectively. The dated status may predate the range.
+  # A first recorded zero after the start leaves the opening count unknown.
+  # Confirmed disabled checksums also appear in a plot with no measurements.
   # - name: "Checksum Failures"
   #   category: "Databases & Workload"
   #   family: checksum_failures

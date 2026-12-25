@@ -556,3 +556,11 @@ The documentation SHALL include runnable check commands, minimum versions, expec
 #### Scenario: Deploy a revised graph
 - **WHEN** an operator needs to verify new metric definitions and their graphs
 - **THEN** the guide distinguishes offline declaration checks from testing real SQL with a least-privilege account on a disposable database
+
+### Requirement: Chart diagnostic guidance
+
+Operator guides SHALL explain how to open title details, interpret warning and error states, distinguish recorded zero from incomplete evidence and read the aggregate caveat. Cover disabled checksums, dates, version requirements and rollback.
+
+#### Scenario: Investigate a panel
+- **WHEN** a DBA sees an attention symbol beside a title
+- **THEN** the guide explains how to inspect its cause, report time and selected range without changing configuration

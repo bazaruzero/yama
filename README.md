@@ -144,6 +144,12 @@ Select the colored `select_1` key below the plot to see its
 Select the **Refresh** arrows to load the latest readings. They stay
 highlighted until the [manual refresh](docs/charts.md#refresh-cadence) finishes.
 
+With `yama-web` 0.32.0+, open [chart details](docs/charts.md#open-chart-details)
+beside the title on the dashboard or in a standalone tab. The circled
+**i** shows context such as the ranking rule. An amber triangle flags
+incomplete or unavailable data. A red cross marks a failed poll. Open
+the same button to check the report time and any omissions.
+
 On Linux, [enable CPU sampling](docs/os-metrics.md#enable-one-group) to
 try **OS → CPU Utilization** and **Load Average**. The other
 OS panels explain which data is unavailable until you enable more groups.

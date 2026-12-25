@@ -252,6 +252,13 @@ Tables span the full width. Read **Value** beside each metric and check
 Select a metric name or its history icon to
 [inspect stored readings](charts.md#inspect-metric-history).
 
+For chart descriptions, ranking rules, status and omissions, open the
+[symbol beside the chart title](charts.md#open-chart-details). An amber
+triangle marks a warning and a red cross marks a reported poll failure.
+To use these controls, install `yama-web` 0.32.0 or later, restart it and
+reload the page. Keep the existing agent and configuration. To revert
+the display, restart with the previous `yama-web` binary and reload.
+
 Click or tap a category, or focus it and press **Enter** or **Space**.
 **Show All** opens the remaining groups. Once all are open, **Hide All**
 closes them. Ungrouped panels stay visible. With no categories, the

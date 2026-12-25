@@ -68,7 +68,7 @@ use a fixed set of names, units and chart types.
 | `format` | `chart` (default), `table` or [`records`](#records-panels) (0.28.0+) |
 | `source` | Omit for PostgreSQL. Use `os` for the Linux agent host (0.16.0+). |
 | `category` | Optional category name or Boolean `false` for an [ungrouped panel](#panel-placement). Omit for `Default`. |
-| `description` | Optional help text. Hover over or activate the circled **i** beside the title to read it. Tables also show the **As of** cutoff there, even without a description. |
+| `description` | Optional help text. Hover over or activate the [symbol beside the chart title](charts.md#open-chart-details) to read it. Tables also show the **As of** cutoff there, even without a description. |
 | `metric` | One exact series name or a nonempty ordered list of distinct series. Records panels take one name only. |
 | `family` | One dynamic metric name in place of `metric` on a chart |
 | `rank` | Optional [selection by maximum or mean](#rank-a-family) on a PostgreSQL family chart in 0.27.0+ |
@@ -84,7 +84,7 @@ use a fixed set of names, units and chart types.
 | `change` | [Signed gauge difference](#signed-gauge-changes) with required lookback and optional tolerance and time basis (0.24.0+) |
 | `convert` | [Display bytes](#byte-units-and-precision) in decimal MB or GB, including rates (0.24.0+) |
 | `precision` | Display 0 through 6 decimal places on a [derived line](#derived-values). Use a YAML integer (0.24.0+). |
-| `aggregate_only` | Boolean, default `false`. Warn that named PostgreSQL counter totals may hide individual resets and membership changes. Requires `rate` or `delta` (0.22.0+). |
+| `aggregate_only` | Boolean, default `false`. Explain that named PostgreSQL counter totals may hide individual resets and membership changes. Requires `rate` or `delta` (0.22.0+). |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
 | `thresholds` | Optional [fixed levels](#thresholds) or [sampled settings](#sampled-thresholds) in Y-axis units |
@@ -529,7 +529,7 @@ A rise from 7 to 8 in five seconds gives **one event**. The chart uses
 the observed increase regardless of polling cadence. A decrease starts a
 new baseline. A database reset or a change in membership can be hidden by
 increases elsewhere in the aggregate. In that case the count may be wrong.
-On 0.22.0+, add `aggregate_only: true` to show this warning, or
+On 0.22.0+, add `aggregate_only: true` to explain this limitation, or
 [use per-database counters](#database-identity-and-totals) for new history.
 
 Use this graph-level Boolean with lines, columns or stacked areas.
@@ -718,7 +718,9 @@ No valid changes means a gap. For total transactions per second, apply
 the same option to a separate family chart with `rate: true` in place
 of `delta: true`. Stored named totals alone cannot recover these
 contributions. Use `aggregate_only: true` on their rate or delta charts
-to display a warning without changing the calculation.
+to explain this limitation without changing the calculation. In
+`yama-web` 0.32.0+, the explanation appears under the circled **i**
+beside the title. This setting alone raises no warning.
 
 **Migration and rollback.** Back up both configurations. Update the
 counter and reset key expressions together. Keep existing named totals
@@ -965,6 +967,8 @@ graphs:
 ```
 
 This selects up to five tables by their highest estimated live row count.
+In `yama-web` 0.32.0+, the [title details](charts.md#open-chart-details)
+show the rule and any label filter. The legend shows the ranked order.
 Try `rank: {limit: 5, by: mean, contains: "public."}` for the five largest
 sample means among labels containing `public.` anywhere.
 
@@ -1024,7 +1028,7 @@ offline. The dashboard verifies the gauge type and source when you open
 the panel. Set the field on each affected graph, including combined
 percentages and `sum_members` charts.
 
-The [notice](charts.md#read-family-omissions) uses the opening value
+The [omission peak](charts.md#read-family-omissions) uses the opening value
 and all recorded changes through the inclusive end of the visible range.
 The count stays outside the plots, legend, rankings and totals. The
 dashboard reads [stored history](api.md#page-through-metric-history)
@@ -1033,7 +1037,7 @@ under the panel timeout and family request slot. The gauge shares the
 with up to 32 pages per gauge. Each page holds at most 25 changes and
 must fit in 64 KiB. A source change invalidates the panel. A failed
 optional read leaves verified measurements visible. Remove the binding
-before downgrading, then [restore the SQL and outputs](metrics.md#bound-large-families).
+before downgrading below 0.26.0, then [restore the SQL and outputs](metrics.md#bound-large-families).
 
 ### Family status
 
@@ -1074,10 +1078,11 @@ Check that the agent publishes the corresponding text history.
 Opening the panel adds one [latest read](api.md#read-the-latest-value)
 through the inclusive end on the same source. This uses the family
 request slot and remaining timeout. It adds no PostgreSQL query.
-The [dated notice](charts.md#read-family-status) stays separate from
-series, legends and calculations. Narrowing the period or choosing
-**Reset** reloads both inputs. Remove the field and restart `yama-web`
-before downgrading.
+In `yama-web` 0.32.0+, open the symbol beside the title to see the
+[dated report](charts.md#read-family-status) and any omission count.
+These details appear even if you omit `description`. Narrowing the
+period or choosing **Reset** reloads the bound inputs. Remove
+`status_metric` and restart `yama-web` before downgrading below 0.25.0.
 
 ### Inherit group colors
 

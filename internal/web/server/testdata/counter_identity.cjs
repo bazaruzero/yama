@@ -138,16 +138,23 @@ test('a non-finite total remains unavailable after a local visibility edit', asy
 
 test('stored totals explain hidden membership changes and resets across local zoom', async t => {
   const {page} = await open(t, 'metric: total, rate: true, aggregate_only: true');
-  const notice = page.locator('.aggregate-notice');
+  const notice = page.locator('.panel-description-popup .aggregate-notice');
+  const details = page.getByRole('button', {name: 'Information for Events'});
+  assert.equal(await details.count(), 1);
+  assert.ok(await notice.isHidden());
+  await details.hover();
   assert.match(await notice.innerText(), /membership changes and individual resets/i);
+  await page.keyboard.press('Escape');
   await dragChart(page, page.locator('svg.chart'), 0.16, 0.65);
+  await details.click();
   assert.equal(await notice.isVisible(), true);
   await page.goto(await page.locator('.chart-open').evaluate(link => link.href));
+  await details.focus();
   assert.equal(await notice.isVisible(), true);
 });
 
 test('plain family charts keep raw keys by default', async t => {
   const {page} = await open(t, 'family: events, rate: true');
-  assert.equal(await page.locator('.aggregate-notice').count(), 0);
+  assert.equal(await page.locator('.panel-description-button, .aggregate-notice').count(), 0);
   assert.ok((await page.locator('.legend-name').allTextContents()).includes('v1:1:a:old'));
 });

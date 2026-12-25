@@ -44,7 +44,7 @@ Tooltip and legend values SHALL display large numbers in full decimal notation. 
 ### Requirement: Dashboard page from graphs config
 The system SHALL serve an HTML dashboard for each configured agent at `/agents/{id}/` on the configured listen address, with one titled panel per configured graph in the ungrouped grid or its category, in file order within each grid. A table SHALL display one ordered scalar snapshot with optional on-demand history. In chart format a named metric graph SHALL render one line per referenced series by default and one stack in configuration order for an explicit area. With columns selected, a named multi group SHALL render stacked columns, and other named series SHALL render side-by-side columns on a common zero baseline. Chart series SHALL share a common absolute Y axis. A chart panel SHALL use the configured series order, identify each named series in its legend with its available current value and per-series range statistics regardless of the number of visible series, and render only one panel for any size of series list. A dynamic family graph SHALL render stacked areas by default and stacked columns when selected. The configured display SHALL apply to first display, focused chart tab, refreshed panels, and browser-local redraws.
 
-Each panel with a nonblank configured `description` SHALL show a circled **i** button immediately after the title on the dashboard and in the standalone chart view. The description SHALL start hidden. For charts, omitted, empty and whitespace-only descriptions SHALL leave the header without a button. Tables SHALL use the same button and interactions for snapshot details, including when the description is blank. The popover SHALL show the configured text and its line breaks as plain text, retain the plot position, and keep the text readable in narrow views.
+Each panel with a nonblank configured `description` SHALL show an information button immediately after the title on the dashboard and in the standalone chart view. The description SHALL start hidden. Charts SHALL use this same button for configured diagnostics, aggregate limitations or ranking details, including with a blank description. Only charts without any of these details and with an omitted, empty or whitespace-only description SHALL leave the header without this button. Tables SHALL use the same button and interactions for snapshot details, including when the description is blank. The popover SHALL show the configured text and its line breaks as plain text, retain the plot position, and keep the text readable in narrow views.
 
 Hover or keyboard focus SHALL preview the description. A user SHALL be able to move the pointer onto the preview without dismissing it. Click, tap, or keyboard activation SHALL keep the description open. Repeated activation, Escape, or an outside click or tap SHALL dismiss it until a fresh interaction. Escape SHALL preserve focus on the trigger or return it there from the description. Opening another graph's description SHALL close the previous one. The button SHALL have an accessible name identifying the graph and expose its expanded state and association with the description.
 
@@ -70,7 +70,7 @@ The dashboard SHALL use a graphite header with a compact YAMA mark, neutral cont
 - **AND** a repeat activation, Escape, or an outside tap or click dismisses it without reopening from the same pointer or focus position
 
 #### Scenario: Descriptions belong to individual panels
-- **WHEN** two charts provide different descriptions and a third chart omits the field or supplies it blank
+- **WHEN** two charts provide different descriptions and a third chart without other details omits the field or supplies it blank
 - **THEN** opening either description displays only that graph's text and the third graph has no button or reserved description row
 
 #### Scenario: Description in a narrow standalone view
@@ -2084,7 +2084,7 @@ With `identity_keys` enabled the dashboard SHALL interpret `v1:id:generation:lab
 
 ### Requirement: Compatible member totals
 
-A `sum_members` graph SHALL sum only valid changes or rates for the same adjacent snapshot times before display reduction. It SHALL expose partial coverage when members enter, leave or lose continuity. An interval without valid pairs SHALL leave a gap. A measured zero SHALL remain inspectable. Inspection SHALL preserve partial coverage through dense reduction and range changes. Covered local zoom, fresh requests, refresh, Reset and standalone views SHALL agree for the same selection. Graphs marked `aggregate_only` SHALL warn that membership and individual resets may be hidden.
+A `sum_members` graph SHALL sum only valid changes or rates for the same adjacent snapshot times before display reduction. It SHALL expose partial coverage when members enter, leave or lose continuity. An interval without valid pairs SHALL leave a gap. A measured zero SHALL remain inspectable. Inspection SHALL preserve partial coverage through dense reduction and range changes. Covered local zoom, fresh requests, refresh, Reset and standalone views SHALL agree for the same selection. Graphs marked `aggregate_only` SHALL explain in title details that stored totals can hide membership changes and individual resets. This static caveat SHALL NOT imply a detected incident.
 
 #### Scenario: Reset with a valid peer
 - **WHEN** a reported reset affects A while B contributes two events
@@ -2156,7 +2156,7 @@ The dashboard SHALL calculate over original samples before reduction and present
 
 ### Requirement: Timestamped family availability
 
-A bound family panel SHALL read verified status through the selected cutoff under bounded admission and deadlines. It SHALL display the last confirmed reason and timestamp on dashboard and standalone including empty ranges. Successful empty, zero, absent member, partial privileges, disabled checksums, unsupported version, excluded role, missing required PostgreSQL extension and failed poll SHALL be distinguishable when known. Never infer a cause from missing history or show arbitrary status text. Failed optional reads SHALL preserve verified observations. A source conflict SHALL invalidate the view. Zoom, Reset and refresh SHALL use the correct cutoff.
+A bound family panel SHALL read verified status through the selected cutoff under bounded admission and deadlines. It SHALL provide the last confirmed reason and timestamp in title details on dashboard and standalone including empty ranges. Present the date and time to seconds with the browser UTC offset. The timestamp dates the report. When disabled checksums are confirmed and there are no measurements, show that reason in the empty plot. Retain valid historical readings and filter recovery. Successful empty, zero, absent member, partial privileges, disabled checksums, unsupported version, excluded role, missing required PostgreSQL extension and failed poll SHALL be distinguishable when known. Never infer a cause from missing history or show arbitrary status text. Failed optional reads SHALL preserve verified observations. A source conflict SHALL invalidate the view. Zoom, Reset and refresh SHALL use the correct cutoff.
 
 #### Scenario: Partial size reporting
 - **WHEN** a successful size result contains a readable subset and partial_privileges
@@ -2172,7 +2172,7 @@ A bound family panel SHALL read verified status through the selected cutoff unde
 
 ### Requirement: Selected range omission notice
 
-A graph bound to an omission gauge SHALL report the maximum confirmed number excluded per snapshot over its visible range, including the opening state. Distinguish known zero, missing opening evidence, absent or invalid evidence and access limitations. Share the sampled gauge and panel budgets. Keep the count out of plots, ranks and sums. A source conflict SHALL invalidate the panel. A failed optional read SHALL leave measurements visible with unknown coverage. Use the same verified range semantics on both views, zoom, Reset and refresh.
+A graph bound to an omission gauge SHALL report in title details the maximum confirmed number excluded per snapshot over its visible range, including the opening state. A positive peak SHALL raise at least a warning. A recorded zero with missing opening evidence SHALL remain informational and identify the incomplete interval in details. Distinguish known zero, missing opening evidence, absent or invalid evidence and access limitations. Share the sampled gauge and panel budgets. Keep the count out of plots, ranks and sums. A source conflict SHALL invalidate the panel. A failed optional read SHALL leave measurements visible with unknown coverage. Use the same verified range semantics on both views, zoom, Reset and refresh.
 
 #### Scenario: Later recovery
 - **WHEN** an opening omission of one changes to zero inside the range
@@ -2185,7 +2185,7 @@ A graph bound to an omission gauge SHALL report the maximum confirmed number exc
 
 ### Requirement: One ranked set over the verified window
 
-A ranked family graph SHALL select up to its limit, ordered by descending maximum or arithmetic mean over each identity's valid calculated readings in the inclusive range, with ties broken by ascending canonical UTF-8 key. Match any contains literal case-sensitively on the latest nonempty raw label or key fallback. Use the original calculated series before reduction, smoothing, rounding or stacking. Zeros SHALL count. Unknown values, missing pairs and thresholds SHALL NOT count. Expose the ranking rule and order. Preserve source, color, gaps, per-member history and original plot ordering. Visibility and inspection SHALL NOT promote replacements.
+A ranked family graph SHALL select up to its limit, ordered by descending maximum or arithmetic mean over each identity's valid calculated readings in the inclusive range, with ties broken by ascending canonical UTF-8 key. Match any contains literal case-sensitively on the latest nonempty raw label or key fallback. Use the original calculated series before reduction, smoothing, rounding or stacking. Zeros SHALL count. Unknown values, missing pairs and thresholds SHALL NOT count. Expose the ranking rule in title details and the ranked order in the legend. Preserve source, color, gaps, per-member history and original plot ordering. Visibility and inspection SHALL NOT promote replacements.
 
 #### Scenario: New contender
 - **WHEN** a different identity wins in a narrower range
@@ -2224,3 +2224,31 @@ The dashboard and standalone panel SHALL use the latest verified complete snapsh
 #### Scenario: Unusable response
 - **WHEN** the source supplies malformed records or switches while loading history
 - **THEN** no partial or cross-source records are shown
+
+### Requirement: Compact chart diagnostics
+
+Dashboard and standalone charts SHALL keep descriptions, availability, omission counts, aggregate limitations and ranking rules in one accessible title popover. These details SHALL occupy no rows between header, plot and legend. Use the description interactions even without a configured description. Distinguish neutral information, warnings and failed polls by shape and accessible name as well as color, without moving the plot or legend. A failed poll SHALL take precedence over warnings and all applicable details SHALL remain readable.
+
+Warn on positive omissions, insufficient or partial privileges, missing extensions, unavailable measurements and unknown or unreadable status or coverage. Keep normal measurements, successful empty results, disabled checksums, excluded roles and unsupported versions informational. Never raise an incident solely for a missing opening count with a recorded zero. Keep pinned details current for the accepted range and source on refresh, zoom, Reset and navigation. Discard obsolete observations with the panel data. Preserve static context and the existing network and logging behavior.
+
+#### Scenario: Healthy dashboard
+- **WHEN** a family reports available measurements and a first known zero after the range began
+- **THEN** its neutral title control exposes the dated state, zero and unknown opening count without a status row or warning
+
+#### Scenario: Waiting for a new selection
+- **WHEN** a panel is waiting for its first result or a newly selected range
+- **THEN** the title stays neutral until a result or failure establishes a reason for attention
+- **AND** the new range does not carry a report from the previous selection
+
+#### Scenario: Concurrent failure and omission
+- **WHEN** a failed poll follows valid measurements in a range with seven omitted objects
+- **THEN** the header signals an error and the same control exposes both the report and the peak
+- **AND** the verified measurements remain visible
+
+#### Scenario: Recovery and change of range
+- **WHEN** open details are refreshed with a healthy state and a verified zero peak
+- **THEN** the button returns to neutral and the popup reflects the new evidence without a stale warning
+
+#### Scenario: Missing configuration text
+- **WHEN** a chart has an aggregate caveat or ranking rule and no description
+- **THEN** its details are accessible by pointer, touch and keyboard even when the agent is unavailable

@@ -141,6 +141,8 @@ type View struct {
 	Chart   string
 	Legend  string
 	Message string
+	// NoObservations distinguishes empty family history from a filtered or invalid plot.
+	NoObservations bool
 }
 
 const plotSeriesLimitMessage = "Too many visible series. Select fewer series"

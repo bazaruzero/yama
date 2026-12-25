@@ -107,7 +107,10 @@ for (const {graph, unit, full, zoom, current, inputs} of [
     assert.equal(await page.locator('.zoom-data, .dynamic-zoom-data').count(), 0);
     if (graph.rate) {
       assert.equal(await page.locator('.threshold-line').getAttribute('aria-label'), 'Slow · 1.000 MB/s');
-      assert.equal(await page.locator('.aggregate-notice').isVisible(), true);
+      assert.equal(await page.locator('.aggregate-notice').isVisible(), false);
+      await page.getByRole('button', {name: 'Information for Throughput'}).focus();
+      assert.ok(await page.locator('.panel-description-popup .aggregate-notice').isVisible());
+      await page.keyboard.press('Escape');
     }
     const before = reads.length;
     await redraw(page, () => dragChart(page, chart, 0.16, 0.64));

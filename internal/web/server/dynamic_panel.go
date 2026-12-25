@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"html/template"
 	"net/url"
 	"strings"
@@ -156,33 +155,69 @@ func (s *Server) fetchDynamicPanel(ctx context.Context, cancelSource context.Can
 	return s.renderDynamic(ctx, view, plot, rendered, snapshot, zoomErr)
 }
 
-var statusLabels = map[string]string{
-	dynamic.StatusOK:                     "Measurements available",
-	dynamic.StatusPartialPrivileges:      "Partial coverage due to limited privileges",
-	dynamic.StatusChecksumsDisabled:      "Checksums disabled",
-	dynamic.StatusInsufficientPrivileges: "Insufficient privileges",
-	dynamic.StatusEmpty:                  "Successful empty snapshot",
-	dynamic.StatusUnavailable:            "Feature unavailable",
-	dynamic.StatusUnsupportedVersion:     "Unsupported PostgreSQL version",
-	dynamic.StatusUnknownVersion:         "PostgreSQL version unknown",
-	dynamic.StatusExcludedRole:           "Server role excluded",
-	dynamic.StatusUnknownRole:            "Server role unknown",
-	dynamic.StatusMissingExtension:       "Required PostgreSQL extension missing",
-	dynamic.StatusPollFailed:             "Poll failed",
+type chartSeverity string
+
+const (
+	chartInfo    chartSeverity = "Information"
+	chartWarning chartSeverity = "Warning"
+	chartError   chartSeverity = "Error"
+)
+
+type familyStatus struct {
+	Label    string
+	Severity chartSeverity
+}
+
+type omissionPeak struct {
+	Count          uint64
+	OpeningUnknown bool
+}
+
+var statusLabels = map[string]familyStatus{
+	dynamic.StatusOK:                     {"Measurements available", chartInfo},
+	dynamic.StatusPartialPrivileges:      {"Partial coverage due to limited privileges", chartWarning},
+	dynamic.StatusChecksumsDisabled:      {"Checksums disabled", chartInfo},
+	dynamic.StatusInsufficientPrivileges: {"Insufficient privileges", chartWarning},
+	dynamic.StatusEmpty:                  {"Successful empty snapshot", chartInfo},
+	dynamic.StatusUnavailable:            {"Feature unavailable", chartWarning},
+	dynamic.StatusUnsupportedVersion:     {"Unsupported PostgreSQL version", chartInfo},
+	dynamic.StatusUnknownVersion:         {"PostgreSQL version unknown", chartWarning},
+	dynamic.StatusExcludedRole:           {"Server role excluded", chartInfo},
+	dynamic.StatusUnknownRole:            {"Server role unknown", chartWarning},
+	dynamic.StatusMissingExtension:       {"Required PostgreSQL extension missing", chartWarning},
+	dynamic.StatusPollFailed:             {"Poll failed", chartError},
+}
+
+// ChartSeverity treats unverified configured evidence as unknown, including
+// when the primary family read failed before optional reads could start.
+func (p panelView) ChartSeverity() chartSeverity {
+	if p.State == "" {
+		return chartInfo
+	}
+	if p.FamilyStatus.Severity == chartError {
+		return chartError
+	}
+	if p.Graph.StatusMetric != "" && p.FamilyStatus.Severity != chartInfo ||
+		p.Graph.OmittedMetric != "" && (p.FamilyOmissions == nil || p.FamilyOmissions.Count > 0) {
+		return chartWarning
+	}
+	return chartInfo
 }
 
 // Read under the family slot and remaining panel deadline even when no
 // observations were returned. Only a source change invalidates the plot.
 func (s *Server) fetchFamilyStatus(ctx context.Context, view *panelView, sourceID string) *agent.SourceConflict {
-	view.FamilyStatus = "No confirmed status"
 	name := view.Graph.StatusMetric
 	finish := s.observe(ctx, "latest", view.Graph.Name, name)
 	reading, err := s.client.SourceLatest(ctx, sourceID, name, view.to)
 	if err == nil && reading != nil {
 		code, _ := reading.Value.(string)
-		if label, known := statusLabels[code]; known && reading.Type == "text" {
-			view.FamilyStatus = label
+		if status, known := statusLabels[code]; known && reading.Type == "text" {
+			view.FamilyStatus = status
 			view.StatusAt = reading.Timestamp.UTC().Format(time.RFC3339Nano)
+			if code == dynamic.StatusChecksumsDisabled {
+				view.emptyReason = status.Label
+			}
 		} else {
 			err = errors.New("invalid family status")
 		}
@@ -195,7 +230,6 @@ func (s *Server) fetchFamilyStatus(ctx context.Context, view *panelView, sourceI
 // The opening gauge is clipped to the lower bound by SourceOmissionHistory.
 // A later reading alone can only establish a peak for the recorded portion.
 func (s *Server) fetchFamilyOmissions(ctx context.Context, view *panelView, sourceID string, budget *agent.GaugeBudget) *agent.SourceConflict {
-	view.FamilyOmissions = "Omissions unknown"
 	if ctx.Err() != nil || budget.Exhausted() {
 		return nil
 	}
@@ -208,11 +242,7 @@ func (s *Server) fetchFamilyOmissions(ctx context.Context, view *panelView, sour
 	}
 	finish(err)
 	if err == nil && len(points) != 0 {
-		label := "Peak omissions per snapshot"
-		if points[0].Timestamp.After(view.from) {
-			label = "Opening count unknown · Peak recorded omissions per snapshot"
-		}
-		view.FamilyOmissions = fmt.Sprintf("%s · %.0f", label, peak)
+		view.FamilyOmissions = &omissionPeak{Count: uint64(peak), OpeningUnknown: points[0].Timestamp.After(view.from)}
 	}
 	conflict, _ := errors.AsType[*agent.SourceConflict](err)
 	return conflict
@@ -222,6 +252,9 @@ func (s *Server) renderDynamic(ctx context.Context, view panelView, plot *chart.
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
 	view.State = stateNoData
 	view.Message = rendered.Message
+	if rendered.NoObservations && view.emptyReason != "" {
+		view.Message = view.emptyReason
+	}
 	view.Legend = template.HTML(rendered.Legend)
 	if rendered.Chart != "" {
 		view.State = stateChart

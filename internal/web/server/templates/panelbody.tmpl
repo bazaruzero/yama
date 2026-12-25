@@ -1,3 +1,23 @@
+{{template "panel-content" . -}}
+{{if or .Graph.StatusMetric .Graph.OmittedMetric -}}
+<template class="chart-report" data-severity="{{.ChartSeverity}}">{{template "chart-diagnostics" .}}</template>
+{{end -}}
+
+{{define "chart-diagnostics" -}}
+{{if .Graph.StatusMetric -}}
+<div class="family-status"><strong>{{or .FamilyStatus.Label "No confirmed status"}}</strong>{{with .StatusAt}}<div class="report-context">Last reported <time datetime="{{.}}" title="{{.}}">{{.}}</time></div>{{end}}</div>
+{{- end -}}
+{{if .Graph.OmittedMetric -}}
+<div class="family-omissions">
+  {{- with .FamilyOmissions -}}
+  Peak {{if .OpeningUnknown}}recorded {{end}}omissions per snapshot · {{.Count}}
+  {{- if .OpeningUnknown}}<div class="report-context">Opening count unknown</div>{{end -}}
+  {{- else}}Omissions unknown{{end -}}
+</div>
+{{- end -}}
+{{end}}
+
+{{define "panel-content" -}}
 {{if .Graph.Table}}{{template "table.tmpl" .}}{{else -}}
 <div{{if .UpdatedAt}} data-updated-at="{{.UpdatedAt}}"{{end}}{{if .Graph.Rate}} data-rate{{end}}{{if .Graph.Delta}} data-delta{{end}}{{if .Graph.IdentityKeys}} data-identity-keys{{end}}{{if .Graph.SumMembers}} data-sum-members{{end}}{{if .Graph.Derived}} data-derived-unit="{{.Graph.Unit}}"{{end}}{{if .AutoUnit}} data-display-unit="{{.Graph.Unit}}"{{end}}>{{if .ZoomData}}<script class="zoom-data" type="application/json">{{.ZoomData}}</script>{{end}}{{if .DynamicZoomData}}<script class="dynamic-zoom-data" type="application/json">{{.DynamicZoomData}}</script>{{end}}
 {{if .SelfEvents}}<script class="self-events" type="application/json">{{.SelfEvents}}</script>{{end}}
@@ -9,10 +29,8 @@
   {{else}}<div class="state error">Data unavailable</div>
   {{end}}{{if .ShowAllDynamicSeries}}<button class="dynamic-show-all" type="button">Show all series</button>{{end}}
 </div>{{end}}
-{{if .FamilyStatus}}<div class="family-status">{{with .StatusAt}}Last reported <time datetime="{{.}}">{{.}}</time> · {{end}}{{.FamilyStatus}}</div>{{end}}
-{{if .FamilyOmissions}}<div class="family-omissions">{{.FamilyOmissions}}</div>{{end}}
-{{with .Graph.Rank}}<div class="family-rank">Top {{.Limit}} by {{.By}}{{if .Contains}} · Label contains “{{.Contains}}”{{end}}</div>{{end}}
 {{.Legend}}{{with .SelfNote}}<div class="self-note">{{.}}</div>{{end}}</div>
 {{end -}}
+{{end}}
 
 {{define "chart-unit"}}<span class="chart-unit" title="{{.}}">{{.}}</span>{{end}}
