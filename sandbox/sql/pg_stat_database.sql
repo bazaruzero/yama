@@ -1,0 +1,23 @@
+WITH members AS (
+    -- The database OID is stable across renames. No creation generation is available.
+    SELECT 'v1:' || s.datid::text || '::' || pg_catalog.quote_ident(s.datname) AS member_key,
+           row_number() OVER (ORDER BY s.datid) AS member_rank,
+           s.xact_commit, s.xact_rollback, s.stats_reset
+    FROM pg_catalog.pg_stat_database AS s
+    JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
+    WHERE d.datallowconn
+)
+SELECT jsonb_build_object(
+           'commits',   coalesce(sum(xact_commit), 0),
+           'rollbacks', coalesce(sum(xact_rollback), 0),
+           'total',     coalesce(sum(xact_commit) + sum(xact_rollback), 0)
+       ) AS transactions,
+       -- Rank only family members. All eligible rows still contribute to totals.
+       count(*) FILTER (WHERE member_rank > 256) AS stats_omitted,
+       coalesce(jsonb_object_agg(member_key, xact_commit + xact_rollback)
+                FILTER (WHERE member_rank <= 256),
+                '{}'::jsonb) AS transactions_by_database,
+       coalesce(jsonb_object_agg(member_key, extract(epoch FROM stats_reset))
+                FILTER (WHERE member_rank <= 256 AND stats_reset IS NOT NULL),
+                '{}'::jsonb) AS database_stats_reset
+FROM members;

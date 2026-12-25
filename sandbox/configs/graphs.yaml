@@ -1,0 +1,88 @@
+graphs:
+  - name: "Transaction Rate Total"
+    category: "Workload"
+    metric:
+      - name: transactions.total
+        color_hex: "#264CC7"
+      - name: transactions.commits
+        color_hex: "#15805D"
+      - name: transactions.rollbacks
+        color_hex: "#C63D49"
+    rate: true
+    aggregate_only: true
+    unit: tx/s
+    description: >-
+      Total is the sum of commits and rollbacks per second across all databases
+      accepting connections, including those outside the per-database chart.
+      A drop in a cumulative counter starts a new baseline.
+
+  - name: "Transaction Rate by Database"
+    category: "Workload"
+    family: transactions_by_database
+    omitted_metric: stats_omitted
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: database_stats_reset
+    unit: tx/s
+    description: >-
+      Each line shows the combined commit and rollback rate for one database
+      accepting connections. A reported statistics reset or counter decrease
+      starts a new baseline for that database.
+
+  - name: "Wait Event Types"
+    category: "Workload"
+    unit: sessions
+    chart: stacked_area
+    smoothing_px: 11
+    transparency: 100
+    metric:
+      - name: wait_event_types.CPU
+        color_hex: "#3EA31C"
+      - name: wait_event_types.IO
+        color_hex: "#264CC7"
+      - name: wait_event_types.Lock
+        color_hex: "#F72107"
+      - name: wait_event_types.LWLock
+        color_hex: "#9C2007"
+      - name: wait_event_types.BufferPin
+        color_hex: "#27E4F5"
+      - name: wait_event_types.Buffer
+        color_hex: "#087F8C"
+      - name: wait_event_types.Activity
+        color_hex: "#F5A627"
+      - name: wait_event_types.Extension
+        color_hex: "#15941E"
+      - name: wait_event_types.Client
+        color_hex: "#C2CCC3"
+      - name: wait_event_types.IPC
+        color_hex: "#ED66B6"
+      - name: wait_event_types.Timeout
+        color_hex: "#4F340B"
+      - name: wait_event_types.InjectionPoint
+        color_hex: "#8055C8"
+      - name: wait_event_types.Other
+        color_hex: "#64748B"
+    description: >-
+      Counts sessions by wait type, including sessions idle in a transaction.
+      Idle sessions and the sampling connection are excluded. CPU means no
+      wait was reported. BufferPin and Buffer follow the PostgreSQL type
+      names. Other combines unrecognized types.
+
+  - name: "Wait Events"
+    category: "Workload"
+    unit: sessions
+    family: wait_events
+    chart: stacked_area
+    smoothing_px: 11
+    smoothing_missing: zero
+    transparency: 100
+    stack_groups:
+      inherit_from: "Wait Event Types"
+      metric_prefix: "wait_event_types."
+      separator: ":"
+      shades: contrast
+    description: >-
+      Each layer counts sessions reporting one event in the same sample as
+      Wait Event Types. Events grouped under Other retain their original
+      type and event names here. CPU means no wait was reported.

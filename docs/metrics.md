@@ -37,15 +37,17 @@ cd template
 ../bin/yama --check-template --config config.yaml.example --metrics metrics.yaml --graphs graphs.yaml
 ```
 
-Expect `status=ok graphs=10 enabled=4 disabled=0 executed=0`. The
-[offline check](agent.md#check-monitoring-files) loads all four SQL files.
+Expect `status=ok graphs=4 enabled=2 disabled=0 executed=0`. The
+[offline check](agent.md#check-monitoring-files) loads both SQL files.
 It leaves PostgreSQL and [dashboard settings](../template/webui.yaml)
 unchecked. To test the queries, use a [disposable fixture](agent.md#test-the-sql).
 
 To collect data, use PostgreSQL 12+ and a monitoring role with `CONNECT`
-on the anchor database. In `template/`, copy `config.yaml.example` to
-`config.yaml` only if that file does not already exist. Review the
-defaults of `localhost`, port `5432`, database `postgres` and user `yama`.
+on the anchor database. For a complete view of other users' waits, the
+role also needs `pg_read_all_stats` privileges. In `template/`, copy
+`config.yaml.example` to `config.yaml` only if that file does not already
+exist. Review the defaults of `localhost`, port `5432`, database `postgres`
+and user `yama`.
 Use a [protected passfile](agent.md#local-postgresql-passwords) if needed.
 Keep credentials out of the public files. Check that `./data` and
 `./logs` are writable and that ports 19260 and 19269 are free.
@@ -53,39 +55,45 @@ Keep credentials out of the public files. Check that `./data` and
 Run `../bin/yama` and `../bin/yama-web` in separate terminals from
 `template/`. Both HTTP listeners use loopback. Open the
 [local dashboard](http://127.0.0.1:19269), select **agent-example** in
-**YAMA** and open **Databases & Workload**. The
-[jobs](../template/metrics.yaml) collect the following readings.
+**YAMA** and open **Workload**. Both [jobs](../template/metrics.yaml)
+inherit `collector.interval` and `collector.query_timeout` from the
+[agent settings](../template/config.yaml.example). The example uses
+`5s` and `3s` respectively. Each job supplies two [graphs](../template/graphs.yaml).
 
-- **Database Size** uses `database_size_bytes` every five minutes.
-  The [size query](../template/sql/pg_database_size.sql) measures up to
-  256 readable databases. Check `size_omitted` for the remaining readable
-  count and `database_size_status` for privilege exclusions.
-- **Temporary Data Rate** needs two comparable five-second snapshots
-  of `temp_bytes_by_database`. The [statistics query](../template/sql/pg_stat_database.sql)
-  retains up to 256 members and counts exclusions in `stats_omitted`.
-  The graph sums valid per-database rates, excluding reset pairs.
-  The separate `temp_bytes` counter totals **all** databases accepting
-  connections, including those outside the member limit.
-- Database ages update every minute. The separate failsafe setting
-  requires PostgreSQL 14+.
+The [database query](../template/sql/pg_stat_database.sql) collects
+cumulative counters. Allow two successful polls for rates to appear.
 
-With **0.34.0+**, uncomment `checkpoint_write_time_ms` in `metrics.yaml`
-and **Checkpoint Write Time** in `graphs.yaml` to add an optional
-[duration rate](graphs.md#duration-units). Repeat the offline check.
-Expect 11 graphs and 5 enabled jobs. Restart both programs and open
-**WAL and Checkpoints**. The job inherits the collector interval.
+- **Transaction Rate Total** shows commits, rollbacks and their sum in
+  transactions per second across all databases accepting connections.
+  A reset in one database can be hidden by increases elsewhere.
+- **Transaction Rate by Database** follows each database by OID across
+  renames. A statistics reset or a counter decrease starts a new baseline.
+  The query keeps the first 256 databases by OID and reports the remaining
+  count in `stats_omitted`.
 
-With **`yama-web` and the `yama` checker 0.35.0+**, you can instead
-enable `checkpoint_ms` and **Checkpoint Write and Sync Time** to compare
-both phases in one poll. Use just one checkpoint job to avoid duplicate
-collection. The optional **Temporary File Writes by Database** graph
-reuses the statistics job. With the comparison and the stack enabled,
-the template has 12 graphs and 5 jobs. See
-[automatic comparisons](graphs.md#automatic-units-for-comparisons-and-stacks).
+The [activity query](../template/sql/pg_stat_activity.sql) samples visible
+sessions once per poll. It excludes the sampling PID and rows with an
+idle or NULL state. Sessions idle in a transaction still count.
+The `CPU` label means PostgreSQL reported no wait event.
 
-For an existing configuration, the [optional groups](../configs/metrics.yaml.example)
-and [matching graphs](../configs/graphs.yaml.example) use the same byte
-outputs. The optional statistics group inherits the collector interval.
+- **Wait Event Types** counts sessions in 13 fixed categories and records
+  zero for each absent category. PostgreSQL 12–18 reports `BufferPin`.
+  [PostgreSQL 19](https://www.postgresql.org/docs/19/release-19.html)
+  reports the broader `Buffer` type. Separate series preserve this
+  distinction across upgrades. `InjectionPoint` has its own series.
+  `Other` combines any unrecognized wait types.
+- **Wait Events** breaks the same sample down by `type:event` or `CPU`,
+  [inheriting the colors](graphs.md#inherit-group-colors) of known types.
+  Events counted under `Other` retain their original keys and use automatic colors.
+  The query returns every observed key. A sample with no matching sessions
+  stores an empty snapshot. If a poll exceeds the agent's
+  [256-key limit](#group-result-contract), both wait graphs miss that sample.
+
+If you use the previous template, update the SQL, metrics and graphs
+together. The transaction series keep their names and units. To continue
+collecting other database metrics, keep their SQL and output definitions
+in your copy. See the [optional jobs](../configs/metrics.yaml.example)
+and [matching graphs](../configs/graphs.yaml.example) for more examples.
 
 ### Migrate byte histories
 

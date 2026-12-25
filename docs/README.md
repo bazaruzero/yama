@@ -74,10 +74,9 @@ PostgreSQL sample and check it with curl.
 
 ## Configuration examples
 
-For PostgreSQL 12+ and YAMA 0.33.0+, [run the monitoring template](metrics.md#postgresql-monitoring-template)
-from [template/](../template). It includes four SQL files, ten graphs
-and a password-free agent example. [Preserve MB histories](metrics.md#migrate-byte-histories)
-when switching an existing deployment to byte inputs.
+For PostgreSQL 12+ and YAMA 0.33.0+, [run the Workload dashboard](metrics.md#postgresql-monitoring-template)
+from [template/](../template). Two SQL files supply four graphs covering
+transaction rates and wait events. The agent example contains no password.
 
 For the Quick Start, copy each example below to the repository root without the `.example` suffix.
 Restart the listed process after editing its files.

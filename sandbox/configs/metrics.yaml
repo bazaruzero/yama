@@ -1,0 +1,51 @@
+metrics:
+  - name: pg_stat_database
+    type: group
+    pg_version:
+      - min: 12
+        query: {file: pg_stat_database.sql}
+    outputs:
+      - name: transactions
+        type: multi
+        columns:
+          total: counter
+          commits: counter
+          rollbacks: counter
+      - name: stats_omitted
+        type: gauge
+        changes_only: true
+      - name: transactions_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: stats_omitted
+        value_type: counter
+      - name: database_stats_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+
+  - name: pg_stat_activity
+    type: group
+    pg_version:
+      - min: 12
+        query: {file: pg_stat_activity.sql}
+    outputs:
+      - name: wait_event_types
+        type: multi
+        columns:
+          CPU: gauge
+          IO: gauge
+          Lock: gauge
+          LWLock: gauge
+          BufferPin: gauge
+          Buffer: gauge
+          Activity: gauge
+          Extension: gauge
+          Client: gauge
+          IPC: gauge
+          Timeout: gauge
+          InjectionPoint: gauge
+          Other: gauge
+      - name: wait_events
+        type: dynamic
+        value_type: gauge

@@ -314,7 +314,7 @@ smoothed value. **— (0.5) s** marks an estimate without a reading.
 Zooming past a spike can also change the unit. Refresh, **Reset** and
 standalone views use the visible results in their own
 period. Thresholds move to the new scale without
-choosing it. On **Temporary Data Rate**, inspect the per-second total
+choosing it. On **Temporary File Throughput**, inspect the per-second total
 for [partial coverage](#read-a-member-total) when a database resets.
 
 For percentages, hover over a point to check coverage.

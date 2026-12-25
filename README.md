@@ -12,18 +12,23 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+Try the [Workload dashboard](docs/metrics.md#postgresql-monitoring-template)
+in [template/](template) on PostgreSQL 12+. Compare total transaction
+rates with rates by database, then inspect wait types and individual
+events from the same activity sample.
+
 With **`yama-web` and the `yama` checker 0.35.0+**, compare checkpoint
 write and sync times or stack temporary file writes by database using
 [automatic units](docs/graphs.md#automatic-units-for-comparisons-and-stacks).
-Enable the optional examples in [template/](template). Hiding a large
+Enable the optional examples in [configs/](configs). Hiding a large
 series can reveal smaller readings in a finer unit.
 
 With **0.34.0+**, try [automatic duration units](docs/graphs.md#duration-units)
 on **Checkpoint Write Time**. Enable the optional counter and graph in
-[template/](template). Zoom into a quiet interval to see time per second
+[configs/](configs). Zoom into a quiet interval to see time per second
 in a smaller unit without changing the stored milliseconds.
 
-With **0.33.0+**, try the [PostgreSQL monitoring template](docs/metrics.md#postgresql-monitoring-template)
+With **0.33.0+**, try the [optional graphs](configs/graphs.yaml.example)
 to compare database sizes and temporary writes. Both charts use
 [automatic IEC units](docs/graphs.md#byte-units-and-precision). Isolate a
 smaller database or zoom past a spike to see the scale change. Choose

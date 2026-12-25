@@ -228,45 +228,76 @@ func TestPostgresTemplate(t *testing.T) {
 	if target.Host != "127.0.0.1" || target.Port != 19260 || ui.UI.Listen != "127.0.0.1:19269" {
 		t.Error("expected a loopback dashboard connected to the example agent")
 	}
-	for _, tc := range []struct {
-		name, file string
-		min        int
-		interval   time.Duration
-	}{
-		{"pg_database_size", "pg_database_size.sql", 12, 5 * time.Minute},
-		{"pg_database", "pg_database.sql", 12, time.Minute},
-		{"pg_stat_database", "pg_stat_database.sql", 12, 5 * time.Second},
-		{"effective_vacuum_failsafe_age", "pg_settings.sql", 14, time.Minute},
-	} {
-		if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
-			_, older := m.ForVersion(tc.min - 1)
-			job, ok := m.ForVersion(tc.min)
-			return m.Name == tc.name && m.IsEnabled() && !older && ok && job.QueryFile() == tc.file &&
-				strings.TrimSpace(job.Query) != "" && job.EffectiveInterval(agent.Collector.Interval.Duration) == tc.interval
-		}) {
-			t.Errorf("missing %s poll of %s for PostgreSQL %d+", tc.interval, tc.file, tc.min)
+	if len(metrics.Metrics) != 2 {
+		t.Fatalf("got %d Workload jobs, want two", len(metrics.Metrics))
+	}
+	for _, m := range metrics.Metrics {
+		_, older := m.ForVersion(11)
+		job, ok := m.ForVersion(12)
+		if older || !ok || job.QueryFile() != m.Name+".sql" {
+			t.Errorf("expected %s.sql for PostgreSQL 12+", m.Name)
+		}
+		if job.Interval.Duration != 0 || job.QueryTimeout.Duration != 0 {
+			t.Errorf("%s should inherit the collector interval and query timeout", m.Name)
 		}
 	}
-	checkPanelSources(t, metrics, panels["agent-example"])
-	checkByteExamples(t, metrics, panels["agent-example"])
-	if len(metrics.Metrics) != 4 || len(panels["agent-example"]) != 10 {
-		t.Error("automatic comparison examples should be opt-in")
+	stats := checkGroupExample(t, metrics, "pg_stat_database", map[string]config.MetricType{
+		"transactions":             config.MetricTypeMulti,
+		"transactions_by_database": config.MetricTypeDynamic,
+		"stats_omitted":            config.MetricTypeGauge,
+		"database_stats_reset":     config.MetricTypeDynamic,
+	}, "stats_omitted", "database_stats_reset")
+	if !slices.ContainsFunc(stats.Outputs, func(out config.MetricOutput) bool {
+		return out.Name == "transactions_by_database" && out.MemberLimit == 256 && out.OmittedMetric == "stats_omitted"
+	}) {
+		t.Error("expected a 256-database limit with omission reporting")
 	}
-	if slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool { return m.Name == "checkpoint_write_time_ms" }) ||
-		slices.ContainsFunc(panels["agent-example"], func(g webconfig.Graph) bool { return slices.Contains(g.Metric, "checkpoint_write_time_ms") }) {
-		t.Fatal("the checkpoint job and panel should be opt-in")
+	activity := checkGroupExample(t, metrics, "pg_stat_activity", map[string]config.MetricType{
+		"wait_event_types": config.MetricTypeMulti,
+		"wait_events":      config.MetricTypeDynamic,
+	})
+	if slices.ContainsFunc(activity.Outputs, func(out config.MetricOutput) bool {
+		return out.MemberLimit != 0 || out.OmittedMetric != ""
+	}) {
+		t.Error("the activity query should report every observed wait event")
 	}
-	_, optional, err := config.Load("config.yaml.example", uncommentItems(t, "metrics.yaml"), nil)
-	if err != nil {
-		t.Fatal(err)
+
+	graphs := panels["agent-example"]
+	want := []string{"Transaction Rate Total", "Transaction Rate by Database", "Wait Event Types", "Wait Events"}
+	if len(graphs) != len(want) {
+		t.Fatalf("got %d Workload graphs, want %d", len(graphs), len(want))
 	}
-	graphs, err := webconfig.LoadGraphs(uncommentItems(t, "graphs.yaml"))
-	if err != nil {
-		t.Fatal(err)
+	for i, g := range graphs {
+		if g.Category != "Workload" || g.Name != want[i] {
+			t.Errorf("graph %d is %q under %q, want %q under Workload", i, g.Name, g.Category, want[i])
+		}
 	}
-	checkDurationExample(t, optional, graphs.Graphs)
-	checkAutomaticComparisons(t, optional, graphs.Graphs)
-	checkPanelSources(t, optional, graphs.Graphs)
+	checkPanelSources(t, metrics, graphs)
+	total, databases, types, events := graphs[0], graphs[1], graphs[2], graphs[3]
+	if !slices.Equal(total.Metric, []string{"transactions.total", "transactions.commits", "transactions.rollbacks"}) ||
+		!total.Rate || !total.AggregateOnly || total.StackedArea || total.ColumnChart || total.Unit != "tx/s" {
+		t.Error("expected three independent transaction rate lines")
+	}
+	if databases.Family != "transactions_by_database" || !databases.FamilyLines || !databases.Rate || !databases.IdentityKeys ||
+		databases.ResetFamily != "database_stats_reset" || databases.OmittedMetric != "stats_omitted" || databases.Unit != "tx/s" {
+		t.Error("expected reset-aware transaction rates by database")
+	}
+	if !types.StackedArea || events.Family != "wait_events" || events.SmoothingMissing != "zero" ||
+		events.OmittedMetric != "" || types.Unit != "sessions" || events.Unit != "sessions" {
+		t.Error("expected matching wait type and event areas in sessions")
+	}
+	wantTypes := []string{"CPU", "IO", "Lock", "LWLock", "BufferPin", "Buffer", "Activity",
+		"Extension", "Client", "IPC", "Timeout", "InjectionPoint", "Other"}
+	if len(types.Metric) != len(wantTypes) || events.StackGroups == nil || len(events.StackGroups.Categories) != len(wantTypes) {
+		t.Fatalf("expected %d wait types and matching event color groups", len(wantTypes))
+	}
+	for i, kind := range wantTypes {
+		name := "wait_event_types." + kind
+		group := events.StackGroups.Categories[i]
+		if types.Metric[i] != name || group.Name != kind || group.ColorHex == "" || group.ColorHex != types.MetricColors[name] {
+			t.Errorf("wait type %s should supply the name and color of event group %d", kind, i)
+		}
+	}
 }
 
 func checkAutomaticComparisons(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
@@ -709,7 +740,7 @@ func writeExample(t *testing.T, name, content string) string {
 	return path
 }
 
-func checkGroupExample(t *testing.T, metrics *config.MetricsConfig, name string, want map[string]config.MetricType) config.Metric {
+func checkGroupExample(t *testing.T, metrics *config.MetricsConfig, name string, want map[string]config.MetricType, changesOnly ...string) config.Metric {
 	t.Helper()
 	for _, m := range metrics.Metrics {
 		if m.Name != name || !m.IsEnabled() || m.Type != config.MetricTypeGroup {
@@ -723,7 +754,7 @@ func checkGroupExample(t *testing.T, metrics *config.MetricsConfig, name string,
 			t.Errorf("%s has %d outputs, want %d", name, len(m.Outputs), len(want))
 		}
 		for _, out := range m.Outputs {
-			if out.Type != want[out.Name] || out.ChangesOnly {
+			if out.Type != want[out.Name] || out.ChangesOnly != slices.Contains(changesOnly, out.Name) {
 				t.Errorf("unexpected group output %+v", out)
 			}
 			alias := regexp.MustCompile(`(?i)\bas\s+` + regexp.QuoteMeta(out.Name) + `\b`)

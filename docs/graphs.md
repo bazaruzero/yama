@@ -856,10 +856,11 @@ graphs:
     convert: {from: bytes, to: auto_iec}
 ```
 
-Enable the corresponding [template examples](metrics.md#postgresql-monitoring-template).
-Use the paired `checkpoint_ms` job in place of the single checkpoint job.
-The stack uses the same snapshots as **Temporary Data Rate**. Leave
-`sum_members` off to see each database separately.
+Enable the corresponding [jobs](../configs/metrics.yaml.example) and
+[graphs](../configs/graphs.yaml.example). Use the paired `checkpoint_ms`
+job in place of the single checkpoint job. The stack uses the same
+`pg_stat_database` snapshots as **Temporary File Throughput**.
+Leave `sum_members` off to see each database separately.
 
 Choose `auto_iec`, `auto_si` or `auto_duration` for levels, counter
 rates, deltas or signed gauge changes. Optional `precision` applies to
@@ -897,8 +898,7 @@ with `chart: line`. [Comparisons and stacks](#automatic-units-for-comparisons-an
 require 0.35.0+.
 Leave out `unit` entirely, even a blank value. Ratios cannot use `convert`.
 
-The [monitoring template](metrics.md#postgresql-monitoring-template) and
-[optional examples](../configs/graphs.yaml.example) select `auto_iec`.
+The [optional examples](../configs/graphs.yaml.example) select `auto_iec`.
 The following charts show a size gauge and a reset-aware rate.
 
 ```yaml

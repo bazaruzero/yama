@@ -41,20 +41,20 @@ at `localhost:19261` (`config_uat.yaml`). Before 0.8.0 the sandbox used
 
 For the [PostgreSQL monitoring template](metrics.md#postgresql-monitoring-template),
 run these checks after building both binaries at 0.33.0+.
-Use 0.34.0+ for the optional [checkpoint duration](graphs.md#duration-units).
-Use `yama-web` and the `yama` checker 0.35.0+ for
-[automatic comparisons and stacks](graphs.md#automatic-units-for-comparisons-and-stacks).
 
 ```sh
 go test . -run 'Grouped|Template'
 (cd template && ../bin/yama --check-template --config config.yaml.example --metrics metrics.yaml --graphs graphs.yaml)
 ```
 
-The Go tests load the public agent and dashboard settings, resolve the
-SQL files and enable the optional examples in temporary files. The CLI
-checks ten graphs and four jobs by default without executing SQL.
-Enabling the checkpoint example in both files adds one graph and one job. Keep local
-`template/config.yaml`, data and logs out of version control.
+The Go tests load the public agent and dashboard settings, resolve both
+SQL files and check the Workload panels. The CLI checks four graphs and
+two jobs without executing SQL. Keep local `template/config.yaml`, data
+and logs out of version control.
+
+The tests also enable the optional examples in [configs/](../configs)
+using temporary files. Use 0.34.0+ for the [checkpoint duration](graphs.md#duration-units)
+and 0.35.0+ for [automatic comparisons and stacks](graphs.md#automatic-units-for-comparisons-and-stacks).
 
 Both sandbox agents load the [shared activity query](metrics.md#sandbox-activity-query)
 from `sandbox/sql/activity.sql` on PostgreSQL 12 or later. Use
