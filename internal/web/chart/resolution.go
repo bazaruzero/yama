@@ -66,7 +66,7 @@ func (v plotValue) result(aggregation string) float64 {
 	case "max":
 		return v.maximum
 	case "sum":
-		return math.Ldexp(v.sum+v.correction, v.exponent)
+		return v.total()
 	default:
 		return v.average()
 	}
@@ -315,6 +315,10 @@ func (m *valueMean) addScaled(v float64) {
 		m.correction += (v - next) + m.sum
 	}
 	m.sum = next
+}
+
+func (m valueMean) total() float64 {
+	return math.Ldexp(m.sum+m.correction, m.exponent)
 }
 
 func (m valueMean) average() float64 {

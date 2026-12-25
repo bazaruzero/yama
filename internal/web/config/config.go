@@ -209,7 +209,7 @@ func SafeLogName(name string) bool {
 // IdentityKeys separates structured family keys from their display labels.
 // SumMembers totals compatible member changes before display reduction.
 // AggregateOnly warns about unknown membership in stored counter totals.
-// Derived selects a typed calculation or presentation for one line chart.
+// Derived selects a typed calculation or presentation for a numeric chart.
 // Unit is the optional display label for the shared Y axis.
 // A nil Transparency uses the chart type's default appearance.
 // Thresholds define reference levels on the shared Y axis.

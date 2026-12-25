@@ -3,12 +3,17 @@ package server
 import (
 	"context"
 	"errors"
+	"html/template"
 
 	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/chart"
 )
 
-func (s *Server) fetchDerivedSeries(ctx context.Context, cancelSource context.CancelCauseFunc, view panelView, window chart.Options, sourceID string) panelView {
+func (s *Server) fetchDerivedSeries(ctx context.Context, cancelSource context.CancelCauseFunc, view panelView, window chart.Options, series []chart.Series, sourceID string) panelView {
+	// Keep selection controls on failure without exposing partial histories.
+	if len(series) > 1 {
+		view.Legend = template.HTML(chart.Legend(series))
+	}
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.Agent.EffectiveTimeout())
 	defer cancel()
 	select {
@@ -21,20 +26,28 @@ func (s *Server) fetchDerivedSeries(ctx context.Context, cancelSource context.Ca
 	}
 
 	g := view.Graph
-	name := g.Metric[0]
-	series := chart.Series{Name: name, ColorHex: g.MetricColors[name]}
 	read := func(name string) ([]agent.Point, error) {
 		finish := s.observe(ctx, "history", g.Name, name)
 		points, err := s.client.SourceNumericHistory(ctx, sourceID, name, window.InputFrom(), window.To, g.InputType())
 		finish(err)
 		return points, err
 	}
-	var err error
-	series.Points, err = read(name)
-	if err == nil && g.Derived.Denominator != "" {
-		series.Denominator, err = read(g.Derived.Denominator)
-	}
-	if err != nil {
+	// All visible inputs share one slot and deadline.
+	for i, input := range series {
+		if input.Hidden {
+			continue
+		}
+		if ctx.Err() != nil {
+			return view
+		}
+		var err error
+		series[i].Points, err = read(input.Name)
+		if err == nil && g.Derived.Denominator != "" {
+			series[i].Denominator, err = read(g.Derived.Denominator)
+		}
+		if err == nil {
+			continue
+		}
 		if conflict, ok := errors.AsType[*agent.SourceConflict](err); ok {
 			cancelSource(conflict)
 		} else if errors.Is(err, agent.ErrNumericRange) {
@@ -53,5 +66,5 @@ func (s *Server) fetchDerivedSeries(ctx context.Context, cancelSource context.Ca
 	if ctx.Err() != nil {
 		return view
 	}
-	return s.renderSeries(ctx, view, window, []chart.Series{series}, sourceID)
+	return s.renderSeries(ctx, view, window, series, sourceID)
 }

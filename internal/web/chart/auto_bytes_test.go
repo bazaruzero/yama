@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,179 @@ import (
 	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/config"
 )
+
+func TestAutomaticComparisonPeaks(t *testing.T) {
+	opts := Options{From: winFrom, To: deltaTime(5), Columns: true,
+		Derived: &config.Derived{AutoByteStep: 1024, Unit: "B", Precision: new(4)}}
+	named := []Series{
+		{Name: "a", Points: []agent.Point{{Timestamp: winFrom, Value: 614400}}},
+		{Name: "b", Points: []agent.Point{{Timestamp: winFrom, Value: 614400}}},
+	}
+	for _, columns := range []bool{true, false} {
+		opts.Columns, opts.StackedArea, opts.AreaSmoothing = columns, !columns, !columns
+		separate := opts
+		separate.StackedArea = false
+		if view := Render(named, separate); view.Unit != "KiB" || strings.Count(view.Chart, `data-value="600.0000"`) != 2 {
+			t.Errorf("independent peaks should use KiB: %s", view.Legend)
+		}
+		view := RenderMetricStack(named, opts)
+		if view.Unit != "MiB" || strings.Count(view.Chart, `data-value="0.5859"`) != 2 ||
+			!strings.Contains(view.Legend, "mean 0.5859 MiB<") {
+			t.Errorf("simultaneous visible total should select MiB: %s", view.Legend)
+		}
+		if !columns && !strings.Contains(view.Chart, `"samples":[[0,0.5859375],[1,0.5859375]]`) {
+			t.Error("area smoothing needs unrounded scaled values")
+		}
+		named[1].Hidden = true
+		if got := RenderMetricStack(named, opts); got.Unit != "KiB" || strings.Count(got.Chart, `class="hit"`) != 1 {
+			t.Error("hidden series affected scale")
+		}
+		named[1].Hidden = false
+	}
+	named[1].Points[0].Timestamp = opts.To
+	named[0].Points = append([]agent.Point{{Timestamp: winFrom, Value: 1 << 40}}, named[0].Points...)
+	if got := RenderMetricStack(named, opts); got.Unit != "KiB" || strings.Count(got.Chart, `data-value="600.0000"`) != 2 {
+		t.Error("distinct times and overwritten samples must not promote a stack")
+	}
+	for _, value := range []float64{-1, math.MaxFloat64} {
+		named[0].Points = []agent.Point{{Timestamp: winFrom, Value: value}}
+		named[1].Points = named[0].Points
+		if got := RenderMetricStack(named, opts); got.Chart != "" || !strings.Contains(got.Message, "Cannot stack") {
+			t.Errorf("invalid stack should be rejected for %g", value)
+		}
+	}
+}
+
+func TestAutomaticStackBoundaries(t *testing.T) {
+	seconds := durationOptions(t, "seconds", "")
+	bytes := Options{From: winFrom, To: deltaTime(10), Derived: &config.Derived{AutoByteStep: 1024, Unit: "B"}}
+	for _, tc := range []struct {
+		opts    Options
+		segment float64
+		want    string
+	}{
+		{seconds, 0.1, "s"},
+		{seconds, math.Nextafter(0.1, 0), "ms"},
+		{bytes, 102.4, "KiB"},
+		{bytes, math.Nextafter(102.4, 0), "B"},
+	} {
+		for _, delta := range []bool{false, true} {
+			opts := tc.opts
+			kind := dynamic.Gauge
+			points := []agent.Point{{Timestamp: winFrom, Value: tc.segment}}
+			if delta {
+				// Two half-sized increments per series in one reduced interval.
+				kind, opts.Delta, opts.To = dynamic.Counter, true, deltaTime(15000)
+				points = make([]agent.Point, maxPlotTimes+2)
+				for i := range points {
+					points[i] = agent.Point{Timestamp: winFrom.Add(time.Duration(i) * time.Millisecond), Value: tc.segment}
+				}
+				points[0].Value, points[1].Value = 0, tc.segment/2
+			}
+			var named []Series
+			for _, key := range "abcdefghij" {
+				named = append(named, Series{Name: string(key), Points: points})
+			}
+			var snapshots []dynamic.Snapshot
+			for _, point := range points {
+				frame := lineSnapshot(point.Timestamp, kind)
+				for _, s := range named {
+					frame.Observations = append(frame.Observations, dynamic.Observation{Key: s.Name, Value: point.Value})
+				}
+				snapshots = append(snapshots, frame)
+			}
+			for _, columns := range []bool{true, false} {
+				opts.Columns, opts.StackedArea = columns, !columns
+				for name, view := range map[string]View{
+					"named":  RenderMetricStack(named, opts),
+					"family": RenderStacked("io", snapshots, nil, opts),
+				} {
+					if view.Unit != tc.want || view.Chart == "" {
+						t.Errorf("%s columns=%t delta=%t: 10 × %g got %q, want %q (%s)", name, columns, delta, tc.segment, view.Unit, tc.want, view.Message)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestAutomaticStackReduction(t *testing.T) {
+	opts := Options{From: winFrom, To: deltaTime(6000), Columns: true,
+		Derived: &config.Derived{AutoByteStep: 1024, Unit: "B", Precision: new(3)}}
+	for _, delta := range []bool{false, true} {
+		opts.Delta = delta
+		plot := NewDynamicPlot("io", nil, opts)
+		points := make([]agent.Point, 6000)
+		for i := range points {
+			value, kind := 0.0, dynamic.Gauge
+			if delta {
+				// Two 256 KiB deltas per member per complete interval.
+				value, kind = float64(i*262144), dynamic.Counter
+			} else if i == 0 {
+				// The 1 MiB stack peak falls to 0.5 MiB after averaging.
+				value = 524288
+			}
+			points[i] = agent.Point{Timestamp: deltaTime(i), Value: value}
+			plot.Add(lineSnapshot(deltaTime(i), kind, dynamic.Observation{Key: "a", Value: value}, dynamic.Observation{Key: "b", Value: value}))
+		}
+		named := []Series{{Name: "a", Points: points}, {Name: "b", Points: points}}
+		value, peak := "0.250", "0.500"
+		if delta {
+			value, peak = "0.500", "0.250"
+		}
+		for _, view := range []View{RenderMetricStack(named, opts), plot.Render(t.Context()), plot.Render(t.Context())} {
+			if view.Unit != "MiB" || !strings.Contains(view.Chart, `data-value="`+value+`"`) ||
+				!strings.Contains(view.Legend, "max "+peak+" MiB<") {
+				t.Errorf("delta=%t: wrong interval scale or original summaries: %s", delta, view.Legend)
+			}
+		}
+	}
+}
+
+func TestAutomaticAreaGaps(t *testing.T) {
+	for _, mode := range []string{"change", "rate", "delta"} {
+		t.Run(mode, func(t *testing.T) {
+			opts := Options{From: winFrom, To: deltaTime(20), StackedArea: true,
+				Derived: &config.Derived{AutoByteStep: 1000, Unit: "B"}}
+			kind, values := dynamic.Counter, []float64{0, 1e6, 0, 2e6}
+			switch mode {
+			case "change":
+				// The sample at 15s has no baseline at 5s.
+				opts.Derived.Lookback = 10 * time.Second
+				kind, values = dynamic.Gauge, []float64{500e6, 501e6, 502e6, 503e6}
+			case "rate":
+				opts.Rate, opts.Derived.Unit = true, "B/s"
+				values = []float64{0, 10e6, 0, 10e6}
+			case "delta":
+				opts.Delta = true
+			}
+			var points []agent.Point
+			var snapshots []dynamic.Snapshot
+			for i, second := range []int{0, 10, 15, 20} {
+				at := deltaTime(second)
+				points = append(points, agent.Point{Timestamp: at, Value: values[i]})
+				snapshots = append(snapshots, lineSnapshot(at, kind, dynamic.Observation{Key: "a", Value: values[i]}))
+			}
+			for _, smooth := range []bool{false, true} {
+				opts.AreaSmoothing = smooth
+				for name, view := range map[string]View{
+					"named":  RenderMetricStack([]Series{{Name: "a", Points: points}}, opts),
+					"family": RenderStacked("io", snapshots, nil, opts),
+				} {
+					nodes := stackedNodes(t, view.Chart)
+					hits := stackedClass(nodes, "hit")
+					if len(hits) != 2 || hits[0].attrs["data-value"] != "1" || hits[1].attrs["data-value"] != "2" ||
+						len(stackedClass(nodes, "stack-mark")) != 2 || len(stackedClass(nodes, "stack-layer")) != 0 {
+						t.Errorf("%s smooth=%t: want two isolated readings separated by a gap", name, smooth)
+					}
+					if smooth && !strings.Contains(view.Chart, `"time":"`+utcTimestamp(opts.To)+`","breakBefore":true`) {
+						t.Errorf("%s: smoothing would bridge the gap", name)
+					}
+				}
+			}
+		})
+	}
+}
 
 func TestAutoByteBoundaries(t *testing.T) {
 	for _, tc := range []struct {

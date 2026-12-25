@@ -247,7 +247,7 @@
         </div>
       </header>
       {{with .Graph.Unit}}<template class="unit-plot-template"><div class="unit-plot">{{template "chart-unit" .}}</div></template>{{end}}
-      {{if not .Graph.HasSampledThresholds}}{{with .Graph.Thresholds}}<script type="application/json" class="graph-thresholds">{{.}}</script>{{end}}{{end}}
+      {{if and (not .Graph.HasSampledThresholds) (not .Graph.Derived)}}{{with .Graph.Thresholds}}<script type="application/json" class="graph-thresholds">{{.}}</script>{{end}}{{end}}
       <div class="panel-body" hx-get="{{.PanelURL}}" hx-trigger="refreshTick, rangeChanged" hx-swap="innerHTML">{{if .State}}{{template "panel-content" .}}{{end}}</div>
       {{if not .Graph.Table}}
       <div class="chart-tooltip" role="tooltip" hidden>

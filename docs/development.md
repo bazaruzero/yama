@@ -42,6 +42,8 @@ at `localhost:19261` (`config_uat.yaml`). Before 0.8.0 the sandbox used
 For the [PostgreSQL monitoring template](metrics.md#postgresql-monitoring-template),
 run these checks after building both binaries at 0.33.0+.
 Use 0.34.0+ for the optional [checkpoint duration](graphs.md#duration-units).
+Use `yama-web` and the `yama` checker 0.35.0+ for
+[automatic comparisons and stacks](graphs.md#automatic-units-for-comparisons-and-stacks).
 
 ```sh
 go test . -run 'Grouped|Template'
@@ -210,13 +212,14 @@ as the monitoring role. Compare checksums off with an enabled database
 reporting zero failures, then check partial size coverage with access
 to only some databases.
 
-For [derived lines](graphs.md#derived-values), run
+For [derived charts](graphs.md#derived-values), run
 `go test ./internal/web/... -run Derived` and `go test . -run TestGroupedTemplates`.
 The browser fixture checks source-bound reads, weighted percentages,
 signed gauge changes, fixed MB/s, automatic SI and duration rates,
 thresholds, tooltip precision, zoom, **Reset**, refresh and standalone
-views. For automatic scales, run
-`go test ./internal/web/... ./cmd/yama -run 'AutoByte|AutoDuration|Derived|CheckTemplate'`.
+views. It also checks selection on a named area and inspects smoothed
+family estimates after resize. For automatic scales, run
+`go test ./internal/web/... ./cmd/yama -run 'Auto|Derived|CheckTemplate'`.
 Rebuild the embedded assets before rerunning the browser checks.
 
 For [sampled thresholds](graphs.md#sampled-thresholds), run

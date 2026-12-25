@@ -12,6 +12,12 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+With **`yama-web` and the `yama` checker 0.35.0+**, compare checkpoint
+write and sync times or stack temporary file writes by database using
+[automatic units](docs/graphs.md#automatic-units-for-comparisons-and-stacks).
+Enable the optional examples in [template/](template). Hiding a large
+series can reveal smaller readings in a finer unit.
+
 With **0.34.0+**, try [automatic duration units](docs/graphs.md#duration-units)
 on **Checkpoint Write Time**. Enable the optional counter and graph in
 [template/](template). Zoom into a quiet interval to see time per second

@@ -13,19 +13,30 @@ after(async () => { await browser?.close(); });
 const time = s => new Date(Date.parse(from) + 1000 * s).toISOString().replace('.000Z', 'Z');
 const times = [0, 5, 10, 15, 20, 25];
 const series = (value, type = 'counter', offset = 0) => times.map((s, i) => ({timestamp: time(s + offset), type, value: value(i)}));
+const gapped = [0, 10, 15, 20].map((s, i) => ({timestamp: time(s), type: 'gauge', value: (500 + i) * 1e6}));
 const metrics = {
+  gapped,
+  reset: [0, 10, 15, 20].map((s, i) => ({timestamp: time(s), type: 'counter', value: [0, 10e6, 0, 10e6][i]})),
   calls: series(i => i * 10),
   half_mb: series(i => i * 2500000),
   temp_bytes: series(i => 12345 + 5000000 * i),
   burst: series(i => i === 0 ? 0 : 5000000 + 5000 * (i - 1)),
   limit: series(() => 2000000, 'gauge'),
   wait: series(i => i === 0 ? 0 : 5000 + 5 * (i - 1)),
+  first: series(i => i ? 3000 + 5 * (i - 1) : 0),
+  second: series(i => i ? 3000 + 10 * (i - 1) : 0),
   wait_limit: series(() => 2000, 'gauge'),
   rollbacks: series(i => 2 * i),
   transactions: series(i => 100 * Math.min(i, 4)),
   sizes: [...series(() => 1e10, 'gauge', -7200), ...series(() => 9e9, 'gauge')],
 };
 const families = {
+  gaps: gapped.map(({timestamp, value}) => snapshot(timestamp, [['a', value]], 'gauge')),
+  timers: [
+    snapshot(time(0), [['a', 0]], 'counter'),
+    snapshot(time(5), [['a', 3000], ['b', 0]], 'counter'),
+    snapshot(time(10), [['a', 6000], ['b', 3000]], 'counter'),
+  ],
   writes: times.map((s, i) => snapshot(time(s), [['db', metrics.burst[i].value]], 'counter')),
   hits: times.map((s, i) => snapshot(time(s), [['v1:1::a', 9 * i], ['v1:2::b', i]], 'counter')),
   reads: times.map((s, i) => snapshot(time(s), [['v1:1::old', i], ['v1:2::b', 89 * i]], 'counter')),
@@ -75,6 +86,75 @@ async function redraw(page, action) {
 }
 
 const byteRate = {convert: {from: 'bytes', to: 'auto_si'}, thresholds: [{value: 1000000}, {metric: 'limit'}]};
+for (const fields of [{metric: 'gapped'}, {family: 'gaps'}, {metric: 'reset', rate: true}]) {
+  test((fields.metric || fields.family) + ' keeps isolated area readings across resize', async t => {
+    const {page} = await open(t, {name: 'Gaps', ...fields, chart: 'stacked_area', smoothing_px: 2000,
+      change: fields.rate ? undefined : {lookback: '10s'}, convert: {from: 'bytes', to: 'auto_si'}});
+    for (const width of [1280, 800]) {
+      await page.setViewportSize({width, height: 850});
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      assert.equal(await page.locator('.chart-unit').textContent(), fields.rate ? 'MB/s' : 'MB');
+      assert.deepEqual(await values(page), ['1', '2']);
+      assert.deepEqual(await page.locator('.hit[data-smoothed]').evaluateAll(nodes => nodes.map(n => n.dataset.smoothed)), ['1', '2']);
+      assert.equal(await page.locator('.stack-layer').count(), 0);
+      assert.equal(await page.locator('.stack-mark').count(), 2);
+    }
+  });
+}
+
+const durationRate = {rate: true, convert: {from: 'milliseconds', to: 'auto_duration'}, thresholds: [{value: 900}]};
+
+test('automatic named area reselects one unit per verified window and visible set', async t => {
+  const {page, reads} = await open(t, {name: 'Times', metric: ['first', 'second'], ...durationRate,
+    chart: 'stacked_area', smoothing_px: 0});
+  const chart = page.locator('svg.chart');
+  async function check(unit, threshold, inputs) {
+    assert.equal(await page.locator('.chart-unit').textContent(), unit);
+    assert.equal(await chart.locator('.threshold-line').getAttribute('data-threshold-caption'), threshold + ' ' + unit);
+    assert.equal(await page.locator('.zoom-data').count(), 0);
+    assert.equal(reads.length, inputs);
+    const start = await chart.getAttribute('data-from'), end = await chart.getAttribute('data-to');
+    assert.ok(reads.splice(0).every(r => r.start === start && r.end === end));
+  }
+  await check('s/s', '0.9', 2);
+  await page.locator('.legend-toggle').click();
+  const first = page.locator('button[data-series=first]');
+  await redraw(page, () => first.click());
+  await check('ms/s', '900', 1);
+  await redraw(page, () => first.click());
+  await check('s/s', '0.9', 2);
+  await redraw(page, () => dragChart(page, chart, 0.16, 0.64));
+  await check('ms/s', '900', 2);
+  const link = await page.locator('.chart-open').evaluate(a => a.href);
+  await redraw(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
+  await check('ms/s', '900', 2);
+  await redraw(page, () => page.locator('#dashboard-reset').click());
+  await check('s/s', '0.9', 2);
+  await page.goto(link);
+  await check('ms/s', '900', 2);
+});
+
+test('automatic family smoothing keeps estimates distinct and one rate basis on resize', async t => {
+  const {page} = await open(t, {name: 'Timers', family: 'timers', ...durationRate,
+    smoothing_px: 1000, smoothing_missing: 'zero', precision: 4});
+  for (const width of [1280, 950]) {
+    await page.setViewportSize({width, height: 850});
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const measured = page.locator('.hit[data-series=a][data-smoothed]').first();
+    const estimate = page.locator('.hit[data-series=b][data-smoothed]:not([data-value])');
+    await measured.hover();
+    const reading = page.locator('.reading-row[data-hovered]');
+    assert.equal(await reading.innerText(), 'a · 0.6000 (0.6000) s/s');
+    assert.match(await measured.getAttribute('aria-label'), / 0\.6000 \(0\.6000\) s\/s$/);
+    await estimate.hover();
+    const text = await reading.innerText();
+    assert.match(text, /^b · — \(0\.[0-9]{4}\) s\/s$/);
+    assert.ok((await estimate.getAttribute('aria-label')).endsWith(text.slice(4)));
+    assert.equal(await page.locator('.threshold-line').getAttribute('data-threshold-value'), '0.9');
+    assert.equal(await page.locator('.legend-chip[data-series=b] .legend-mean').textContent(), '0.6000 s/s');
+  }
+});
+
 for (const {fields, fullUnit, zoomUnit} of [
   {fields: {metric: 'burst', ...byteRate}, fullUnit: 'MB/s', zoomUnit: 'kB/s'},
   {fields: {family: 'writes', chart: 'line', ...byteRate}, fullUnit: 'MB/s', zoomUnit: 'kB/s'},

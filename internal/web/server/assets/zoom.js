@@ -132,14 +132,18 @@
   }
 
   function formatTwoDecimals(value) {
+    return formatDecimalPlaces(value, 2);
+  }
+
+  // Like the server, round the shortest decimal representation, including
+  // exact half steps that would round down in binary floating point.
+  function formatDecimalPlaces(value, places) {
     const [whole, fraction = ""] = decimal(Math.abs(value)).split(".");
-    const digits = fraction.padEnd(3, "0");
-    let text = whole + "." + digits.slice(0, 2);
-    if (digits[2] >= "5") {
-      const cents = BigInt(whole + digits.slice(0, 2)) + 1n;
-      text = String(cents / 100n) + "." + String(cents % 100n).padStart(2, "0");
-    }
-    return value < 0 && text !== "0.00" ? "-" + text : text;
+    const digits = fraction.padEnd(places + 1, "0");
+    let rounded = whole + digits.slice(0, places);
+    if (digits[places] >= "5") rounded = String(BigInt(rounded) + 1n).padStart(places + 1, "0");
+    const text = places ? rounded.slice(0, -places) + "." + rounded.slice(-places) : rounded;
+    return value < 0 && Number(text) !== 0 ? "-" + text : text;
   }
 
   function mean(values) {
@@ -580,7 +584,7 @@
 
   window.YamaZoom = {read, render};
   window.YamaPlot = {top, right, bottom, maxTimes, maxObservations, element, coord, mean, reading, formatTwoDecimals,
-    validScale, selectionScale, scaledReading, scaledMean,
+    validScale, selectionScale, scaledReading, scaledMean, formatDecimalPlaces,
     columnBounds, thresholdBounds, valueAxis, valueTicks, axes, timestamp, chartElement, emptyPlot, drawThresholds, crosshair,
     linePanelID, addLineGradient, drawLineRun};
 })();

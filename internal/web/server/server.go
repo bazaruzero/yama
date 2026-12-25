@@ -515,23 +515,25 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 	if s.self {
 		return s.fetchSelf(ctx, view, window, q, sourceID)
 	}
+	visible := visibleSeries(q, g.Name, g.Metric)
+	series := make([]chart.Series, len(g.Metric))
+	for i, name := range g.Metric {
+		series[i] = chart.Series{Name: name, Hidden: !visible[i], ColorHex: g.MetricColors[name]}
+		if prefix != "" {
+			series[i].Label = strings.TrimPrefix(name, prefix)
+		}
+	}
 	if g.Derived != nil {
-		return s.fetchDerivedSeries(ctx, cancel, view, window, sourceID)
+		return s.fetchDerivedSeries(ctx, cancel, view, window, series, sourceID)
 	}
 	if window.GaugeHistory != nil {
 		var stop context.CancelFunc
 		ctx, stop = context.WithTimeout(ctx, s.cfg.Agent.EffectiveTimeout())
 		defer stop()
 	}
-	visible := visibleSeries(q, g.Name, g.Metric)
-	series := make([]chart.Series, len(g.Metric))
 	failed := make([]bool, len(g.Metric))
 	var wg sync.WaitGroup
 	for i, name := range g.Metric {
-		series[i] = chart.Series{Name: name, Hidden: !visible[i], ColorHex: g.MetricColors[name]}
-		if prefix != "" {
-			series[i].Label = strings.TrimPrefix(name, prefix)
-		}
 		if !visible[i] {
 			continue
 		}

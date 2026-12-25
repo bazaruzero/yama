@@ -358,7 +358,7 @@
     return positions;
   }
 
-  function drawArea(plot, frames, axis, x, family, sparse, counter) {
+  function drawArea(plot, frames, axis, x, family, sparse, markIsolated) {
     const positions = areaPositions(frames, x);
     const vertices = new Map(), edges = family ? {white: [], dark: []} : null;
     // Mirror walkAreaSpans. Raw empties taper to zero. An unobserved
@@ -369,7 +369,7 @@
       const prior = occupied(frames[i - 1]) && !frame.breakBefore;
       const next = occupied(frames[i + 1]) && !frames[i + 1].breakBefore;
       const {left, at, right} = positions[i];
-      if ((sparse || family && counter) && !frame.interval && !prior && !next) {
+      if ((sparse || markIsolated) && !frame.interval && !prior && !next) {
         for (const {category, low, hi, value} of frame.samples) {
           if (sparse && low === hi) drawZero(plot, category, x(frame.time), axis.y(hi));
           else if (value !== 0) drawMark(plot, category, x(frame.time), axis.y(low), axis.y(hi));
@@ -582,7 +582,9 @@
     const family = chart.hasAttribute("data-family");
     const layer = document.createElementNS(plot.namespaceURI, "g");
     const rate = chart.closest("[data-rate]") !== null;
-    drawArea(layer, frames, axis, x, family, false, rate || chart.closest("[data-delta]") !== null);
+    const markIsolated = chart.closest("[data-derived-unit]") !== null ||
+      family && (rate || chart.closest("[data-delta]") !== null);
+    drawArea(layer, frames, axis, x, family, false, markIsolated);
     for (const node of plot.querySelectorAll(":scope > path, :scope > g, :scope > .stack-mark, rect.hit[data-series]:not([data-value])")) node.remove();
     plot.prepend(layer);
     let index = 0;
@@ -627,7 +629,7 @@
     if (!familyLines) {
       if (columns) drawBars(plot, frames, axis, x, family);
       else {
-        drawArea(plot, frames, axis, x, family, sparse, root.matches("[data-rate], [data-delta]"));
+        drawArea(plot, frames, axis, x, family, sparse, family && root.matches("[data-rate], [data-delta]"));
         areaViews.set(plot, {frames, axis, x, spanSeconds: Number(span) / 1e9});
       }
     }

@@ -602,3 +602,28 @@ graphs:
   #   description: >-
   #     Time spent writing checkpoints per elapsed second.
   #     PostgreSQL 12–16 reports the counter in pg_stat_bgwriter and 17+ in pg_stat_checkpointer.
+
+  # Use yama-web and the yama checker 0.35.0+ for these optional graphs.
+  # Reuse pg_stat_database without another poll.
+  # - name: "Temporary File Writes by Database"
+  #   category: "Databases & Workload"
+  #   family: temp_bytes_by_database
+  #   omitted_metric: stats_omitted
+  #   chart: stacked_area
+  #   rate: true
+  #   identity_keys: true
+  #   reset_family: database_stats_reset
+  #   convert: {from: bytes, to: auto_iec}
+  #   description: >-
+  #     Each layer shows one database's temporary file writes per second.
+  #     The highest combined rate of visible databases sets the unit.
+
+  # Enable checkpoint_ms instead of checkpoint_write_time_ms in metrics.yaml.
+  # - name: "Checkpoint Write and Sync Time"
+  #   category: WAL and Checkpoints
+  #   metric: [checkpoint_ms.write_ms, checkpoint_ms.sync_ms]
+  #   rate: true
+  #   convert: {from: milliseconds, to: auto_duration}
+  #   description: >-
+  #     Compare time spent writing and synchronizing checkpoint data
+  #     per elapsed second. Both lines use the same time unit.

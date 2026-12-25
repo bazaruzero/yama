@@ -52,6 +52,23 @@ type stackFrame struct {
 	gaps          []int
 }
 
+// Automatic units compare both raw and plotted totals against exact unit
+// boundaries. Keep the original addition order and rounding on legacy charts.
+type stackTotal struct {
+	automatic bool
+	sum       valueMean
+	value     float64
+}
+
+func (s *stackTotal) add(v float64) {
+	if !s.automatic {
+		s.value += v
+		return
+	}
+	s.sum.add(v)
+	s.value = s.sum.total()
+}
+
 // DynamicPlot collects verified snapshots over one panel window.
 type DynamicPlot struct {
 	family          string
@@ -73,6 +90,7 @@ type DynamicPlot struct {
 	gauges          map[string][]agent.Point
 	changeError     string
 	invalidIdentity bool
+	stackPeak       float64
 
 	seen, selected, mixed, negative, overflow bool
 	originals                                 []dynamic.Snapshot
@@ -358,10 +376,13 @@ func (p *DynamicPlot) addFrame(at time.Time, empty, rateReset, partial bool) {
 	p.selected = p.selected || len(p.readings) != 0
 	p.orderReadings(p.readings)
 	if !p.opts.FamilyLines {
+		total := stackTotal{automatic: p.opts.automaticUnits()}
 		for _, reading := range p.readings {
 			p.negative = p.negative || reading.value < 0
+			total.add(reading.value)
 		}
-		p.overflow = p.overflow || !finiteStackTotal(p.readings)
+		p.overflow = p.overflow || math.IsInf(total.value, 0) || math.IsNaN(total.value)
+		p.stackPeak = max(p.stackPeak, total.value)
 	}
 	p.plot.add(plotFrame[*stackCategory]{at: at, readings: p.readings, rateReset: rateReset, partial: partial})
 	// An empty snapshot differs from one containing only hidden categories.
@@ -418,19 +439,6 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		return chartState(view, "No categories observed", p.opts)
 	}
 	opts := p.opts
-	if opts.automaticUnits() {
-		// Ranking has finished. The retained extrema cover the original
-		// calculated readings, including peaks lost in interval means.
-		var peak, hiddenPeak float64
-		for _, c := range p.categories {
-			if c.visible {
-				peak = max(peak, math.Abs(c.min), math.Abs(c.max))
-			} else {
-				hiddenPeak = max(hiddenPeak, math.Abs(c.min), math.Abs(c.max))
-			}
-		}
-		view.Unit = opts.selectDisplayUnit(peak, hiddenPeak)
-	}
 	frames, averaged, fits := p.plot.result()
 	if averaged {
 		for _, frame := range frames {
@@ -446,6 +454,22 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		}
 	}
 	stacks, earliest, high := p.prepareColors(ctx, palette, sourceID, frames)
+	if opts.automaticUnits() {
+		// Use original calculated readings after ranking and selection.
+		var peak, hiddenPeak float64
+		for _, c := range p.categories {
+			if !c.visible {
+				hiddenPeak = max(hiddenPeak, math.Abs(c.min), math.Abs(c.max))
+			} else if opts.FamilyLines {
+				peak = max(peak, math.Abs(c.min), math.Abs(c.max))
+			}
+		}
+		if opts.FamilyLines {
+			view.Unit = opts.selectDisplayUnit(peak, hiddenPeak)
+		} else {
+			view.Unit = opts.selectStackUnit(p.stackPeak, high, hiddenPeak)
+		}
+	}
 	view.Legend = p.stackedLegend(ctx, opts)
 	if ctx.Err() != nil {
 		return View{}
@@ -487,7 +511,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		}
 	}
 	p.markChanges(stacks)
-	view.Chart = renderStackSVG(ctx, p.family, stacks, earliest, high, p.opts, decimalValue)
+	view.Chart = renderStackSVG(ctx, p.family, stacks, earliest, high, opts, decimalValue)
 	if ctx.Err() != nil {
 		return View{}
 	}
@@ -519,15 +543,16 @@ func (p *DynamicPlot) orderReadings(readings []plotReading[*stackCategory]) {
 	})
 }
 
-func finiteStackTotal[K comparable](readings []plotReading[K]) bool {
-	var total float64
-	for _, reading := range readings {
-		total += reading.value
+// An interval sum can exceed every individual delta stack. Interval
+// means, in contrast, can combine peaks that never occurred together.
+func (opts *Options) selectStackUnit(peak, high, hiddenPeak float64) string {
+	if opts.Delta && high > peak && !math.IsInf(high, 0) {
+		peak = high
 	}
-	return !math.IsInf(total, 0) && !math.IsNaN(total)
+	return opts.selectDisplayUnit(peak, hiddenPeak)
 }
 
-func prepareStack[K comparable](ctx context.Context, frames []plotFrame[K], category func(K) *stackCategory) ([]stackFrame, time.Time, float64) {
+func prepareStack[K comparable](ctx context.Context, frames []plotFrame[K], automatic bool, category func(K) *stackCategory) ([]stackFrame, time.Time, float64) {
 	stacks := make([]stackFrame, len(frames))
 	var earliest time.Time
 	var selected bool
@@ -546,18 +571,18 @@ func prepareStack[K comparable](ctx context.Context, frames []plotFrame[K], cate
 			}
 			stack.samples = make([]stackSample, 0, len(frame.readings))
 		}
-		var total float64
+		total := stackTotal{automatic: automatic}
 		for _, reading := range frame.readings {
 			if ctx.Err() != nil {
 				return nil, time.Time{}, 0
 			}
-			lower := total
-			total += reading.value
+			lower := total.value
+			total.add(reading.value)
 			stack.samples = append(stack.samples, stackSample{
-				category: category(reading.key), value: reading.value, lower: lower, upper: total,
+				category: category(reading.key), value: reading.value, lower: lower, upper: total.value,
 			})
 		}
-		high = math.Max(high, total)
+		high = math.Max(high, total.value)
 		stacks[i] = stack
 	}
 	return stacks, earliest, high

@@ -68,7 +68,7 @@ type Options struct {
 	SumMembers bool
 	// Rank selects one set of identities from the original calculated readings.
 	Rank *config.FamilyRank
-	// Derived selects typed line calculations and exact range requests.
+	// Derived selects typed calculations and exact range requests.
 	Derived *config.Derived
 	// displayDivisor is selected per render from the visible calculated values.
 	displayDivisor float64

@@ -173,6 +173,7 @@ func TestGroupedTemplates(t *testing.T) {
 	checkOSPanels(t, graphs.Graphs, true)
 	checkWALPanels(t, graphs.Graphs, true)
 	checkDurationExample(t, metrics, graphs.Graphs)
+	checkAutomaticComparisons(t, metrics, graphs.Graphs)
 	if !checkPanelSources(t, metrics, graphs.Graphs)["wait_events"] {
 		t.Error("no panel for wait_events")
 	}
@@ -248,6 +249,9 @@ func TestPostgresTemplate(t *testing.T) {
 	}
 	checkPanelSources(t, metrics, panels["agent-example"])
 	checkByteExamples(t, metrics, panels["agent-example"])
+	if len(metrics.Metrics) != 4 || len(panels["agent-example"]) != 10 {
+		t.Error("automatic comparison examples should be opt-in")
+	}
 	if slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool { return m.Name == "checkpoint_write_time_ms" }) ||
 		slices.ContainsFunc(panels["agent-example"], func(g webconfig.Graph) bool { return slices.Contains(g.Metric, "checkpoint_write_time_ms") }) {
 		t.Fatal("the checkpoint job and panel should be opt-in")
@@ -261,6 +265,44 @@ func TestPostgresTemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkDurationExample(t, optional, graphs.Graphs)
+	checkAutomaticComparisons(t, optional, graphs.Graphs)
+	checkPanelSources(t, optional, graphs.Graphs)
+}
+
+func checkAutomaticComparisons(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
+	t.Helper()
+	if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+		return g.Family == "temp_bytes_by_database" && !g.FamilyLines && !g.ColumnChart && !g.SumMembers &&
+			g.Rate && g.IdentityKeys && g.ResetFamily == "database_stats_reset" && g.OmittedMetric == "stats_omitted" &&
+			g.Derived != nil && g.Derived.AutoByteStep == 1024 && g.Unit == "B/s"
+	}) {
+		t.Error("missing IEC area for temporary file throughput by database")
+	}
+	if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+		return slices.Equal(g.Metric, []string{"checkpoint_ms.write_ms", "checkpoint_ms.sync_ms"}) &&
+			!g.ColumnChart && !g.StackedArea && g.Rate && g.Unit == "ms/s" &&
+			g.Derived != nil && g.Derived.AutoDurationUnit == time.Millisecond
+	}) {
+		t.Error("missing automatic checkpoint rate comparison")
+	}
+	for _, version := range []int{12, 16, 17, 18} {
+		if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+			if m.Name != "checkpoint_ms" || !m.IsEnabled() {
+				return false
+			}
+			job, ok := m.ForVersion(version)
+			_, older := m.ForVersion(11)
+			query := "SELECT checkpoint_write_time AS write_ms, checkpoint_sync_time AS sync_ms FROM pg_catalog.pg_stat_bgwriter"
+			if version >= 17 {
+				query = "SELECT write_time AS write_ms, sync_time AS sync_ms FROM pg_catalog.pg_stat_checkpointer"
+			}
+			return !older && ok && job.Type == config.MetricTypeMulti && job.Role == config.RoleAny &&
+				job.Columns["write_ms"] == config.MetricTypeCounter && job.Columns["sync_ms"] == config.MetricTypeCounter &&
+				strings.Join(strings.Fields(job.Query), " ") == query
+		}) {
+			t.Errorf("missing paired checkpoint counters for PostgreSQL %d", version)
+		}
+	}
 }
 
 func checkDurationExample(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {

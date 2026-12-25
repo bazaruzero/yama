@@ -75,6 +75,14 @@ and **Checkpoint Write Time** in `graphs.yaml` to add an optional
 Expect 11 graphs and 5 enabled jobs. Restart both programs and open
 **WAL and Checkpoints**. The job inherits the collector interval.
 
+With **`yama-web` and the `yama` checker 0.35.0+**, you can instead
+enable `checkpoint_ms` and **Checkpoint Write and Sync Time** to compare
+both phases in one poll. Use just one checkpoint job to avoid duplicate
+collection. The optional **Temporary File Writes by Database** graph
+reuses the statistics job. With the comparison and the stack enabled,
+the template has 12 graphs and 5 jobs. See
+[automatic comparisons](graphs.md#automatic-units-for-comparisons-and-stacks).
+
 For an existing configuration, the [optional groups](../configs/metrics.yaml.example)
 and [matching graphs](../configs/graphs.yaml.example) use the same byte
 outputs. The optional statistics group inherits the collector interval.

@@ -103,6 +103,22 @@ metrics:
   #     - min: 17
   #       query: "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"
 
+  # Optional alternative to checkpoint_write_time_ms. Both counters share a poll.
+  # - name: checkpoint_ms
+  #   type: multi
+  #   columns: {write_ms: counter, sync_ms: counter}
+  #   role: any
+  #   pg_version:
+  #     - min: 12
+  #       max: 16
+  #       query: >-
+  #         SELECT checkpoint_write_time AS write_ms, checkpoint_sync_time AS sync_ms
+  #         FROM pg_catalog.pg_stat_bgwriter
+  #     - min: 17
+  #       query: >-
+  #         SELECT write_time AS write_ms, sync_time AS sync_ms
+  #         FROM pg_catalog.pg_stat_checkpointer
+
   # Optional history. Neither text metric controls live query selection.
   # changes_only saves the first value and later changes at the normal poll cadence.
   # - name: server_role

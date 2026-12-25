@@ -63,6 +63,7 @@ PostgreSQL sample and check it with curl.
   [set thresholds](graphs.md#thresholds), [plot counter rates](graphs.md#counter-rates),
   [choose IEC or SI byte units](graphs.md#byte-units-and-precision),
   [display checkpoint durations](graphs.md#duration-units),
+  [compare and stack series in one unit](graphs.md#automatic-units-for-comparisons-and-stacks),
   [derive percentages and signed changes](graphs.md#derived-values)
   and [rank tables over a period](graphs.md#rank-a-family).
 - [Explore charts](charts.md) — [read title details](charts.md#open-chart-details),
@@ -86,7 +87,7 @@ Restart the listed process after editing its files.
 | [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, optional Linux metrics, collection, logging, storage and API | `yama` |
 | [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges, roles, databases and extensions | `yama` 0.18.0+, 0.26.0+ for bounded families, 0.28.0+ for records, 0.29.0+ for database selection, 0.30.0+ for extensions |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
-| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts, 0.30.0+ for the missing extension label, 0.32.0+ for chart details beside the title, 0.33.0+ for automatic byte units, 0.34.0+ for automatic durations |
+| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts, 0.30.0+ for the missing extension label, 0.32.0+ for chart details beside the title, 0.33.0+ for automatic byte units, 0.34.0+ for automatic durations, 0.35.0+ for automatic comparisons and stacks |
 
 ## Contribute
 

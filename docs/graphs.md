@@ -83,7 +83,7 @@ use a fixed set of names, units and chart types.
 | `ratio` | [Percentage](#counter-percentages) of aligned counter increases (0.24.0+) |
 | `change` | [Signed gauge difference](#signed-gauge-changes) with required lookback and optional tolerance and time basis (0.24.0+) |
 | `convert` | [Display bytes](#byte-units-and-precision) in fixed decimal MB or GB (0.24.0+) or automatic IEC or SI units (0.33.0+). Use [automatic duration units](#duration-units) for numeric times (0.34.0+). |
-| `precision` | Display 0 through 6 decimal places on a [derived line](#derived-values). Use a YAML integer (0.24.0+). |
+| `precision` | Display 0 through 6 decimal places on a [derived chart](#derived-values). Use a YAML integer (0.24.0+). |
 | `aggregate_only` | Boolean, default `false`. Explain that named PostgreSQL counter totals may hide individual resets and membership changes. Requires `rate` or `delta` (0.22.0+). |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
@@ -742,8 +742,10 @@ Use **`yama-web` 0.24.0+** with one named PostgreSQL line (a scalar or a
 `ratio`, `change`, `convert` and `precision` require typed history.
 Named inputs use [scalar history](api.md#page-through-metric-history)
 from `yama` 0.7.0+. Families need an agent serving
-[dynamic snapshots](api.md#read-a-dynamic-family). Tables, OS panels,
-multiple named lines, columns and stacked charts reject these options.
+[dynamic snapshots](api.md#read-a-dynamic-family). Tables and OS panels
+reject these options. Multiple named lines, columns and stacked charts
+require an [automatic conversion](#automatic-units-for-comparisons-and-stacks)
+to use typed history. Ordinary charts can still omit all four options.
 
 Enable the matching items in [metrics.yaml.example](../configs/metrics.yaml.example)
 and [graphs.yaml.example](../configs/graphs.yaml.example) or use existing
@@ -830,12 +832,69 @@ signed difference **−1.00 GB**. Use positive duration strings such as
 Other bases use the normalized duration, such as `/30s`.
 Leave `rate` and `delta` off for gauges.
 
+### Automatic units for comparisons and stacks
+
+Use **`yama-web` and the `yama` template checker 0.35.0+** for these
+forms. A serving agent that already supplies the required histories
+can stay in place. Each graph declares one source unit for all its
+numeric PostgreSQL inputs. Check the SQL for each input before combining
+them. Omit `unit`, including an empty label.
+
+```yaml
+graphs:
+  - name: Checkpoint Write and Sync Time
+    metric: [checkpoint_ms.write_ms, checkpoint_ms.sync_ms]
+    rate: true
+    convert: {from: milliseconds, to: auto_duration}
+  - name: Temporary File Writes by Database
+    family: temp_bytes_by_database
+    chart: stacked_area
+    identity_keys: true
+    reset_family: database_stats_reset
+    omitted_metric: stats_omitted
+    rate: true
+    convert: {from: bytes, to: auto_iec}
+```
+
+Enable the corresponding [template examples](metrics.md#postgresql-monitoring-template).
+Use the paired `checkpoint_ms` job in place of the single checkpoint job.
+The stack uses the same snapshots as **Temporary Data Rate**. Leave
+`sum_members` off to see each database separately.
+
+Choose `auto_iec`, `auto_si` or `auto_duration` for levels, counter
+rates, deltas or signed gauge changes. Optional `precision` applies to
+the whole comparison. Use independent lines or adjacent columns when
+changes can be negative. Stacks reject negative values and non-finite
+totals. Ratios, fixed MB or GB, and precision alone keep their original
+line restrictions.
+
+The [chart type](#series-names-and-chart-types) determines the peak.
+For independent lines and single or adjacent columns, the largest absolute
+visible reading wins. With `column_chart: true`, a named list sharing
+one parent prefix stacks automatically. Other named lists use adjacent
+columns. Use `chart: stacked_area` for a named area. Families default
+to areas and accept `chart: stacked_bar` for stacked columns.
+
+A stack uses the largest simultaneous visible total after calculations,
+ranking and filtering. Each named series contributes its last value at
+that timestamp. Two 614,400 byte peaks show **600 KiB** each in adjacent
+columns. Stacked at the same instant they share a MiB scale. If the peaks
+never overlap and no other total reaches 1 MiB, the stack stays in KiB.
+The chart checks totals before averaging. A larger interval sum on a
+dense delta stack can also promote the unit.
+
+Use the source units per result period for both literal and sampled
+thresholds. Before downgrading, restore the previous graphs and threshold
+settings. The histories need no rewrite.
+
 ### Byte units and precision
 
 Use **`yama-web` and the `yama` checker 0.33.0+** for automatic byte units.
 Verify that the query returns numeric bytes. The checker validates
 the input type but cannot tell whether the SQL already divided by a
-million. Use one named PostgreSQL line or a family with `chart: line`.
+million. This version supports one named PostgreSQL line or a family
+with `chart: line`. [Comparisons and stacks](#automatic-units-for-comparisons-and-stacks)
+require 0.35.0+.
 Leave out `unit` entirely, even a blank value. Ratios cannot use `convert`.
 
 The [monitoring template](metrics.md#postgresql-monitoring-template) and
@@ -926,7 +985,9 @@ graphs:
     thresholds: [{value: 0.5}]
 ```
 
-Use one numeric PostgreSQL line or a family with `chart: line`. Match
+Version 0.34.0 supports one numeric PostgreSQL line or a family with
+`chart: line`. [Comparisons and stacks](#automatic-units-for-comparisons-and-stacks)
+require 0.35.0+. Match
 `from` to the SQL result using `nanoseconds`, `microseconds`, `milliseconds`
 or `seconds`. The dashboard cannot infer units from a metric name or
 parse timestamps as durations. Omit `unit` entirely, even a blank value.
@@ -964,8 +1025,10 @@ the period. Three hours at five-second intervals need about 87 pages.
 Family reads use the existing [history limits](api.md#read-a-dynamic-family)
 and can split a large request. Family changes retain at most 100,000
 readings per member and 500,000 across members for the lookback.
-All inputs share the panel timeout. A failed or incomplete required read
-withholds the chart. Shorten the period or lookback on a limit notice.
+All inputs share the panel timeout. The dashboard requests only visible
+named series. A failed, incomplete or incompatible required read
+withholds the whole comparison. Use the legend to isolate valid inputs
+or shorten the period or lookback on a limit notice.
 
 Keep existing MB history under its original names. Follow the
 [byte migration and rollback steps](metrics.md#migrate-byte-histories)

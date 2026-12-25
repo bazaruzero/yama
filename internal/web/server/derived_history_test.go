@@ -44,6 +44,89 @@ func TestDerivedScalarHistory(t *testing.T) {
 	}
 }
 
+func TestAutomaticComparisonHistory(t *testing.T) {
+	desc, other := fixtureSource(t), testSource(t, "second", "replacement")
+	g := config.Graph{Name: "Flow", Metric: config.MetricList{"io.read", "io.write"},
+		MetricColors: map[string]string{"io.write": "#330099"}, Rate: true,
+		Derived: &config.Derived{AutoByteStep: 1024, Unit: "B/s"}}
+	for _, mode := range []string{"both", "hidden", "wrong type", "failure", "source"} {
+		t.Run(mode, func(t *testing.T) {
+			var reads, writes atomic.Int32
+			endpoint := testEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set(source.IDHeader, desc.ID)
+				q := r.URL.Query()
+				if q.Get("source") != desc.ID || q.Get("from") != rateFrom || q.Get("to") != rateTo {
+					t.Error("unverified history or wrong bounds")
+				}
+				kind, value := "counter", 5242880
+				switch r.URL.Path {
+				case "/api/v1/metrics/io.read/history":
+					reads.Add(1)
+				case "/api/v1/metrics/io.write/history":
+					writes.Add(1)
+					value = 5120
+					switch mode {
+					case "source":
+						w.Header().Set(source.IDHeader, other.ID)
+						w.WriteHeader(409)
+						return
+					case "failure":
+						http.Error(w, "SECRET", 500)
+						return
+					case "wrong type":
+						kind = "gauge"
+					}
+				default:
+					t.Error("unexpected history endpoint")
+				}
+				end := fmt.Sprintf(`{"timestamp":%q,"type":%q,"value":%d}`, rateMid, kind, value)
+				fmt.Fprintf(w, `{"at_start":{"timestamp":%q,"type":%q,"value":0},"at_end":%s,"records":[%s],"next":""}`, rateFrom, kind, end, end)
+			})
+			var out bytes.Buffer
+			d := diagnosticDirectory(t, &out, "info", endpoint, g)
+			path := "/agents/east/panels/Flow?source=" + desc.ID + "&" + rateQuery
+			wantReads := int32(1)
+			if mode == "hidden" {
+				path += "&p.Flow.series=io.write"
+				wantReads = 0
+			}
+			response := httptest.NewRecorder()
+			d.Handler().ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+			body := response.Body.String()
+			if reads.Load() != wantReads || writes.Load() != 1 || strings.Contains(body, "zoom-data") {
+				t.Errorf("incorrect coverage: reads=%d writes=%d", reads.Load(), writes.Load())
+			}
+			if mode == "source" {
+				if response.Code != 409 || response.Header().Get(source.IDHeader) != other.ID {
+					t.Error("missing conflict on second input")
+				}
+				checkDiagnostics(t, out.String())
+				return
+			}
+			for _, part := range []string{`data-series="io.write" data-series-index="1" style="--series-color:#330099"`,
+				`class="legend-name">write<`, fmt.Sprintf(`data-series="io.read" aria-pressed="%t"`, mode != "hidden")} {
+				if !strings.Contains(body, part) {
+					t.Errorf("missing control %s", part)
+				}
+			}
+			if mode == "wrong type" || mode == "failure" {
+				if strings.Contains(body, `class="chart"`) || strings.Contains(body, "MiB/s") || strings.Contains(body, "SECRET") ||
+					mode == "wrong type" && !strings.Contains(body, "Incompatible metric type") {
+					t.Error("expected safe error without partial results")
+				}
+				return
+			}
+			unit := "MiB/s"
+			if mode == "hidden" {
+				unit = "KiB/s"
+			}
+			if !strings.Contains(body, `data-derived-unit="`+unit+`"`) || strings.Count(body, `class="hit"`) != int(wantReads)+1 {
+				t.Errorf("expected all visible results in %s", unit)
+			}
+		})
+	}
+}
+
 func TestDerivedScalarPages(t *testing.T) {
 	desc := fixtureSource(t)
 	other := testSource(t, "second", "replacement")

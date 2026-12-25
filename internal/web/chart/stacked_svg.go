@@ -21,6 +21,28 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 	if ctx.Err() != nil {
 		return ""
 	}
+	if frames[0].interval.present() {
+		formatValue = decimalValue
+	}
+	if opts.automaticUnits() {
+		formatValue = opts.derivedFormat(false)
+		high = opts.displayValue(high)
+		// Only these prepared frames belong to this render. The original
+		// readings and legend statistics remain in their input units.
+		for _, frame := range frames {
+			if ctx.Err() != nil {
+				return ""
+			}
+			var lower float64
+			for i := range frame.samples {
+				sample := &frame.samples[i]
+				sample.value = opts.displayValue(sample.value)
+				sample.lower = lower
+				sample.upper = opts.displayValue(sample.upper)
+				lower = sample.upper
+			}
+		}
+	}
 	spans := opts.thresholdSpans()
 	low, high := thresholdBounds(0, high, spans)
 	if low == 0 && high == 0 {
@@ -41,7 +63,7 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 			writeAreaBase(ctx, &b, frames)
 		}
 		writeStackArea(ctx, &b, frames, axis, x, family != "")
-		if opts.Sparse || opts.counter() && family != "" {
+		if opts.Sparse || opts.automaticUnits() || opts.counter() && family != "" {
 			for i, frame := range frames {
 				if frame.interval.present() || i > 0 && !frame.breakBefore || i+1 < len(frames) && !frames[i+1].breakBefore {
 					continue
@@ -415,15 +437,11 @@ func writeFrameHitRegions(ctx context.Context, b *strings.Builder, frame stackFr
 	writeHit := func(sample stackSample, upper, lower float64) {
 		name, label := sample.category.escapedName, sample.category.escapedLabel
 		if frame.interval.present() {
-			format := decimalValue
-			if hitMode == familyLineHits {
-				format = formatValue
-			}
 			aggregation := "mean"
 			if sample.delta.sum {
 				aggregation = "sum"
 			}
-			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, aggregation, format(sample.value), sample.delta.partial)
+			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, aggregation, formatValue(sample.value), sample.delta.partial)
 			return
 		}
 		value := formatValue(sample.value)

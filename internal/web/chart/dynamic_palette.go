@@ -72,8 +72,8 @@ func (p *DynamicPlot) prepareColors(ctx context.Context, palette *DynamicPalette
 	var earliest time.Time
 	var high float64
 	if !p.opts.FamilyLines {
-		stacks, earliest, high = prepareStack(ctx, frames, func(c *stackCategory) *stackCategory { return c })
-		if p.opts.counter() && !p.opts.Columns {
+		stacks, earliest, high = prepareStack(ctx, frames, p.opts.automaticUnits(), func(c *stackCategory) *stackCategory { return c })
+		if (p.opts.counter() || p.opts.change()) && !p.opts.Columns {
 			// A baseline or reset supplies no area endpoint. Leave the same
 			// gap in the color adjacency walk, rendering and smoothing data.
 			for i := 1; i < len(stacks); i++ {

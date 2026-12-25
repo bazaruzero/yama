@@ -277,9 +277,12 @@
     if (inspection?.panel === panel) clearInspection();
   }
 
-  function inspectionValue(hit, rate) {
+  function inspectionValue(hit, rate, derivedUnit) {
     const {value, smoothed} = hit.dataset;
-    const base = value === undefined ? "—" : rate ? window.YamaPlot.formatTwoDecimals(Number(value)) + "/s" : value;
+    let base = value ?? "—";
+    if (value !== undefined && rate && !derivedUnit) {
+      base = (derivedUnit === undefined ? window.YamaPlot.formatTwoDecimals(Number(value)) : value) + "/s";
+    }
     return smoothed === undefined ? base : base + " (" + smoothed + ")";
   }
 
@@ -292,7 +295,14 @@
   function describeAreaHit(hit, {value, category}, rate, family) {
     const {time, intervalStart, intervalEnd} = hit.dataset;
     const {formatTwoDecimals, reading} = window.YamaPlot;
-    if (hit.closest("[data-os]")) hit.dataset.smoothed = window.YamaPlot.scaledReading(value);
+    const derived = hit.closest("[data-derived-unit]")?.dataset;
+    if (derived) {
+      const {scaledReading, formatDecimalPlaces} = window.YamaPlot;
+      const precision = derived.derivedPrecision;
+      let text = precision === undefined ? scaledReading(value) : formatDecimalPlaces(value, Number(precision));
+      if (value && Number(text) === 0) text = scaledReading(value);
+      hit.dataset.smoothed = text;
+    } else if (hit.closest("[data-os]")) hit.dataset.smoothed = window.YamaPlot.scaledReading(value);
     else if (rate) hit.dataset.smoothed = formatTwoDecimals(value) + "/s";
     else if (!family && !intervalStart) hit.dataset.smoothed = reading(value);
     else {
@@ -301,9 +311,9 @@
       hit.dataset.smoothed = value && value < 0.01 ? window.YamaAxis.decimal(Number(value.toPrecision(3)))
         : formatTwoDecimals(value).replace(/\.?0+$/, "");
     }
-    const pair = inspectionValue(hit, rate);
+    const pair = inspectionValue(hit, rate, derived?.derivedUnit);
     const period = hit.dataset.observedStart ? hit.dataset.observedStart + " to " + time : time;
-    const readingLabel = aggregationLabel(hit) + pair;
+    const readingLabel = aggregationLabel(hit) + pair + (derived?.derivedUnit ? " " + derived.derivedUnit : "");
     const description = intervalStart ? readingLabel + ", " + intervalTime(intervalStart, intervalEnd) : period + " " + readingLabel;
     hit.setAttribute("aria-label", (category.label || category.key) + " " + description);
   }
@@ -352,9 +362,7 @@
       row.className = "reading-row";
       row.toggleAttribute("data-hovered", sample === hit);
       if (color) row.style.setProperty("--series-color", color);
-      // Typed lines already carry presentation precision from the server.
-      const value = derivedUnit === undefined ? inspectionValue(sample, rate)
-        : sample.dataset.value + (rate && !derivedUnit ? "/s" : "");
+      const value = inspectionValue(sample, rate, derivedUnit);
       const start = sample.dataset.observedStart;
       // Named counters can reach the same endpoint on different schedules.
       const period = start && start !== hit.dataset.observedStart ? " · " + intervalTime(start, time) : "";

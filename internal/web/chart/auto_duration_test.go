@@ -89,12 +89,54 @@ func TestAutoDurationCounters(t *testing.T) {
 }
 
 func TestAutoDurationSignedChange(t *testing.T) {
-	opts := durationOptions(t, "seconds", ", change: {lookback: 2h, per: 1h}")
+	opts := durationOptions(t, "seconds", ", change: {lookback: 2h, per: 1h}, precision: 4")
 	points := []agent.Point{{Timestamp: deltaTime(-7200), Value: 172800}, {Timestamp: winFrom}, {Timestamp: opts.To, Value: 1e12}}
-	view := Render([]Series{{Name: "wait", Points: points}}, opts)
+	named := []Series{{Name: "wait", Points: points}, {Name: "peer", Points: []agent.Point{{Timestamp: deltaTime(-7200)}, {Timestamp: winFrom, Value: 7200}}}}
+	view := Render(named, opts)
 	hits := stackedClass(stackedNodes(t, view.Chart), "hit")
-	if len(hits) != 1 || hits[0].attrs["data-value"] != "-1" || !strings.Contains(view.Legend, ">min -1 d/h<") {
+	if len(hits) != 2 || !strings.Contains(view.Chart, `data-value="-1.0000"`) || !strings.Contains(view.Legend, ">min -1.0000 d/h<") {
 		t.Errorf("missing baseline or sign error: %v %s", hits, view.Legend)
+	}
+	if got := RenderMetricStack(named, opts); !strings.Contains(got.Message, "Cannot stack negative") ||
+		!strings.Contains(got.Legend, "mean -86400.0000 s/h<") {
+		t.Errorf("negative stack should preserve precision and source basis: %s %s", got.Message, got.Legend)
+	}
+	named[0].Hidden = true
+	if got := RenderMetricStack(named, opts); got.Unit != "h/h" || !strings.Contains(got.Legend, "mean 1.0000 h/h<") {
+		t.Error("positive change missing its basis")
+	}
+}
+
+func TestAutomaticRankedDurationStack(t *testing.T) {
+	opts := durationOptions(t, "milliseconds", ", rate: true, precision: 2")
+	opts.Rank = &config.FamilyRank{By: "max", Limit: 2, Contains: "db"}
+	opts.Thresholds = []config.Threshold{{Value: 900}, {Metric: "limit"}}
+	opts.GaugeHistory = map[string][]agent.Point{"limit": {{Timestamp: winFrom, Value: 1200}, {Timestamp: opts.To, Value: 1800}}}
+	for _, columns := range []bool{true, false} {
+		opts.Columns = columns
+		for _, single := range []bool{false, true, false} {
+			plot := NewDynamicPlot("io", func(key string) bool { return !single || key == "db.a" }, opts)
+			for _, i := range []float64{0, 1} {
+				plot.Add(lineSnapshot(deltaTime(int(i)*5), dynamic.Counter, dynamic.Observation{Key: "db.a", Value: i * 3000},
+					dynamic.Observation{Key: "db.b", Value: i * 3000}, dynamic.Observation{Key: "other", Value: i * 1e12}))
+			}
+			unit, value, literal, sampled := "s/s", "0.60", "0.90", "1.8"
+			if single {
+				unit, value, literal, sampled = "ms/s", "600.00", "900.00", "1800"
+			}
+			for range 2 {
+				view := plot.Render(t.Context())
+				if view.Unit != unit || !strings.Contains(view.Legend, "max "+value+" "+unit+"<") ||
+					strings.Contains(view.Legend, "other") || !strings.Contains(view.Chart, `data-value="`+value+`"`) {
+					t.Errorf("columns=%t single=%t: unexpected visible scaling %s", columns, single, view.Legend)
+				}
+				levels := stackedClass(stackedNodes(t, view.Chart), "threshold-line")
+				if len(levels) != 3 || levels[0].attrs["data-threshold-caption"] != literal+" "+unit ||
+					levels[2].attrs["data-threshold-value"] != sampled {
+					t.Errorf("thresholds must follow visible stack in %s", unit)
+				}
+			}
+		}
 	}
 }
 
@@ -139,6 +181,15 @@ func TestAutoDurationOverflow(t *testing.T) {
 		t.Error("the hidden member needs a finite summary")
 	}
 	opts.FamilyLines = false
+	// A named stack uses the last sample at a timestamp, but earlier
+	// samples still contribute to its original legend statistics.
+	series := []Series{{Name: "wait", Points: []agent.Point{
+		{Timestamp: winFrom, Value: 1e305}, {Timestamp: winFrom, Value: 1e-9},
+	}}}
+	stack := RenderMetricStack(series, opts)
+	if stack.Unit != "s" || strings.Contains(stack.Legend, "Inf") || !strings.Contains(stack.Chart, `data-value="0.000000001"`) {
+		t.Error("overwritten sample needs a finite duration summary")
+	}
 	opts.GaugeHistory = map[string][]agent.Point{"limit": {{Timestamp: winFrom, Value: 1e305}}}
 	for _, threshold := range []config.Threshold{{Value: -1e305}, {Metric: "limit"}} {
 		opts.Thresholds = []config.Threshold{threshold}

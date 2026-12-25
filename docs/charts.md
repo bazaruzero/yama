@@ -282,7 +282,7 @@ means. Visibility changes recalculate both budgets for the selected series.
 
 ## Read derived values
 
-On a [derived line](graphs.md#derived-values), the axis, inspection,
+On a [derived chart](graphs.md#derived-values), the axis, inspection,
 thresholds and legend share the result's scale. For example, an increase
 of 5,000,000 bytes in five seconds gives **1.00 MB/s** on a fixed MB
 rate chart with two decimals. The level chart for that counter still
@@ -303,9 +303,17 @@ axis. Isolate the shorter wait to see **25 µs**. A 0.5 ms threshold now
 reads **500 µs**. On **Checkpoint Write Time**, **1 s/s** means one second
 of checkpoint writing per elapsed second. A counter reset leaves a gap.
 
+With [automatic comparisons and stacks](graphs.md#automatic-units-for-comparisons-and-stacks)
+in `yama-web` 0.35.0+, two 600 ms readings at the same instant appear
+as **600 ms** each in adjacent columns. In a stack they appear as
+**0.6 s** each and reach **1.2 s** together. Isolate one layer and the
+unit returns to ms. A 900 ms threshold moves from **0.9 s** to **900 ms**.
+On a smoothed area, **0.6 (0.5) s** gives the reading followed by its
+smoothed value. **— (0.5) s** marks an estimate without a reading.
+
 Zooming past a spike can also change the unit. Refresh, **Reset** and
-standalone views use the largest absolute visible result in their own
-period before averaging. Thresholds move to the new scale without
+standalone views use the visible results in their own
+period. Thresholds move to the new scale without
 choosing it. On **Temporary Data Rate**, inspect the per-second total
 for [partial coverage](#read-a-member-total) when a database resets.
 
@@ -550,7 +558,7 @@ Each visible series has its own minimum, maximum and arithmetic mean for
 the panel's selected period. These statistics use the original observations
 before display averaging, even in a stack. Measured zeros count. Missing
 observations are excluded. **Mean** normally shows two decimal places.
-On derived lines, `precision` sets the number of places for all four statistics.
+On derived charts, `precision` sets the number of places for all four statistics.
 Automatic [byte](graphs.md#byte-units-and-precision) and
 [duration](graphs.md#duration-units) scales use their own
 default and keep extra digits when rounding would hide a nonzero value.

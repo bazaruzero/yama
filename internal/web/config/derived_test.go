@@ -120,6 +120,23 @@ graphs:
 	}
 }
 
+func TestAutomaticChartForms(t *testing.T) {
+	for _, fields := range []string{
+		"metric: [a, b], convert: {from: bytes, to: auto_iec}",
+		"metric: a, column_chart: true, convert: {from: bytes, to: auto_si}",
+		"metric: [a, b], column_chart: true, convert: {from: bytes, to: auto_iec}",
+		"metric: [io.a, io.b], column_chart: true, rate: true, convert: {from: seconds, to: auto_duration}",
+		"metric: [a, b], chart: stacked_area, change: {lookback: 1m}, convert: {from: milliseconds, to: auto_duration}",
+		"family: sizes, convert: {from: bytes, to: auto_iec}, precision: 0",
+		"family: io, chart: stacked_bar, delta: true, convert: {from: bytes, to: auto_si}",
+	} {
+		cfg, err := LoadGraphs(writeConfig(t, "graphs.yaml", "graphs: [{name: Comparison, "+fields+"}]"))
+		if err != nil || cfg.Graphs[0].Derived == nil {
+			t.Errorf("%s: expected automatic chart, got %v", fields, err)
+		}
+	}
+}
+
 func TestInvalidDerivedGraph(t *testing.T) {
 	const ratio = "ratio: {denominator: y, mode: total, numerator_unit: tx, denominator_unit: tx}"
 	const auto = "convert: {from: bytes, to: auto_si}"
@@ -135,22 +152,25 @@ func TestInvalidDerivedGraph(t *testing.T) {
 		{"metric: x, convert: {from: milliseconds, to: unknown}", "convert.to"},
 		{"metric: x, " + duration + ", " + ratio, "ratio"},
 		{"metric: x, " + duration + ", precision: 7", "precision"},
-		{"metric: [x,y], " + duration, "convert"},
+		{"metric: [x,y], " + duration + ", unit: ''", "unit"},
 		{"metric: x, format: table, " + duration, "convert"},
 		{"metric: x, source: os, " + duration, "convert"},
-		{"metric: x, column_chart: true, " + duration, "convert"},
-		{"family: x, " + duration, "convert"},
+		{"metric: x, column_chart: true, " + duration + ", precision: 7", "precision"},
+		{"family: x, " + duration + ", " + ratio, "ratio"},
 		{"metric: x, " + auto + ", unit: B", "unit"},
 		{"family: x, chart: line, " + auto + ", unit: ''", "unit"},
 		{"metric: x, convert: {from: MB, to: auto_iec}", "convert.from"},
 		{"metric: x, convert: {from: bytes, to: auto}", "convert.to"},
 		{"metric: x, " + auto + ", " + ratio, "ratio"},
 		{"metric: x, " + auto + ", precision: 7", "precision"},
-		{"metric: [x,y], " + auto, "convert"},
+		{"metric: [x,y], convert: {from: bytes, to: MB}", "convert"},
+		{"metric: [x,' '], " + auto, "metric"},
+		{"metric: [x,y], chart: stacked_area, " + auto + ", unit: B", "unit"},
 		{"metric: x, format: table, " + auto, "convert"},
 		{"metric: x, source: os, " + auto, "convert"},
-		{"metric: x, column_chart: true, " + auto, "convert"},
-		{"family: x, " + auto, "convert"},
+		{"metric: x, column_chart: true, precision: 2", "precision"},
+		{"family: x, convert: {from: bytes, to: GB}", "convert"},
+		{"family: x, precision: 1", "precision"},
 		{"metric: x, ratio: null", "ratio"},
 		{"metric: x, ratio: {denominator: y, mode: sum}", "unit"},
 		{"metric: x, ratio: {denominator: ' ', mode: sum, numerator_unit: tx, denominator_unit: tx}", "denominator"},

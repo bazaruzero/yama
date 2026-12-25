@@ -27,34 +27,38 @@ func RenderMetricStack(series []Series, opts Options) View {
 	}
 	plot := newPlotAccumulator[int](opts.From, opts.To)
 	plot.aggregation = opts.aggregation()
+	var peak, overwrittenPeak float64
 	visitNamedFrames(series, func(stamp time.Time, readings []plotReading[int]) bool {
-		var total float64
+		total := stackTotal{automatic: opts.automaticUnits()}
 		for i, reading := range readings {
 			if reading.value < 0 {
 				invalid = "Cannot stack negative values. Change the series selection or time range"
 				return false
 			}
 			if i+1 == len(readings) || readings[i+1].key != reading.key {
-				total += reading.value
+				total.add(reading.value)
+			} else {
+				// The legend still summarizes overwritten readings.
+				overwrittenPeak = max(overwrittenPeak, reading.value)
 			}
 		}
-		if math.IsInf(total, 0) || math.IsNaN(total) {
+		if math.IsInf(total.value, 0) || math.IsNaN(total.value) {
 			invalid = nonFiniteStackMessage
 			return false
 		}
+		peak = max(peak, total.value)
 		plot.addFrame(stamp, readings)
 		return true
 	})
 	if invalid != "" {
-		return chartState(View{Legend: Legend(series)}, invalid, opts)
+		return chartState(View{Legend: namedLegend(series, false, opts)}, invalid, opts)
 	}
 	frames, averaged, fits := plot.result()
-	view := View{Legend: namedLegend(series, fits && len(frames) == 0, opts)}
 	if !fits {
-		return chartState(view, plotSeriesLimitMessage, opts)
+		return chartState(View{Legend: namedLegend(series, false, opts)}, plotSeriesLimitMessage, opts)
 	}
 	if len(frames) == 0 {
-		return view
+		return View{Legend: namedLegend(series, true, opts)}
 	}
 	for i, frame := range frames {
 		if averaged {
@@ -71,7 +75,12 @@ func RenderMetricStack(series []Series, opts Options) View {
 		frames[i].readings = unique
 	}
 	ctx := context.Background()
-	stacks, earliest, high := prepareStack(ctx, frames, func(index int) *stackCategory { return &categories[index] })
+	stacks, earliest, high := prepareStack(ctx, frames, opts.automaticUnits(), func(index int) *stackCategory { return &categories[index] })
+	var view View
+	if opts.automaticUnits() {
+		view.Unit = opts.selectStackUnit(peak, high, overwrittenPeak)
+	}
+	view.Legend = namedLegend(series, false, opts)
 	if math.IsInf(high, 0) || math.IsNaN(high) {
 		return chartState(view, nonFiniteStackMessage, opts)
 	}
@@ -83,8 +92,8 @@ func RenderMetricStack(series []Series, opts Options) View {
 		}
 	}
 	opts.Columns = !opts.StackedArea
-	if opts.StackedArea && (opts.counter() || opts.Sparse) {
-		markRateBreaks(stacks, series)
+	if opts.StackedArea && (opts.counter() || opts.change() || opts.Sparse) {
+		markAreaBreaks(stacks, series)
 	}
 	format := readingFormat(opts.counter())
 	if opts.Sparse {
@@ -94,8 +103,8 @@ func RenderMetricStack(series []Series, opts Options) View {
 	return view
 }
 
-func markRateBreaks(frames []stackFrame, series []Series) {
-	// Only a series contributing rates to both frames can bridge a reset.
+func markAreaBreaks(frames []stackFrame, series []Series) {
+	// Only a series present at both ends can bridge a reset or missing baseline.
 	// An absent endpoint already tapers to zero without interrupting peers.
 	for i := 1; i < len(frames); i++ {
 		left, right := frames[i-1], frames[i]

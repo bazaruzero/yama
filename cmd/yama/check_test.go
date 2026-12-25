@@ -20,9 +20,13 @@ func TestCheckTemplateAutoBytesAndDurations(t *testing.T) {
 	writeFile(t, "config.yaml", testAgent)
 	writeFile(t, "metrics.yaml", `metrics:
   - {name: size, type: gauge, query: SELECT 1}
+  - {name: io, type: multi, columns: {read: counter, write: counter}, query: SELECT 1}
   - {name: writes, type: dynamic, value_type: counter, key_column: id, value_column: n, query: SELECT 1}
 `)
 	for _, tc := range []struct{ fields, want string }{
+		{"metric: [io.read, io.write], column_chart: true, rate: true, convert: {from: bytes, to: auto_iec}", ""},
+		{"metric: [io.read, size], rate: true, convert: {from: bytes, to: auto_iec}", "metric"},
+		{"family: writes, chart: stacked_area, delta: true, convert: {from: milliseconds, to: auto_duration}", ""},
 		{"family: writes, chart: line, rate: true, sum_members: true, convert: {from: milliseconds, to: auto_duration}", ""},
 		{"metric: size, convert: {from: microseconds, to: auto_duration}, unit: ''", "unit"},
 		{"metric: size, convert: {from: bytes, to: auto_duration}", "options"},
@@ -38,7 +42,7 @@ func TestCheckTemplateAutoBytesAndDurations(t *testing.T) {
 		var out, diagnostic bytes.Buffer
 		code := checkMonitoring(t.Context(), "config.yaml", "metrics.yaml", "graphs.yaml", false, &out, &diagnostic)
 		if tc.want == "" {
-			if code != 0 || !strings.Contains(out.String(), "graphs=2 enabled=2 disabled=0 executed=0") {
+			if code != 0 || !strings.Contains(out.String(), "graphs=2 enabled=3 disabled=0 executed=0") {
 				t.Errorf("offline check failed: %s %s", out.String(), diagnostic.String())
 			}
 		} else if code != 78 || !strings.Contains(diagnostic.String(), "file=graphs graph=2 field="+tc.want) {

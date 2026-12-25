@@ -13,7 +13,7 @@ type unitError string
 
 func (e unitError) Error() string { return string(e) }
 
-// Derived holds validated options for a typed PostgreSQL line chart.
+// Derived holds validated options for a typed PostgreSQL chart.
 // A ratio uses a counter denominator or, with SumInputs, the sum of both
 // counters. A change has a positive Lookback. ByteDivisor selects a fixed
 // conversion. Automatic scales use a byte base or a duration input unit.
@@ -53,9 +53,13 @@ func (d graphDefinition) loadDerived(g *Graph) error {
 	default:
 		return nil
 	}
-	if g.OS || g.Table || g.ColumnChart || g.StackedArea ||
-		g.Family != "" && !g.FamilyLines || g.Family == "" && (len(g.Metric) != 1 || strings.TrimSpace(g.Metric[0]) == "") {
-		return fmt.Errorf("%s requires a single PostgreSQL metric line or a family with chart: line", field)
+	if g.OS || g.Table {
+		return fmt.Errorf("%s requires a PostgreSQL numeric chart", field)
+	}
+	for _, name := range g.Metric {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("%s requires nonempty metric names", field)
+		}
 	}
 	calc := &Derived{}
 	var unit string
@@ -164,6 +168,10 @@ func (d graphDefinition) loadDerived(g *Graph) error {
 		} else if strings.TrimSpace(base) == "" || basis != "s" && basis != "second" {
 			return unitError("unit for a rate with precision must name a base unit or end in /s or /second")
 		}
+	}
+	if calc.AutoByteStep == 0 && calc.AutoDurationUnit == 0 &&
+		(g.ColumnChart || g.StackedArea || g.Family != "" && !g.FamilyLines || len(g.Metric) > 1) {
+		return fmt.Errorf("%s requires a single PostgreSQL metric line or a family with chart: line", field)
 	}
 	if calc.Per > 0 {
 		basis := calc.Per.String()

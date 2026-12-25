@@ -51,14 +51,14 @@ func (opts Options) thresholdSpans() []thresholdSpan {
 			spans = append(spans, thresholdSpan{Threshold: threshold, from: point.Timestamp, to: opts.To})
 		}
 	}
+	for i := range spans {
+		spans[i].Value = opts.displayValue(spans[i].Value)
+	}
 	return spans
 }
 
 func plotValueAxis(low, high float64, opts Options, fit, threeDecimals bool) valueAxis {
 	spans := opts.thresholdSpans()
-	for i := range spans {
-		spans[i].Value = opts.displayValue(spans[i].Value)
-	}
 	low, high = thresholdBounds(low, high, spans)
 	axis := makeValueAxis(low, high, opts, fit || len(spans) > 0, threeDecimals)
 	axis.thresholds = spans
@@ -271,7 +271,7 @@ func writeThresholds(b *strings.Builder, axis valueAxis, opts Options) {
 		left, right := coord(x(threshold.from)), coord(x(threshold.to))
 		fmt.Fprintf(b, `<line class="threshold-line" x1="%s" x2="%s" y1="%s" y2="%s" stroke="%s" stroke-width="1.5" vector-effect="non-scaling-stroke" pointer-events="none" tabindex="0" role="img" aria-label="%s" data-threshold-caption="%s"`,
 			left, right, y, y, threshold.ColorHex, caption, caption)
-		if opts.GaugeHistory != nil {
+		if opts.GaugeHistory != nil || opts.automaticUnits() {
 			fmt.Fprintf(b, ` data-threshold-value="%g"`, threshold.Value)
 		}
 		if threshold.changes {
