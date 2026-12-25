@@ -2148,6 +2148,8 @@ The dashboard SHALL calculate over original samples before reduction and present
 
 For automatic byte lines the dashboard SHALL choose one unit from the greatest absolute visible result in the selected range after valid calculations, member totals, ranking and filtering and before display reduction. Promote at each power of 1024 for B, KiB, MiB, GiB, TiB, PiB, EiB or 1000 for B, kB, MB, GB, TB, PB, EB. Preserve the time basis. Zero-only and sub-byte peaks SHALL keep B. Hidden values, thresholds and out-of-range baselines SHALL NOT select the scale. Scale displayed points, summaries, axis and literal and sampled thresholds once per selection. Missing evidence SHALL remain missing.
 
+For automatic duration lines the dashboard SHALL use the same visible peak and calculation order. Select the largest applicable unit at each boundary from ns, µs, ms, s, min, h and d using successive factors of 1000, 1000, 1000, 60, 60 and 24. Zero-only results SHALL retain the declared source unit. Other magnitudes SHALL be bounded by ns and d. The scale SHALL apply to all inspection values, summaries, axes and thresholds, preserving the rate or change basis exactly once. The stored values and the original configured inputs SHALL remain unchanged.
+
 An explicit automatic target SHALL override the ordinary recorded-unit and two-decimal rate and mean defaults. Without explicit precision, show scaled readings with up to three decimal places and retain at least three significant digits for small values where available. With configured precision, apply the existing decimal rounding rule. In either case, when rounding would turn a nonzero result into zero, automatic displays SHALL preserve significant digits. This exception applies to readings, legend summaries and threshold captions.
 
 #### Scenario: Throughput
@@ -2181,6 +2183,23 @@ An explicit automatic target SHALL override the ordinary recorded-unit and two-d
 #### Scenario: Stable results on every view
 - **WHEN** the same bounds and visible series are selected on refresh, Reset or standalone
 - **THEN** the same unrounded evidence selects the same unit without a second conversion
+
+#### Scenario: A finite duration limit outside the display range
+- **WHEN** converting a threshold or hidden legend value to the selected finer unit would overflow
+- **THEN** the entire view SHALL retain its source duration unit and preserve finite readings
+
+#### Scenario: Isolate a short duration
+- **WHEN** two lines have peaks of 125000 and 0.025 milliseconds
+- **THEN** both share a minute scale and the short reading stays nonzero
+- **AND** selecting the second line alone shows 25 µs and a 0.5 millisecond threshold shows 500 µs
+
+#### Scenario: Rescale a calculated duration rate
+- **WHEN** a millisecond counter rises by 0.625 in five seconds
+- **THEN** the rate is 125 µs/s and a reset supplies no reading
+
+#### Scenario: Signed durations and long operations
+- **WHEN** a visible gauge change of minus 86400 seconds has the greatest magnitude
+- **THEN** the result is minus one day and retains the change basis if configured
 
 ### Requirement: Timestamped family availability
 

@@ -41,6 +41,7 @@ at `localhost:19261` (`config_uat.yaml`). Before 0.8.0 the sandbox used
 
 For the [PostgreSQL monitoring template](metrics.md#postgresql-monitoring-template),
 run these checks after building both binaries at 0.33.0+.
+Use 0.34.0+ for the optional [checkpoint duration](graphs.md#duration-units).
 
 ```sh
 go test . -run 'Grouped|Template'
@@ -49,7 +50,8 @@ go test . -run 'Grouped|Template'
 
 The Go tests load the public agent and dashboard settings, resolve the
 SQL files and enable the optional examples in temporary files. The CLI
-checks ten graphs and four jobs without executing SQL. Keep local
+checks ten graphs and four jobs by default without executing SQL.
+Enabling the checkpoint example in both files adds one graph and one job. Keep local
 `template/config.yaml`, data and logs out of version control.
 
 Both sandbox agents load the [shared activity query](metrics.md#sandbox-activity-query)
@@ -211,9 +213,10 @@ to only some databases.
 For [derived lines](graphs.md#derived-values), run
 `go test ./internal/web/... -run Derived` and `go test . -run TestGroupedTemplates`.
 The browser fixture checks source-bound reads, weighted percentages,
-signed gauge changes, fixed MB/s, automatic SI rates, tooltip precision,
-zoom, **Reset**, refresh and standalone views. For both automatic scales,
-run `go test ./internal/web/... ./cmd/yama -run 'AutoByte|Derived|CheckTemplate'`.
+signed gauge changes, fixed MB/s, automatic SI and duration rates,
+thresholds, tooltip precision, zoom, **Reset**, refresh and standalone
+views. For automatic scales, run
+`go test ./internal/web/... ./cmd/yama -run 'AutoByte|AutoDuration|Derived|CheckTemplate'`.
 Rebuild the embedded assets before rerunning the browser checks.
 
 For [sampled thresholds](graphs.md#sampled-thresholds), run

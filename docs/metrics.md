@@ -69,6 +69,12 @@ Run `../bin/yama` and `../bin/yama-web` in separate terminals from
 - Database ages update every minute. The separate failsafe setting
   requires PostgreSQL 14+.
 
+With **0.34.0+**, uncomment `checkpoint_write_time_ms` in `metrics.yaml`
+and **Checkpoint Write Time** in `graphs.yaml` to add an optional
+[duration rate](graphs.md#duration-units). Repeat the offline check.
+Expect 11 graphs and 5 enabled jobs. Restart both programs and open
+**WAL and Checkpoints**. The job inherits the collector interval.
+
 For an existing configuration, the [optional groups](../configs/metrics.yaml.example)
 and [matching graphs](../configs/graphs.yaml.example) use the same byte
 outputs. The optional statistics group inherits the collector interval.
@@ -76,7 +82,7 @@ outputs. The optional statistics group inherits the collector interval.
 ### Migrate byte histories
 
 1. Back up the deployed SQL, metrics and graphs. Upgrade `yama-web` and
-   the `yama` template checker to 0.33.0+ before using automatic targets.
+   the `yama` template checker to 0.33.0+ before using automatic byte targets.
    Existing fixed MB and GB graphs remain valid.
 2. Change the SQL alias and matching output together. Replace
    `database_size_mb` with `database_size_bytes` and `temp_mb` with

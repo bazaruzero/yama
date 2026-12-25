@@ -70,6 +70,8 @@ type Options struct {
 	Rank *config.FamilyRank
 	// Derived selects typed line calculations and exact range requests.
 	Derived *config.Derived
+	// displayDivisor is selected per render from the visible calculated values.
+	displayDivisor float64
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold
 	// GaugeHistory contains complete ascending settings for this window,
@@ -232,7 +234,7 @@ func Render(series []Series, opts Options) View {
 	plot.aggregation = opts.aggregation()
 	var peak float64
 	visitNamedFrames(in, func(at time.Time, readings []plotReading[int]) bool {
-		if opts.autoBytes() {
+		if opts.automaticUnits() {
 			for _, reading := range readings {
 				peak = max(peak, math.Abs(reading.value))
 			}
@@ -241,8 +243,8 @@ func Render(series []Series, opts Options) View {
 		return true
 	})
 	var unit string
-	if opts.autoBytes() {
-		unit = opts.selectByteUnit(peak)
+	if opts.automaticUnits() {
+		unit = opts.selectDisplayUnit(peak, 0)
 	}
 	frames, reduced, fits := plot.result()
 	if !fits {
@@ -281,7 +283,8 @@ func Render(series []Series, opts Options) View {
 	if opts.Columns {
 		vmin, vmax = min(vmin, 0), max(vmax, 0)
 	}
-	axis := plotValueAxis(vmin, vmax, opts, opts.Columns || reduced, in[0].ThreeDecimals)
+	fit := opts.Columns || reduced || opts.Derived != nil && opts.Derived.AutoDurationUnit != 0
+	axis := plotValueAxis(vmin, vmax, opts, fit, in[0].ThreeDecimals)
 	left := axis.left
 	span := to.Sub(from)
 	xOf, tickAt := timeScale(from, to, left)

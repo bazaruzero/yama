@@ -100,10 +100,46 @@ graphs:
 	}
 }
 
+func TestAutoDurationUnits(t *testing.T) {
+	cfg, err := LoadGraphs(writeConfig(t, "graphs.yaml", `
+graphs:
+  - {name: Wait, metric: wait, convert: {from: nanoseconds, to: auto_duration}}
+  - {name: IO, family: io, chart: line, delta: true, convert: {from: microseconds, to: auto_duration}}
+  - {name: Checkpoint, metric: write, rate: true, convert: {from: milliseconds, to: auto_duration}}
+  - {name: Time, metric: elapsed, rate: true, convert: &seconds {from: seconds, to: auto_duration}}
+  - {name: Drift, family: waits, chart: line, change: {lookback: 1h, per: 30s}, convert: *seconds}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"ns", "µs", "ms/s", "s/s", "s/30s"} {
+		g := cfg.Graphs[i]
+		if g.Unit != want || g.Derived == nil || g.Derived.Unit != want {
+			t.Errorf("%s unit=%q derived=%+v, want %s", g.Name, g.Unit, g.Derived, want)
+		}
+	}
+}
+
 func TestInvalidDerivedGraph(t *testing.T) {
 	const ratio = "ratio: {denominator: y, mode: total, numerator_unit: tx, denominator_unit: tx}"
 	const auto = "convert: {from: bytes, to: auto_si}"
+	const duration = "convert: {from: milliseconds, to: auto_duration}"
 	for _, tc := range []struct{ fields, field string }{
+		{"metric: x, " + duration + ", unit: ms", "unit"},
+		{"metric: x, " + duration + ", unit: ''", "unit"},
+		{"metric: x, convert: {from: bytes, to: auto_duration}", "convert.from"},
+		{"metric: x, convert: {from: ms, to: auto_duration}", "convert.from"},
+		{"metric: x, convert: {from: seconds, to: auto_si}", "convert.from"},
+		{"metric: x, convert: {to: auto_duration}", "convert.from"},
+		{"metric: x, convert: {from: milliseconds}", "convert.to"},
+		{"metric: x, convert: {from: milliseconds, to: unknown}", "convert.to"},
+		{"metric: x, " + duration + ", " + ratio, "ratio"},
+		{"metric: x, " + duration + ", precision: 7", "precision"},
+		{"metric: [x,y], " + duration, "convert"},
+		{"metric: x, format: table, " + duration, "convert"},
+		{"metric: x, source: os, " + duration, "convert"},
+		{"metric: x, column_chart: true, " + duration, "convert"},
+		{"family: x, " + duration, "convert"},
 		{"metric: x, " + auto + ", unit: B", "unit"},
 		{"family: x, chart: line, " + auto + ", unit: ''", "unit"},
 		{"metric: x, convert: {from: MB, to: auto_iec}", "convert.from"},

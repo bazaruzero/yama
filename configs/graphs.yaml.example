@@ -42,6 +42,7 @@
 # multi child. Use displayed units, such as 80 for a percentage or 0.8
 # for an unconverted fraction. With auto_iec or auto_si, supply both
 # threshold sources in bytes or bytes per result period (e.g. B/s).
+# With auto_duration, use the declared input unit per result period.
 # The default is a gray dashed line. Choose a quoted "#RRGGBB" color and
 # line_style: dashed or solid. An optional label appears with the value on
 # hover, keyboard focus or tap. The Y axis includes the configured levels.
@@ -592,11 +593,12 @@ graphs:
   #     On a replica, 1 means a pause was requested and 0 means no pause was requested.
   #     A missing sample leaves the request state unknown. The master produces no samples.
 
+  # Automatic duration units require yama-web and the yama checker 0.34.0+.
   # - name: "Checkpoint Write Time"
   #   category: WAL and Checkpoints
   #   metric: checkpoint_write_time_ms
   #   rate: true
-  #   unit: ms/s
+  #   convert: {from: milliseconds, to: auto_duration}
   #   description: >-
-  #     Milliseconds spent writing checkpoints per elapsed second.
+  #     Time spent writing checkpoints per elapsed second.
   #     PostgreSQL 12–16 reports the counter in pg_stat_bgwriter and 17+ in pg_stat_checkpointer.

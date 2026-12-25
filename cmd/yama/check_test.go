@@ -15,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
-func TestCheckTemplateAutoBytes(t *testing.T) {
+func TestCheckTemplateAutoBytesAndDurations(t *testing.T) {
 	t.Chdir(t.TempDir())
 	writeFile(t, "config.yaml", testAgent)
 	writeFile(t, "metrics.yaml", `metrics:
@@ -23,6 +23,10 @@ func TestCheckTemplateAutoBytes(t *testing.T) {
   - {name: writes, type: dynamic, value_type: counter, key_column: id, value_column: n, query: SELECT 1}
 `)
 	for _, tc := range []struct{ fields, want string }{
+		{"family: writes, chart: line, rate: true, sum_members: true, convert: {from: milliseconds, to: auto_duration}", ""},
+		{"metric: size, convert: {from: microseconds, to: auto_duration}, unit: ''", "unit"},
+		{"metric: size, convert: {from: bytes, to: auto_duration}", "options"},
+		{"metric: size, rate: true, convert: {from: seconds, to: auto_duration}", "metric"},
 		{"family: writes, chart: line, rate: true, sum_members: true, convert: {from: bytes, to: auto_si}", ""},
 		{"metric: size, convert: {from: bytes, to: auto_si}, unit: ''", "unit"},
 		{"metric: size, rate: true, convert: {from: bytes, to: auto_iec}", "metric"},

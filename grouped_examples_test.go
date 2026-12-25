@@ -172,6 +172,7 @@ func TestGroupedTemplates(t *testing.T) {
 	}
 	checkOSPanels(t, graphs.Graphs, true)
 	checkWALPanels(t, graphs.Graphs, true)
+	checkDurationExample(t, metrics, graphs.Graphs)
 	if !checkPanelSources(t, metrics, graphs.Graphs)["wait_events"] {
 		t.Error("no panel for wait_events")
 	}
@@ -247,6 +248,47 @@ func TestPostgresTemplate(t *testing.T) {
 	}
 	checkPanelSources(t, metrics, panels["agent-example"])
 	checkByteExamples(t, metrics, panels["agent-example"])
+	if slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool { return m.Name == "checkpoint_write_time_ms" }) ||
+		slices.ContainsFunc(panels["agent-example"], func(g webconfig.Graph) bool { return slices.Contains(g.Metric, "checkpoint_write_time_ms") }) {
+		t.Fatal("the checkpoint job and panel should be opt-in")
+	}
+	_, optional, err := config.Load("config.yaml.example", uncommentItems(t, "metrics.yaml"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphs, err := webconfig.LoadGraphs(uncommentItems(t, "graphs.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDurationExample(t, optional, graphs.Graphs)
+}
+
+func checkDurationExample(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
+	t.Helper()
+	const name = "checkpoint_write_time_ms"
+	if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+		return slices.Equal(g.Metric, []string{name}) && g.Rate && g.Unit == "ms/s" &&
+			g.Derived != nil && g.Derived.AutoDurationUnit == time.Millisecond
+	}) {
+		t.Error("missing automatic checkpoint duration rate")
+	}
+	i := slices.IndexFunc(metrics.Metrics, func(m config.Metric) bool { return m.Name == name && m.IsEnabled() })
+	if i < 0 {
+		t.Fatal("missing optional checkpoint counter")
+	}
+	counter := metrics.Metrics[i]
+	if _, ok := counter.ForVersion(11); ok {
+		t.Error("the checkpoint counter should require PostgreSQL 12+")
+	}
+	for _, major := range []int{12, 16, 17, 18} {
+		want := "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"
+		if major >= 17 {
+			want = "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"
+		}
+		if job, ok := counter.ForVersion(major); !ok || job.Role != config.RoleAny || job.Type != config.MetricTypeCounter || job.Query != want {
+			t.Errorf("missing or incorrect checkpoint counter for PostgreSQL %d", major)
+		}
+	}
 }
 
 func checkByteExamples(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
@@ -542,17 +584,13 @@ func checkSQLExamples(t *testing.T, agent *config.AgentConfig, metrics *config.M
 	}{
 		{"current_wal_lsn", 10, config.RoleMaster, config.MetricTypeText, "SELECT pg_catalog.pg_current_wal_lsn()::text"},
 		{"wal_replay_pause_requested", 10, config.RoleReplica, config.MetricTypeGauge, "SELECT pg_catalog.pg_is_wal_replay_paused()::int"},
-		{"checkpoint_write_time_ms", 12, config.RoleAny, config.MetricTypeCounter, "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"},
-		{"checkpoint_write_time_ms", 16, config.RoleAny, config.MetricTypeCounter, "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"},
-		{"checkpoint_write_time_ms", 17, config.RoleAny, config.MetricTypeCounter, "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"},
-		{"checkpoint_write_time_ms", 18, config.RoleAny, config.MetricTypeCounter, "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"},
 	} {
 		m, ok := jobs[tt.name].ForVersion(tt.major)
 		if !ok || m.Role != tt.role || m.Type != tt.kind || m.Query != tt.query {
 			t.Errorf("missing or incorrect %s for PostgreSQL %d", tt.name, tt.major)
 		}
 	}
-	for name, minVersion := range map[string]int{"current_wal_lsn": 10, "wal_replay_pause_requested": 10, "checkpoint_write_time_ms": 12, "postgres_activity": 12} {
+	for name, minVersion := range map[string]int{"current_wal_lsn": 10, "wal_replay_pause_requested": 10, "postgres_activity": 12} {
 		if _, ok := jobs[name].ForVersion(minVersion - 1); ok {
 			t.Errorf("%s should require PostgreSQL %d+", name, minVersion)
 		}
@@ -600,7 +638,12 @@ func enabledMetricExamples(t *testing.T) *config.MetricsConfig {
 // Follow the templates' instructions to enable each optional list item.
 func enableExampleItems(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile("configs/" + name + ".yaml.example")
+	return uncommentItems(t, "configs/"+name+".yaml.example")
+}
+
+func uncommentItems(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -612,7 +655,7 @@ func enableExampleItems(t *testing.T, name string) string {
 			lines[i] = strings.Replace(line, "# ", "", 1)
 		}
 	}
-	return writeExample(t, name, strings.Join(lines, "\n"))
+	return writeExample(t, "enabled", strings.Join(lines, "\n"))
 }
 
 func writeExample(t *testing.T, name, content string) string {

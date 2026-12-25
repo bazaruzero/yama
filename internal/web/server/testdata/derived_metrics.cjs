@@ -19,6 +19,8 @@ const metrics = {
   temp_bytes: series(i => 12345 + 5000000 * i),
   burst: series(i => i === 0 ? 0 : 5000000 + 5000 * (i - 1)),
   limit: series(() => 2000000, 'gauge'),
+  wait: series(i => i === 0 ? 0 : 5000 + 5 * (i - 1)),
+  wait_limit: series(() => 2000, 'gauge'),
   rollbacks: series(i => 2 * i),
   transactions: series(i => 100 * Math.min(i, 4)),
   sizes: [...series(() => 1e10, 'gauge', -7200), ...series(() => 9e9, 'gauge')],
@@ -72,19 +74,24 @@ async function redraw(page, action) {
   await page.locator('svg.chart').waitFor();
 }
 
-for (const fields of [{metric: 'burst'}, {family: 'writes', chart: 'line'}]) {
-  test((fields.metric || fields.family) + ' rescales byte rates and thresholds on zoom, Reset, refresh and standalone', async t => {
-    const {page} = await open(t, {...fields, name: 'Burst', rate: true, convert: {from: 'bytes', to: 'auto_si'},
-      thresholds: [{value: 1000000}, {metric: 'limit'}]});
+const byteRate = {convert: {from: 'bytes', to: 'auto_si'}, thresholds: [{value: 1000000}, {metric: 'limit'}]};
+for (const {fields, fullUnit, zoomUnit} of [
+  {fields: {metric: 'burst', ...byteRate}, fullUnit: 'MB/s', zoomUnit: 'kB/s'},
+  {fields: {family: 'writes', chart: 'line', ...byteRate}, fullUnit: 'MB/s', zoomUnit: 'kB/s'},
+  {fields: {metric: 'wait', convert: {from: 'milliseconds', to: 'auto_duration'},
+    thresholds: [{value: 1000}, {metric: 'wait_limit'}]}, fullUnit: 's/s', zoomUnit: 'ms/s'},
+]) {
+  test((fields.metric || fields.family) + ' rescales rates and thresholds on zoom, Reset, refresh and standalone', async t => {
+    const {page} = await open(t, {...fields, name: 'Burst', rate: true});
     const chart = page.locator('svg.chart');
     async function check(zoom) {
-      const unit = zoom ? 'kB/s' : 'MB/s';
+      const unit = zoom ? zoomUnit : fullUnit;
       const expected = zoom ? ['1', '1'] : ['1', '0.001', '0.001', '0.001', '0.001'];
       assert.deepEqual(await values(page), expected);
       assert.equal(await page.locator('.chart-unit').textContent(), unit);
       assert.equal(await page.locator('.legend-current').textContent(), expected.at(-1) + ' ' + unit);
       assert.deepEqual(await chart.locator('.threshold-line').evaluateAll(lines => lines.map(line => line.dataset.thresholdCaption)),
-        zoom ? ['1000 kB/s', '2000 kB/s'] : ['1 MB/s', '2 MB/s']);
+        (zoom ? [1000, 2000] : [1, 2]).map(value => value + ' ' + unit));
       await chart.locator('.hit').first().hover();
       assert.equal(await page.locator('.reading-row').innerText(), (fields.metric || 'db') + ' · 1 ' + unit);
     }

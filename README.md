@@ -12,6 +12,11 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+With **0.34.0+**, try [automatic duration units](docs/graphs.md#duration-units)
+on **Checkpoint Write Time**. Enable the optional counter and graph in
+[template/](template). Zoom into a quiet interval to see time per second
+in a smaller unit without changing the stored milliseconds.
+
 With **0.33.0+**, try the [PostgreSQL monitoring template](docs/metrics.md#postgresql-monitoring-template)
 to compare database sizes and temporary writes. Both charts use
 [automatic IEC units](docs/graphs.md#byte-units-and-precision). Isolate a

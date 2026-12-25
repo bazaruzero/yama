@@ -107,3 +107,15 @@ metrics:
         type: dynamic
         value_type: gauge
         changes_only: true
+
+  # Optional. Uncomment with Checkpoint Write Time in graphs.yaml.
+  # Both queries return cumulative milliseconds.
+  # - name: checkpoint_write_time_ms
+  #   type: counter
+  #   role: any
+  #   pg_version:
+  #     - min: 12
+  #       max: 16
+  #       query: "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"
+  #     - min: 17
+  #       query: "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"

@@ -297,6 +297,12 @@ even with two decimal places configured. Isolate it in the
 databases to return to TiB. Measured zero stays zero and missing
 readings stay missing.
 
+With [automatic durations](graphs.md#duration-units) in `yama-web` 0.34.0+,
+a family of waits with peaks of 125,000 ms and 0.025 ms shares a minute
+axis. Isolate the shorter wait to see **25 µs**. A 0.5 ms threshold now
+reads **500 µs**. On **Checkpoint Write Time**, **1 s/s** means one second
+of checkpoint writing per elapsed second. A counter reset leaves a gap.
+
 Zooming past a spike can also change the unit. Refresh, **Reset** and
 standalone views use the largest absolute visible result in their own
 period before averaging. Thresholds move to the new scale without
@@ -545,7 +551,8 @@ the panel's selected period. These statistics use the original observations
 before display averaging, even in a stack. Measured zeros count. Missing
 observations are excluded. **Mean** normally shows two decimal places.
 On derived lines, `precision` sets the number of places for all four statistics.
-[Automatic byte units](graphs.md#byte-units-and-precision) use their own
+Automatic [byte](graphs.md#byte-units-and-precision) and
+[duration](graphs.md#duration-units) scales use their own
 default and keep extra digits when rounding would hide a nonzero value.
 
 For [counter rates](graphs.md#counter-rates), all three statistics use the valid

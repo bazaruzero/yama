@@ -140,3 +140,13 @@ graphs:
     description: >-
       Age of datminmxid in MultiXact IDs for each database, including templates.
       A persistently rising age warrants checking vacuum progress.
+
+  # Optional with YAMA 0.34.0+. Enable checkpoint_write_time_ms in metrics.yaml.
+  # - name: "Checkpoint Write Time"
+  #   category: WAL and Checkpoints
+  #   metric: checkpoint_write_time_ms
+  #   rate: true
+  #   convert: {from: milliseconds, to: auto_duration}
+  #   description: >-
+  #     Time spent writing checkpoints per elapsed second.
+  #     A drop in the cumulative counter starts a new baseline.

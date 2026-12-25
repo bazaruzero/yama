@@ -418,16 +418,18 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		return chartState(view, "No categories observed", p.opts)
 	}
 	opts := p.opts
-	if opts.autoBytes() {
+	if opts.automaticUnits() {
 		// Ranking has finished. The retained extrema cover the original
 		// calculated readings, including peaks lost in interval means.
-		var peak float64
+		var peak, hiddenPeak float64
 		for _, c := range p.categories {
 			if c.visible {
 				peak = max(peak, math.Abs(c.min), math.Abs(c.max))
+			} else {
+				hiddenPeak = max(hiddenPeak, math.Abs(c.min), math.Abs(c.max))
 			}
 		}
-		view.Unit = opts.selectByteUnit(peak)
+		view.Unit = opts.selectDisplayUnit(peak, hiddenPeak)
 	}
 	frames, averaged, fits := p.plot.result()
 	if averaged {

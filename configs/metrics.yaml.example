@@ -92,6 +92,7 @@ metrics:
   #     - min: 10
   #       query: "SELECT pg_catalog.pg_is_wal_replay_paused()::int"
 
+  # Keep the counter in milliseconds for the optional Checkpoint Write Time graph.
   # - name: checkpoint_write_time_ms
   #   type: counter
   #   role: any

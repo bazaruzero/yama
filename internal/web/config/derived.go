@@ -16,13 +16,14 @@ func (e unitError) Error() string { return string(e) }
 // Derived holds validated options for a typed PostgreSQL line chart.
 // A ratio uses a counter denominator or, with SumInputs, the sum of both
 // counters. A change has a positive Lookback. ByteDivisor selects a fixed
-// conversion, AutoByteStep selects the base for a per-view byte scale.
+// conversion. Automatic scales use a byte base or a duration input unit.
 type Derived struct {
 	Denominator              string
 	SumInputs                bool
 	Lookback, Tolerance, Per time.Duration
 	ByteDivisor              float64
 	AutoByteStep             int
+	AutoDurationUnit         time.Duration
 	Precision                *int
 	Unit                     string
 }
@@ -113,9 +114,7 @@ func (d graphDefinition) loadDerived(g *Graph) error {
 		if err != nil {
 			return err
 		}
-		if derivedString(fields["from"]) != "bytes" {
-			return fmt.Errorf("convert.from must be bytes")
-		}
+		from := derivedString(fields["from"])
 		unit = derivedString(fields["to"])
 		switch unit {
 		case "MB":
@@ -131,8 +130,27 @@ func (d graphDefinition) loadDerived(g *Graph) error {
 				calc.AutoByteStep = 1024
 			}
 			unit = "B"
+		case "auto_duration":
+			switch from {
+			case "nanoseconds":
+				calc.AutoDurationUnit, unit = time.Nanosecond, "ns"
+			case "microseconds":
+				calc.AutoDurationUnit, unit = time.Microsecond, "µs"
+			case "milliseconds":
+				calc.AutoDurationUnit, unit = time.Millisecond, "ms"
+			case "seconds":
+				calc.AutoDurationUnit, unit = time.Second, "s"
+			default:
+				return fmt.Errorf("convert.from must be nanoseconds, microseconds, milliseconds or seconds for auto_duration")
+			}
+			if d.Unit.Kind != 0 {
+				return unitError("unit must be omitted for automatic duration conversion")
+			}
 		default:
-			return fmt.Errorf("convert.to must be MB, GB, auto_iec or auto_si")
+			return fmt.Errorf("convert.to must be MB, GB, auto_iec, auto_si or auto_duration")
+		}
+		if calc.AutoDurationUnit == 0 && from != "bytes" {
+			return fmt.Errorf("convert.from must be bytes")
 		}
 		if g.Rate {
 			unit += "/s"

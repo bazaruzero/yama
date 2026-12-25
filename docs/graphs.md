@@ -29,7 +29,7 @@ numbers or text. Records panels require records. Rates, deltas and both
 ratio inputs require counters. Signed changes require gauges. Match
 sampled thresholds to scalar gauges, resets to gauge families and
 status and omission names to the same family's declarations.
-The loader checks ratio units, byte conversions and time bases. Verify
+The loader checks ratio units, byte and duration conversions and time bases. Verify
 literal unit labels against the SQL yourself. OS panels use their own
 catalog even when local collection is off.
 
@@ -82,12 +82,12 @@ use a fixed set of names, units and chart types.
 | `sum_members` | Boolean, default `false`. Total valid member changes for a PostgreSQL family with `rate` or `delta` enabled (0.22.0+), or combine matched inputs before dividing for a `ratio` (0.24.0+). |
 | `ratio` | [Percentage](#counter-percentages) of aligned counter increases (0.24.0+) |
 | `change` | [Signed gauge difference](#signed-gauge-changes) with required lookback and optional tolerance and time basis (0.24.0+) |
-| `convert` | [Display bytes](#byte-units-and-precision) in fixed decimal MB or GB (0.24.0+) or automatic IEC or SI units (0.33.0+) |
+| `convert` | [Display bytes](#byte-units-and-precision) in fixed decimal MB or GB (0.24.0+) or automatic IEC or SI units (0.33.0+). Use [automatic duration units](#duration-units) for numeric times (0.34.0+). |
 | `precision` | Display 0 through 6 decimal places on a [derived line](#derived-values). Use a YAML integer (0.24.0+). |
 | `aggregate_only` | Boolean, default `false`. Explain that named PostgreSQL counter totals may hide individual resets and membership changes. Requires `rate` or `delta` (0.22.0+). |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
-| `thresholds` | Optional [fixed levels](#thresholds) or [sampled settings](#sampled-thresholds) in Y-axis units, or base units for automatic byte charts |
+| `thresholds` | Optional [fixed levels](#thresholds) or [sampled settings](#sampled-thresholds) in Y-axis units, or input units per result period for automatic byte and duration charts |
 | `column_chart` | YAML boolean, defaults to `false` |
 | `chart` | Named series accept `stacked_area`. Families accept `line`, `stacked_area` and `stacked_bar`. See [chart types](#series-names-and-chart-types). |
 | `stack_order` | Optional priorities for a [family area](#dynamic-families). List exact keys, or group names when using `stack_groups`. |
@@ -248,7 +248,7 @@ you want to collect and its matching panel below. Restart `yama` and
 | --- | --- | --- |
 | Last Master WAL Position | `current_wal_lsn` | The table shows the last WAL LSN saved on the master. Check **Last updated** because a role change can leave an earlier reading on screen. |
 | Replica WAL Replay Pause Request | `wal_replay_pause_requested` | On a replica, a sample of 1 means a pause was requested and 0 means no pause was requested. The master skips this query. Missing samples leave the request state unknown. |
-| Checkpoint Write Time | `checkpoint_write_time_ms` | The chart shows milliseconds spent writing checkpoints per elapsed second (ms/s). The agent reads the same counter from `pg_stat_bgwriter` on PostgreSQL 12–16 and `pg_stat_checkpointer` on 17+. |
+| Checkpoint Write Time | `checkpoint_write_time_ms` | Time spent writing checkpoints per elapsed second. The optional example uses [automatic units](#duration-units) from 0.34.0. The sandbox keeps ms/s. The counter comes from `pg_stat_bgwriter` on PostgreSQL 12–16 and `pg_stat_checkpointer` on 17+. |
 
 Both WAL queries require PostgreSQL 10 or later. See the [metric definitions](metrics.md#select-sql-by-version-and-role).
 
@@ -317,7 +317,9 @@ Each entry needs exactly one source. Use `value` for a finite number or
 [`metric`](#sampled-thresholds) for a sampled gauge on a PostgreSQL chart.
 Use the plotted units for both sources, including fixed MB and GB.
 For [automatic byte units](#byte-units-and-precision), use bytes or
-bytes per result period. The dashboard scales the reference with the data.
+bytes per result period. For [automatic durations](#duration-units),
+use the declared input unit per result period, such as ms/s.
+The dashboard scales the reference with the data.
 For a percentage-valued metric, `80` means 80%. For a metric reporting
 a ratio from 0 to 1, set the same level to `0.8`. The optional `color_hex`
 defaults to gray (`"#6B7280"`). Set `line_style` to `dashed` (default) or
@@ -577,7 +579,8 @@ increase is a measured zero. At least one valid pair is needed to draw the
 chart. In dense ranges the panel averages the calculated rates in each display
 interval. Legend statistics use the rates before that averaging. Configure
 thresholds in the same units per second. The legend and hover readings
-default to two decimal places except with [automatic byte units](#byte-units-and-precision).
+default to two decimal places except with automatic
+[byte](#byte-units-and-precision) or [duration](#duration-units) units.
 
 ### Rates by database
 
@@ -829,7 +832,7 @@ Leave `rate` and `delta` off for gauges.
 
 ### Byte units and precision
 
-Use **`yama-web` and the `yama` checker 0.33.0+** for automatic units.
+Use **`yama-web` and the `yama` checker 0.33.0+** for automatic byte units.
 Verify that the query returns numeric bytes. The checker validates
 the input type but cannot tell whether the SQL already divided by a
 million. Use one named PostgreSQL line or a family with `chart: line`.
@@ -905,6 +908,52 @@ For a rate with `precision` and no `convert`, a base label such as
 `unit: calls` becomes `calls/s` throughout the chart. You can also supply
 `calls/s` or `calls/second` directly. Other slash suffixes are invalid.
 Rate charts without derived options keep their original free-form labels.
+
+### Duration units
+
+Use **`yama-web` and the `yama` checker 0.34.0+**. Enable the optional
+[checkpoint counter](metrics.md#select-sql-by-version-and-role) in
+`metrics.yaml` and its chart in `graphs.yaml`. The counter accumulates
+milliseconds on PostgreSQL 12+. This example adds a reference at 0.5 ms/s.
+
+```yaml
+graphs:
+  - name: Checkpoint Write Time
+    category: WAL and Checkpoints
+    metric: checkpoint_write_time_ms
+    rate: true
+    convert: {from: milliseconds, to: auto_duration}
+    thresholds: [{value: 0.5}]
+```
+
+Use one numeric PostgreSQL line or a family with `chart: line`. Match
+`from` to the SQL result using `nanoseconds`, `microseconds`, `milliseconds`
+or `seconds`. The dashboard cannot infer units from a metric name or
+parse timestamps as durations. Omit `unit` entirely, even a blank value.
+Ratios cannot use `convert`.
+
+The largest absolute visible result after calculations, member totals,
+ranking and filtering selects one unit before averaging or rounding.
+At each boundary the chart switches to the larger unit. Each 1,000 ns
+makes 1 µs, 1,000 µs makes 1 ms and 1,000 ms makes 1 s. The next steps
+are 60 s to 1 min, 60 min to 1 h and 24 h to 1 d. Nonzero peaks below
+1 ns stay in ns. Longer spans stay in days. An all-zero result keeps the
+input unit. [Precision](#byte-units-and-precision) accepts 0–6 decimal
+places and retains extra digits if a small reading would round to zero.
+
+For literal and sampled thresholds, use the input unit for levels,
+deltas and changes without `per`. Match the period for rates and
+[signed changes](#signed-gauge-changes), such as ms/s for this example
+or ms/h with `per: 1h`. A peak increase of 0.625 ms in five seconds
+displays as **125 µs/s**, with the reference at **500 µs/s**.
+Resets leave gaps. Hidden lines and thresholds do not choose the unit.
+If a smaller unit would overflow a threshold or hidden summary, the
+chart keeps the input unit for that view.
+
+Before downgrading, restore your previous graph and threshold settings.
+For this example, replace `convert` with `unit: ms/s` and keep thresholds
+in ms/s. You can also remove the optional panel and job. The SQL and
+recorded milliseconds need no conversion.
 
 ### History limits and rollback
 
