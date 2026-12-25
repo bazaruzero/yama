@@ -283,10 +283,25 @@ means. Visibility changes recalculate both budgets for the selected series.
 ## Read derived values
 
 On a [derived line](graphs.md#derived-values), the axis, inspection,
-thresholds and legend share the result's scale. For example, **1.00 MB/s**
-means the byte counter increased by 5,000,000 in five seconds. The level
-chart for that counter still shows accumulated MB. A negative signed
-change means the gauge fell over the lookback.
+thresholds and legend share the result's scale. For example, an increase
+of 5,000,000 bytes in five seconds gives **1.00 MB/s** on a fixed MB
+rate chart with two decimals. The level chart for that counter still
+shows accumulated MB. A negative signed change means the gauge fell
+over the lookback.
+
+With [automatic byte units](graphs.md#byte-units-and-precision) in
+`yama-web` 0.33.0+, **Database Size** can show a 2 TiB peak beside
+a 16 MiB database. The smaller reading appears as **0.0000153 TiB**
+even with two decimal places configured. Isolate it in the
+[legend](#series-visibility) to see **16.00 MiB**. Restore both
+databases to return to TiB. Measured zero stays zero and missing
+readings stay missing.
+
+Zooming past a spike can also change the unit. Refresh, **Reset** and
+standalone views use the largest absolute visible result in their own
+period before averaging. Thresholds move to the new scale without
+choosing it. On **Temporary Data Rate**, inspect the per-second total
+for [partial coverage](#read-a-member-total) when a database resets.
 
 For percentages, hover over a point to check coverage.
 **Partial** means only compatible members contributed to the total.
@@ -530,6 +545,8 @@ the panel's selected period. These statistics use the original observations
 before display averaging, even in a stack. Measured zeros count. Missing
 observations are excluded. **Mean** normally shows two decimal places.
 On derived lines, `precision` sets the number of places for all four statistics.
+[Automatic byte units](graphs.md#byte-units-and-precision) use their own
+default and keep extra digits when rounding would hide a nonzero value.
 
 For [counter rates](graphs.md#counter-rates), all three statistics use the valid
 per-second rates in the selected period, rounded only for display. If the

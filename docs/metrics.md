@@ -2,6 +2,7 @@
 
 [Documentation](README.md)
 
+[PostgreSQL monitoring template](#postgresql-monitoring-template) · [Migrate byte histories](#migrate-byte-histories) ·
 [Database](#choose-a-database-for-a-job) · [Version and role](#select-sql-by-version-and-role) · [Extensions](#require-postgresql-extensions) · [SQL files](#queries-in-sql-files) ·
 [Types](#metric-types) · [Grouped queries](#grouped-queries) · [Records](#record-vacuum-progress) ·
 [Large families](#bound-large-families) · [Family availability](#family-availability) · [Sandbox](#sandbox-activity-query) · [Name mapping](#keep-or-rename-existing-series) ·
@@ -23,6 +24,73 @@ job once and checks the result with the collector's decoders. A group
 runs once for all its outputs. The check rejects duplicate multi aliases,
 invalid result shapes, missing required extensions and failed role reads.
 Only the selected SQL variant and the rows it returns are tested.
+
+## PostgreSQL monitoring template
+
+Use both binaries at **0.33.0+** with [template/](../template). Check
+the public files from a fresh checkout without a database or credentials.
+The working directory matters because `sql_dir` is `./sql`.
+
+```sh
+make build
+cd template
+../bin/yama --check-template --config config.yaml.example --metrics metrics.yaml --graphs graphs.yaml
+```
+
+Expect `status=ok graphs=10 enabled=4 disabled=0 executed=0`. The
+[offline check](agent.md#check-monitoring-files) loads all four SQL files.
+It leaves PostgreSQL and [dashboard settings](../template/webui.yaml)
+unchecked. To test the queries, use a [disposable fixture](agent.md#test-the-sql).
+
+To collect data, use PostgreSQL 12+ and a monitoring role with `CONNECT`
+on the anchor database. In `template/`, copy `config.yaml.example` to
+`config.yaml` only if that file does not already exist. Review the
+defaults of `localhost`, port `5432`, database `postgres` and user `yama`.
+Use a [protected passfile](agent.md#local-postgresql-passwords) if needed.
+Keep credentials out of the public files. Check that `./data` and
+`./logs` are writable and that ports 19260 and 19269 are free.
+
+Run `../bin/yama` and `../bin/yama-web` in separate terminals from
+`template/`. Both HTTP listeners use loopback. Open the
+[local dashboard](http://127.0.0.1:19269), select **agent-example** in
+**YAMA** and open **Databases & Workload**. The
+[jobs](../template/metrics.yaml) collect the following readings.
+
+- **Database Size** uses `database_size_bytes` every five minutes.
+  The [size query](../template/sql/pg_database_size.sql) measures up to
+  256 readable databases. Check `size_omitted` for the remaining readable
+  count and `database_size_status` for privilege exclusions.
+- **Temporary Data Rate** needs two comparable five-second snapshots
+  of `temp_bytes_by_database`. The [statistics query](../template/sql/pg_stat_database.sql)
+  retains up to 256 members and counts exclusions in `stats_omitted`.
+  The graph sums valid per-database rates, excluding reset pairs.
+  The separate `temp_bytes` counter totals **all** databases accepting
+  connections, including those outside the member limit.
+- Database ages update every minute. The separate failsafe setting
+  requires PostgreSQL 14+.
+
+For an existing configuration, the [optional groups](../configs/metrics.yaml.example)
+and [matching graphs](../configs/graphs.yaml.example) use the same byte
+outputs. The optional statistics group inherits the collector interval.
+
+### Migrate byte histories
+
+1. Back up the deployed SQL, metrics and graphs. Upgrade `yama-web` and
+   the `yama` template checker to 0.33.0+ before using automatic targets.
+   Existing fixed MB and GB graphs remain valid.
+2. Change the SQL alias and matching output together. Replace
+   `database_size_mb` with `database_size_bytes` and `temp_mb` with
+   `temp_bytes` where present. Remove decimal division and return numeric
+   bytes. Reuse the existing size poll and keep `temp_bytes_by_database`
+   if it already stores bytes. Never mix units under one history name.
+3. Point the graphs at the byte outputs and [convert thresholds](graphs.md#byte-units-and-precision).
+   Check the updated files offline, restart `yama`, confirm fresh samples
+   and restart `yama-web`. Old MB histories remain under their original
+   names until retention removes them. New histories start with the first
+   successful poll.
+4. To roll back, restore the saved SQL, metric definitions and graphs
+   together before downgrading. Restart both programs. No stored values
+   need rewriting.
 
 ## Show active sessions
 
@@ -697,7 +765,7 @@ after restarting the agent.
   Extend an existing group to avoid a second statistics poll.
 - **`pg_database_size`** runs every five minutes. It checks `CONNECT` or
   inherited `pg_read_all_stats` access before calling `pg_database_size`.
-  It reports the readable subset in decimal MB and distinguishes partial
+  It reports the readable subset in bytes and distinguishes partial
   access from a complete lack of permission. A failed statement still
   rejects the entire row.
 
@@ -734,8 +802,10 @@ settings, the text timestamp dates the last change. Check [agent logs](logging.m
 if it seems stale. An interrupted or failed marker write can leave older
 evidence in place.
 
-To upgrade, keep the existing family name and units, update the SQL and
-output declarations together, then add the graph binding. To roll back,
+To add status to an existing family, keep its name and units, update
+the SQL and output declarations together, then add the graph binding.
+For a change from MB to bytes, [use a new family name](#migrate-byte-histories).
+To roll back status tracking,
 remove the graph binding first. Remove `status_metric` from the output
 before using an older agent. If removing the text output too, remove its
 SQL column in the same edit. Restart each affected program after editing.

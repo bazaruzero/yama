@@ -77,9 +77,44 @@ graphs:
 	}
 }
 
+func TestAutoByteUnits(t *testing.T) {
+	cfg, err := LoadGraphs(writeConfig(t, "graphs.yaml", `
+graphs:
+  - {name: Size, metric: size, convert: &iec {from: bytes, to: auto_iec}}
+  - {name: Throughput, metric: written, rate: true, convert: &si {from: bytes, to: auto_si}}
+  - {name: Growth, family: sizes, chart: line, change: {lookback: 2h, per: 1h}, convert: *si, precision: 0}
+  - {name: Activity, family: writes, chart: line, delta: true, convert: *iec, precision: 6}
+  - {name: Total, family: writes, chart: line, sum_members: true, rate: true, convert: *iec}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct {
+		unit string
+		step int
+	}{{"B", 1024}, {"B/s", 1000}, {"B/h", 1000}, {"B", 1024}, {"B/s", 1024}} {
+		g := cfg.Graphs[i]
+		if g.Unit != want.unit || g.Derived == nil || g.Derived.Unit != want.unit || g.Derived.AutoByteStep != want.step {
+			t.Errorf("%s unit=%q derived=%+v, want %+v", g.Name, g.Unit, g.Derived, want)
+		}
+	}
+}
+
 func TestInvalidDerivedGraph(t *testing.T) {
 	const ratio = "ratio: {denominator: y, mode: total, numerator_unit: tx, denominator_unit: tx}"
+	const auto = "convert: {from: bytes, to: auto_si}"
 	for _, tc := range []struct{ fields, field string }{
+		{"metric: x, " + auto + ", unit: B", "unit"},
+		{"family: x, chart: line, " + auto + ", unit: ''", "unit"},
+		{"metric: x, convert: {from: MB, to: auto_iec}", "convert.from"},
+		{"metric: x, convert: {from: bytes, to: auto}", "convert.to"},
+		{"metric: x, " + auto + ", " + ratio, "ratio"},
+		{"metric: x, " + auto + ", precision: 7", "precision"},
+		{"metric: [x,y], " + auto, "convert"},
+		{"metric: x, format: table, " + auto, "convert"},
+		{"metric: x, source: os, " + auto, "convert"},
+		{"metric: x, column_chart: true, " + auto, "convert"},
+		{"family: x, " + auto, "convert"},
 		{"metric: x, ratio: null", "ratio"},
 		{"metric: x, ratio: {denominator: y, mode: sum}", "unit"},
 		{"metric: x, ratio: {denominator: ' ', mode: sum, numerator_unit: tx, denominator_unit: tx}", "denominator"},

@@ -12,6 +12,13 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+With **0.33.0+**, try the [PostgreSQL monitoring template](docs/metrics.md#postgresql-monitoring-template)
+to compare database sizes and temporary writes. Both charts use
+[automatic IEC units](docs/graphs.md#byte-units-and-precision). Isolate a
+smaller database or zoom past a spike to see the scale change. Choose
+`auto_si` for decimal units. [Keep old MB histories separate](docs/metrics.md#migrate-byte-histories)
+when updating an existing installation.
+
 With **agent 0.31.0+**, [check monitoring files](docs/agent.md#check-monitoring-files)
 before restarting either program. Run `./bin/yama --check-template` beside
 your three YAML files to check metric and graph declarations offline.
@@ -180,7 +187,7 @@ partial access. Both charts show the [last reported status](docs/charts.md#read-
 through the selected end, even for an empty period.
 
 With `yama-web` 0.24.0 or later, [plot rollback and cache hit percentages](docs/graphs.md#derived-values),
-reuse one byte counter for MB and MB/s or compare a gauge with its value
+use fixed decimal MB and MB/s or compare a gauge with its value
 two hours earlier. The optional examples use stored observations. Open a
 panel to load its inputs and inspect the result in the chart's units.
 

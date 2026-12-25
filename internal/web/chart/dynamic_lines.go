@@ -11,8 +11,7 @@ import (
 	"time"
 )
 
-func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFrame[*stackCategory]) string {
-	opts := p.opts
+func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFrame[*stackCategory], opts Options) string {
 	hitFrames := make([]stackFrame, len(frames))
 	var earliest time.Time
 	found := false
@@ -28,7 +27,8 @@ func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFra
 				if frame.interval.present() {
 					earliest = frame.interval.from
 				}
-				low, high = frame.readings[0].value, frame.readings[0].value
+				low = opts.displayValue(frame.readings[0].value)
+				high = low
 			}
 			hits.samples = make([]stackSample, len(frame.readings))
 		}
@@ -36,7 +36,7 @@ func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFra
 			if ctx.Err() != nil {
 				return ""
 			}
-			value := reading.value
+			value := opts.displayValue(reading.value)
 			low, high = min(low, value), max(high, value)
 			// Frame hit regions expect bottom-to-top order. Each line
 			// reading is centered on its own value.

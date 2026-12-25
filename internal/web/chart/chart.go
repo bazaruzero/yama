@@ -141,6 +141,8 @@ type View struct {
 	Chart   string
 	Legend  string
 	Message string
+	// Unit overrides the configured label for this selection only.
+	Unit string
 	// NoObservations distinguishes empty family history from a filtered or invalid plot.
 	NoObservations bool
 }
@@ -228,10 +230,20 @@ func Render(series []Series, opts Options) View {
 	}
 	plot := newPlotAccumulator[int](from, to)
 	plot.aggregation = opts.aggregation()
+	var peak float64
 	visitNamedFrames(in, func(at time.Time, readings []plotReading[int]) bool {
+		if opts.autoBytes() {
+			for _, reading := range readings {
+				peak = max(peak, math.Abs(reading.value))
+			}
+		}
 		plot.addFrame(at, readings)
 		return true
 	})
+	var unit string
+	if opts.autoBytes() {
+		unit = opts.selectByteUnit(peak)
+	}
 	frames, reduced, fits := plot.result()
 	if !fits {
 		return View{Legend: Legend(in), Message: plotSeriesLimitMessage}
@@ -243,19 +255,19 @@ func Render(series []Series, opts Options) View {
 	var vmin, vmax float64
 	for _, frame := range frames {
 		for _, value := range frame.readings {
-			point := plottedPoint{Point: agent.Point{Timestamp: frame.at, Value: value.value}, interval: frame.interval}
+			point := plottedPoint{Point: agent.Point{Timestamp: frame.at, Value: opts.displayValue(value.value)}, interval: frame.interval}
 			if opts.Delta {
 				point.delta = in[value.key].deltaInfo(frame.at, frame.interval, to)
 			}
 			plotted[value.key] = append(plotted[value.key], point)
 			if first {
-				earliest, vmin, vmax = frame.at, value.value, value.value
+				earliest, vmin, vmax = frame.at, point.Value, point.Value
 				if reduced {
 					earliest = frame.interval.from
 				}
 				first = false
 			}
-			vmin, vmax = min(vmin, value.value), max(vmax, value.value)
+			vmin, vmax = min(vmin, point.Value), max(vmax, point.Value)
 		}
 	}
 	if first {
@@ -344,7 +356,7 @@ func Render(series []Series, opts Options) View {
 	}
 	writeThresholds(&b, axis, opts)
 	writeChartEnd(&b)
-	return View{Chart: b.String(), Legend: namedLegend(in, false, opts)}
+	return View{Chart: b.String(), Legend: namedLegend(in, false, opts), Unit: unit}
 }
 
 // Legend returns the configured chips and the visible series' summaries.
@@ -390,7 +402,7 @@ func namedLegend(series []Series, emptyWindow bool, opts Options) string {
 				format = formatTwoDecimals
 			}
 			if opts.Derived != nil {
-				format, suffix = opts.derivedFormat(false), escapedIdentity(opts.derivedSuffix())
+				format, suffix = opts.derivedSummary(false), escapedIdentity(opts.derivedSuffix())
 			}
 			current := "—"
 			if len(s.Points) > 0 && !s.MissingCurrent {
@@ -431,7 +443,7 @@ func meanValue(s Series, opts Options) string {
 		mean.add(point.Value)
 	}
 	if opts.Derived != nil {
-		return opts.derivedFormat(true)(mean.average())
+		return opts.derivedSummary(true)(mean.average())
 	}
 	if s.ThreeDecimals {
 		return formatThreeDecimals(mean.average())

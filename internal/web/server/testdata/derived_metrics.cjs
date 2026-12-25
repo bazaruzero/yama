@@ -17,11 +17,14 @@ const metrics = {
   calls: series(i => i * 10),
   half_mb: series(i => i * 2500000),
   temp_bytes: series(i => 12345 + 5000000 * i),
+  burst: series(i => i === 0 ? 0 : 5000000 + 5000 * (i - 1)),
+  limit: series(() => 2000000, 'gauge'),
   rollbacks: series(i => 2 * i),
   transactions: series(i => 100 * Math.min(i, 4)),
   sizes: [...series(() => 1e10, 'gauge', -7200), ...series(() => 9e9, 'gauge')],
 };
 const families = {
+  writes: times.map((s, i) => snapshot(time(s), [['db', metrics.burst[i].value]], 'counter')),
   hits: times.map((s, i) => snapshot(time(s), [['v1:1::a', 9 * i], ['v1:2::b', i]], 'counter')),
   reads: times.map((s, i) => snapshot(time(s), [['v1:1::old', i], ['v1:2::b', 89 * i]], 'counter')),
   resets: [snapshot(time(10), [['v1:2::renamed', Date.parse(time(8)) / 1000]])],
@@ -67,6 +70,37 @@ async function redraw(page, action) {
   await action();
   await previous.waitForElementState('hidden');
   await page.locator('svg.chart').waitFor();
+}
+
+for (const fields of [{metric: 'burst'}, {family: 'writes', chart: 'line'}]) {
+  test((fields.metric || fields.family) + ' rescales byte rates and thresholds on zoom, Reset, refresh and standalone', async t => {
+    const {page} = await open(t, {...fields, name: 'Burst', rate: true, convert: {from: 'bytes', to: 'auto_si'},
+      thresholds: [{value: 1000000}, {metric: 'limit'}]});
+    const chart = page.locator('svg.chart');
+    async function check(zoom) {
+      const unit = zoom ? 'kB/s' : 'MB/s';
+      const expected = zoom ? ['1', '1'] : ['1', '0.001', '0.001', '0.001', '0.001'];
+      assert.deepEqual(await values(page), expected);
+      assert.equal(await page.locator('.chart-unit').textContent(), unit);
+      assert.equal(await page.locator('.legend-current').textContent(), expected.at(-1) + ' ' + unit);
+      assert.deepEqual(await chart.locator('.threshold-line').evaluateAll(lines => lines.map(line => line.dataset.thresholdCaption)),
+        zoom ? ['1000 kB/s', '2000 kB/s'] : ['1 MB/s', '2 MB/s']);
+      await chart.locator('.hit').first().hover();
+      assert.equal(await page.locator('.reading-row').innerText(), (fields.metric || 'db') + ' · 1 ' + unit);
+    }
+    await check(false);
+    await redraw(page, () => dragChart(page, chart, 0.16, 0.64));
+    await check(true);
+    const link = await page.locator('.chart-open').evaluate(a => a.href);
+    await redraw(page, () => page.locator('#dashboard-reset').click());
+    await check(false);
+    await redraw(page, () => page.getByRole('button', {name: 'Refresh', exact: true}).click());
+    await check(false);
+    await page.goto(link);
+    await check(true);
+    await redraw(page, () => page.locator('.zoom-reset').click());
+    await check(false);
+  });
 }
 
 for (const {graph, expected} of [

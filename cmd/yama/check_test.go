@@ -15,6 +15,34 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 )
 
+func TestCheckTemplateAutoBytes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	writeFile(t, "config.yaml", testAgent)
+	writeFile(t, "metrics.yaml", `metrics:
+  - {name: size, type: gauge, query: SELECT 1}
+  - {name: writes, type: dynamic, value_type: counter, key_column: id, value_column: n, query: SELECT 1}
+`)
+	for _, tc := range []struct{ fields, want string }{
+		{"family: writes, chart: line, rate: true, sum_members: true, convert: {from: bytes, to: auto_si}", ""},
+		{"metric: size, convert: {from: bytes, to: auto_si}, unit: ''", "unit"},
+		{"metric: size, rate: true, convert: {from: bytes, to: auto_iec}", "metric"},
+		{"family: writes, chart: line, change: {lookback: 1m}, convert: {from: bytes, to: auto_si}", "family"},
+	} {
+		writeFile(t, "graphs.yaml", `graphs:
+  - {name: Size, metric: size, convert: {from: bytes, to: auto_iec}}
+  - {name: Other, `+tc.fields+"}")
+		var out, diagnostic bytes.Buffer
+		code := checkMonitoring(t.Context(), "config.yaml", "metrics.yaml", "graphs.yaml", false, &out, &diagnostic)
+		if tc.want == "" {
+			if code != 0 || !strings.Contains(out.String(), "graphs=2 enabled=2 disabled=0 executed=0") {
+				t.Errorf("offline check failed: %s %s", out.String(), diagnostic.String())
+			}
+		} else if code != 78 || !strings.Contains(diagnostic.String(), "file=graphs graph=2 field="+tc.want) {
+			t.Errorf("%s: want %s diagnostic, got %d %s", tc.fields, tc.want, code, diagnostic.String())
+		}
+	}
+}
+
 func TestCheckCommand(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "yama.exe")
 	if data, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {

@@ -9,16 +9,12 @@ import (
 	"github.com/bazaruzero/yama/internal/web/chart"
 )
 
-func binaryUnits() []string {
-	return []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
-}
-
 func reclaimedSpace(bytes int64) string {
 	return binarySize(float64(bytes))
 }
 
 func binarySize(value float64) string {
-	units := binaryUnits()
+	units := chart.BinaryUnits()
 	for value >= 1024 && len(units) > 1 {
 		value /= 1024
 		units = units[1:]
@@ -33,7 +29,7 @@ func displayScale(unit string, peak float64) (*chart.UnitScale, float64) {
 	switch name {
 	case "B", "KiB", "MiB", "GiB":
 		scale.Step = 1024
-		scale.Units = binaryUnits()
+		scale.Units = chart.BinaryUnits()
 	case "ms":
 		scale.Step = 1000
 		scale.Units = []string{"ns", "µs", "ms", "s"}

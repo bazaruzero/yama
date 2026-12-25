@@ -61,6 +61,7 @@ PostgreSQL sample and check it with curl.
 - [Configure graphs](graphs.md) — [map series to panels](graphs.md#graph-fields),
   [add a role and version table](graphs.md#metric-tables),
   [set thresholds](graphs.md#thresholds), [plot counter rates](graphs.md#counter-rates),
+  [choose IEC or SI byte units](graphs.md#byte-units-and-precision),
   [derive percentages and signed changes](graphs.md#derived-values)
   and [rank tables over a period](graphs.md#rank-a-family).
 - [Explore charts](charts.md) — [read title details](charts.md#open-chart-details),
@@ -71,7 +72,12 @@ PostgreSQL sample and check it with curl.
 
 ## Configuration examples
 
-Copy each template to the repository root without the `.example` suffix.
+For PostgreSQL 12+ and YAMA 0.33.0+, [run the monitoring template](metrics.md#postgresql-monitoring-template)
+from [template/](../template). It includes four SQL files, ten graphs
+and a password-free agent example. [Preserve MB histories](metrics.md#migrate-byte-histories)
+when switching an existing deployment to byte inputs.
+
+For the Quick Start, copy each example below to the repository root without the `.example` suffix.
 Restart the listed process after editing its files.
 
 | Template | Purpose | Process |
@@ -79,7 +85,7 @@ Restart the listed process after editing its files.
 | [config.yaml.example](../configs/config.yaml.example) | PostgreSQL, optional Linux metrics, collection, logging, storage and API | `yama` |
 | [metrics.yaml.example](../configs/metrics.yaml.example) | SQL queries, version ranges, roles, databases and extensions | `yama` 0.18.0+, 0.26.0+ for bounded families, 0.28.0+ for records, 0.29.0+ for database selection, 0.30.0+ for extensions |
 | [webui.yaml.example](../configs/webui.yaml.example) | Agent directory, web server and dashboard logging | `yama-web` |
-| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts, 0.30.0+ for the missing extension label, 0.32.0+ for chart details beside the title |
+| [graphs.yaml.example](../configs/graphs.yaml.example) | Categories and panels | `yama-web` 0.26.0+ for omission counts, 0.27.0+ for ranked charts, 0.30.0+ for the missing extension label, 0.32.0+ for chart details beside the title, 0.33.0+ for automatic byte units |
 
 ## Contribute
 

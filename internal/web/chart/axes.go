@@ -56,6 +56,9 @@ func (opts Options) thresholdSpans() []thresholdSpan {
 
 func plotValueAxis(low, high float64, opts Options, fit, threeDecimals bool) valueAxis {
 	spans := opts.thresholdSpans()
+	for i := range spans {
+		spans[i].Value = opts.displayValue(spans[i].Value)
+	}
 	low, high = thresholdBounds(low, high, spans)
 	axis := makeValueAxis(low, high, opts, fit || len(spans) > 0, threeDecimals)
 	axis.thresholds = spans

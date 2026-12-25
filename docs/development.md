@@ -39,7 +39,20 @@ The dashboard on `:19269` lists `agent-prod` at
 at `localhost:19261` (`config_uat.yaml`). Before 0.8.0 the sandbox used
 8080 and 8081 for the APIs and 8089 for the dashboard.
 
-Both agents load the [shared activity query](metrics.md#sandbox-activity-query)
+For the [PostgreSQL monitoring template](metrics.md#postgresql-monitoring-template),
+run these checks after building both binaries at 0.33.0+.
+
+```sh
+go test . -run 'Grouped|Template'
+(cd template && ../bin/yama --check-template --config config.yaml.example --metrics metrics.yaml --graphs graphs.yaml)
+```
+
+The Go tests load the public agent and dashboard settings, resolve the
+SQL files and enable the optional examples in temporary files. The CLI
+checks ten graphs and four jobs without executing SQL. Keep local
+`template/config.yaml`, data and logs out of version control.
+
+Both sandbox agents load the [shared activity query](metrics.md#sandbox-activity-query)
 from `sandbox/sql/activity.sql` on PostgreSQL 12 or later. Use
 `go test . -run Group` to check the templates, SQL file resolution and
 both graph files without starting any services.
@@ -198,8 +211,10 @@ to only some databases.
 For [derived lines](graphs.md#derived-values), run
 `go test ./internal/web/... -run Derived` and `go test . -run TestGroupedTemplates`.
 The browser fixture checks source-bound reads, weighted percentages,
-signed gauge changes, MB/s, tooltip precision, zoom, **Reset**, refresh
-and standalone views. Rebuild the embedded assets before rerunning it.
+signed gauge changes, fixed MB/s, automatic SI rates, tooltip precision,
+zoom, **Reset**, refresh and standalone views. For both automatic scales,
+run `go test ./internal/web/... ./cmd/yama -run 'AutoByte|Derived|CheckTemplate'`.
+Rebuild the embedded assets before rerunning the browser checks.
 
 For [sampled thresholds](graphs.md#sampled-thresholds), run
 `go test . -run TestGroupedTemplates` to check the optional gauge and chart
@@ -330,6 +345,7 @@ internal/api/          REST API handlers
 internal/web/          Dashboard frontend (config, agent client, chart, server)
 logo/                  YAMA logo, SVG tab icon and transparent logo PNGs
 configs/               Example configuration files
+template/              PostgreSQL monitoring files and SQL for a local agent and dashboard
 docs/                  Operating and contributor guides
 openspec/              Specifications, changes and workflow schemas
 sandbox/               Local multi-agent example

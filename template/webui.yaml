@@ -1,0 +1,30 @@
+ui:
+  name: ""
+  listen: "127.0.0.1:19269"
+
+agents:
+  agent-example:
+    host: "127.0.0.1"
+    port: 19260
+    timeout: 5s
+    description: "Example"
+    environment: "DEV"
+    group: "YAMA"
+
+log:
+  level: info
+  output: file
+  dir: "./logs"
+  file_mask: "yama-web-{ui.name}-{date}-{seq}.log"
+  format: text
+
+  rotation:
+    enabled: true
+    interval: 24h
+    max_size: 100MB
+    retention: 7d
+    max_total_size: 1GB
+    compress: true
+
+refresh:
+  interval: 5s

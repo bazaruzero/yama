@@ -177,9 +177,16 @@ func TestGroupedTemplates(t *testing.T) {
 	}
 	checkOmissionExamples(t, metrics, graphs.Graphs)
 	checkTableRankingExample(t, metrics, graphs.Graphs)
-	checkTransactionRateExample(t, metrics, graphs.Graphs)
 	checkAvailabilityExamples(t, metrics, graphs.Graphs)
 	checkDerivedExamples(t, graphs.Graphs)
+	checkByteExamples(t, metrics, graphs.Graphs)
+	if !slices.ContainsFunc(graphs.Graphs, func(g webconfig.Graph) bool {
+		return g.Family == "temp_bytes_by_database" && g.Rate &&
+			len(g.Thresholds) == 1 && g.Thresholds[0].Value == 1_000_000
+	}) {
+		t.Error("temporary throughput warning must remain at 1,000,000 B/s")
+	}
+	checkTransactionRateExample(t, metrics, graphs.Graphs)
 	checkXIDThresholdExample(t, metrics, graphs.Graphs)
 	if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
 		job, ok := m.ForVersion(12)
@@ -192,6 +199,113 @@ func TestGroupedTemplates(t *testing.T) {
 			g.ColumnChart && g.Delta && !g.Rate && g.AggregateOnly && g.Unit == "events per interval"
 	}) {
 		t.Error("missing Deadlocks fallback with a stored aggregate warning")
+	}
+}
+
+func TestPostgresTemplate(t *testing.T) {
+	t.Chdir("template")
+	agent, metrics, err := config.Load("config.yaml.example", "metrics.yaml", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg := agent.Postgres
+	if pg.Host != "localhost" || pg.Port != 5432 || pg.Database != "postgres" || pg.User != "yama" ||
+		pg.InlinePassword || agent.SQLDir != "./sql" || agent.API.Listen != "127.0.0.1:19260" {
+		t.Error("expected portable local settings without an inline password")
+	}
+	checkExamplePolicy(t, agent)
+	ui, err := webconfig.LoadSystem("webui.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panels, err := webconfig.LoadAgentGraphs(ui, "webui.yaml", "graphs.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := ui.Agents["agent-example"]
+	if target.Host != "127.0.0.1" || target.Port != 19260 || ui.UI.Listen != "127.0.0.1:19269" {
+		t.Error("expected a loopback dashboard connected to the example agent")
+	}
+	for _, tc := range []struct {
+		name, file string
+		min        int
+		interval   time.Duration
+	}{
+		{"pg_database_size", "pg_database_size.sql", 12, 5 * time.Minute},
+		{"pg_database", "pg_database.sql", 12, time.Minute},
+		{"pg_stat_database", "pg_stat_database.sql", 12, 5 * time.Second},
+		{"effective_vacuum_failsafe_age", "pg_settings.sql", 14, time.Minute},
+	} {
+		if !slices.ContainsFunc(metrics.Metrics, func(m config.Metric) bool {
+			_, older := m.ForVersion(tc.min - 1)
+			job, ok := m.ForVersion(tc.min)
+			return m.Name == tc.name && m.IsEnabled() && !older && ok && job.QueryFile() == tc.file &&
+				strings.TrimSpace(job.Query) != "" && job.EffectiveInterval(agent.Collector.Interval.Duration) == tc.interval
+		}) {
+			t.Errorf("missing %s poll of %s for PostgreSQL %d+", tc.interval, tc.file, tc.min)
+		}
+	}
+	checkPanelSources(t, metrics, panels["agent-example"])
+	checkByteExamples(t, metrics, panels["agent-example"])
+}
+
+func checkByteExamples(t *testing.T, metrics *config.MetricsConfig, panels []webconfig.Graph) {
+	t.Helper()
+	groups := make(map[string]config.Metric)
+	for _, m := range metrics.Metrics {
+		if job, ok := m.ForVersion(12); ok && m.IsEnabled() && m.Type == config.MetricTypeGroup {
+			groups[job.Name] = job
+		}
+	}
+	checkByteQueries(t, groups["pg_database_size"], groups["pg_stat_database"])
+	for _, tc := range []struct {
+		group, family, omitted, status string
+		kind                           dynamic.ValueType
+		unit                           string
+	}{
+		{"pg_database_size", "database_size_bytes", "size_omitted", "database_size_status", dynamic.Gauge, "B"},
+		{"pg_stat_database", "temp_bytes_by_database", "stats_omitted", "", dynamic.Counter, "B/s"},
+	} {
+		if !slices.ContainsFunc(groups[tc.group].Outputs, func(out config.MetricOutput) bool {
+			return out.Name == tc.family && out.Type == config.MetricTypeDynamic && out.ValueType == tc.kind &&
+				!out.ChangesOnly && out.MemberLimit == 256 && out.OmittedMetric == tc.omitted && out.StatusMetric == tc.status
+		}) {
+			t.Errorf("missing bounded %s output in %s", tc.family, tc.group)
+		}
+		if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
+			rate := tc.kind == dynamic.Counter
+			return g.Family == tc.family && g.FamilyLines && g.OmittedMetric == tc.omitted && g.StatusMetric == tc.status &&
+				g.Derived != nil && g.Derived.AutoByteStep == 1024 && g.Unit == tc.unit &&
+				g.Derived.Precision != nil && *g.Derived.Precision == 2 && g.Rate == rate && g.SumMembers == rate &&
+				(!rate || g.IdentityKeys && g.ResetFamily == "database_stats_reset")
+		}) {
+			t.Errorf("missing automatic IEC %s panel for %s", tc.unit, tc.family)
+		}
+	}
+}
+
+func checkByteQueries(t *testing.T, sizes, stats config.Metric) {
+	t.Helper()
+	// The offline checker cannot infer units from numeric SQL expressions.
+	sizeSQL := strings.ToLower(strings.Join(strings.Fields(sizes.Query), " "))
+	if strings.Count(sizeSQL, "pg_database_size(") != 1 || !strings.Contains(sizeSQL, "pg_database_size(oid) end as bytes") ||
+		!strings.Contains(sizeSQL, "jsonb_object_agg(database_name, bytes)") || !strings.Contains(sizeSQL, " as database_size_bytes,") {
+		t.Error("expected one size measurement in raw bytes per selected database")
+	}
+	statsSQL := strings.ToLower(strings.Join(strings.Fields(stats.Query), " "))
+	if !strings.Contains(statsSQL, "jsonb_object_agg(member_key, temp_bytes)") || !strings.Contains(statsSQL, " as temp_bytes_by_database,") {
+		t.Error("expected raw temporary bytes by database")
+	}
+	// The file query prefilters eligible databases. The inline query keeps
+	// other rows for checksums and filters the total separately.
+	total := "sum(temp_bytes) as temp_bytes,"
+	if stats.QueryFile() == "" {
+		total = "sum(temp_bytes) filter (where eligible), 0) as temp_bytes,"
+	}
+	if !strings.Contains(statsSQL, total) || !slices.ContainsFunc(stats.Outputs, func(out config.MetricOutput) bool {
+		return out.Name == "temp_bytes" && out.Type == config.MetricTypeCounter && !out.ChangesOnly
+	}) {
+		t.Error("missing independent temporary byte counter for all eligible databases")
 	}
 }
 
@@ -232,7 +346,7 @@ func checkOmissionExamples(t *testing.T, metrics *config.MetricsConfig, panels [
 		"reads_by_database":        "stats_omitted",
 		"temp_bytes_by_database":   "stats_omitted",
 		"checksum_failures":        "checksum_omitted",
-		"database_size_mb":         "size_omitted",
+		"database_size_bytes":      "size_omitted",
 		"xid_age_by_database":      "age_omitted",
 		"table_live_rows":          "table_rows_omitted",
 	}
@@ -287,7 +401,7 @@ func checkAvailabilityExamples(t *testing.T, metrics *config.MetricsConfig, pane
 		job, family, status string
 		kind                dynamic.ValueType
 	}{
-		{"pg_database_size", "database_size_mb", "database_size_status", dynamic.Gauge},
+		{"pg_database_size", "database_size_bytes", "database_size_status", dynamic.Gauge},
 		{"pg_stat_database", "checksum_failures", "checksum_status", dynamic.Counter},
 		{"pg_stat_statements", "statement_frequency", "statement_status", dynamic.Gauge},
 	} {
@@ -347,13 +461,13 @@ func checkDerivedExamples(t *testing.T, panels []webconfig.Graph) {
 	}{
 		{"database_stats.rollbacks", "database_stats.commits", "%", false, false, 0},
 		{"hits_by_database", "reads_by_database", "%", true, false, 0},
-		{"temp_bytes_by_database", "", "MB", false, false, 0},
-		{"temp_bytes_by_database", "", "MB/s", true, true, 0},
+		{"temp_bytes_by_database", "", "B", false, false, 0},
 		{"active_sessions", "", "sessions/h", false, false, 2 * time.Hour},
 	} {
 		if !slices.ContainsFunc(panels, func(g webconfig.Graph) bool {
 			d := g.Derived
 			return d != nil && (g.Family == tc.input || slices.Equal(g.Metric, []string{tc.input})) &&
+				(tc.unit != "B" || d.AutoByteStep == 1024 && g.IdentityKeys && g.FamilyLines) &&
 				d.Denominator == tc.denominator && d.SumInputs == (tc.denominator != "") &&
 				g.Unit == tc.unit && d.Lookback == tc.lookback && g.Rate == tc.rate && g.SumMembers == tc.total &&
 				(!tc.total || g.IdentityKeys && g.ResetFamily == "database_stats_reset")
@@ -384,11 +498,11 @@ func checkTransactionRateExample(t *testing.T, metrics *config.MetricsConfig, pa
 		job, ok := m.ForVersion(12)
 		want := map[string]dynamic.ValueType{family: dynamic.Counter, events: dynamic.Counter, resets: dynamic.Gauge,
 			"hits_by_database": dynamic.Counter, "reads_by_database": dynamic.Counter, "temp_bytes_by_database": dynamic.Counter}
-		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != len(want)+5 ||
+		if _, older := m.ForVersion(11); older || !ok || len(job.Outputs) != len(want)+6 ||
 			!slices.ContainsFunc(job.Outputs, func(out config.MetricOutput) bool {
 				return out.Name == "transactions_total" && out.Type == config.MetricTypeCounter && !out.ChangesOnly
 			}) {
-			t.Fatal("expected per-database outputs, the transaction total, two counts and the checksum pair for PostgreSQL 12+")
+			t.Fatal("expected per-database outputs, transaction and byte totals, two counts and the checksum pair for PostgreSQL 12+")
 		}
 		for _, out := range job.Outputs {
 			if kind, ok := want[out.Name]; ok && (out.Type != config.MetricTypeDynamic || out.ValueType != kind || out.ChangesOnly != (out.Name == resets)) {

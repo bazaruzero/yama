@@ -15,13 +15,14 @@ func (e unitError) Error() string { return string(e) }
 
 // Derived holds validated options for a typed PostgreSQL line chart.
 // A ratio uses a counter denominator or, with SumInputs, the sum of both
-// counters. A change has a positive Lookback. ByteDivisor and Precision
-// apply to the result, independently of the calculation.
+// counters. A change has a positive Lookback. ByteDivisor selects a fixed
+// conversion, AutoByteStep selects the base for a per-view byte scale.
 type Derived struct {
 	Denominator              string
 	SumInputs                bool
 	Lookback, Tolerance, Per time.Duration
 	ByteDivisor              float64
+	AutoByteStep             int
 	Precision                *int
 	Unit                     string
 }
@@ -121,8 +122,17 @@ func (d graphDefinition) loadDerived(g *Graph) error {
 			calc.ByteDivisor = 1e6
 		case "GB":
 			calc.ByteDivisor = 1e9
+		case "auto_iec", "auto_si":
+			if d.Unit.Kind != 0 {
+				return unitError("unit must be omitted for automatic byte conversion")
+			}
+			calc.AutoByteStep = 1000
+			if unit == "auto_iec" {
+				calc.AutoByteStep = 1024
+			}
+			unit = "B"
 		default:
-			return fmt.Errorf("convert.to must be MB or GB")
+			return fmt.Errorf("convert.to must be MB, GB, auto_iec or auto_si")
 		}
 		if g.Rate {
 			unit += "/s"

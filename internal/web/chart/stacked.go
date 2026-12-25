@@ -403,7 +403,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		return chartState(view, "Dynamic history exceeds the range limit. Select a shorter range.", p.opts)
 	case p.changeError != "" || p.rateTypeMessage() != "" || p.opts.Rank != nil && p.mixed:
 		p.prepareColors(ctx, palette, sourceID, nil)
-		view.Legend = p.stackedLegend(ctx)
+		view.Legend = p.stackedLegend(ctx, p.opts)
 		if ctx.Err() != nil {
 			return View{}
 		}
@@ -416,6 +416,18 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 	case len(p.categories) == 0:
 		view.NoObservations = true
 		return chartState(view, "No categories observed", p.opts)
+	}
+	opts := p.opts
+	if opts.autoBytes() {
+		// Ranking has finished. The retained extrema cover the original
+		// calculated readings, including peaks lost in interval means.
+		var peak float64
+		for _, c := range p.categories {
+			if c.visible {
+				peak = max(peak, math.Abs(c.min), math.Abs(c.max))
+			}
+		}
+		view.Unit = opts.selectByteUnit(peak)
 	}
 	frames, averaged, fits := p.plot.result()
 	if averaged {
@@ -432,7 +444,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		}
 	}
 	stacks, earliest, high := p.prepareColors(ctx, palette, sourceID, frames)
-	view.Legend = p.stackedLegend(ctx)
+	view.Legend = p.stackedLegend(ctx, opts)
 	if ctx.Err() != nil {
 		return View{}
 	}
@@ -458,7 +470,7 @@ func (p *DynamicPlot) RenderWithPalette(ctx context.Context, palette *DynamicPal
 		return chartState(view, plotSeriesLimitMessage, p.opts)
 	}
 	if p.opts.FamilyLines {
-		view.Chart = p.renderDynamicLineSVG(ctx, frames)
+		view.Chart = p.renderDynamicLineSVG(ctx, frames, opts)
 		if ctx.Err() != nil {
 			return View{}
 		}
@@ -592,13 +604,12 @@ func FamilyDataAttributes(family string) string {
 		`" data-family-identity="` + escapedIdentity(string(exact)) + `"`
 }
 
-func (p *DynamicPlot) stackedLegend(ctx context.Context) string {
-	opts := p.opts
+func (p *DynamicPlot) stackedLegend(ctx context.Context, opts Options) string {
 	valid := p.rateTypeMessage() == "" && p.changeError == "" && !((p.opts.Derived != nil || p.opts.Rank != nil) && p.mixed)
 	format, mean := decimalValue, formatTwoDecimals
 	if opts.Derived != nil {
 		suffix := escapedIdentity(opts.derivedSuffix())
-		label, average := opts.derivedFormat(false), opts.derivedFormat(true)
+		label, average := opts.derivedSummary(false), opts.derivedSummary(true)
 		format = func(v float64) string { return label(v) + suffix }
 		mean = func(v float64) string { return average(v) + suffix }
 	} else if opts.Rate {

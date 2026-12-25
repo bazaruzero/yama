@@ -8,10 +8,12 @@ data/
 *.log
 /logs/
 /sandbox/logs/
+/template/logs/
 
 # Local runtime configs (examples live in configs/; anchored to repo root
 # so openspec/config.yaml stays tracked)
 /config.yaml
+/template/config.yaml
 /metrics.yaml
 /webui.yaml
 /graphs.yaml

@@ -589,6 +589,9 @@ func (s *Server) renderSeries(ctx context.Context, view panelView, window chart.
 	view.Message = rendered.Message
 	view.Legend = template.HTML(rendered.Legend)
 	if rendered.Chart != "" {
+		if rendered.Unit != "" {
+			view.Graph.Unit = rendered.Unit
+		}
 		view.State = stateChart
 		view.Chart = template.HTML(rendered.Chart)
 	}

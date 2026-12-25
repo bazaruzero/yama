@@ -82,12 +82,12 @@ use a fixed set of names, units and chart types.
 | `sum_members` | Boolean, default `false`. Total valid member changes for a PostgreSQL family with `rate` or `delta` enabled (0.22.0+), or combine matched inputs before dividing for a `ratio` (0.24.0+). |
 | `ratio` | [Percentage](#counter-percentages) of aligned counter increases (0.24.0+) |
 | `change` | [Signed gauge difference](#signed-gauge-changes) with required lookback and optional tolerance and time basis (0.24.0+) |
-| `convert` | [Display bytes](#byte-units-and-precision) in decimal MB or GB, including rates (0.24.0+) |
+| `convert` | [Display bytes](#byte-units-and-precision) in fixed decimal MB or GB (0.24.0+) or automatic IEC or SI units (0.33.0+) |
 | `precision` | Display 0 through 6 decimal places on a [derived line](#derived-values). Use a YAML integer (0.24.0+). |
 | `aggregate_only` | Boolean, default `false`. Explain that named PostgreSQL counter totals may hide individual resets and membership changes. Requires `rate` or `delta` (0.22.0+). |
 | `color_hex` | Optional `"#RRGGBB"` for a named series |
 | `transparency` | Optional graph-level YAML integer from `0` through `100` |
-| `thresholds` | Optional [fixed levels](#thresholds) or [sampled settings](#sampled-thresholds) in Y-axis units |
+| `thresholds` | Optional [fixed levels](#thresholds) or [sampled settings](#sampled-thresholds) in Y-axis units, or base units for automatic byte charts |
 | `column_chart` | YAML boolean, defaults to `false` |
 | `chart` | Named series accept `stacked_area`. Families accept `line`, `stacked_area` and `stacked_bar`. See [chart types](#series-names-and-chart-types). |
 | `stack_order` | Optional priorities for a [family area](#dynamic-families). List exact keys, or group names when using `stack_groups`. |
@@ -315,8 +315,9 @@ graphs:
 
 Each entry needs exactly one source. Use `value` for a finite number or
 [`metric`](#sampled-thresholds) for a sampled gauge on a PostgreSQL chart.
-Use the plotted units. Thresholds stay in those units even when the chart
-[converts byte measurements](#byte-units-and-precision).
+Use the plotted units for both sources, including fixed MB and GB.
+For [automatic byte units](#byte-units-and-precision), use bytes or
+bytes per result period. The dashboard scales the reference with the data.
 For a percentage-valued metric, `80` means 80%. For a metric reporting
 a ratio from 0 to 1, set the same level to `0.8`. The optional `color_hex`
 defaults to gray (`"#6B7280"`). Set `line_style` to `dashed` (default) or
@@ -336,8 +337,8 @@ the same PostgreSQL source. Set `metric` to the exact name of a gauge or
 a gauge child such as `settings.freeze`. Tables and OS panels cannot use
 sampled thresholds. Startup checks the declaration offline. The dashboard
 checks the type when it reads [scalar history](api.md#page-through-metric-history)
-from `yama` 0.7.0+. The setting must already use the displayed units, even
-on a rate or delta chart.
+from `yama` 0.7.0+. The gauge must already use the [threshold units](#thresholds)
+for the result. For instance, an automatic byte rate needs a gauge in B/s.
 
 For **Database XID Age**, enable the optional `pg_database` group in
 [metrics.yaml.example](../configs/metrics.yaml.example) and the matching
@@ -576,7 +577,7 @@ increase is a measured zero. At least one valid pair is needed to draw the
 chart. In dense ranges the panel averages the calculated rates in each display
 interval. Legend statistics use the rates before that averaging. Configure
 thresholds in the same units per second. The legend and hover readings
-display rates with two decimal places by default.
+default to two decimal places except with [automatic byte units](#byte-units-and-precision).
 
 ### Rates by database
 
@@ -745,7 +746,8 @@ Enable the matching items in [metrics.yaml.example](../configs/metrics.yaml.exam
 and [graphs.yaml.example](../configs/graphs.yaml.example) or use existing
 outputs with the same types and units. The example metrics require `yama`
 0.18.0+ and the [bounded database examples](#family-omissions) require
-both programs at 0.26.0+ and PostgreSQL 12+.
+both programs at 0.26.0+ and PostgreSQL 12+. The automatic byte targets
+also require `yama-web` and the offline checker at 0.33.0+.
 Extend an existing query to collect related values on the same poll.
 Restart `yama` if its inputs changed, then restart `yama-web`. Graph
 validation runs offline. Each opened panel checks types and source identity
@@ -827,14 +829,24 @@ Leave `rate` and `delta` off for gauges.
 
 ### Byte units and precision
 
+Use **`yama-web` and the `yama` checker 0.33.0+** for automatic units.
+Verify that the query returns numeric bytes. The checker validates
+the input type but cannot tell whether the SQL already divided by a
+million. Use one named PostgreSQL line or a family with `chart: line`.
+Leave out `unit` entirely, even a blank value. Ratios cannot use `convert`.
+
+The [monitoring template](metrics.md#postgresql-monitoring-template) and
+[optional examples](../configs/graphs.yaml.example) select `auto_iec`.
+The following charts show a size gauge and a reset-aware rate.
+
 ```yaml
 graphs:
-  - name: Temporary Files by Database
-    family: temp_bytes_by_database
-    omitted_metric: stats_omitted
+  - name: Database Size
+    family: database_size_bytes
+    status_metric: database_size_status
+    omitted_metric: size_omitted
     chart: line
-    identity_keys: true
-    convert: {from: bytes, to: MB}
+    convert: {from: bytes, to: auto_iec}
     precision: 2
   - name: Temporary File Throughput
     family: temp_bytes_by_database
@@ -844,24 +856,50 @@ graphs:
     rate: true
     sum_members: true
     reset_family: database_stats_reset
-    convert: {from: bytes, to: MB}
+    convert: {from: bytes, to: auto_iec}
     precision: 2
-    thresholds: [{value: 1, label: Slow}]
+    thresholds: [{value: 1000000, label: Warning}]
 ```
 
-Use raw bytes from a gauge or counter for levels. For a counter, add
-`rate: true` or `delta: true` for throughput or interval amounts. The
-dashboard calculates in original units, totals compatible members if
-requested and divides once by 1,000,000 for MB or 1,000,000,000 for GB.
-An increase of 5,000,000 bytes in five seconds gives **1.00 MB/s**.
-A threshold of `1` stays at 1 MB/s. A sampled reference must already
-use MB/s. Explicit `unit` labels must match the calculated units.
+| `convert.to` | Step | Units in order |
+| --- | --- | --- |
+| `auto_iec` | 1,024 | B, KiB, MiB, GiB, TiB, PiB, EiB |
+| `auto_si` | 1,000 | B, kB, MB, GB, TB, PB, EB |
 
-`precision` also works alone on a numeric line. It rounds displayed
-readings, summaries and threshold captions. Decimal ties round away
+The largest absolute visible result selects the unit after calculations,
+member totals, ranking and filtering, before display averaging. Each
+boundary uses the larger unit, up to EiB or EB. Zero and sub-byte peaks
+stay in B. Hidden lines, thresholds and earlier lookback samples cannot
+select the unit. [Changing the selection](charts.md#read-derived-values)
+can change the shared scale.
+
+For levels and counter deltas, specify literal and sampled thresholds in
+bytes. For `rate: true`, use B/s. For a signed gauge `change`, match
+its time basis, such as B/h for `per: 1h`, or use bytes without `per`.
+The displayed unit keeps the same suffix. A peak increase of 5,000,000
+bytes over five seconds gives **976.56 KiB/s** in the example. Change to
+`convert: {from: bytes, to: auto_si}` for **1.00 MB/s**. In both modes
+the warning stays at 1,000,000 B/s.
+
+**Fixed decimal conversion** remains available from 0.24.0. Use
+`convert: {from: bytes, to: MB}` or `to: GB` to divide by 1,000,000
+or 1,000,000,000. An explicit `unit` must match the result. For fixed
+MB/s, use a threshold of `1` for the same warning and supply sampled
+gauges in MB/s. When switching to automatic units, convert both sources
+to B/s and remove the explicit unit.
+
+Set `precision` to an integer from 0 to 6, even on a numeric line without
+other derived options. It rounds displayed readings, summaries and
+threshold captions. Decimal ties round away
 from zero. With `precision: 0`, 0.5 displays as 1 and −0.5 as −1.
 Calculations, chart positions and stored values retain their original
 precision.
+
+Without `precision`, automatic units use up to three decimal places,
+adding digits for small values to keep three significant digits where
+available. This also applies to rates and means. Even with explicit
+precision, automatic units retain extra digits when a nonzero reading
+would otherwise round to zero.
 
 For a rate with `precision` and no `convert`, a base label such as
 `unit: calls` becomes `calls/s` throughout the chart. You can also supply
@@ -880,11 +918,11 @@ readings per member and 500,000 across members for the lookback.
 All inputs share the panel timeout. A failed or incomplete required read
 withholds the chart. Shorten the period or lookback on a limit notice.
 
-Keep existing MB outputs and their history. If you need raw bytes,
-add a separate output under a new name and point the new charts to it.
-To downgrade, restore the previous graph entries and restart the dashboard
-before removing any added outputs and their SQL aliases together. Keep
-the previous schedules and stored history.
+Keep existing MB history under its original names. Follow the
+[byte migration and rollback steps](metrics.md#migrate-byte-histories)
+for updated outputs and SQL. If inputs already use bytes, restore the
+previous graph entries and threshold units before downgrading and
+restart the dashboard.
 
 ## Plot sparse history
 
@@ -1045,6 +1083,8 @@ Use **`yama` and `yama-web` 0.25.0+**. Set `status_metric` to the exact
 name of the [paired text output](metrics.md#family-availability). The
 [examples](../configs/graphs.yaml.example) also include separate
 [omission counts](#family-omissions) for both programs at 0.26.0+.
+The Database Size example below uses [automatic units](#byte-units-and-precision)
+from 0.33.0.
 
 With **both programs at 0.30.0+**, enable the
 [statement inventory](metrics.md#require-postgresql-extensions) and
@@ -1063,9 +1103,10 @@ graphs:
     status_metric: checksum_status
     omitted_metric: checksum_omitted
   - name: Database Size
-    family: database_size_mb
+    family: database_size_bytes
     chart: line
-    unit: MB
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
     status_metric: database_size_status
     omitted_metric: size_omitted
 ```

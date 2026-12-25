@@ -257,6 +257,9 @@ func (s *Server) renderDynamic(ctx context.Context, view panelView, plot *chart.
 	}
 	view.Legend = template.HTML(rendered.Legend)
 	if rendered.Chart != "" {
+		if rendered.Unit != "" {
+			view.Graph.Unit = rendered.Unit
+		}
 		view.State = stateChart
 		view.Chart = template.HTML(rendered.Chart)
 	} else if view.filter.value != "" {

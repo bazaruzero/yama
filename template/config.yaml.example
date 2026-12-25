@@ -1,0 +1,65 @@
+agent:
+  name: ""
+
+postgres:
+  host: localhost
+  port: 5432
+  database: postgres
+  user: yama
+  session_params:
+    application_name: "yama monitoring"
+    max_parallel_workers_per_gather: 0
+    default_transaction_read_only: on
+
+api:
+  listen: "127.0.0.1:19260"
+
+collector:
+  interval: 5s
+  query_timeout: 3s
+
+sql_dir: "./sql"
+
+storage:
+  data_dir: "./data"
+  compression_method: zstd-1
+
+log:
+  level: info
+  output: file
+  dir: "./logs"
+  file_mask: "yama-{agent.name}-{date}-{seq}.log"
+  format: text
+  include_sql: false
+  slow_query_threshold_pct: 80
+  stats:
+    enabled: true
+    report_interval: 5m
+  rotation:
+    enabled: true
+    interval: 24h
+    max_size: 100MB
+    retention: 7d
+    max_total_size: 1GB
+    compress: true
+
+housekeeping:
+  enabled: true
+  retention: 30d
+  retention_max_size: 1GB
+  check_interval: 5m
+
+self_monitoring:
+  enabled: true
+  interval: 5s
+  cgroup_io: auto
+  storage_by_source:
+    enabled: true
+    checkpoint_interval: 60s
+
+os_metrics:
+  host_info: false
+  cpu: false
+  memory: false
+  network: false
+  io: false
