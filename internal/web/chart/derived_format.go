@@ -19,6 +19,19 @@ func (o Options) automaticUnits() bool {
 
 // Keep the original input scale and time basis available for other views.
 func (o *Options) selectDisplayUnit(peak, hiddenPeak float64) string {
+	if pair := o.PairScale; pair != nil {
+		if pair.Measuring() {
+			// Only a valid plot contributes its peak, at axis layout.
+			// Hidden statistics remain in the legend even without a plot.
+			o.unitPeak = peak
+			pair.hiddenPeak = max(pair.hiddenPeak, hiddenPeak)
+			return o.Derived.Unit
+		}
+		if pair.seen {
+			o.Derived, o.displayDivisor = pair.opts.Derived, pair.opts.displayDivisor
+			return o.Derived.Unit
+		}
+	}
 	d := *o.Derived
 	if peak == 0 {
 		return d.Unit

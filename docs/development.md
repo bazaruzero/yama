@@ -211,11 +211,29 @@ Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
 
-The offline check downloads a real HTML file, stops the fixture and
-dashboard and opens the file in a fresh, offline Chromium context.
-It checks that zoom, table history, series changes and reload work
-without network requests. Run `go test ./internal/web/server -run Report`
-after `make build` to check capture, replay and attachment limits.
+For [offline reports](charts.md#share-an-offline-report), rebuild the
+dashboard and matching reader after edits. With the browser tools above,
+run the focused checks from the repository root.
+
+```sh
+make build
+go test ./internal/web/chart ./internal/web/server -run 'Report|PairScale'
+node --test internal/web/server/testdata/offline_report.cjs
+node --test internal/web/server/testdata/area_smoothing_browser.cjs
+```
+
+The Go tests cover capture, replay, shared scales and attachment limits.
+The dashboard's `POST /agents/{id}/export` JSON uses `from` and `to` for A.
+For B, include `compare_from` and `compare_to` exactly once each. Omit both
+for a single period. Each pair must use increasing RFC3339 timestamps in
+UTC ending in `Z`, with up to nine fractional digits. Both periods use
+the same verified PostgreSQL source and OS host where applicable.
+
+The offline browser check downloads single and paired files, stops both
+services and opens the files in fresh Chromium contexts without network
+access. It checks saved bounds, linked cursors, differences, zoom, series
+visibility, independent table histories and reload. The smoothing check
+also exercises paired area scales on resize.
 
 For [ranked families](graphs.md#rank-a-family), run
 `go test ./internal/web/... -run Rank` and `go test . -run TestGroupedTemplates`.

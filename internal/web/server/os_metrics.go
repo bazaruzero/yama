@@ -121,6 +121,14 @@ func (s *Server) renderOS(ctx context.Context, view panelView, window chart.Opti
 			}
 		}
 	}
+	if pair := window.PairScale; pair != nil {
+		if pair.Measuring() {
+			pair.OSPeak = max(pair.OSPeak, peak)
+			peak = 0 // Measure bounds in the original OS unit.
+		} else {
+			peak = pair.OSPeak
+		}
+	}
 	scale, factor := displayScale(g.Unit, peak)
 	if scale != nil {
 		view.Graph.Unit = scale.Units[scale.Index]

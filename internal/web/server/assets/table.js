@@ -60,11 +60,20 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
   }
 
   function remember(body) {
-    const scroll = body.querySelector(".table-scroll");
-    if (!scroll) return;
     const active = document.activeElement;
-    const button = body.contains(active) ? active.closest(".table-history") ?? active.closest("tr")?.querySelector(".table-history") : null;
-    positions.set(body, {top: scroll.scrollTop, left: scroll.scrollLeft, metric: button?.dataset.metric, value: active.matches(".table-value")});
+    const saved = new Map();
+    for (const snapshot of body.querySelectorAll(".table-window")) {
+      const scroll = snapshot.querySelector(".table-scroll");
+      const button = snapshot.contains(active) ? active.closest(".table-history") ?? active.closest("tr")?.querySelector(".table-history") : null;
+      saved.set(periodID(snapshot), {top: scroll.scrollTop, left: scroll.scrollLeft, metric: button?.dataset.metric, value: active.matches(".table-value")});
+    }
+    // A dashboard zoom clears the previous table before the replacement
+    // arrives. Its empty pre-swap body must not overwrite the saved position.
+    if (saved.size) positions.set(body, saved);
+  }
+
+  function periodID(node) {
+    return node.closest("[data-period]")?.dataset.period;
   }
 
   // Native title hints are unavailable on many touch screens. Let focus
@@ -102,22 +111,29 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
     return new URLSearchParams("metric=" + button.dataset.metric).get("metric");
   }
 
-  function updateDetails(panel, snapshot) {
+  function updateDetails(panel, ...snapshots) {
     const details = panel.querySelector(".panel-description");
     const cutoff = details.querySelector(".table-cutoff");
-    cutoff.querySelector("time")?.remove();
-    if (snapshot) cutoff.append(localize(document.createElement("time"), snapshot.dataset.to, "cutoff"));
-    cutoff.hidden = !snapshot;
-    details.hidden = !snapshot && !details.querySelector(".table-description");
+    cutoff.replaceChildren(cutoff.querySelector("strong"), " ");
+    for (const snapshot of snapshots) {
+      const id = periodID(snapshot);
+      if (id) cutoff.append(document.createElement("br"), id + " ");
+      cutoff.append(localize(document.createElement("time"), snapshot.dataset.to, "cutoff"));
+    }
+    cutoff.hidden = !snapshots.length;
+    details.hidden = cutoff.hidden && !details.querySelector(".table-description");
     details.dispatchEvent(new Event("detailschange"));
   }
 
   function restore(body) {
-    const position = positions.get(body);
+    const saved = positions.get(body);
     positions.delete(body);
-    const snapshot = body.querySelector(".table-window");
-    updateDetails(body.closest(".panel"), snapshot);
-    if (!snapshot) return;
+    const snapshots = body.querySelectorAll(".table-window");
+    updateDetails(body.closest(".panel"), ...snapshots);
+    for (const snapshot of snapshots) restoreSnapshot(snapshot, saved?.get(periodID(snapshot)));
+  }
+
+  function restoreSnapshot(snapshot, position) {
     for (const time of snapshot.querySelectorAll(".table-updated time")) localize(time, time.dateTime);
     let focus;
     for (const button of snapshot.querySelectorAll(".table-history")) {
@@ -126,7 +142,9 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
         const boot = button.closest("tr").querySelector(".table-value[data-type=text]");
         if (boot) boot.textContent = readingTime(boot.textContent);
       }
-      if (current?.panel.contains(button) && current.metric === button.title) button.setAttribute("aria-expanded", "true");
+      if (current?.panel.contains(button) && current.metric === button.title && current.period === periodID(button)) {
+        button.setAttribute("aria-expanded", "true");
+      }
       if (button.dataset.metric === position?.metric) focus = button;
     }
     for (const value of snapshot.querySelectorAll(".table-value[data-type=text]:not(:has(.table-empty))")) {
@@ -270,7 +288,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
     if (!owner || owner.request) return;
     if (offline) {
       const {panel, metric, from, to} = owner.query;
-      const raw = window.yamaReportHistory(panel, metric, from, to, cursors.length);
+      const raw = window.yamaReportHistory(panel, metric, from, to, cursors.length, ...(owner.period === "B" ? ["B"] : []));
       if (!raw) {
         status.textContent = "History unavailable in this report.";
         return;
@@ -339,7 +357,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
     const panel = button.closest("[data-table]");
     const {from, to} = button.closest(".table-window").dataset;
     const metric = metricName(button);
-    current = {panel, metric, cursors: [], query: {panel: panel.dataset.panel, source: sourceId, metric, from, to}};
+    current = {panel, metric, period: periodID(button), cursors: [], query: {panel: panel.dataset.panel, source: sourceId, metric, from, to}};
     current.records = !!button.closest(".records-summary");
     dialog.classList.toggle("records-history", current.records);
     if (panel.hasAttribute("data-os")) current.query.host_id = dashboard.dataset.hostId;
@@ -349,7 +367,8 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
     hint.hidden = label.textContent === metric;
     localize(period[0], from, "history");
     localize(period[1], to, "history");
-    page.querySelector(".history-caption span").textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    page.querySelector(".history-caption span").textContent =
+      (current.period ? "Period " + current.period + " · " : "") + Intl.DateTimeFormat().resolvedOptions().timeZone;
     dialog.showModal();
     dialog.scrollTop = 0;
     load([]);

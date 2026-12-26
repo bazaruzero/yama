@@ -104,15 +104,17 @@
   }
 
   const resize = new ResizeObserver(entries => {
-    for (const {target} of entries) paint(plots.get(target));
+    for (const {target} of entries) plots.get(target)?.forEach(paint);
   });
 
   function refresh(body) {
     if (!body.matches(".panel-body") || !body.closest(opaquePanels)) return;
-    const layer = body.querySelector("svg.chart .column-plot");
-    if (!plots.has(body)) resize.observe(body);
-    if (layer !== plots.get(body)?.layer) plots.set(body, layer ? measure(layer) : null);
-    paint(plots.get(body));
+    const previous = plots.get(body);
+    if (!previous) resize.observe(body);
+    const current = Array.from(body.querySelectorAll("svg.chart .column-plot"), (layer, i) =>
+      previous?.[i]?.layer === layer ? previous[i] : measure(layer));
+    plots.set(body, current);
+    current.forEach(paint);
   }
 
   function watchResolution() {

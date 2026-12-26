@@ -1,12 +1,21 @@
 // Keep view changes in memory. The reader independently checks each interval
 // against the saved period before it can return a panel or history page.
 window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epochNanos, readingTime,
-  rememberPanelFocus, restorePanelView, updateChartReport, displayed, clear}) {
+  rememberPanelFocus, restorePanelView, updateChartReport, formatLegend, displayed, clear,
+  interruptComparison, zoomTime, aggregationLabel}) {
   const panels = dashboard.querySelectorAll(".panel[data-panel]");
   const editor = setupPeriod("selection", (from, to) => select({from: from.timestamp, to: to.timestamp}));
   const reset = document.getElementById("dashboard-reset");
-  const report = {query: saved.query, draw, select, reset: () => select(saved)};
+  const comparison = saved.compare && window.YamaComparison({dashboard, localStamp, epochNanos, formatLegend,
+    displayed, zoomTime, aggregationLabel});
+  const report = {query: saved.query, comparison, draw, select, reset: () => select(saved)};
+  const shift = saved.compare && epochNanos(saved.compare.from) - epochNanos(saved.from);
   let selection = saved;
+
+  function shifted({from, to}, delta) {
+    return {from: window.YamaPlot.timestamp(epochNanos(from) + delta),
+      to: window.YamaPlot.timestamp(epochNanos(to) + delta)};
+  }
 
   function localStamp(timestamp) {
     const label = readingTime(timestamp);
@@ -33,11 +42,14 @@ window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epoc
   }
 
   function draw(panel) {
+    interruptComparison();
     const body = panel.querySelector(".panel-body");
     const html = window.yamaReportPanel(panel.dataset.panel, selection.from, selection.to, report.query);
     clear(panel);
     rememberPanelFocus(body);
-    if (html) {
+    if (html && comparison) {
+      comparison.render(panel, body, html, selection);
+    } else if (html) {
       // Only the escaped Go template can supply markup, just as in a live panel swap.
       body.innerHTML = html;
     } else {
@@ -47,7 +59,8 @@ window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epoc
     restorePanelView(body);
   }
 
-  function select(period) {
+  function select(period, chart) {
+    if (chart?.closest('[data-period="B"]')) period = shifted(period, -shift);
     const start = epochNanos(period.from), end = epochNanos(period.to);
     if (start < epochNanos(saved.from)) {
       return editor.invalidate(editor.start.input, "Start must be within the saved period.");
@@ -55,8 +68,9 @@ window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epoc
     if (end > epochNanos(saved.to)) {
       return editor.invalidate(editor.end.input, "End must be within the saved period.");
     }
-    selection = period;
+    selection = comparison ? {...period, compare: shifted(period, shift)} : period;
     stampRange("report-", period);
+    if (comparison) stampRange("report-b-", selection.compare);
     editor.populate(period);
     reset.hidden = start === epochNanos(saved.from) && end === epochNanos(saved.to);
     for (const panel of panels) {
@@ -67,6 +81,7 @@ window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epoc
   }
 
   function expand(panel) {
+    interruptComparison();
     const active = panel.classList.toggle("report-expanded");
     const button = panel.querySelector(".chart-open");
     button.setAttribute("aria-pressed", String(active));
@@ -89,6 +104,10 @@ window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epoc
   stamp("report-generated", localStamp(saved.generatedAt));
   stampRange("report-saved-", saved);
   stampRange("report-", saved);
+  if (comparison) {
+    stampRange("report-saved-b-", saved.compare);
+    stampRange("report-b-", saved.compare);
+  }
   editor.populate(saved);
   editor.form.hidden = false;
   return report;

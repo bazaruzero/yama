@@ -57,10 +57,24 @@ func (opts Options) thresholdSpans() []thresholdSpan {
 	return spans
 }
 
-func plotValueAxis(low, high float64, opts Options, fit, threeDecimals bool) valueAxis {
+type axisOptions struct {
+	fit, threeDecimals, stack bool
+}
+
+func plotValueAxis(low, high float64, opts Options, layout axisOptions) valueAxis {
 	spans := opts.thresholdSpans()
+	if pair := opts.PairScale; pair != nil && pair.ready {
+		axis := pair.axis
+		axis.thresholds = spans
+		return axis
+	}
 	low, high = thresholdBounds(low, high, spans)
-	axis := makeValueAxis(low, high, opts, fit || len(spans) > 0, threeDecimals)
+	layout.fit = layout.fit || len(spans) > 0
+	if opts.PairScale.Measuring() {
+		opts.PairScale.observe(low, high, opts, layout)
+		return valueAxis{}
+	}
+	axis := makeValueAxis(low, high, opts, layout)
 	axis.thresholds = spans
 	return axis
 }
@@ -73,7 +87,10 @@ func thresholdBounds(low, high float64, thresholds []thresholdSpan) (float64, fl
 	return low, high
 }
 
-func makeValueAxis(low, high float64, opts Options, fit, threeDecimals bool) valueAxis {
+func makeValueAxis(low, high float64, opts Options, layout axisOptions) valueAxis {
+	if layout.stack && low == 0 && high == 0 {
+		high = 1 // Keep an all-zero stack on a nonnegative axis.
+	}
 	// Scale before subtracting extrema so large signed and subnormal values
 	// can share the same tick and projection arithmetic.
 	magnitude := math.Max(math.Abs(low), math.Abs(high))
@@ -88,7 +105,7 @@ func makeValueAxis(low, high float64, opts Options, fit, threeDecimals bool) val
 		hi += 0.5
 	}
 	step := niceStep((hi-lo)/4*scale) / scale
-	if threeDecimals {
+	if layout.threeDecimals {
 		// Adjacent ticks must stay distinct at the precision of CPU readings.
 		step = max(step, 0.001/scale)
 	}
@@ -106,7 +123,7 @@ func makeValueAxis(low, high float64, opts Options, fit, threeDecimals bool) val
 	ticks := make([]float64, 0, intervals+1)
 	for i := 0; i <= intervals; i++ {
 		value := (first + float64(i)) * step * scale
-		if threeDecimals {
+		if layout.threeDecimals {
 			value = math.Round(value*1000) / 1000
 		} else if opts.Sparse || opts.Derived != nil {
 			// Suppress multiplication noise (3 × 0.05). The minimum
@@ -121,7 +138,7 @@ func makeValueAxis(low, high float64, opts Options, fit, threeDecimals bool) val
 	}
 	full := axisLabels(ticks, false)
 	wide := full
-	if fit {
+	if layout.fit {
 		wide = append([]string(nil), full...)
 		for i, label := range full {
 			// Reserve a usable plot even when the exact decimal would run
@@ -138,7 +155,7 @@ func makeValueAxis(low, high float64, opts Options, fit, threeDecimals bool) val
 	captions := wide
 	if opts.CompactYAxis {
 		captions = axisLabels(ticks, true)
-		if fit {
+		if layout.fit {
 			for i, caption := range captions {
 				if len(caption) > 24 {
 					captions[i] = wide[i]
@@ -197,15 +214,31 @@ func timeScale(from, to time.Time, left float64) (func(time.Time) float64, func(
 
 // EmptyFrame draws the selected time axis without a value domain or data marks.
 func EmptyFrame(from, to time.Time) string {
+	return emptyFrame(from, to, valueAxis{}, false)
+}
+
+// EmptyFrame keeps the other period's value axis beside an empty state.
+func (p *PairScale) EmptyFrame(from, to time.Time) string {
+	return emptyFrame(from, to, p.axis, p.opts.CompactYAxis)
+}
+
+func emptyFrame(from, to time.Time, axis valueAxis, compact bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="empty-chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Time axis, UTC" pointer-events="none" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g">`, width, height, utcTimestamp(from), utcTimestamp(to), padL, plotRight, padTop, plotBottom)
-	const divisions = 4
-	for i := 0; i <= divisions; i++ {
-		y := padTop + float64(i)*(plotBottom-padTop)/divisions
-		fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/>`, padL, y, plotRight, y)
+	left := max(padL, axis.left)
+	fmt.Fprintf(&b, `<svg class="empty-chart" viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Time axis, UTC" pointer-events="none" data-from="%s" data-to="%s" data-plot-left="%g" data-plot-right="%g" data-plot-top="%g" data-plot-bottom="%g"`, width, height, utcTimestamp(from), utcTimestamp(to), left, plotRight, padTop, plotBottom)
+	x, tickAt := timeScale(from, to, left)
+	if axis.y != nil {
+		fmt.Fprintf(&b, ` data-compact="%t">`, compact)
+		writeAxes(&b, axis, x, tickAt, to.Sub(from) >= 12*time.Hour, false, time.Time{}, Options{})
+	} else {
+		b.WriteByte('>')
+		const divisions = 4
+		for i := 0; i <= divisions; i++ {
+			y := padTop + float64(i)*(plotBottom-padTop)/divisions
+			fmt.Fprintf(&b, `<line class="grid" x1="%g" y1="%g" x2="%g" y2="%g"/>`, padL, y, plotRight, y)
+		}
+		writeTimeLabels(&b, x, tickAt, to.Sub(from) >= 12*time.Hour)
 	}
-	x, tickAt := timeScale(from, to, padL)
-	writeTimeLabels(&b, x, tickAt, to.Sub(from) >= 12*time.Hour)
 	b.WriteString("</svg>")
 	return b.String()
 }
@@ -271,7 +304,7 @@ func writeThresholds(b *strings.Builder, axis valueAxis, opts Options) {
 		left, right := coord(x(threshold.from)), coord(x(threshold.to))
 		fmt.Fprintf(b, `<line class="threshold-line" x1="%s" x2="%s" y1="%s" y2="%s" stroke="%s" stroke-width="1.5" vector-effect="non-scaling-stroke" pointer-events="none" tabindex="0" role="img" aria-label="%s" data-threshold-caption="%s"`,
 			left, right, y, y, threshold.ColorHex, caption, caption)
-		if opts.GaugeHistory != nil || opts.automaticUnits() {
+		if opts.GaugeHistory != nil || opts.automaticUnits() || opts.PairScale != nil {
 			fmt.Fprintf(b, ` data-threshold-value="%g"`, threshold.Value)
 		}
 		if threshold.changes {

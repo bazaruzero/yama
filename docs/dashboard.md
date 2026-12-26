@@ -259,6 +259,9 @@ a [fixed period](charts.md#chart-time-ranges) and pause polling. Select
 In `yama-web` 0.37.0+, the first icon after **Last updated** is the
 **Export HTML** download arrow. Select it to
 [save the agent dashboard for offline use](charts.md#share-an-offline-report).
+In 0.38.0+, the editor opens in **Single period** mode. Choose
+**Compare periods** to [compare two runs](charts.md#compare-two-runs)
+from the same agent in one file. The live dashboard stays on its current range.
 The file includes the PostgreSQL address and database, hidden series and
 table history. If the dashboard has categories, the double chevron between
 the arrow and **Refresh** opens or closes them all.

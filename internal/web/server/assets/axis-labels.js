@@ -103,7 +103,7 @@
 
   function apply(root, compact) {
     const mode = String(compact);
-    for (const chart of root.querySelectorAll("svg.chart")) {
+    for (const chart of root.querySelectorAll("svg.chart, svg.empty-chart[data-compact]")) {
       if (chart.dataset.compact === mode) continue;
       const ticks = Array.from(chart.querySelectorAll(".label-y[data-value]"));
       const fit = chart.hasAttribute("data-family") || !!chart.closest(".panel[data-column-chart], .panel[data-stacked-area]") ||

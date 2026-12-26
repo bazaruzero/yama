@@ -19,6 +19,7 @@
   const chartLayout = window.YamaChartLayout;
   const dashboard = document.getElementById("dashboard");
   const offline = dashboard?.hasAttribute("data-report");
+  const paired = dashboard?.hasAttribute("data-compare");
   let report;
   const bodies = dashboard?.querySelectorAll(".panel-body") || [];
   const dashboardReset = document.getElementById("dashboard-reset");
@@ -279,6 +280,13 @@
     if (inspection?.panel === panel) clearInspection();
   }
 
+  function interruptComparison() {
+    if (!paired) return;
+    pointer = touch = undefined;
+    report?.comparison.clear();
+    clear();
+  }
+
   function inspectionValue(hit, rate, derivedUnit) {
     const {value, smoothed} = hit.dataset;
     let base = value ?? "—";
@@ -384,9 +392,10 @@
     tip.querySelector(".reading").replaceChildren(rows);
   }
 
-  function positionHorizontalGuide(chart, plotY) {
-    const {vertical} = inspection;
-    let horizontal = inspection.horizontal;
+  function positionHorizontalGuide(guides, plotY) {
+    const {vertical} = guides;
+    const chart = vertical.ownerSVGElement;
+    let horizontal = guides.horizontal;
     if (plotY === undefined) {
       horizontal?.setAttribute("visibility", "hidden");
       return;
@@ -395,7 +404,7 @@
       horizontal = document.createElementNS(chart.namespaceURI, "line");
       horizontal.setAttribute("class", "crosshair-horizontal");
       horizontal.setAttribute("aria-hidden", "true");
-      inspection.horizontal = horizontal;
+      guides.horizontal = horizontal;
     }
     if (horizontal.parentNode !== vertical.parentNode) vertical.after(horizontal);
     horizontal.setAttribute("x1", chart.dataset.plotLeft);
@@ -417,7 +426,7 @@
       hideGuides();
     } else if (hit) {
       inspection.vertical.setAttribute("visibility", "visible");
-      positionHorizontalGuide(hit.ownerSVGElement, plotY);
+      positionHorizontalGuide(inspection, plotY);
     }
     const readings = tip.querySelector(".reading");
     const details = tip.querySelector(".threshold-details");
@@ -512,6 +521,9 @@
   }
 
   function restore(target) {
+    if (paired && (!pointer || pointer.dismissed || drag || focusedThreshold && !focusedThreshold.dismissed)) {
+      report?.comparison.clear();
+    }
     if (suspended || drag) return;
     if (focusedThreshold && !focusedThreshold.line.isConnected) focusedThreshold = undefined;
     if (focusedThreshold && !focusedThreshold.dismissed) return showThreshold(focusedThreshold.line);
@@ -526,14 +538,20 @@
     if (!retainTooltip) delete pointer.tooltipAnchor;
     const {x, y} = retainTooltip ? tooltipAnchor : pointer;
     target ??= plotTarget(x, y);
-    const chart = target?.closest("svg.chart");
+    const chart = target?.closest(paired ? "svg.chart, svg.empty-chart" : "svg.chart");
     if (!chart || !panel.contains(chart)) {
+      report?.comparison?.clear();
       clear();
     } else {
       const thresholds = pointer.dismissed ? [] : nearestThresholds(chart, x, y);
       const hit = target.closest("rect.hit") ?? undefined;
-      const point = hit && !retainTooltip ? plotPoint(chart, x, y) : null;
-      showTooltip(panel, x, y, hit, thresholds, point?.y, retainTooltip);
+      const point = (paired || hit) && !retainTooltip ? plotPoint(chart, x, y) : null;
+      if (paired) {
+        // The comparison grid shows the readings. Keep threshold tooltips.
+        showTooltip(panel, x, y, undefined, thresholds);
+        if (point && !pointer.dismissed) report.comparison.move(chart, point, hit, positionHorizontalGuide);
+        else report.comparison.clear();
+      } else showTooltip(panel, x, y, hit, thresholds, point?.y, retainTooltip);
     }
     if (retainTooltip && !pointerOverTooltip()) {
       delete pointer.tooltipAnchor;
@@ -771,14 +789,7 @@
 
   // Both server fragments and local redraws supply the same labeled statistics.
   // Use their formatted strings directly, including rate units and exact decimals.
-  function prepareLegend(panel, body) {
-    const legend = body.querySelector(".legend");
-    if (!legend || legend.querySelector(".legend-head")) return;
-    const chips = legend.querySelectorAll(".legend-chip");
-    if (!chips.length) {
-      legend.remove();
-      return;
-    }
+  function formatLegend(legend, chips) {
     const fields = ["Current", "Min", "Max", "Mean"];
     const header = document.createElement("li");
     header.className = "legend-head";
@@ -805,6 +816,17 @@
       }
       row.setAttribute("aria-label", labels.join(", "));
     }
+  }
+
+  function prepareLegend(panel, body) {
+    const legend = body.querySelector(".legend");
+    if (!legend || legend.querySelector(".legend-head")) return;
+    const chips = legend.querySelectorAll(".legend-chip");
+    if (!chips.length) {
+      legend.remove();
+      return;
+    }
+    formatLegend(legend, chips);
     if (panel.closest(".focused-chart")) return;
     legend.id = "legend-" + encodeURIComponent(panel.dataset.panel);
     const toggle = document.createElement("button");
@@ -851,6 +873,7 @@
     const owner = body.closest(".panel[data-smoothing-px]");
     if (owner && window.YamaStacked.refreshArea(body, epochNanos, graphThresholds(owner), describeAreaHit) &&
         inspection?.panel === owner) clearInspection();
+    report?.comparison?.layout(body);
   }
 
   function restorePanelView(body) {
@@ -864,7 +887,7 @@
       if (labeledChart && !chartLayout) labeledChart.setAttribute("preserveAspectRatio", "none");
       window.YamaAxis.apply(body, compact);
       if (dynamicShareWarning.has(body)) showDynamicShareWarning(body);
-      prepareLegend(panel, body);
+      if (!paired) prepareLegend(panel, body);
     }
     localizeCharts(body);
     refreshPlot(body);
@@ -1084,7 +1107,7 @@
 
   function showDynamicShareWarning(body) {
     dynamicShareWarning.add(body);
-    const root = body.firstElementChild;
+    const root = paired ? body.querySelector(".comparison-legend") : body.firstElementChild;
     if (!root || root.querySelector(".dynamic-share-feedback")) return;
     const message = document.createElement("div");
     message.className = "dynamic-share-feedback";
@@ -1135,6 +1158,7 @@
   }
 
   function toggleCompact(panel) {
+    interruptComparison();
     const name = panel.dataset.panel;
     const key = compactKey(name);
     const url = readViewURL();
@@ -1216,7 +1240,7 @@
 
   function applyZoom(panel, chart, from, to) {
     if (suspended) return;
-    if (offline) return report.select({from, to});
+    if (offline) return report.select({from, to}, chart);
     if (dashboardReset) return applyDashboardZoom({from, to});
     const url = readViewURL();
     const prefix = "p." + panel.dataset.panel + ".";
@@ -1357,7 +1381,7 @@
 
   document.addEventListener("pointerdown", event => {
     if (suspended || !(offline || sourceId) || event.button !== 0 || event.pointerType !== "mouse" || drag) return;
-    const chart = event.target.closest(".panel[data-panel] svg.chart");
+    const chart = event.target.closest(paired ? ".panel[data-panel] :is(svg.chart, svg.empty-chart)" : ".panel[data-panel] svg.chart");
     if (!chart) return;
     const point = plotPoint(chart, event.clientX, event.clientY);
     if (!point) return;
@@ -1372,10 +1396,12 @@
     selection.setAttribute("width", 0);
     drag = {chart, panel, body, selection, x, id: event.pointerId,
       interruptedRequest: body.classList.contains("htmx-request")};
+    if (paired) drag.bounds = chart.getBoundingClientRect();
     touch = undefined;
     pointer = {panel, x: event.clientX, y: event.clientY};
     abortPanel(body);
     clear(panel);
+    report?.comparison?.clear();
     plotSurface(chart).appendChild(selection);
     chart.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -1419,6 +1445,7 @@
     restore();
   });
   window.addEventListener("blur", () => {
+    interruptComparison();
     pointer = undefined;
     touch = undefined;
     cancelDrag();
@@ -1470,7 +1497,8 @@
       touch = undefined;
       if (line) {
         const {left, width} = line.getBoundingClientRect();
-        touch = {panel: chart.closest(".panel"), ...thresholdSelection(chart, line),
+        const panel = chart.closest(".panel");
+        touch = {panel, ...thresholdSelection(panel, line),
           fraction: width ? (event.clientX - left) / width : 0};
       }
       if (focusedThreshold) focusedThreshold.dismissed = true;
@@ -1550,6 +1578,7 @@
   }
 
   function closePanel(body) {
+    interruptComparison();
     const panel = body.closest(".panel");
     if (pointer?.panel === panel) pointer = undefined;
     if (touch?.panel === panel) touch = undefined;
@@ -1851,12 +1880,12 @@
       + (remainder ? ":" + twoDigits(remainder) : "");
   }
 
-  function setupPeriod(prefix, apply) {
+  function setupPeriod(prefix, apply, timezonePrefix = "Timezone: ") {
     const form = document.getElementById(prefix + "-range");
     const feedback = document.getElementById(prefix + "-feedback");
     const timezoneLabel = document.getElementById(prefix + "-timezone");
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    timezoneLabel.textContent = "Timezone: " + timezone;
+    timezoneLabel.textContent = timezonePrefix + timezone;
     let timezoneChanged = false;
     let invalidControl;
 
@@ -1870,7 +1899,7 @@
     function checkTimezone() {
       const current = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (!timezoneChanged && current === timezone) return true;
-      const label = "Timezone: " + current;
+      const label = timezonePrefix + current;
       if (timezoneLabel.textContent !== label) timezoneLabel.textContent = label;
       if (!timezoneChanged) {
         // Keep the draft blocked even if the browser returns to the first zone.
@@ -1889,9 +1918,9 @@
       return null;
     }
 
-    function setupBound(key, label) {
-      const input = document.getElementById(prefix + "-" + key);
-      const occurrence = document.getElementById(prefix + "-" + key + "-occurrence");
+    function setupBound(fields, key, label) {
+      const input = document.getElementById(fields + "-" + key);
+      const occurrence = document.getElementById(fields + "-" + key + "-occurrence");
       let appliedTimestamp = form.dataset[key];
       let displayedValue;
       let candidates = [];
@@ -1924,22 +1953,22 @@
         updateChoices();
       });
 
-      function read() {
+      function read(invalid) {
         if (!updateChoices()) return null;
         if (!input.validity.valid) {
-          return invalidate(input, "Enter a valid " + label.toLowerCase() + " time to the second.");
+          return invalid(input, "Enter a valid " + label.toLowerCase() + " time to the second.");
         }
         if (!candidates.length) {
-          return invalidate(input, label + " time does not exist in " + timezone + ".");
+          return invalid(input, label + " time does not exist in " + timezone + ".");
         }
         const instant = candidates.length === 1 ? wholeSecondISO(candidates[0]) : occurrence.value;
         if (!instant) {
-          return invalidate(occurrence, "Choose an occurrence for the repeated " + label.toLowerCase() + " time.");
+          return invalid(occurrence, "Choose an occurrence for the repeated " + label.toLowerCase() + " time.");
         }
         const timestamp = appliedTimestamp && wholeSecondISO(localDate(appliedTimestamp)) === instant
           ? appliedTimestamp : instant;
         const nanos = epochNanos(timestamp);
-        if (nanos === null) return invalidate(input, label + " UTC time is outside the supported year range.");
+        if (nanos === null) return invalid(input, label + " UTC time is outside the supported year range.");
         return {timestamp, nanos};
       }
       function rememberApplied(timestamp) {
@@ -1963,8 +1992,34 @@
       return {input, read, rememberApplied, setZoom, populate};
     }
 
-    const start = setupBound("from", "Start");
-    const end = setupBound("to", "End");
+    // Drafts in one form share timezone checks and feedback. A preview
+    // (for example a duration) must not steal focus during a partial edit.
+    function setupDraft(fields) {
+      const start = setupBound(fields, "from", "Start");
+      const end = setupBound(fields, "to", "End");
+      function read(invalid = invalidate) {
+        const from = start.read(invalid);
+        if (!from) return null;
+        const to = end.read(invalid);
+        if (!to) return null;
+        const duration = to.nanos - from.nanos;
+        if (duration <= 0n) return invalid(end.input, "End must be after start.");
+        if (duration > maxRangeNanoseconds) {
+          return invalid(end.input, "This period is too long. Choose an end time closer to the start.");
+        }
+        return {from, to, duration};
+      }
+      function populate({from, to}) {
+        if (!checkTimezone()) return;
+        clearValidation();
+        feedback.textContent = "";
+        start.populate(from);
+        end.populate(to);
+      }
+      return {start, end, read, preview: () => read(() => null), populate};
+    }
+
+    const draft = setupDraft(prefix);
     function checkVisibleTimezone() {
       if (!form.hidden && !document.hidden) checkTimezone();
     }
@@ -1977,28 +2032,10 @@
       event.preventDefault();
       if (!checkTimezone()) return;
       clearValidation();
-      const from = start.read();
-      if (!from) return;
-      const to = end.read();
-      if (!to) return;
-      if (to.nanos <= from.nanos) {
-        invalidate(end.input, "End must be after start.");
-        return;
-      }
-      if (to.nanos - from.nanos > maxRangeNanoseconds) {
-        invalidate(end.input, "This period is too long. Choose an end time closer to the start.");
-        return;
-      }
-      apply(from, to);
+      const period = draft.read();
+      if (period) apply(period.from, period.to);
     });
-    function populate({from, to}) {
-      if (!checkTimezone()) return;
-      clearValidation();
-      feedback.textContent = "";
-      start.populate(from);
-      end.populate(to);
-    }
-    return {form, feedback, start, end, clearValidation, checkTimezone, invalidate, populate};
+    return {form, feedback, ...draft, setupDraft, clearValidation, checkTimezone, invalidate};
   }
 
   function setupAbsoluteRange(pauseRefresh) {
@@ -2110,21 +2147,31 @@
     panel.dataset.panel = new URLSearchParams(query).get("panel");
     if (!panel.hasAttribute("data-table")) setupInspection(panel);
   }
-  window.addEventListener("resize", () => restore());
+  window.addEventListener("resize", () => {
+    interruptComparison();
+    restore();
+  });
   document.addEventListener("scroll", () => restore(), {capture: true, passive: true});
   setupHeader();
-  const areaResize = chartLayout ? null : new ResizeObserver(entries => {
-    for (const {target} of entries) refreshPlot(target);
+  const areaResize = chartLayout && !paired ? null : new ResizeObserver(entries => {
+    for (const {target} of entries) {
+      if (paired && drag?.body === target) {
+        const {width, height} = drag.chart.getBoundingClientRect();
+        if (width !== drag.bounds.width || height !== drag.bounds.height) cancelDrag();
+      }
+      refreshPlot(target);
+    }
     restore();
   });
   for (const body of bodies) {
-    if (Number(body.closest(".panel")?.dataset.smoothingPx) > 0) areaResize?.observe(body);
+    if (paired || Number(body.closest(".panel")?.dataset.smoothingPx) > 0) areaResize?.observe(body);
   }
 
   if (offline) {
     window.startYamaReport = state => {
       report = window.YamaReport(state, {dashboard, setupPeriod, categoryName, epochNanos, readingTime,
-        rememberPanelFocus, restorePanelView, updateChartReport, displayed, clear});
+        rememberPanelFocus, restorePanelView, updateChartReport, formatLegend, displayed, clear,
+        interruptComparison, zoomTime, aggregationLabel});
       setupCategories();
       document.getElementById("report-status").hidden = true;
       dashboard.inert = false;
@@ -2255,6 +2302,7 @@
           pointer.x = x;
           pointer.y = y;
           hideGuides();
+          report?.comparison?.clear();
         }
         return;
       }

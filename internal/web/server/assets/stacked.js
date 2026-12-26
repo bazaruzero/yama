@@ -496,8 +496,10 @@
       frames.push(frame);
     }
     if (count !== hits.length || !Number.isFinite(high)) return null;
-    const axis = stackAxis(0, high, thresholds, false);
-    return {frames, axis, x: timeScale(start, end, Number(chart.dataset.plotLeft)),
+    const low = Number(plot.dataset.pairLow ?? 0);
+    const sparse = plot.hasAttribute("data-pair-low") && Boolean(chart.closest("[data-os], [data-derived-unit]"));
+    const axis = stackAxis(low, Number(plot.dataset.pairHigh ?? high), thresholds, false, sparse);
+    return {frames, axis, low, sparse, x: timeScale(start, end, Number(chart.dataset.plotLeft)),
       spanSeconds: Number(end - start) / 1e9, intervalSeconds: dense ? Number((times[1] ?? end) - start) / 1e9 : undefined};
   }
 
@@ -506,7 +508,7 @@
   // choose fresh rounded ticks without changing the measured plot width.
   function fitAreaHeight(chart, view, peak, thresholds) {
     const {axis} = view;
-    const fitted = axis.fitsPeak(peak) ? axis : stackAxis(0, peak, thresholds, false);
+    const fitted = axis.fitsPeak(peak) ? axis : stackAxis(view.low ?? 0, peak, thresholds, false, view.sparse);
     if (fitted === (view.fitted ?? axis)) return fitted;
     view.fitted = fitted;
     const ticks = document.createElementNS(chart.namespaceURI, "g");
@@ -535,14 +537,12 @@
     window.YamaAxis.fitProjectedTicks(ticks, Number(chart.dataset.plotLeft) - 8);
   }
 
-  function refreshArea(body, parseInstant, thresholds, describe) {
-    const smoothing = window.YamaAreaSmoothing;
-    const panel = body.closest(".panel");
-    const smoothingPx = Number(panel?.dataset.smoothingPx);
-    if (!(smoothingPx > 0)) return false;
-    const plot = body.querySelector("svg.chart .stack-plot:not(.column-plot)");
-    if (!plot) return false;
+  function prepareArea(body, plot, parseInstant, thresholds, smoothingPx) {
     const chart = plot.ownerSVGElement;
+    if (plot.hasAttribute("data-pair-low")) {
+      body = plot.closest("[data-period]") ?? body;
+      thresholds = Array.from(chart.querySelectorAll(".threshold-line"), line => ({value: Number(line.dataset.thresholdValue)}));
+    }
     let view = areaViews.get(plot);
     if (!view?.hits) {
       const hits = plot.querySelectorAll("rect.hit[data-series]");
@@ -564,27 +564,60 @@
     }
     const matrix = plot.getScreenCTM();
     const widthPx = matrix ? Math.hypot(matrix.a, matrix.b) * (chart.dataset.plotRight - chart.dataset.plotLeft) : 0;
-    const {spanSeconds, intervalSeconds, x} = view;
-    const seconds = smoothing.windowSeconds(spanSeconds, widthPx, smoothingPx);
-    if (view.seconds === seconds) {
+    const seconds = window.YamaAreaSmoothing.windowSeconds(view.spanSeconds, widthPx, smoothingPx);
+    return {plot, chart, view, thresholds, widthPx, seconds};
+  }
+
+  function refreshArea(body, parseInstant, thresholds, describe) {
+    const panel = body.closest(".panel");
+    const smoothingPx = Number(panel?.dataset.smoothingPx);
+    if (!(smoothingPx > 0)) return false;
+    const plot = body.querySelector("svg.chart .stack-plot:not(.column-plot)");
+    if (!plot) return false;
+    // Smoothing may raise one period above the common base ticks. Project
+    // both periods before fitting either, keeping their original hit data.
+    const paired = plot.hasAttribute("data-pair-low");
+    const plots = paired ? panel.querySelectorAll(".stack-plot[data-pair-low]") : [plot];
+    const areas = Array.from(plots, item => prepareArea(body, item, parseInstant, thresholds, smoothingPx));
+    if (areas.some(area => !area)) return false;
+    if (areas.every(({view, seconds}) => view.seconds === seconds)) {
       // Compact changes can replace the captions without changing the window.
-      fitDashboardTicks(chart, view);
+      for (const {chart, view} of areas) fitDashboardTicks(chart, view);
       return false;
     }
-    view.seconds = seconds;
-    const display = smoothing.project(view.frames, {spanSeconds, intervalSeconds, widthPx, smoothingPx,
-      missing: panel.dataset.smoothingMissing});
-    if (!display && !view.active) return false;
+    let peak = 0;
+    for (const area of areas) {
+      const {view, seconds, widthPx} = area;
+      const {spanSeconds, intervalSeconds} = view;
+      view.seconds = seconds;
+      area.display = window.YamaAreaSmoothing.project(view.frames, {spanSeconds, intervalSeconds, widthPx, smoothingPx,
+        missing: panel.dataset.smoothingMissing});
+      peak = Math.max(peak, area.display?.high ?? 0);
+    }
+    if (!areas.some(({display, view}) => display || view.active)) return false;
+    for (const area of areas) paintArea(area, peak, describe);
+    const empty = paired && panel.querySelector("svg.empty-chart");
+    if (empty) {
+      const {axis, low, sparse} = areas[0].view;
+      const view = areaViews.get(empty) ?? {axis, low, sparse};
+      areaViews.set(empty, view);
+      fitAreaHeight(empty, view, peak, []);
+      fitDashboardTicks(empty, view);
+    }
+    return true;
+  }
+
+  function paintArea({plot, chart, view, thresholds, display}, peak, describe) {
     view.active = Boolean(display);
     const frames = display?.frames ?? view.frames;
-    const axis = fitAreaHeight(chart, view, display?.high ?? 0, thresholds);
+    const axis = fitAreaHeight(chart, view, peak, thresholds);
     fitDashboardTicks(chart, view);
     const family = chart.hasAttribute("data-family");
     const layer = document.createElementNS(plot.namespaceURI, "g");
     const rate = chart.closest("[data-rate]") !== null;
     const markIsolated = chart.closest("[data-derived-unit]") !== null ||
       family && (rate || chart.closest("[data-delta]") !== null);
-    drawArea(layer, frames, axis, x, family, false, markIsolated);
+    drawArea(layer, frames, axis, view.x, family, false, markIsolated);
     for (const node of plot.querySelectorAll(":scope > path, :scope > g, :scope > .stack-mark, rect.hit[data-series]:not([data-value])")) node.remove();
     plot.prepend(layer);
     let index = 0;
@@ -614,7 +647,6 @@
         if (!sample.estimated) index++;
       });
     }
-    return true;
   }
 
   function draw(root, family, frames, categories, from, to, start, end,

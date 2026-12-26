@@ -21,12 +21,15 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 	if ctx.Err() != nil {
 		return ""
 	}
+	axis := plotValueAxis(0, opts.displayValue(high), opts, axisOptions{fit: true, stack: true})
+	if opts.PairScale.Measuring() {
+		return ""
+	}
 	if frames[0].interval.present() {
 		formatValue = decimalValue
 	}
 	if opts.automaticUnits() {
 		formatValue = opts.derivedFormat(false)
-		high = opts.displayValue(high)
 		// Only these prepared frames belong to this render. The original
 		// readings and legend statistics remain in their input units.
 		for _, frame := range frames {
@@ -43,13 +46,6 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 			}
 		}
 	}
-	spans := opts.thresholdSpans()
-	low, high := thresholdBounds(0, high, spans)
-	if low == 0 && high == 0 {
-		high = 1 // Keep the nonnegative axis usable when the entire range is zero.
-	}
-	axis := makeValueAxis(low, high, opts, true, false)
-	axis.thresholds = spans
 	var b strings.Builder
 	x := writeFrameAxes(&b, axis, family, earliest, opts, frames[0].interval.present())
 	hitMode := stackAreaHits
@@ -58,7 +54,11 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 		b.WriteString(`<g class="stack-plot column-plot">`)
 		writeStackBars(ctx, &b, frames, axis, x, family != "")
 	} else {
-		b.WriteString(`<g class="stack-plot">`)
+		b.WriteString(`<g class="stack-plot"`)
+		if pair := opts.PairScale; pair != nil && opts.AreaSmoothing {
+			fmt.Fprintf(&b, ` data-pair-low="%g" data-pair-high="%g"`, pair.low, pair.high)
+		}
+		b.WriteByte('>')
 		if opts.AreaSmoothing {
 			writeAreaBase(ctx, &b, frames)
 		}
@@ -82,7 +82,7 @@ func renderStackSVG(ctx context.Context, family string, frames []stackFrame, ear
 	if ctx.Err() != nil {
 		return ""
 	}
-	writeFrameHits(ctx, &b, frames, axis, x, hitMode, formatValue)
+	writeFrameHits(ctx, &b, frames, axis, x, hitMode, hitFormat{value: formatValue, paired: opts.PairScale != nil})
 	if ctx.Err() != nil {
 		return ""
 	}
@@ -406,7 +406,7 @@ const (
 	familyLineHits
 )
 
-func writeFrameHits(ctx context.Context, b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64, hitMode frameHitMode, formatValue func(float64) string) {
+func writeFrameHits(ctx context.Context, b *strings.Builder, frames []stackFrame, axis valueAxis, x func(time.Time) float64, hitMode frameHitMode, format hitFormat) {
 	left := axis.left
 	for i, frame := range frames {
 		if ctx.Err() != nil {
@@ -422,7 +422,7 @@ func writeFrameHits(ctx context.Context, b *strings.Builder, frames []stackFrame
 			edge = max(left+1e-6, min(plotRight-float64(len(frames)-i-1)*1e-6, mid))
 		}
 		if len(frame.samples) > 0 {
-			writeFrameHitRegions(ctx, b, frame, axis, left, edge, at, hitMode, formatValue)
+			writeFrameHitRegions(ctx, b, frame, axis, left, edge, at, hitMode, format)
 		} else if frame.emptySnapshot {
 			stamp := utcTimestamp(frame.time)
 			fmt.Fprintf(b, `<rect class="hit empty-hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-time="%s" role="img" aria-label="%s No observations"/>`,
@@ -432,22 +432,22 @@ func writeFrameHits(ctx context.Context, b *strings.Builder, frames []stackFrame
 	}
 }
 
-func writeFrameHitRegions(ctx context.Context, b *strings.Builder, frame stackFrame, axis valueAxis, left, right, at float64, hitMode frameHitMode, formatValue func(float64) string) {
+func writeFrameHitRegions(ctx context.Context, b *strings.Builder, frame stackFrame, axis valueAxis, left, right, at float64, hitMode frameHitMode, format hitFormat) {
 	stamp := utcTimestamp(frame.time)
 	writeHit := func(sample stackSample, upper, lower float64) {
 		name, label := sample.category.escapedName, sample.category.escapedLabel
+		value, precision := format.reading(sample.value)
 		if frame.interval.present() {
 			aggregation := "mean"
 			if sample.delta.sum {
 				aggregation = "sum"
 			}
-			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, aggregation, formatValue(sample.value), sample.delta.partial)
+			writeIntervalHit(b, name, label, at, left, right, upper, lower, frame.interval, aggregation, value, precision, sample.delta.partial)
 			return
 		}
-		value := formatValue(sample.value)
 		extra, period := sample.delta.label(stamp)
 		fmt.Fprintf(b, `<rect class="hit" fill="transparent" x="%g" y="%g" width="%g" height="%g" data-x="%s" data-series="%s" data-time="%s"%s data-value="%s" role="img" aria-label="%s %s %s"/>`,
-			left, upper, right-left, lower-upper, coord(at), name, stamp, extra, value, label, period, value)
+			left, upper, right-left, lower-upper, coord(at), name, stamp, extra+precision, value, label, period, value)
 	}
 	switch hitMode {
 	case familyLineHits:

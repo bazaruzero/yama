@@ -240,6 +240,7 @@ func selectedGauge(points []agent.Point, from, to time.Time) []agent.Point {
 func (s *Server) replayChart(ctx context.Context, data *reportChart, view panelView, q url.Values) panelView {
 	g := view.Graph
 	opts := view.chartOptions()
+	opts.PairScale = view.pairScale
 	if g.Family != "" {
 		s.palettes[g.Name].LoadReportColors(data.Colors)
 	}

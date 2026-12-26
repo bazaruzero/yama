@@ -48,6 +48,9 @@ type Options struct {
 	Sparse bool
 	// UnitScale describes the display values of a scaled line family.
 	UnitScale *UnitScale
+	// PairScale coordinates the two selections of an offline comparison.
+	PairScale *PairScale
+	unitPeak  float64
 	// StackColumns records the shared column mode for a named multi graph.
 	StackColumns bool
 	// StackedArea selects an area stack for named series.
@@ -285,7 +288,10 @@ func Render(series []Series, opts Options) View {
 		vmin, vmax = min(vmin, 0), max(vmax, 0)
 	}
 	fit := opts.Columns || reduced || opts.Derived != nil && opts.Derived.AutoDurationUnit != 0
-	axis := plotValueAxis(vmin, vmax, opts, fit, in[0].ThreeDecimals)
+	axis := plotValueAxis(vmin, vmax, opts, axisOptions{fit: fit, threeDecimals: in[0].ThreeDecimals})
+	if opts.PairScale.Measuring() {
+		return View{}
+	}
 	left := axis.left
 	span := to.Sub(from)
 	xOf, tickAt := timeScale(from, to, left)
@@ -340,7 +346,7 @@ func Render(series []Series, opts Options) View {
 			start = end
 		}
 	}
-	format := hitFormat{value: readingFormat(opts.counter()), aggregation: aggregation}
+	format := hitFormat{value: readingFormat(opts.counter()), aggregation: aggregation, paired: opts.PairScale != nil}
 	if reduced {
 		format.value = decimalValue
 	}
@@ -528,6 +534,19 @@ type hit struct {
 type hitFormat struct {
 	value       func(float64) string
 	aggregation string
+	paired      bool
+}
+
+// A rounded label can turn a small difference into zero. Preserve the
+// unrounded value in the shared display unit only where a pair needs it.
+func (f hitFormat) reading(v float64) (text, extra string) {
+	text = f.value(v)
+	if f.paired {
+		if displayed, err := strconv.ParseFloat(text, 64); err != nil || displayed != v {
+			extra = ` data-precise-value="` + decimalValue(v) + `"`
+		}
+	}
+	return text, extra
 }
 
 // writeHits partitions time at adjacent sample midpoints. At shared times,
@@ -605,21 +624,20 @@ func writePlotTime(b *strings.Builder, at time.Time, interval plotInterval) {
 }
 
 func writeHit(b *strings.Builder, h hit, left, right, top, bottom float64, format hitFormat) {
-	value := format.value(h.point.Value)
+	value, precision := format.reading(h.point.Value)
 	if h.point.interval.present() {
-		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, format.aggregation, value, h.point.delta.partial)
+		writeIntervalHit(b, h.series, h.label, h.x, left, right, top, bottom, h.point.interval, format.aggregation, value, precision, h.point.delta.partial)
 		return
 	}
 	ts := utcTimestamp(h.point.Timestamp)
 	extra, period := h.point.delta.label(ts)
 	fmt.Fprintf(b, `<rect class="hit" x="%s" y="%s" width="%s" height="%s" data-x="%s" data-series="%s" data-time="%s"%s data-value="%s" role="img" aria-label="%s %s %s"/>`,
-		coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, extra, value, h.label, period, value)
+		coord(left), coord(top), coord(right-left), coord(bottom-top), coord(h.x), h.series, ts, extra+precision, value, h.label, period, value)
 }
 
-func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, aggregation, value string, partial bool) {
-	extra := ""
+func writeIntervalHit(b *strings.Builder, series, label string, at, left, right, top, bottom float64, interval plotInterval, aggregation, value, extra string, partial bool) {
 	if partial {
-		extra = ` data-partial="true"`
+		extra += ` data-partial="true"`
 		aggregation = "partial " + aggregation
 	}
 	start, end := utcTimestamp(interval.from), utcTimestamp(interval.to)

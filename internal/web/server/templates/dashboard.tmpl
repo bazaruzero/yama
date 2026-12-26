@@ -73,10 +73,8 @@
       <span id="last-updated">Last updated <time>{{$initialUpdate}}</time></span>
       <div class="header-buttons">
         {{if not (or .SingleChart .Self)}}
-        <button type="button" id="export-html" class="icon-action" aria-label="Export HTML" title="Export HTML" aria-haspopup="dialog" aria-controls="export-dialog" data-file-prefix="{{.ReportFilePrefix}}">
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>
-          </svg>
+        <button type="button" id="export-html" class="icon-action" aria-label="Export HTML" title="Export HTML" aria-haspopup="dialog" aria-controls="export-dialog" data-file-prefix="{{.ReportFilePrefix}}" data-compare-file-prefix="{{.ReportComparisonFilePrefix}}">
+          {{template "download-icon" 18}}
         </button>
         {{end}}
         {{if .Categories}}
@@ -103,8 +101,43 @@
   {{if not (or .SingleChart .Self)}}
   <dialog id="export-dialog" aria-labelledby="export-title">
     <form id="export-range" class="absolute-range" aria-label="Export period" novalidate>
-      <h2 id="export-title">Export HTML</h2>
-      {{template "period-fields" "export"}}
+      <div class="export-heading">
+        <h2 id="export-title">Export HTML</h2>
+        <span class="export-zone">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.2" ry="9.5"/><path d="M3 12h18"/></svg>
+          <span id="export-timezone"></span>
+        </span>
+      </div>
+      <div class="export-mode" role="radiogroup" aria-label="Report type">
+        <label>
+          <input type="radio" name="export-mode" id="export-single" checked>
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></svg>
+          Single period
+        </label>
+        <label>
+          <input type="radio" name="export-mode" id="export-compare" aria-controls="compare-period">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg>
+          Compare periods
+        </label>
+      </div>
+      <div class="export-row export-labels" aria-hidden="true">
+        <span>Period</span><span>Start</span><span>End</span><span>Duration</span>
+      </div>
+      <div class="export-row" role="group" aria-label="Period A">
+        <span class="export-id">A</span>
+        {{template "period-bounds" "export"}}
+        <span id="export-duration" class="export-duration"></span>
+      </div>
+      <div class="export-row" id="compare-period" role="group" aria-label="Period B" hidden>
+        <span class="export-id">B</span>
+        {{template "period-bounds" "compare"}}
+        <span id="compare-duration" class="export-duration"></span>
+      </div>
+      <div id="export-feedback" role="status"></div>
+      <div class="export-actions">
+        <button type="button" id="export-cancel">Cancel</button>
+        <button type="submit" class="load-button"><span>{{template "download-icon" 16}}</span>{{template "load-button" "Export"}}</button>
+      </div>
     </form>
   </dialog>
   {{end}}
@@ -127,33 +160,39 @@
 </body>
 </html>
 
+{{define "download-icon"}}
+  <svg aria-hidden="true" width="{{.}}" height="{{.}}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>
+  </svg>
+{{end}}
+
 {{define "period-fields"}}
     {{if eq . "selection"}}<span id="report-timezone"><span id="selection-timezone"></span></span>{{else}}<span id="{{.}}-timezone"></span>{{end}}
     <div class="absolute-fields">
+      {{template "period-bounds" .}}
+      <button type="submit" class="load-button">{{template "load-button" "Apply"}}</button>
+    </div>
+    <div id="{{.}}-feedback" role="status"></div>
+{{end}}
+
+{{define "period-bounds"}}
+      {{$form := .}}{{if eq . "compare"}}{{$form = "export"}}{{end}}
       <div class="range-control absolute-bound">
         <label for="{{.}}-from">Start</label>
-        <input id="{{.}}-from" type="datetime-local" step="1" required aria-describedby="{{.}}-timezone {{.}}-feedback">
+        <input id="{{.}}-from" type="datetime-local" step="1" required{{if eq . "compare"}} aria-label="Period B start"{{end}} aria-describedby="{{$form}}-timezone {{$form}}-feedback">
         <div class="absolute-occurrence" hidden>
           <label for="{{.}}-from-occurrence">Start occurrence</label>
-          <select id="{{.}}-from-occurrence" aria-describedby="{{.}}-feedback"></select>
+          <select id="{{.}}-from-occurrence" aria-describedby="{{$form}}-feedback"></select>
         </div>
       </div>
       <div class="range-control absolute-bound">
         <label for="{{.}}-to">End</label>
-        <input id="{{.}}-to" type="datetime-local" step="1" required aria-describedby="{{.}}-timezone {{.}}-feedback">
+        <input id="{{.}}-to" type="datetime-local" step="1" required{{if eq . "compare"}} aria-label="Period B end"{{end}} aria-describedby="{{$form}}-timezone {{$form}}-feedback">
         <div class="absolute-occurrence" hidden>
           <label for="{{.}}-to-occurrence">End occurrence</label>
-          <select id="{{.}}-to-occurrence" aria-describedby="{{.}}-feedback"></select>
+          <select id="{{.}}-to-occurrence" aria-describedby="{{$form}}-feedback"></select>
         </div>
       </div>
-      {{if eq . "export"}}
-      <button type="submit" class="load-button">{{template "load-button" "Export"}}</button>
-      <button type="button" id="export-cancel">Cancel</button>
-      {{else}}
-      <button type="submit" class="load-button">{{template "load-button" "Apply"}}</button>
-      {{end}}
-    </div>
-    <div id="{{.}}-feedback" role="status"></div>
 {{end}}
 
 {{define "column-paint"}}

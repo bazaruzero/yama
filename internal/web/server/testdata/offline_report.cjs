@@ -1,11 +1,13 @@
 const assert = require('node:assert/strict');
-const {mkdtemp, rmdir, unlink} = require('node:fs/promises');
+const {mkdtemp, readFile, rmdir, unlink} = require('node:fs/promises');
 const {tmpdir} = require('node:os');
 const path = require('node:path');
 const {before, test} = require('node:test');
 const {pathToFileURL} = require('node:url');
+const {gunzipSync} = require('node:zlib');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const {dragChart} = require('./dashboard_fixture.cjs');
+const {snapshot} = require('./dynamic_fixture.cjs');
 const {launch} = require('./web_fixture.cjs');
 const {fixtureSource, pointHeaders, serveSource} = require('./source_fixture.cjs');
 
@@ -79,6 +81,143 @@ async function open(t, panels, query, timezoneId = 'UTC', agent = agentRequest, 
   return {page, posts, button, form, setTimezone, start: form.getByLabel('Start', {exact: true}),
     end: form.getByLabel('End', {exact: true}), submit: form.getByRole('button', {name: 'Export', exact: true})};
 }
+
+async function comparison(t, period, timezoneId, agentID, editedStart) {
+  const editor = await open(t, [graphs[0]], period, timezoneId, agentRequest, agentID);
+  const {button, form} = editor;
+  await button.click();
+  const single = form.getByRole('radio', {name: 'Single period'});
+  const compare = form.getByRole('radio', {name: 'Compare periods'});
+  const startB = form.locator('#compare-from'), endB = form.locator('#compare-to');
+  assert.ok(await form.getByRole('radio', {name: 'Single period', checked: true}).isVisible(),
+    'each export starts in Single period');
+  assert.ok(await startB.isHidden());
+  if (editedStart) await editor.start.fill(editedStart);
+  await compare.check();
+  return {...editor, single, compare, startB, endB};
+}
+
+async function savedPeriods({page, submit}) {
+  const [download] = await Promise.all([page.waitForEvent('download'), submit.click()]);
+  const file = await readFile(await download.path(), 'utf8');
+  const data = file.match(/<script id="report-data"[^>]*>([^<]+)<\/script>/)[1];
+  const {state} = JSON.parse(gunzipSync(Buffer.from(data, 'base64')));
+  return {name: download.suggestedFilename(), state};
+}
+
+test('Compare periods keeps independent drafts, downloads the shorter length and names both local ranges', async t => {
+  const period = {from: '2026-12-25T08:00:00Z', to: '2026-12-25T09:00:00Z'};
+  const editor = await comparison(t, period, 'Europe/Moscow', 'agent-example', '2026-12-25T11:15');
+  const {form, page, posts, start, end, startB, endB: endInputB} = editor;
+  const draftB = () => Promise.all([startB.inputValue(), endInputB.inputValue()]);
+  assert.deepEqual(await draftB(), ['2026-12-25T10:30', '2026-12-25T11:15']);
+  await start.fill('2026-12-25T11:00');
+  assert.deepEqual(await draftB(), ['2026-12-25T10:30', '2026-12-25T11:15']);
+  await startB.fill('2026-12-18T09:00');
+  await endInputB.fill('2026-12-18T10:30');
+  assert.equal(await form.locator('#export-duration').innerText(), '1 h');
+  assert.equal(await form.locator('#compare-duration').innerText(), '1 h 30 min');
+  assert.deepEqual(posts, []);
+  assert.equal((await start.boundingBox()).y, (await end.boundingBox()).y);
+  assert.equal((await start.boundingBox()).x, (await startB.boundingBox()).x);
+  assert.equal((await end.boundingBox()).x, (await endInputB.boundingBox()).x);
+  for (const width of [520, 390, 320]) {
+    await page.setViewportSize({width, height: 700});
+    assert.ok(await page.locator('#export-dialog').evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.ok((await end.boundingBox()).y < (await startB.boundingBox()).y);
+    if (width <= 390) assert.ok((await startB.boundingBox()).y < (await endInputB.boundingBox()).y);
+  }
+  const {name, state} = await savedPeriods(editor);
+  assert.equal(posts[0].compare_from, '2026-12-18T06:00:00Z');
+  assert.equal(posts[0].compare_to, '2026-12-18T07:30:00Z');
+  assert.equal(state.from, period.from);
+  assert.equal(state.to, period.to);
+  assert.equal(state.compare.from, posts[0].compare_from);
+  const endB = new Date(state.compare.to).toLocaleTimeString('en-GB', {timeZone: 'Europe/Moscow'});
+  assert.equal(endB, '10:00:00');
+  assert.equal(name, 'yama-agent-example-25122026T1100MSK-25122026T1200MSK-vs-18122026T0900MSK-18122026T1000MSK.html');
+});
+
+test('the preceding draft preserves nanoseconds and chooses the right occurrences of repeated hours', async t => {
+  const period = {from: '2025-11-02T05:30:00.499999999Z', to: '2025-11-02T06:30:00.500000001Z'};
+  const editor = await comparison(t, period, 'America/New_York', 'a'.repeat(300));
+  const {posts, form} = editor;
+  assert.equal(await form.locator('#export-to-occurrence').inputValue(), '2025-11-02T06:30:00Z');
+  assert.equal(await form.locator('#compare-to-occurrence').inputValue(), '2025-11-02T05:30:00Z');
+  const {state, name} = await savedPeriods(editor);
+  assert.equal(posts[0].from, period.from);
+  assert.equal(posts[0].to, period.to);
+  assert.equal(posts[0].compare_from, '2025-11-02T04:30:00.499999997Z');
+  assert.equal(posts[0].compare_to, period.from);
+  assert.deepEqual(state.compare, {from: posts[0].compare_from, to: period.from});
+  assert.match(name, /^yama-a+-02112025T0130EDT-02112025T0130EST-vs-02112025T0030EDT-02112025T0130EDT\.html$/);
+  assert.ok(name.length <= 255);
+});
+
+test('a shorter B trims A just before the offset change using exact elapsed time', async t => {
+  const period = {from: '2025-11-02T05:30:00.499999999Z', to: '2025-11-02T06:30:00Z'};
+  const editor = await comparison(t, period, 'America/New_York');
+  const {form, posts, startB, submit} = editor;
+  await startB.fill('2025-11-02T01:00:01');
+  await submit.click();
+  assert.match(await form.getByRole('status').innerText(), /choose an occurrence/i);
+  assert.deepEqual(posts, []);
+  await form.locator('#compare-from-occurrence').selectOption('2025-11-02T05:00:01Z');
+  const {name, state} = await savedPeriods(editor);
+  assert.equal(posts[0].to, period.to);
+  assert.equal(state.from, period.from);
+  assert.equal(state.to, '2025-11-02T05:59:59.999999998Z');
+  assert.deepEqual(state.compare, {from: '2025-11-02T05:00:01Z', to: period.from});
+  assert.equal(name, 'yama-default-02112025T0130EDT-02112025T0159EDT-vs-02112025T0100EDT-02112025T0130EDT.html');
+});
+
+test('invalid B blocks a comparison but is ignored after switching to Single period', async t => {
+  const editor = await comparison(t, {from, to}, 'America/New_York');
+  const {form, posts, startB, endB, submit, single, compare, end} = editor;
+  await startB.fill('2025-03-09T02:30');
+  await submit.click();
+  assert.match(await form.getByRole('status').innerText(), /does not exist/i);
+  await startB.fill('2026-01-02T12:00');
+  await submit.click();
+  assert.equal(await endB.getAttribute('aria-invalid'), 'true');
+  await single.check();
+  assert.ok(await startB.isHidden());
+  assert.equal(await form.getByRole('status').innerText(), '');
+  await end.fill('2025-12-31T19:45');
+  await compare.check();
+  assert.equal(await startB.inputValue(), '2026-01-02T12:00');
+  await single.check();
+  assert.deepEqual(posts, []);
+  const {name, state} = await savedPeriods(editor);
+  assert.equal(posts[0].from, from);
+  assert.equal(posts[0].to, '2026-01-01T00:45:00Z');
+  assert.ok(!('compare_from' in posts[0]) && !('compare_to' in posts[0]));
+  assert.equal(state.compare, undefined);
+  assert.equal(name, 'yama-default-31122025T1900EST-31122025T1945EST.html');
+});
+
+test('cancel aborts a pending comparison and reopening starts a fresh draft', async t => {
+  const {page, form, button, single, compare, startB, endB, submit} = await comparison(t, {from, to}, 'UTC');
+  await startB.fill('2025-12-31T21:00');
+  let downloads = 0;
+  page.on('download', () => downloads++);
+  const release = Promise.withResolvers();
+  await page.route('**/export', async route => {
+    await release.promise;
+    await route.continue();
+  });
+  const [request] = await Promise.all([page.waitForRequest('**/export'), submit.click()]);
+  assert.ok(await submit.isDisabled() && await single.isDisabled() && await endB.isDisabled());
+  const failed = page.waitForEvent('requestfailed', req => req === request);
+  await form.getByRole('button', {name: 'Cancel'}).click();
+  release.resolve();
+  await failed;
+  assert.equal(downloads, 0);
+  await button.click();
+  assert.ok(await single.isChecked() && await submit.isEnabled());
+  await compare.check();
+  assert.equal(await startB.inputValue(), '2025-12-31T22:59:59');
+});
 
 test('Export freezes the current preset, validates local times and discards cancelled edits', async t => {
   const {page, posts, button, start, end, form, submit} = await open(t, [table], {range: '1h', refresh: '5s'}, 'America/New_York');
@@ -212,19 +351,25 @@ async function reportFile(t) {
   return file;
 }
 
-async function offline(t, panels, prepare, {os = 'enabled', period = {from, to}, timezoneId = 'Europe/Moscow'} = {}) {
+async function offline(t, panels, prepare, {os = 'enabled', period = {from, to}, compare,
+  timezoneId = 'Europe/Moscow', agent = agentRequest, hasTouch = false} = {}) {
   const file = await reportFile(t);
   // The subtest's teardown stops both services before a fresh browser context reads the file.
   let saved = false, source;
   await t.test('download the applied Custom period with no extra confirmation', async live => {
     const query = {...period, 'p.Load.series': 'reads', 'p.Other.range': '15m'};
     if (os !== 'enabled') query.host_id = host;
-    const {page, posts, button, submit} = await open(live, panels, query, 'UTC', (req, res) => agentRequest(req, res, os));
+    const {page, posts, button, submit} = await open(live, panels, query, 'UTC', (req, res) => agent(req, res, os));
     source = await page.locator('.dashboard-header #metrics-source').innerText();
     if (prepare) await prepare(page);
     const url = page.url();
     await page.fill('#absolute-from', '2026-01-01T00:10:15');
     await button.click();
+    if (compare) {
+      await page.getByRole('radio', {name: 'Compare periods'}).check();
+      await page.fill('#compare-from', compare.from);
+      await page.fill('#compare-to', compare.to);
+    }
     assert.deepEqual(posts, []);
     const [download] = await Promise.all([
       page.waitForEvent('download', {timeout: 12000}),
@@ -241,7 +386,7 @@ async function offline(t, panels, prepare, {os = 'enabled', period = {from, to},
     saved = true;
   });
   if (!saved) return;
-  const page = await browser.newPage({offline: true, timezoneId, viewport: {width: 1280, height: 950}});
+  const page = await browser.newPage({offline: true, timezoneId, hasTouch, viewport: {width: 1280, height: 950}});
   const networkRequests = [], errors = [];
   page.setDefaultTimeout(10000);
   page.on('request', request => {
@@ -279,6 +424,406 @@ async function offline(t, panels, prepare, {os = 'enabled', period = {from, to},
 }
 
 const bounds = node => node.evaluate(el => [el.dataset.from, el.dataset.to]);
+
+function overlapAgent(req, res) {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (!url.pathname.endsWith('/history') || url.searchParams.get('from') !== stamp(10)) {
+    return agentRequest(req, res);
+  }
+  // The same timestamps were captured independently. A lookup by bounds
+  // alone would return A's Primary and A's snapshot instead.
+  const jobs = url.pathname.includes('/jobs/');
+  const value = jobs ? JSON.stringify({format: 'yama.records.v1', key: 'id',
+    fields: [{name: 'id', type: 'text'}], rows: [['B ' + hostile]]}) : 'B ' + hostile;
+  const record = {timestamp: stamp(jobs ? 22 : 16), type: 'text', value};
+  const start = jobs ? null : {timestamp: stamp(10), type: 'text', value: 'Standby'};
+  res.writeHead(200, pointHeaders()).end(JSON.stringify({at_start: start, at_end: record, records: [record], next: ''}));
+}
+
+const runA = {from: '2026-12-25T08:00:00Z', to: '2026-12-25T09:00:00Z'};
+const runB = {from: '2026-12-18T06:00', to: '2026-12-18T07:00'};
+const runs = {period: runA, compare: runB, agent: runAgent};
+
+function runAgent(req, res) {
+  const url = new URL(req.url, 'http://127.0.0.1');
+  if (serveSource(url, res)) return;
+  const {from, to, family} = Object.fromEntries(url.searchParams);
+  const a = to.startsWith('2026-12-25');
+  const at = seconds => new Date(Date.parse(a ? runA.from : runB.from + ':00Z') + seconds * 1000).toISOString();
+  const send = data => res.writeHead(200, pointHeaders()).end(JSON.stringify(data));
+  const inside = ({timestamp}) => Date.parse(from) <= Date.parse(timestamp) && Date.parse(timestamp) <= Date.parse(to);
+  if (family === 'events') {
+    const counters = [7, 8, 10, a ? 0 : 11, a ? 0 : 12]
+      .map((v, i) => snapshot(at(i / 2), [['CPU', v]], 'counter'));
+    for (let i = 3; i <= 3001; i++) counters.push(snapshot(at(i), [], 'counter'));
+    return send({family, snapshots: counters.filter(inside)});
+  }
+  if (family === 'filtered') {
+    return send({family, snapshots: [4, 6, 8, 12, 7, 5, 4]
+      .map((v, i) => snapshot(at(2085 + i * 5), [['CPU', v]])).filter(inside)});
+  }
+  if (family === 'latency') {
+    const values = a ? [['primary', 1.2398765432101], ['other', 12]] :
+      [['primary', 4.1987654321098], ['other', 2], [hostile, 17]];
+    return send({family, snapshots: [snapshot(at(a ? 2100.123 : 2103.456), values)].filter(inside)});
+  }
+  if (family) {
+    const waits = [['CPU', a ? 6 : 5], ['IO', a ? 5 : 8], ['Lock', a ? 14 : 0], ['LWLock', 1], ['Client', 2]];
+    const members = a ? [['common', 0]] : [[hostile, 8], ['common', 5]];
+    const values = family === 'waits' ? waits : members;
+    return send({family, snapshots: [snapshot(at(2040), [['CPU', 3]]), snapshot(at(2100), values),
+      snapshot(at(2160), a ? [] : values)].filter(inside)});
+  }
+  if (url.pathname.endsWith('/state/history')) {
+    const reading = {timestamp: at(120), type: 'text', value: a ? 'ok' : 'poll_failed'};
+    return send({at_start: null, at_end: reading, records: [reading], next: ''});
+  }
+  const name = url.pathname.split('/').at(-2);
+  let points = [{timestamp: at(2100), value: a ? 1.004 : 1.001}];
+  if (name === 'touch') points = [{timestamp: at(2100), value: a ? 11 : 7}];
+  if (name === 'count') points = [{timestamp: at(2100), value: a ? 1234567890123 : 1234567890124}];
+  if (name === 'empty') points = a ? [] : [{timestamp: at(2100), value: 12345}];
+  if (name === 'columns' || name === 'dense' && a) {
+    points = Array.from({length: 3600}, (_, i) => ({timestamp: at(i), value: a ? 4 : 3})).filter((_, i) => i < 1200 || i > 1600);
+  }
+  send(points.filter(inside));
+}
+
+async function inspect(page, svg, fraction, height = 0.5) {
+  await svg.scrollIntoViewIfNeeded();
+  const {x, y} = await svg.evaluate((chart, {fraction, height}) => {
+    const {plotLeft, plotRight, plotTop, plotBottom} = chart.dataset;
+    return new DOMPoint(Number(plotLeft) + (plotRight - plotLeft) * fraction,
+      Number(plotTop) + (plotBottom - plotTop) * height)
+      .matrixTransform(window.YamaChartLayout.surface(chart).getScreenCTM()).toJSON();
+  }, {fraction, height});
+  await page.mouse.move(x, y);
+}
+
+const readings = (panel, key, property = 'textContent') => panel.locator('.comparison-series').evaluateAll((series, {key, property}) => {
+  const row = series.find(row => row.dataset.key === key);
+  return row && Array.from(row.querySelectorAll('.comparison-value'), cell => cell[property]);
+}, {key, property});
+
+test('paired cursor links unequal plots and categories, preserving stack totals, absent keys and zero', async t => {
+  const panels = [
+    {name: 'Waits', family: 'waits', chart: 'stacked_area', unit: 'sessions', category: false,
+      stack_order: ['CPU', 'IO', 'Lock', 'LWLock', 'Client'], status_metric: 'state'},
+    {name: 'Members', family: 'members', chart: 'line', category: false},
+    {name: 'Bars', family: 'waits', column_chart: true, category: 'More'},
+    {name: 'Empty', metric: 'empty', category: 'More'},
+  ];
+  const page = await offline(t, panels, live => live.click('#toggle-categories'), runs);
+  if (!page) return;
+  const waits = page.locator('[data-panel=Waits]'), members = page.locator('[data-panel=Members]');
+  const bars = page.locator('[data-panel=Bars]'), empty = page.locator('[data-panel=Empty]');
+  const guides = page.locator('.crosshair[visibility=visible]');
+  const charts = waits.locator('svg.chart');
+  const before = await page.evaluate(() => window.draws.length);
+  await inspect(page, charts.last(), 35 / 60);
+  async function linked(fraction, height = 0.5) {
+    assert.equal(await page.locator('.crosshair-horizontal[visibility=visible]').count(), 8);
+    const locations = await guides.evaluateAll(lines => lines.map(line => {
+      const {plotLeft, plotRight, plotTop, plotBottom} = line.ownerSVGElement.dataset;
+      const matrix = window.YamaChartLayout.surface(line.ownerSVGElement).getScreenCTM();
+      const horizontal = line.ownerSVGElement.querySelector('.crosshair-horizontal');
+      const paint = node => {
+        const {stroke, strokeWidth, strokeDasharray} = getComputedStyle(node);
+        return [stroke, strokeWidth, strokeDasharray];
+      };
+      const box = horizontal.getBoundingClientRect();
+      return {fraction: (Number(line.getAttribute('x1')) - plotLeft) / (plotRight - plotLeft),
+        width: (plotRight - plotLeft) * matrix.a, vertical: paint(line), horizontal: paint(horizontal),
+        left: box.x - (plotLeft * matrix.a + matrix.e), widthError: box.width - (plotRight - plotLeft) * matrix.a,
+        height: ((box.y - matrix.f) / matrix.d - plotTop) / (plotBottom - plotTop)};
+    }));
+    assert.equal(locations.length, 8);
+    assert.ok(new Set(locations.map(p => p.width)).size > 1);
+    for (const p of locations) {
+      assert.ok(Math.abs(p.fraction - fraction) < 0.005);
+      assert.ok(Math.abs(p.height - height) < 0.005, 'relative height ' + p.height + ' at ' + height);
+      assert.ok(Math.abs(p.left) < 0.05 && Math.abs(p.widthError) < 0.05);
+      assert.deepEqual(p.vertical, p.horizontal);
+      assert.deepEqual(p.vertical.slice(1), ['1px', '3px, 3px']);
+    }
+    assert.ok(locations.every(p => Math.abs(p.fraction - locations[0].fraction) < 0.00001));
+  }
+  await linked(35 / 60);
+  await inspect(page, charts.last(), 35 / 60, 0.25);
+  await linked(35 / 60, 0.25);
+  assert.deepEqual(await waits.locator('.period-clock').allTextContents(), ['11:35:00', '09:35:00']);
+  assert.equal(await waits.locator('.comparison-elapsed').innerText(), '+35 min');
+  assert.deepEqual(await waits.locator('.period-value').allTextContents(), ['28 sessions', '16 sessions']);
+  assert.equal(await waits.locator('.comparison-marker[visibility=visible]').count(), 2);
+  for (const stack of [waits, bars]) {
+    assert.deepEqual(await readings(stack, 'CPU'), ['6', '5', '+1']);
+    assert.deepEqual(await readings(stack, 'IO'), ['5', '8', '-3']);
+    assert.deepEqual(await readings(stack, 'Lock'), ['14', '0', '+14']);
+    assert.deepEqual(await readings(stack, 'LWLock'), ['1', '1', '0']);
+    assert.deepEqual(await readings(stack, undefined), ['28', '16', '+12']);
+  }
+  assert.deepEqual(await readings(members, 'common'), ['0', '5', '-5']);
+  assert.deepEqual(await readings(members, hostile), ['—', '8', '—']);
+  assert.deepEqual(await readings(empty, 'empty'), ['—', '12345', '—']);
+  assert.equal(await members.locator('.comparison-total').count(), 0);
+  assert.ok(await page.evaluate(() => !window.compromised && !document.querySelector('img')));
+  await inspect(page, members.locator('svg.chart').first(), 36 / 60);
+  await linked(36 / 60);
+  assert.deepEqual(await readings(waits, 'Lock'), ['—', '0', '—']);
+  assert.deepEqual(await readings(waits, undefined), ['—', '16', '—']);
+  assert.equal(await waits.locator('.comparison-marker[visibility=visible]').count(), 1);
+  assert.equal(await page.evaluate(() => window.draws.length), before);
+  await page.mouse.move(1, 1);
+  assert.equal(await guides.count(), 0);
+  assert.equal(await page.locator('.crosshair-horizontal[visibility=visible]').count(), 0);
+  assert.equal(await page.locator('.comparison-marker[visibility=visible]').count(), 0);
+  assert.equal(await page.locator('.period-clock:not(:empty)').count(), 0);
+  assert.deepEqual(await readings(waits, 'CPU'), ['—', '—', '—']);
+  const info = waits.locator('.panel-description-button');
+  assert.equal(await info.getAttribute('data-severity'), 'Error');
+  await info.click();
+  assert.deepEqual(await waits.locator('.family-status strong').allTextContents(), ['Measurements available', 'Poll failed']);
+  await page.keyboard.press('Escape');
+  await empty.locator('.compact-toggle').click();
+  assert.equal(await empty.locator('svg[data-compact=true]').count(), 2);
+  const lock = waits.locator('button[data-series=Lock]');
+  await lock.click();
+  await inspect(page, charts.first(), 35 / 60);
+  assert.deepEqual(await readings(waits, undefined), ['14', '0', '+14']);
+  assert.equal(await waits.locator('.hit[data-series=IO]').count(), 0);
+  await page.setViewportSize({width: 320, height: 740});
+  await page.waitForFunction(() => !document.querySelector('.crosshair[visibility=visible]'));
+  await inspect(page, charts.last(), 35 / 60);
+  await linked(35 / 60);
+  assert.deepEqual(await readings(waits, undefined), ['14', '0', '+14']);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await dragChart(page, charts.last(), 0.4, 0.75);
+  assert.equal(await guides.count(), 0);
+  assert.equal(await page.locator('.crosshair-horizontal[visibility=visible]').count(), 0);
+  assert.equal(await page.locator('.period-clock:not(:empty)').count(), 0);
+  await inspect(page, charts.first(), 0.5);
+  await linked(0.5);
+});
+
+test('paired inspection keeps Series statistics visible below the grid without repeating point details', async t => {
+  const panels = [{name: 'Latency', family: 'latency', chart: 'line', unit: 'ms', category: false},
+    {name: 'Counts', metric: 'count', category: false}];
+  const page = await offline(t, panels, null, runs);
+  if (!page) return;
+  const panel = page.locator('[data-panel=Latency]');
+  const toggle = panel.locator('.legend-toggle');
+  async function checkStatistics() {
+    assert.ok(await toggle.isVisible());
+    assert.equal(await toggle.innerText(), 'Series statistics');
+    const belowGrid = await panel.locator('.comparison-grid').evaluate(grid => {
+      const range = document.createRange();
+      range.selectNodeContents(grid.closest('.panel-body'));
+      range.setStartAfter(grid);
+      return range.toString().trim();
+    });
+    assert.equal(belowGrid, 'Series statistics');
+  }
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({width, height: 950});
+    const beforeHover = await panel.boundingBox();
+    for (const period of ['A', 'B']) {
+      const chart = panel.locator('[data-period=' + period + '] svg.chart');
+      const before = await chart.boundingBox();
+      await chart.locator('.hit[data-series=primary]').hover();
+      await checkStatistics();
+      const [a, b] = await readings(panel, 'primary', 'title');
+      assert.match(a, /A · 1\.2398765432101 ms.+11:35:00\.123/);
+      assert.match(b, /B · 4\.1987654321098 ms.+09:35:03\.456/);
+      assert.deepEqual(await chart.boundingBox(), before);
+      if (width === 1280) assert.deepEqual(await panel.boundingBox(), beforeHover);
+    }
+    await panel.locator('[data-period=B] .hit[data-value="17"]').hover();
+    await checkStatistics();
+    assert.deepEqual(await readings(panel, hostile), ['—', '17', '—']);
+    assert.ok((await panel.locator('.comparison-grid').innerText()).includes(hostile));
+    assert.equal(await panel.locator('img').count(), 0);
+    await page.mouse.move(1, 1);
+    await checkStatistics();
+    assert.deepEqual(await readings(panel, 'primary'), ['—', '—', '—']);
+  }
+});
+
+test('paired touch opens the threshold and reading from the tapped period', async t => {
+  const graphs = [{name: 'Taps', metric: 'touch', category: false, thresholds: [{value: 8, label: 'Limit'}]}];
+  const page = await offline(t, graphs, null, {...runs, hasTouch: true});
+  if (!page) return;
+  const panel = page.locator('[data-panel=Taps]');
+  for (const [period, value, clock] of [['B', '7.00', '09:35:00'], ['A', '11.00', '11:35:00']]) {
+    const line = panel.locator('[data-period=' + period + '] .threshold-line');
+    await line.scrollIntoViewIfNeeded();
+    const box = await line.boundingBox();
+    await page.touchscreen.tap(box.x + box.width / 2, box.y);
+    assert.equal(await panel.locator('.threshold-details:visible').innerText(), 'Limit · 8');
+    assert.equal(await panel.locator('.reading-row:visible').innerText(), 'touch · ' + value);
+    assert.ok((await panel.locator('.chart-tooltip time').innerText()).includes(clock));
+  }
+});
+
+test('paired cursor distinguishes adjacent 13-digit counters with wrapped headings', async t => {
+  // Only B crosses local midnight and needs a second date.
+  const page = await offline(t, [{name: 'Counts', metric: 'count', category: false}], null,
+    {...runs, timezoneId: 'America/Phoenix'});
+  if (!page) return;
+  await page.setViewportSize({width: 320, height: 800});
+  const panel = page.locator('[data-panel=Counts]');
+  const charts = panel.locator('svg.chart');
+  const {y} = await charts.first().boundingBox();
+  assert.equal((await charts.last().boundingBox()).y, y);
+  await inspect(page, charts.first(), 35 / 60);
+  for (const chart of await charts.all()) assert.equal((await chart.boundingBox()).y, y);
+  assert.deepEqual(await readings(panel, 'count'), ['1234567890123', '1234567890124', '-1']);
+});
+
+test('paired cursor keeps small differences and declines incompatible intervals or gaps', async t => {
+  const panels = [{name: 'Charge', metric: 'charge', column_chart: true, category: false},
+    {name: 'Dense', metric: 'dense', category: false},
+    {name: 'Columns', metric: 'columns', column_chart: true, transparency: 100, category: false}];
+  const page = await offline(t, panels, null, runs);
+  if (!page) return;
+  const charge = page.locator('[data-panel=Charge]'), dense = page.locator('[data-panel=Dense]');
+  const chart = charge.locator('svg.chart').first();
+  await inspect(page, chart, 35 / 60);
+  assert.deepEqual(await readings(charge, 'charge'), ['1.004', '1.001', '+0.003']);
+  assert.equal(await dense.locator('svg[data-resolution=interval]').count(), 1);
+  assert.deepEqual(await readings(dense, 'dense'), ['4', '1.001', '—']);
+  const columns = page.locator('[data-panel=Columns]');
+  assert.equal(await columns.locator('svg.chart:has(.column-plot g[filter])').count(), 2);
+  assert.deepEqual(await readings(columns, 'columns'), ['4', '3', '+1']);
+  await inspect(page, columns.locator('svg.chart').first(), 35 / 60);
+  assert.match((await readings(columns, 'columns', 'title'))[0], /mean 4.+11:3.+–.+11:3/);
+  await inspect(page, chart, 24 / 60);
+  assert.deepEqual(await readings(dense, 'dense'), ['—', '1.001', '—']);
+  assert.deepEqual(await readings(columns, 'columns'), ['—', '—', '—']);
+});
+
+test('paired totals do not compare partial counter buckets after a reset', async t => {
+  const page = await offline(t, [{name: 'Events', family: 'events', chart: 'stacked_area', delta: true,
+    smoothing_px: 0, category: false}], null, runs);
+  if (!page) return;
+  const panel = page.locator('[data-panel=Events]');
+  await inspect(page, panel.locator('svg.chart').first(), 1 / 3600);
+  assert.deepEqual(await readings(panel, 'CPU'), ['3', '4', '—']);
+  assert.deepEqual(await readings(panel, undefined), ['3', '4', '—']);
+  const [a, b] = await readings(panel, 'CPU', 'title');
+  assert.match(a, /A · partial sum 3.+11:00:00.+–.+11:00:02/);
+  assert.match(b, /B · sum 4.+09:00:00.+–.+09:00:02/);
+  await page.mouse.move(1, 1);
+  assert.equal((await readings(panel, 'CPU', 'title'))[0], 'No comparable reading');
+});
+
+test('paired inspection shows the original and smoothed readings while the pointer stays in the plot', async t => {
+  const page = await offline(t, [{name: 'Filtered', family: 'filtered', chart: 'stacked_area',
+    smoothing_px: 11, category: false}], null, runs);
+  if (!page) return;
+  const panel = page.locator('[data-panel=Filtered]');
+  const chart = panel.locator('svg.chart').first();
+  const before = await chart.boundingBox();
+  await inspect(page, chart, 35 / 60);
+  const [a, b] = await readings(panel, 'CPU', 'title');
+  assert.match(a, /A · 12 \([\d.]+ smoothed\)/);
+  assert.match(b, /B · 12 \([\d.]+ smoothed\)/);
+  assert.deepEqual(await chart.boundingBox(), before);
+});
+
+test('paired offline navigation maps B and A drags and edits to exact elapsed offsets', async t => {
+  const compare = {from: '2026-01-01T00:10', to: '2026-01-01T01:30'};
+  const page = await offline(t, graphs.slice(0, 4), async live => {
+    await live.locator('[data-panel=Load] .legend-toggle').click();
+  }, {compare, agent: overlapAgent});
+  if (!page) return;
+  const load = page.locator('[data-panel=Load]');
+  const charts = await load.locator('svg.chart').all();
+  assert.equal(charts.length, 2);
+  const [a, b] = charts;
+  const saved = [from, to, stamp(10), '2026-01-01T01:10:00.864197532Z'];
+  assert.deepEqual(await load.locator('[data-period]').evaluateAll(nodes => nodes.map(n => n.dataset.period)), ['A', 'B']);
+  async function checkPlacement() {
+    const [left, right, legend] = await Promise.all([a, b, load.locator('.comparison-legend')]
+      .map(node => node.boundingBox()));
+    const {width} = page.viewportSize();
+    assert.ok(left.x + left.width <= right.x, 'A to the left of B');
+    assert.equal(left.y, right.y);
+    assert.equal(left.height, right.height);
+    assert.ok(Math.abs(left.width - right.width) < 1);
+    assert.ok(left.width + right.width > width * 0.8 && right.x + right.width <= width);
+    assert.ok(legend.y >= left.y + left.height && legend.width >= left.width + right.width);
+  }
+  await checkPlacement();
+  assert.deepEqual(await load.locator('.label-x[text-anchor=start]').allTextContents(), ['03:00', '03:10']);
+  assert.deepEqual(await page.evaluate(() => Array.from(document.querySelectorAll('svg [id]'))
+    .filter(n => document.getElementById(n.id) !== n).map(n => n.id)), []);
+  const times = () => page.locator('.report-periods time').evaluateAll(nodes => nodes.slice(1).map(n => n.dateTime));
+  assert.deepEqual(await times(), [...saved, ...saved]);
+  assert.match(await page.locator('#selection-range').innerText(), /Period A/);
+  assert.equal(await load.locator('.legend-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal(await load.locator('.legend-mean:visible').count(), 4);
+  const writes = load.locator('button[data-series=writes]');
+  assert.equal(await writes.getAttribute('aria-pressed'), 'false');
+  await writes.click({modifiers: ['Control']});
+  assert.equal(await writes.getAttribute('aria-pressed'), 'true');
+  await load.locator('.compact-toggle').click();
+  for (const chart of charts) {
+    assert.ok(await chart.locator('rect.hit[data-series=writes]').count() > 0);
+    assert.match((await chart.locator('.label-y').allTextContents()).join(' '), /K/);
+  }
+  await load.locator('.chart-open').click();
+  assert.ok(await page.locator('#toggle-categories').isHidden());
+  await checkPlacement();
+  let previous = saved;
+  for (const chart of [b, a]) {
+    await dragChart(page, chart, 0.15, 0.8);
+    const current = [...await bounds(a), ...await bounds(b)];
+    assert.ok(Date.parse(current[0]) > Date.parse(previous[0]) && Date.parse(current[1]) < Date.parse(previous[1]));
+    const ns = s => BigInt(Date.parse(s.slice(0, 19) + 'Z')) * 1000000n +
+      BigInt(s.slice(20, -1).padEnd(9, '0'));
+    for (const i of [0, 1]) assert.equal(ns(current[i + 2]) - ns(current[i]), 599876543211n);
+    assert.deepEqual(await times(), [...saved, ...current]);
+    previous = current;
+  }
+  await page.keyboard.press('Escape');
+  await page.getByText('Work', {exact: true}).click();
+  const other = page.locator('[data-panel=Other] svg.chart');
+  assert.deepEqual(await bounds(other.first()), previous.slice(0, 2));
+  assert.deepEqual(await bounds(other.last()), previous.slice(2));
+  await page.getByText('Work', {exact: true}).click();
+  await page.fill('#selection-from', '2026-01-01T03:05');
+  await page.fill('#selection-to', '2026-01-01T03:20');
+  await page.getByRole('button', {name: 'Apply'}).click();
+  const edited = [stamp(5), stamp(20), '2026-01-01T00:14:59.876543211Z', '2026-01-01T00:29:59.876543211Z'];
+  assert.deepEqual(await times(), [...saved, ...edited]);
+  await page.getByRole('button', {name: 'Show All'}).click();
+  const state = page.locator('[data-panel=State]');
+  const tableB = state.locator('[data-period=B] .table-window');
+  assert.deepEqual(await bounds(tableB), edited.slice(2));
+  assert.deepEqual(await bounds(other.last()), edited.slice(2));
+  assert.deepEqual(await state.locator('.table-value').allTextContents(), ['Primary', 'B ' + hostile]);
+  await state.locator('.panel-description-button').click();
+  assert.deepEqual(await state.locator('.table-cutoff time').evaluateAll(nodes => nodes.map(n => n.dateTime)),
+    [edited[1], edited[3]]);
+  await page.keyboard.press('Escape');
+  await tableB.locator('.table-history').click();
+  const drawer = page.locator('#metric-history');
+  assert.deepEqual(await drawer.locator('dd .history-value').allTextContents(), ['Standby', 'B ' + hostile]);
+  assert.equal(await drawer.locator('tbody tr').count(), 1);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-panel=Jobs] [data-period=B] .table-history').click();
+  await drawer.locator('.history-scroll .snapshot-toggle').click();
+  assert.equal(await drawer.locator('.history-snapshot td').innerText(), 'B ' + hostile);
+  await page.keyboard.press('Escape');
+  await page.click('#dashboard-reset');
+  assert.deepEqual(await times(), [...saved, ...saved]);
+  assert.deepEqual(await bounds(b), saved.slice(2));
+  assert.deepEqual(await bounds(tableB), saved.slice(2));
+  await page.setViewportSize({width: 320, height: 800});
+  await checkPlacement();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+    !window.compromised && !document.querySelector('img')));
+});
 
 for (const os of ['disabled', 'unsupported']) {
   test('a shared host pin permits export when OS metrics are ' + os, async t => {

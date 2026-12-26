@@ -31,6 +31,7 @@ const (
 
 type reportRequest struct {
 	From, To, Source, Query string
+	CompareFrom, CompareTo  string
 	HostID                  string
 	Open, Legends           []string
 }
@@ -43,6 +44,7 @@ func (req *reportRequest) decode(raw []byte) bool {
 	}
 	fields := map[string]any{
 		"from": &req.From, "to": &req.To, "source": &req.Source, "host_id": &req.HostID,
+		"compare_from": &req.CompareFrom, "compare_to": &req.CompareTo,
 		"query": &req.Query, "open": &req.Open, "legends": &req.Legends,
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -78,19 +80,51 @@ func (req *reportRequest) decode(raw []byte) bool {
 		}
 		delete(fields, name)
 	}
-	return true
+	// Even an explicitly empty pair must not fall back to a single period.
+	_, noStart := fields["compare_from"]
+	_, noEnd := fields["compare_to"]
+	return noStart && noEnd || req.CompareFrom != "" && req.CompareTo != ""
+}
+
+func (req reportRequest) periods() (timeRange, *timeRange, bool) {
+	a, ok := reportRange(req.From, req.To)
+	if !ok || req.CompareFrom == "" {
+		return a, nil, ok
+	}
+	b, ok := reportRange(req.CompareFrom, req.CompareTo)
+	if !ok {
+		return timeRange{}, nil, false
+	}
+	duration := min(a.to.Sub(a.from), b.to.Sub(b.from))
+	a.to, b.to = a.from.Add(duration), b.from.Add(duration)
+	return a, &b, true
 }
 
 // ReportFilePrefix keeps the browser and direct attachment names in sync.
 func (v dashboardView) ReportFilePrefix() string {
-	return reportFilePrefix(v.AgentID)
+	return reportFilePrefix(v.AgentID, false)
 }
 
-func reportFilePrefix(id string) string {
+// ReportComparisonFilePrefix makes room for the second pair of timestamps.
+func (v dashboardView) ReportComparisonFilePrefix() string {
+	return reportFilePrefix(v.AgentID, true)
+}
+
+func reportFilePrefix(id string, compare bool) string {
 	// Configured IDs contain only ASCII letters, digits, dots, "_" and "-".
-	// Leave room for both local times, offsets, extension and download suffix.
+	// Four local stamps with UTC±HHMMSS need up to 92 bytes. With the
+	// separators and .html, 128 leaves 18 bytes for a download suffix.
+	limit := 180
+	if compare {
+		limit = 128
+	}
 	id = cmp.Or(id, "default")
-	return "yama-" + id[:min(len(id), 180)] + "-"
+	return "yama-" + id[:min(len(id), limit)] + "-"
+}
+
+func reportStamps(window timeRange) string {
+	const stamp = "02012006T1504UTC"
+	return window.from.Format(stamp) + "-" + window.to.Format(stamp)
 }
 
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
@@ -129,12 +163,12 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid export settings. Reload the dashboard and try again.", http.StatusBadRequest)
 		return
 	}
-	window, ok := reportRange(req.From, req.To)
+	window, compare, ok := req.periods()
 	if !ok {
 		http.Error(w, "Choose a valid export period with Start before End.", http.StatusBadRequest)
 		return
 	}
-	document, err := s.buildReport(ctx, req, window)
+	document, err := s.buildReport(ctx, req, window, compare)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -142,8 +176,11 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		reportError(w, err)
 		return
 	}
-	const stamp = "02012006T1504UTC"
-	filename := reportFilePrefix(s.id) + window.from.Format(stamp) + "-" + window.to.Format(stamp) + ".html"
+	filename := reportFilePrefix(s.id, compare != nil) + reportStamps(window)
+	if compare != nil {
+		filename += "-vs-" + reportStamps(*compare)
+	}
+	filename += ".html"
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(document)))
@@ -190,7 +227,42 @@ func (b *reportWriter) Write(p []byte) (int, error) {
 	return b.dst.Write(p)
 }
 
-func (s *Server) buildReport(ctx context.Context, req reportRequest, window timeRange) ([]byte, error) {
+func (s *Server) capturePanel(ctx context.Context, g config.Graph, window timeRange, sourceID string, os agent.OSState) (reportEvidence, error) {
+	var data reportEvidence
+	var err error
+	switch {
+	case g.OS && os.State != "enabled":
+		data.OSState = os.State
+	case g.Table:
+		data.Table, err = s.captureTable(ctx, g, window.from, window.to, sourceID, os.HostID)
+	default:
+		data.Chart, err = s.captureChart(ctx, g, window.from, window.to, sourceID, os.HostID)
+	}
+	return data, err
+}
+
+// The offline palette is seeded once, when A is drawn. Save one snapshot
+// covering eligible keys in either history, including keys unique to B.
+func (s *Server) pairPreferences(g config.Graph, a, b *reportChart, sourceID, hostID string) {
+	if g.Family == "" || a == nil || b == nil {
+		return
+	}
+	if a.keys == nil {
+		a.keys = make(map[string]bool)
+	}
+	for key, eligible := range b.keys {
+		if eligible {
+			a.keys[key] = true
+		}
+	}
+	if g.OS {
+		sourceID += hostID
+	}
+	a.Colors = s.palettes[g.Name].ReportColors(sourceID, a.keys)
+	b.Colors = nil
+}
+
+func (s *Server) buildReport(ctx context.Context, req reportRequest, window timeRange, compare *timeRange) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -223,21 +295,25 @@ func (s *Server) buildReport(ctx context.Context, req reportRequest, window time
 	selected := url.Values{}
 	views := make([]panelView, len(s.graphs))
 	state := reportState{From: window.from, To: window.to, Open: []string{}, Legends: []string{}}
+	if compare != nil {
+		state.Compare = &reportPeriod{From: compare.from, To: compare.to}
+	}
 	for i, g := range s.graphs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		p := reportPanel{Graph: g}
-		switch {
-		case g.OS && os.State != "enabled":
-			p.OSState = os.State
-		case g.Table:
-			p.Table, err = s.captureTable(ctx, g, window.from, window.to, desc.ID, os.HostID)
-		default:
-			p.Chart, err = s.captureChart(ctx, g, window.from, window.to, desc.ID, os.HostID)
-		}
+		a, err := s.capturePanel(ctx, g, window, desc.ID, os)
 		if err != nil {
 			return nil, err
+		}
+		p := reportPanel{Graph: g, reportEvidence: a}
+		if compare != nil {
+			b, err := s.capturePanel(ctx, g, *compare, desc.ID, os)
+			if err != nil {
+				return nil, err
+			}
+			s.pairPreferences(g, a.Chart, b.Chart, desc.ID, os.HostID)
+			p.Compare = &b
 		}
 		reportPreferences(selected, q, req.Query, g, p.Chart)
 		if !g.Table && slices.Contains(req.Legends, g.Name) {

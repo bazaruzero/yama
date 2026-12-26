@@ -13,6 +13,8 @@
 # In 0.11.1+, start inside the plot and release past an edge to zoom to it.
 # In yama-web 0.37.0+, Export HTML includes every configured panel for the
 # agent, including closed groups, hidden series and table history. See docs/charts.md.
+# In yama-web 0.38.0+, choose Compare periods in the same dialog to save
+# two periods with a common scale for each chart pair. No YAML changes are needed.
 # In yama-web 0.32.0+, open the symbol beside a chart title for its description,
 # ranking rule, aggregate limitations, dated status and omission peak when set.
 # An amber triangle flags a warning. A red cross marks a failed poll.

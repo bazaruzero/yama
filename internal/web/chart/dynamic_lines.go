@@ -47,7 +47,10 @@ func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFra
 		hitFrames[i] = hits
 	}
 
-	axis := plotValueAxis(low, high, opts, true, false)
+	axis := plotValueAxis(low, high, opts, axisOptions{fit: true})
+	if opts.PairScale.Measuring() {
+		return ""
+	}
 	var b strings.Builder
 	x := writeFrameAxes(&b, axis, p.family, earliest, opts, frames[0].interval.present())
 	p.writeDynamicLinePaths(ctx, &b, hitFrames, axis, x)
@@ -62,7 +65,7 @@ func (p *DynamicPlot) renderDynamicLineSVG(ctx context.Context, frames []plotFra
 		format = formatScaled
 	}
 	p.markChanges(hitFrames)
-	writeFrameHits(ctx, &b, hitFrames, axis, x, familyLineHits, format)
+	writeFrameHits(ctx, &b, hitFrames, axis, x, familyLineHits, hitFormat{value: format, paired: opts.PairScale != nil})
 	if ctx.Err() != nil {
 		return ""
 	}

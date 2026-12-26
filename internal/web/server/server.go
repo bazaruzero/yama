@@ -222,6 +222,8 @@ type panelView struct {
 	DynamicZoomData         template.JS
 	SelfEvents              template.JS
 	AutoUnit                bool
+	EmptyUnit               string
+	pairScale               *chart.PairScale
 	SelfNote                string
 	Message                 string
 	FamilyStatus            familyStatus
@@ -236,6 +238,9 @@ type panelView struct {
 
 // EmptyFrame uses the exact request bounds, even when a rolling fetch was slow.
 func (p panelView) EmptyFrame() template.HTML {
+	if p.pairScale != nil {
+		return template.HTML(p.pairScale.EmptyFrame(p.from, p.to))
+	}
 	return template.HTML(chart.EmptyFrame(p.from, p.to))
 }
 

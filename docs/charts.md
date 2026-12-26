@@ -96,20 +96,35 @@ from agent 0.7.0+. No configuration change is needed.
 2. Check **Start**, **End** and the browser timezone. Edit either bound to
    the second. Unchanged bounds retain fractional seconds. If a local hour
    repeats, choose the occurrence by UTC offset. Both bounds are included.
-3. Select **Export** to download the HTML file. **Cancel** or **Escape**
+3. In `yama-web` 0.38.0+, keep the default **Single period** or choose
+   **Compare periods**. Your current range becomes A. When possible,
+   B starts out as the preceding period of the same length. You can
+   edit either period independently using the same local time rules.
+   They can overlap. Switching back to **Single period** ignores B.
+4. Select **Export** to download the HTML file. **Cancel** or **Escape**
    closes the editor and stops a pending export. Your live zoom, panel
    ranges, calendar draft and refresh cadence stay in place.
 
-The browser suggests `yama-{agent}-{start}-{end}.html`. Each bound uses
+**Duration** shows each draft's elapsed time. For a comparison, **Export**
+keeps both starts and shortens the longer period at the end to match the
+shorter one, even across a clock change. For example, enter 11:00–12:00
+on December 25 for A and 09:00–10:30 on December 18 for B. The report
+saves **11:00–12:00** and **09:00–10:00**. You can then
+[compare the two runs](#compare-two-runs) at matching elapsed times.
+
+The browser suggests `yama-{agent}-{start}-{end}.html` for one period or
+`yama-{agent}-{startA}-{endA}-vs-{startB}-{endB}.html` for a comparison.
+The name reflects the saved bounds. Each timestamp uses
 your local date and time to the minute (`DDMMYYYYTHHmm`) and the timezone
 abbreviation or compact UTC offset in effect at that instant. For example,
 an export for `agent-example` from December 1, 2026 at 11:00 to December 2
 at 16:00 in Moscow suggests
 `yama-agent-example-01122026T1100MSK-02122026T1600MSK.html`.
-Direct HTTP downloads use UTC. The filename keeps up to 180 characters
-of the agent ID. The file itself retains the full ID and exact timestamps.
+Direct HTTP downloads use UTC. The filename keeps up to 180 characters of
+the agent ID for one period or 128 for a comparison. The file itself
+retains the full ID and exact timestamps.
 
-The same period applies to **every configured chart and table**, including
+Each saved period covers **every configured chart and table**, including
 ungrouped panels, closed categories and panels with their own ranges.
 The file starts with the category and legend openings, colors, visible
 series and compact labels in use when you select **Export**. It includes
@@ -131,8 +146,8 @@ Open the HTML file directly in a current browser that allows local
 JavaScript, WebAssembly and gzip decompression. No installation, network
 connection or running YAMA service is needed. The header shows the same
 agent ID and PostgreSQL `host:port/database` as the live dashboard.
-The summary below it shows when the file was **Exported**, the
-full **Saved** interval and the period you are **Viewing**. Only **Viewing**
+The summary below it shows when the file was **Exported**, the full
+**Saved** ranges and the ranges you are **Viewing**. Only **Viewing**
 changes as you zoom or reset. Times use your browser timezone. If the
 two bounds have different UTC offsets, the summary shows both offsets.
 Hover over any time in the summary for its exact UTC timestamp.
@@ -146,14 +161,46 @@ Hover over any time in the summary for its exact UTC timestamp.
   units. A short interval can reveal individual samples within an
   interval mean. Categories opened later follow the same selection.
 - Enter **Start** and **End** and select **Apply**, even on a dashboard
-  with only tables. Both must stay within **Saved**. Tables show the last
-  reading through the selected end and its observation time, which may
-  predate the start. Select a metric for the opening and closing readings
+  with only tables. In a comparison, edit **Period A**. Both bounds must
+  stay within **Saved**. Tables show the last reading through the selected
+  end and its observation time, which may predate the start.
+  Select a metric for the opening and closing readings
   and every stored reading after the start through the end, newest first
   in pages of 25. Use **View snapshot** to inspect a recorded operation.
-- **Reset** returns to the saved period. Reloading the file also restores
+- **Reset** restores all saved ranges. Reloading the file also restores
   the original display choices. The report never refreshes or contacts
   the installation.
+
+### Compare two runs
+
+In a [comparison report](#share-an-offline-report), each chart shows A on
+the left and B on the right. Each plot has its own local timeline. Both
+use the same Y scale, unit and colors for matching series. Expanding the
+panel, changing series visibility or switching compact labels affects both plots.
+
+Hover over either plot to move dashed crosshairs across all displayed
+charts. The vertical guide tracks elapsed time. With starts of 11:00
+and 09:00, **+35 min** lines up 11:35 in A with 09:35 in B. The horizontal
+guide follows the pointer's relative height in each plot. Charts for
+different metrics can have different scales.
+
+The shared legend below both plots shows each series and its **A − B**
+difference. Additive stacks also show **Total** for the visible series.
+For example, 28 sessions in A and 16 in B give **+12**.
+The legend shows a measured zero as **0** and an unavailable reading
+as **—**. It also shows **—** for the difference when a reading is
+missing or partial, or when comparing incompatible values such as an
+interval mean and a single observation.
+
+The **Series statistics** button stays visible below the grid as you
+inspect either plot. Open it to see each period's summaries. Move out of
+the plot to clear the crosshairs and readings.
+
+Drag in A or B to zoom, or edit **Period A** and select **Apply**.
+Every panel uses the same elapsed offsets from the two **Saved** starts,
+including categories opened later. Check both ranges under **Viewing**.
+Each period uses its own counter readings and table cutoff. Open a row in
+B for B's history and operation snapshots, even if the two periods overlap.
 
 ### If the download fails
 
@@ -161,14 +208,15 @@ The dashboard accepts two simultaneous reports across all agents. It
 allows one minute for capture and sets a two-minute write deadline from
 request arrival, including capture. The settings request is limited to
 64 KiB, uncompressed report data to 64 MiB and the HTML file to 96 MiB.
+Both periods share one report slot, the deadlines and all size limits.
 The existing per-operation timeouts and history limits also apply.
 
 If the dashboard is busy, retry after another report finishes. For a
-timeout or oversized report, choose a shorter period. For oversized
-settings, simplify the series selection. If the source or OS host
-changes, reload and verify the agent before exporting again. If a
-required read fails, check agent availability and history support.
-The dashboard offers a download only after completing the whole report.
+timeout or oversized report, choose a shorter period or export a single
+run. For oversized settings, simplify the series selection. If the source
+or OS host changes, reload and verify the agent before exporting again.
+If a required read fails, check agent availability and history support.
+If either period fails, the dashboard offers no download.
 
 ## Read family status
 

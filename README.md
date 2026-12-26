@@ -14,10 +14,11 @@ metric tables from one or more agents.
 
 With **`yama-web` 0.37.0+**, select the **Export HTML** download arrow
 on an agent dashboard to [share an offline report](docs/charts.md#share-an-offline-report).
-Check the period and select **Export**. The recipient can zoom across
-charts and inspect table history without access to either service.
-The file includes the PostgreSQL host, port and database, closed
-categories and hidden series.
+With **0.38.0+**, keep **Single period** or choose **Compare periods**
+to [compare two runs](docs/charts.md#compare-two-runs) from the same agent.
+Select **Export**. The recipient can zoom across charts and inspect table
+history without access to either service. The file includes the PostgreSQL
+host, port and database, closed categories and hidden series.
 
 With **`yama-web` 0.36.0+**, [serve HTTPS directly](docs/dashboard.md#serve-https-directly)
 on the dashboard port. Add the `https` section in [webui.yaml](configs/webui.yaml.example)

@@ -23,12 +23,12 @@
 {{if .SelfEvents}}<script class="self-events" type="application/json">{{.SelfEvents}}</script>{{end}}
 {{if eq .State "chart"}}
   {{if .Graph.Unit}}<div class="unit-plot">{{template "chart-unit" .Graph.Unit}}{{.Chart}}</div>{{else}}{{.Chart}}{{end}}
-{{else}}<div class="empty-plot">{{.EmptyFrame}}
+{{else}}{{with .EmptyUnit}}<div class="unit-plot">{{template "chart-unit" .}}{{end}}<div class="empty-plot">{{.EmptyFrame}}
   {{if .Message}}<div class="state {{if eq .State "dynamic-unavailable"}}error{{else}}nodata{{end}}">{{.Message}}</div>
   {{else if eq .State "nodata"}}<div class="state nodata">No data in {{.WindowLabel}}</div>
   {{else}}<div class="state error">Data unavailable</div>
   {{end}}{{if .ShowAllDynamicSeries}}<button class="dynamic-show-all" type="button">Show all series</button>{{end}}
-</div>{{end}}
+</div>{{if .EmptyUnit}}</div>{{end}}{{end}}
 {{.Legend}}{{with .SelfNote}}<div class="self-note">{{.}}</div>{{end}}</div>
 {{end -}}
 {{end}}

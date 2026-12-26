@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {after, before, test} = require('node:test');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const {dragChart, showGraphs} = require('./dashboard_fixture.cjs');
-const {family, from, launch, snapshot} = require('./dynamic_fixture.cjs');
+const {family, first, from, launch, snapshot} = require('./dynamic_fixture.cjs');
 
 let browser;
 before(async () => {
@@ -443,6 +443,59 @@ test('a filtered sum equal to the top tick keeps normal headroom and restores th
   await checkAxis(panel, [0, 20, 40, 60, 80, 100], 80);
   await dashboardWidth(page, 770);
   await checkAxis(panel, [0, 50, 100, 150], 100);
+});
+
+test('paired areas project both stacks and thresholds on the same scale through resize', async t => {
+  const data = [4000, 6000, 4000].map((value, i) => snapshot(stamp(295 + i * 5), [['CPU', value]]));
+  for (const [i, row] of [[['CPU', 80000]], [['CPU', 46000], ['IO', 34000]], [['CPU', 80000]]].entries()) {
+    data.push(snapshot(stamp(2695 + i * 5), row));
+  }
+  const {page, fixture} = await open(t, {data});
+  const response = await page.request.post(fixture.origin + '/agents/default/export', {data: {
+    source: first.source_id, from, to: stamp(1800), compare_from: stamp(1800), compare_to: stamp(3600),
+  }});
+  assert.equal(response.status(), 200);
+  await page.goto('about:blank');
+  await page.setContent(await response.text());
+  await page.waitForFunction(() => typeof window.yamaReportPanel === 'function');
+  // Exercise the actual embedded renderer and smoothing entry point independently of the report controls.
+  const render = start => page.evaluate(({from, to}) => {
+    document.querySelector('#pair')?.remove();
+    const owner = document.createElement('div');
+    owner.className = 'panel';
+    owner.id = 'pair';
+    owner.dataset.smoothingPx = document.querySelector('[data-panel="Waits"]').dataset.smoothingPx;
+    for (const [index, html] of window.yamaReportPanel('Waits', from, to, 'p.Waits.compact=1').entries()) {
+      const period = document.createElement('div');
+      period.dataset.period = index ? 'B' : 'A';
+      period.innerHTML = html;
+      owner.append(period);
+    }
+    document.body.append(owner);
+  }, {from: stamp(start), to: stamp(1800)});
+  await render(0);
+  const a = page.locator('#pair [data-period="A"]'), b = page.locator('#pair [data-period="B"]');
+  const resize = (pixels, root) => page.locator('#pair').evaluate((panel, {pixels, root}) => {
+    const {plotLeft, plotRight} = panel.querySelector('svg.chart').dataset;
+    panel.style.width = pixels * 800 / (plotRight - plotLeft) + 'px';
+    const parse = stamp => BigInt(Date.parse(stamp)) * 1000000n;
+    window.YamaStacked.refreshArea(panel.children[root], parse, [{value: 10}], () => {});
+  }, {pixels, root});
+  for (const [root, pixels, ticks, peakA, peakB] of [
+    [0, 770, [0, 50000, 100000, 150000], 4823.53, 100000],
+    [1, 3100, [0, 20000, 40000, 60000, 80000, 100000], 6000, 80000],
+    [0, 770, [0, 50000, 100000, 150000], 4823.53, 100000],
+  ]) {
+    await resize(pixels, root);
+    assert.equal(await checkAxis(a, ticks, peakA), await checkAxis(b, ticks, peakB));
+  }
+  // A has no observations after the zoom, but its axis still follows B.
+  await render(600);
+  await resize(515, 1);
+  assert.equal(await a.locator('svg.empty-chart').count(), 1);
+  for (const period of [a, b]) {
+    assert.deepEqual(await period.locator('.label-y').allTextContents(), ['0', '50K', '100K', '150K']);
+  }
 });
 
 for (const focused of [false, true]) {

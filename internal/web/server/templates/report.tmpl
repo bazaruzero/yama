@@ -9,7 +9,7 @@
 </head>
 <body>
   {{template "column-paint"}}
-  <div id="dashboard" data-report inert>
+  <div id="dashboard" data-report{{if .Compare}} data-compare{{end}} inert>
     <header class="dashboard-header">
       <div class="dashboard-nav"><h1>YAMA</h1> Offline report</div>
       <div class="identity">
@@ -30,15 +30,18 @@
       </div>
       <div>
         <dt>Saved</dt>
-        <dd><time id="report-saved-from" datetime="{{.From}}">{{.From}}</time> – <time id="report-saved-to" datetime="{{.To}}">{{.To}}</time></dd>
+        <dd>{{if .Compare}}<strong>A</strong> {{end}}<time id="report-saved-from" datetime="{{.From}}">{{.From}}</time> – <time id="report-saved-to" datetime="{{.To}}">{{.To}}</time></dd>
+        {{if .Compare}}<dd><strong>B</strong> <time id="report-saved-b-from"></time> – <time id="report-saved-b-to"></time></dd>{{end}}
       </div>
       <div>
         <dt>Viewing</dt>
-        <dd><time id="report-from" datetime="{{.From}}">{{.From}}</time> – <time id="report-to" datetime="{{.To}}">{{.To}}</time></dd>
+        <dd>{{if .Compare}}<strong>A</strong> {{end}}<time id="report-from" datetime="{{.From}}">{{.From}}</time> – <time id="report-to" datetime="{{.To}}">{{.To}}</time></dd>
+        {{if .Compare}}<dd><strong>B</strong> <time id="report-b-from"></time> – <time id="report-b-to"></time></dd>{{end}}
       </div>
     </dl>
     <div id="report-status" role="status">The report needs JavaScript and WebAssembly. Loading the offline reader…</div>
-    <form id="selection-range" class="absolute-range" aria-label="Report period" novalidate hidden>
+    <form id="selection-range" class="absolute-range" aria-label="Report period{{if .Compare}} A{{end}}" novalidate hidden>
+      {{if .Compare}}<strong>Period A</strong> · {{end}}
       {{template "period-fields" "selection"}}
     </form>
     {{template "panel-groups" .}}
