@@ -1,13 +1,21 @@
 BINARY := bin/yama
 WEB_BINARY := bin/yama-web
+REPORT_DIR := internal/web/server/reader
 
-.PHONY: build test check-version lint css clean
+.PHONY: build report test check-version lint css clean
 
-build:
+build: report
 	CGO_ENABLED=0 go build -o $(BINARY) ./cmd/yama
 	CGO_ENABLED=0 go build -o $(WEB_BINARY) ./cmd/yama-web
 
-test: check-version
+# Keep the JavaScript support file and module on the same Go toolchain.
+# The reader build excludes the entire directory of generated assets.
+report:
+	GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/yama-report.wasm ./cmd/yama-report
+	gzip -n -c bin/yama-report.wasm > $(REPORT_DIR)/yama-report.wasm.gz
+	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" THIRD_PARTY_NOTICES.md LICENSE $(REPORT_DIR)/
+
+test: check-version report
 	go test ./...
 
 check-version:
@@ -29,3 +37,4 @@ css:
 
 clean:
 	rm -rf bin/
+	rm -f $(REPORT_DIR)/yama-report.wasm.gz $(REPORT_DIR)/wasm_exec.js $(REPORT_DIR)/THIRD_PARTY_NOTICES.md $(REPORT_DIR)/LICENSE

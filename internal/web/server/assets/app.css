@@ -135,7 +135,7 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
   border-width: 0 1.5px 1.5px 0;
   transform: translateY(-2px) rotate(45deg);
 }
-.dashboard-actions select, #dashboard-reset {
+.dashboard-actions select, #dashboard-reset, [data-report] #toggle-categories {
   height: 32px;
   font: inherit;
   background: #3b3632;
@@ -296,8 +296,8 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
 @media (prefers-reduced-motion: no-preference) {
   .load-button[aria-busy="true"] > svg { animation: load-spin 1.05s linear infinite; }
 }
-#dashboard-reset { padding-inline: 10px; }
-#dashboard-reset:hover { background: #554f48; }
+#dashboard-reset, [data-report] #toggle-categories { padding-inline: 10px; }
+#dashboard-reset:hover, [data-report] #toggle-categories:hover { background: #554f48; }
 #custom-refresh button:hover, .absolute-range button:hover, .dynamic-show-all:hover { background: var(--surface-soft); border-color: var(--accent); }
 #custom-refresh button:focus-visible, .absolute-range button:focus-visible, .range-control input:focus-visible, .dynamic-show-all:focus-visible {
   outline: 2px solid var(--accent);
@@ -329,7 +329,54 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
 .absolute-occurrence { display: grid; gap: var(--space-1); margin-top: var(--space-1); }
 .absolute-occurrence[hidden] { display: none; }
 .absolute-bound [aria-invalid="true"] { border-color: var(--error); }
-#absolute-feedback:not(:empty) { margin-top: var(--space-2); color: var(--error); }
+.absolute-range [role=status]:not(:empty) { margin-top: var(--space-2); color: var(--error); }
+#export-dialog {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  max-width: calc(100% - 2 * var(--gutter));
+}
+#export-dialog::backdrop { background: #2b27254d; }
+#export-title { font-size: 1rem; color: var(--text); margin: 0 0 var(--space-2); }
+#export-range:has([aria-busy]) [role=status] { color: var(--muted); }
+#export-range button:disabled { cursor: progress; }
+.report-periods, #report-status, #selection-range {
+  padding: var(--space-2) var(--gutter);
+  font-size: var(--font-detail);
+  overflow-wrap: anywhere;
+}
+.report-periods {
+  display: grid;
+  grid-template-columns: 0.7fr 1fr 1fr;
+  gap: var(--gutter);
+  margin: 0;
+}
+.report-periods > div + div {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: var(--gutter);
+}
+.report-periods dt { font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+.report-periods dd { margin: 2px 0 0; }
+.report-periods time { display: inline-block; max-width: 100%; }
+@media (max-width: 48rem) {
+  .report-periods { grid-template-columns: 1fr; gap: var(--space-2); }
+  .report-periods > div + div {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+    border-top: 1px solid var(--border);
+    padding-top: var(--space-2);
+  }
+}
+#report-timezone { color: var(--text); }
+#selection-range { border-radius: 0; border-inline: 0; }
+[data-report] .identity > span { min-width: 0; overflow-wrap: anywhere; }
+[data-report] .chart-open[aria-pressed=true] { background: var(--surface-soft); border-color: var(--accent); }
+[data-report]:has(.report-expanded) :is(#toggle-categories, .category > summary,
+    .category:not(:has(.report-expanded)), .categories div.grid:not(:has(.report-expanded)),
+    .categories .panel:not(.report-expanded)) { display: none; }
+.categories .report-expanded { grid-column: 1 / -1; }
+.categories .report-expanded[data-table] { max-height: max(15rem, 75dvh); }
 #refresh-feedback {
   font-size: 0.75rem;
   color: var(--muted);
@@ -471,7 +518,7 @@ h1 a:is(:hover, :focus-visible) .dashboard-logo { opacity: 0.8; }
 .compact-toggle[aria-pressed="true"] { border-color: #94887d; }
 @media (scripting: none) {
   .categories :is(.compact-toggle, .zoom-reset, .panel-controls .range-control),
-  #toggle-categories, #dashboard-reset { display: none; }
+  #toggle-categories, #dashboard-reset, #export-html { display: none; }
 }
 .panel-description { flex: none; }
 .panel-description-button {

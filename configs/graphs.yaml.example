@@ -11,6 +11,8 @@
 # In yama-web 0.9.0+, dragging across a chart selects one period for all
 # charts and tables. Closed groups load that period when opened.
 # In 0.11.1+, start inside the plot and release past an edge to zoom to it.
+# In yama-web 0.37.0+, Export HTML includes every configured panel for the
+# agent, including closed groups, hidden series and table history. See docs/charts.md.
 # In yama-web 0.32.0+, open the symbol beside a chart title for its description,
 # ranking rule, aggregate limitations, dated status and omission peak when set.
 # An amber triangle flags a warning. A red cross marks a failed poll.

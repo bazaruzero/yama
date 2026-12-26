@@ -87,6 +87,7 @@ type frontend struct {
 	tmpl         *template.Template
 	webHost      string
 	dynamicSlots chan struct{}
+	reportSlots  chan struct{}
 }
 
 // NewServer creates the dashboard server. The agent client must be
@@ -103,10 +104,7 @@ func newFrontend(log *slog.Logger) (*frontend, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	tmpl, err := template.New("").Funcs(template.FuncMap{
-		"trimSpace": strings.TrimSpace,
-		"localHref": localHref,
-	}).ParseFS(templatesFS, "templates/*.tmpl")
+	tmpl, err := parseTemplates()
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
 	}
@@ -119,7 +117,15 @@ func newFrontend(log *slog.Logger) (*frontend, error) {
 		tmpl:         tmpl,
 		webHost:      webHost,
 		dynamicSlots: make(chan struct{}, dynamic.MaxConcurrentHistories),
+		reportSlots:  make(chan struct{}, 2),
 	}, nil
+}
+
+func parseTemplates() (*template.Template, error) {
+	return template.New("").Funcs(template.FuncMap{
+		"trimSpace": strings.TrimSpace,
+		"localHref": localHref,
+	}).ParseFS(templatesFS, "templates/*.tmpl")
 }
 
 // localHref is only for generated dashboard and recovery links. Escape the
@@ -179,6 +185,7 @@ func (s *Server) register(mux *http.ServeMux) {
 	mux.HandleFunc(base+"/panels/{name}", s.handlePanel)
 	if !s.self {
 		mux.HandleFunc(base+"/table-history", s.handleTableHistory)
+		mux.Handle("POST "+s.prefix+"/export", http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.handleReport)))
 	}
 	mux.HandleFunc(base+"/banner", s.handleBanner)
 }
@@ -191,6 +198,7 @@ func (f *frontend) endpoint(r *http.Request) string {
 }
 
 type panelView struct {
+	Offline                 bool
 	HostID                  string
 	hostConflict            *agent.HostConflict
 	sourceConflict          *agent.SourceConflict
@@ -489,15 +497,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 	if g.Table && !g.OS {
 		return s.fetchTable(ctx, cancel, view, sourceID)
 	}
-	prefix := g.SharedMetricPrefix()
-	window := chart.Options{
-		From: view.from, To: view.to, Panel: g.Name, CompactYAxis: view.Compact,
-		Columns: g.ColumnChart, StackColumns: g.ColumnChart && prefix != "",
-		StackedArea: g.StackedArea, StackOrder: g.StackOrder, StackGroups: g.StackGroups,
-		AreaSmoothing: g.SmoothingPx != nil && *g.SmoothingPx > 0,
-		FamilyLines:   g.FamilyLines, Rate: g.Rate, Delta: g.Delta, Thresholds: g.Thresholds,
-		IdentityKeys: g.IdentityKeys, SumMembers: g.SumMembers, Derived: g.Derived, Rank: g.Rank,
-	}
+	window := view.chartOptions()
 	if g.OS {
 		view = s.fetchOS(ctx, view, window, q, sourceID)
 		if view.sourceConflict != nil {
@@ -515,14 +515,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 	if s.self {
 		return s.fetchSelf(ctx, view, window, q, sourceID)
 	}
-	visible := visibleSeries(q, g.Name, g.Metric)
-	series := make([]chart.Series, len(g.Metric))
-	for i, name := range g.Metric {
-		series[i] = chart.Series{Name: name, Hidden: !visible[i], ColorHex: g.MetricColors[name]}
-		if prefix != "" {
-			series[i].Label = strings.TrimPrefix(name, prefix)
-		}
-	}
+	series := namedSeries(g, q)
 	if g.Derived != nil {
 		return s.fetchDerivedSeries(ctx, cancel, view, window, series, sourceID)
 	}
@@ -534,7 +527,7 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 	failed := make([]bool, len(g.Metric))
 	var wg sync.WaitGroup
 	for i, name := range g.Metric {
-		if !visible[i] {
+		if series[i].Hidden {
 			continue
 		}
 		wg.Go(func() {
@@ -572,14 +565,41 @@ func (s *Server) fetchHistory(ctx context.Context, cancel context.CancelCauseFun
 	return s.renderSeries(ctx, view, window, series, sourceID)
 }
 
+func (view panelView) chartOptions() chart.Options {
+	g := view.Graph
+	return chart.Options{
+		From: view.from, To: view.to, Panel: g.Name, CompactYAxis: view.Compact,
+		Columns: g.ColumnChart, StackColumns: g.ColumnChart && g.SharedMetricPrefix() != "",
+		StackedArea: g.StackedArea, StackOrder: g.StackOrder, StackGroups: g.StackGroups,
+		AreaSmoothing: g.SmoothingPx != nil && *g.SmoothingPx > 0,
+		FamilyLines:   g.FamilyLines, Rate: g.Rate, Delta: g.Delta, Thresholds: g.Thresholds,
+		IdentityKeys: g.IdentityKeys, SumMembers: g.SumMembers, Derived: g.Derived, Rank: g.Rank,
+	}
+}
+
+func namedSeries(g config.Graph, q url.Values) []chart.Series {
+	prefix := g.SharedMetricPrefix()
+	visible := visibleSeries(q, g.Name, g.Metric)
+	series := make([]chart.Series, len(g.Metric))
+	for i, name := range g.Metric {
+		series[i] = chart.Series{Name: name, Hidden: !visible[i], ColorHex: g.MetricColors[name]}
+		if prefix != "" {
+			series[i].Label = strings.TrimPrefix(name, prefix)
+		}
+	}
+	return series
+}
+
 func (s *Server) renderSeries(ctx context.Context, view panelView, window chart.Options, series []chart.Series, sourceID string) panelView {
 	g := view.Graph
 	view.UpdatedAt = s.now().UTC().Format(time.RFC3339Nano)
-	if snapshot, err := chart.ZoomSnapshot(series, window, sourceID); err != nil {
-		s.zoomFailure(ctx, g)
-	} else {
-		// ZoomSnapshot marshals JSON with markup escapes for the script element.
-		view.ZoomData = template.JS(snapshot)
+	if sourceID != "" {
+		if snapshot, err := chart.ZoomSnapshot(series, window, sourceID); err != nil {
+			s.zoomFailure(ctx, g)
+		} else {
+			// ZoomSnapshot marshals JSON with markup escapes for the script element.
+			view.ZoomData = template.JS(snapshot)
+		}
 	}
 	var rendered chart.View
 	if window.StackColumns || window.StackedArea {

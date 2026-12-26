@@ -18,6 +18,8 @@
   const dynamicShareWarning = new WeakSet();
   const chartLayout = window.YamaChartLayout;
   const dashboard = document.getElementById("dashboard");
+  const offline = dashboard?.hasAttribute("data-report");
+  let report;
   const bodies = dashboard?.querySelectorAll(".panel-body") || [];
   const dashboardReset = document.getElementById("dashboard-reset");
   let dashboardZoom = dashboard?.dataset.zoomFrom ?
@@ -30,7 +32,7 @@
   const hostRequests = new WeakMap();
   let hostGeneration = 0;
   const tables = document.querySelector(".panel[data-table]") ?
-    window.YamaTable({dashboard, sourceId, readingTime, sourceConflict, transitionHost}) : null;
+    window.YamaTable({dashboard, sourceId, readingTime, sourceConflict, transitionHost, offline}) : null;
   let suspended = dashboard?.dataset.sourceBlocked === "true";
   let stopRefresh = () => {};
 
@@ -632,7 +634,7 @@
     if (!target.classList.contains("htmx-request")) finishLoad(target);
   }
 
-  document.addEventListener("htmx:beforeSend", event => {
+  if (!offline) document.addEventListener("htmx:beforeSend", event => {
     const {target, xhr} = event.detail;
     if (hostNotice && (target.id === "banner" || target.closest("[data-os]"))) hostRequests.set(xhr, hostGeneration);
     for (const pending of manualLoads.values()) {
@@ -650,6 +652,7 @@
   // that obsolete read too, including when the new view renders locally.
   const abortingPanels = new WeakSet();
   function abortPanel(body) {
+    if (offline) return;
     abortingPanels.add(body);
     htmx.trigger(body, "htmx:abort");
     abortingPanels.delete(body);
@@ -657,6 +660,7 @@
 
   function redrawPanel(panel, button) {
     if (suspended) return;
+    if (offline) return report.draw(panel);
     const body = panel.querySelector(".panel-body");
     stalePanels.add(body);
     abortPanel(body);
@@ -885,6 +889,7 @@
   }
 
   function viewQueryFields() {
+    if (offline) return report.query.split("&").filter(Boolean);
     return location.search.slice(1).split("&").filter(field => {
       // Trust the server's initial validation. Dropping just a malformed
       // duplicate could revive a rejected pair on the next fragment request.
@@ -906,8 +911,8 @@
     try {
       return decodeURIComponent(name.replaceAll("+", " "));
     } catch {
-      // An invalid UTF-8 key cannot match a supported name. Keep its raw field
-      // available for history, where an unrelated key does not need decoding.
+      // An invalid UTF-8 key cannot match a supported name. Keep the raw
+      // field so we can preserve it in the browser history without decoding.
       return null;
     }
   }
@@ -1025,6 +1030,10 @@
 
   function writeViewHistory(url, editedKeys, replace = false) {
     if (suspended) return;
+    if (offline) {
+      report.query = url.searchParams.toString();
+      return;
+    }
     const fields = editedViewFields(url, editedKeys);
     url.search = fields.length ? "?" + fields.join("&") : "";
     if (replace) history.replaceState(history.state, "", url);
@@ -1100,7 +1109,8 @@
       url.searchParams.set(key, value);
       const fields = editedViewFields(url, [key]);
       const target = url.pathname + "?" + fields.join("&");
-      if (utf8.encode(target).length > maxRequestTargetBytes || utf8.encode(panelViewLink(chartPath, panel, fields)).length > maxRequestTargetBytes) {
+      if (offline ? value.length > maxRequestTargetBytes :
+          utf8.encode(target).length > maxRequestTargetBytes || utf8.encode(panelViewLink(chartPath, panel, fields)).length > maxRequestTargetBytes) {
         return showDynamicShareWarning(body);
       }
     }
@@ -1206,6 +1216,7 @@
 
   function applyZoom(panel, chart, from, to) {
     if (suspended) return;
+    if (offline) return report.select({from, to});
     if (dashboardReset) return applyDashboardZoom({from, to});
     const url = readViewURL();
     const prefix = "p." + panel.dataset.panel + ".";
@@ -1345,7 +1356,7 @@
   }
 
   document.addEventListener("pointerdown", event => {
-    if (suspended || !sourceId || event.button !== 0 || event.pointerType !== "mouse" || drag) return;
+    if (suspended || !(offline || sourceId) || event.button !== 0 || event.pointerType !== "mouse" || drag) return;
     const chart = event.target.closest(".panel[data-panel] svg.chart");
     if (!chart) return;
     const point = plotPoint(chart, event.clientX, event.clientY);
@@ -1414,7 +1425,7 @@
     clear();
   });
   window.addEventListener("focus", () => restore());
-  document.addEventListener("htmx:beforeSwap", event => {
+  if (!offline) document.addEventListener("htmx:beforeSwap", event => {
     const body = event.detail.target;
     if (!body.matches(".panel-body, #banner")) return;
     const xhr = event.detail.xhr;
@@ -1470,7 +1481,8 @@
     if (compact) toggleCompact(compact.closest(".panel"));
     const reset = event.target.closest(".zoom-reset, #dashboard-reset");
     if (reset) {
-      if (dashboardZoom) applyDashboardZoom(null);
+      if (offline) report.reset();
+      else if (dashboardZoom) applyDashboardZoom(null);
       else if (reset !== dashboardReset) resetZoom(reset.closest(".panel"));
     }
     const showAll = event.target.closest(".dynamic-show-all");
@@ -1587,19 +1599,28 @@
     for (const grid of document.querySelectorAll(".categories div.grid")) {
       const category = grid.closest(".category");
       alignHeaders(grid);
+      let syncedOpen;
       function sync() {
+        // Restoring an open group queues a native toggle after the report
+        // has already drawn its initial panels synchronously.
+        if (offline && category) {
+          if (syncedOpen === category.open) return;
+          syncedOpen = category.open;
+        }
         if (button) {
           button.title = allOpen() ? "Hide All" : "Show All";
           button.setAttribute("aria-label", button.title);
+          if (offline) button.textContent = button.title;
         }
         for (const body of grid.querySelectorAll(".panel-body")) {
           if (!displayed(body)) closePanel(body);
+          else if (offline) report.draw(body.closest(".panel"));
           else if (suspended || (!category && !sourceId)) panelMessage(body, false);
           else if (!body.firstElementChild?.dataset.updatedAt && !body.classList.contains("htmx-request")) {
             triggerLoad(body, "refreshTick");
           }
         }
-        updateStatus();
+        if (!offline) updateStatus();
       }
       category?.addEventListener("toggle", sync);
       if (displayed(grid)) sync();
@@ -1615,7 +1636,7 @@
     const values = header.querySelectorAll(".agent-id, #metrics-source");
     const details = document.getElementById("connection-details");
     const info = document.getElementById("connection-info");
-    details.addEventListener("beforetoggle", event => {
+    details?.addEventListener("beforetoggle", event => {
       if (event.newState !== "open") return;
       const anchor = info.getBoundingClientRect();
       details.style.left = "clamp(8px, " + (anchor.right - 240) + "px, 100% - 22rem - 8px)";
@@ -1830,15 +1851,12 @@
       + (remainder ? ":" + twoDigits(remainder) : "");
   }
 
-  function setupAbsoluteRange(pauseRefresh) {
-    const form = document.getElementById("absolute-range");
-    if (!form) return;
-    const picker = document.getElementById("dashboard-range");
-    const feedback = document.getElementById("absolute-feedback");
-    const timezoneLabel = document.getElementById("absolute-timezone");
+  function setupPeriod(prefix, apply) {
+    const form = document.getElementById(prefix + "-range");
+    const feedback = document.getElementById(prefix + "-feedback");
+    const timezoneLabel = document.getElementById(prefix + "-timezone");
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     timezoneLabel.textContent = "Timezone: " + timezone;
-    appliedSelection = picker.dataset.baseRange ?? picker.value;
     let timezoneChanged = false;
     let invalidControl;
 
@@ -1872,8 +1890,8 @@
     }
 
     function setupBound(key, label) {
-      const input = document.getElementById("absolute-" + key);
-      const occurrence = document.getElementById("absolute-" + key + "-occurrence");
+      const input = document.getElementById(prefix + "-" + key);
+      const occurrence = document.getElementById(prefix + "-" + key + "-occurrence");
       let appliedTimestamp = form.dataset[key];
       let displayedValue;
       let candidates = [];
@@ -1942,11 +1960,52 @@
           baseDraft = undefined;
         }
       }
-      return {input, read, rememberApplied, setZoom};
+      return {input, read, rememberApplied, setZoom, populate};
     }
 
     const start = setupBound("from", "Start");
     const end = setupBound("to", "End");
+    function checkVisibleTimezone() {
+      if (!form.hidden && !document.hidden) checkTimezone();
+    }
+    window.addEventListener("focus", checkVisibleTimezone);
+    document.addEventListener("visibilitychange", checkVisibleTimezone);
+    form.addEventListener("input", () => {
+      if (checkTimezone()) clearValidation();
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!checkTimezone()) return;
+      clearValidation();
+      const from = start.read();
+      if (!from) return;
+      const to = end.read();
+      if (!to) return;
+      if (to.nanos <= from.nanos) {
+        invalidate(end.input, "End must be after start.");
+        return;
+      }
+      if (to.nanos - from.nanos > maxRangeNanoseconds) {
+        invalidate(end.input, "This period is too long. Choose an end time closer to the start.");
+        return;
+      }
+      apply(from, to);
+    });
+    function populate({from, to}) {
+      if (!checkTimezone()) return;
+      clearValidation();
+      feedback.textContent = "";
+      start.populate(from);
+      end.populate(to);
+    }
+    return {form, feedback, start, end, clearValidation, checkTimezone, invalidate, populate};
+  }
+
+  function setupAbsoluteRange(pauseRefresh) {
+    const picker = document.getElementById("dashboard-range");
+    if (!picker) return;
+    appliedSelection = picker.dataset.baseRange ?? picker.value;
+    const {form, start, end, clearValidation, checkTimezone} = setupPeriod("absolute", apply);
     function openForm() {
       form.hidden = false;
       checkTimezone();
@@ -1999,30 +2058,7 @@
       applyRangeChange(url, rangeKeys);
     });
 
-    function checkVisibleTimezone() {
-      if (!form.hidden && !document.hidden) checkTimezone();
-    }
-    window.addEventListener("focus", checkVisibleTimezone);
-    document.addEventListener("visibilitychange", checkVisibleTimezone);
-    form.addEventListener("input", () => {
-      if (checkTimezone()) clearValidation();
-    });
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      if (!checkTimezone()) return;
-      clearValidation();
-      const from = start.read();
-      if (!from) return;
-      const to = end.read();
-      if (!to) return;
-      if (to.nanos <= from.nanos) {
-        invalidate(end.input, "End must be after start.");
-        return;
-      }
-      if (to.nanos - from.nanos > maxRangeNanoseconds) {
-        invalidate(end.input, "This period is too long. Choose an end time closer to the start.");
-        return;
-      }
+    function apply(from, to) {
       const url = readViewURL();
       const unchanged = appliedSelection === "fixed" && from.nanos === epochNanos(url.searchParams.get("from"))
         && to.nanos === epochNanos(url.searchParams.get("to"));
@@ -2036,18 +2072,69 @@
       applyRangeChange(url, rangeKeys, {unchanged, button: form.querySelector("button")});
       start.rememberApplied(from.timestamp);
       end.rememberApplied(to.timestamp);
-    });
+    }
     return {setZoom};
   }
 
-  // HTML normalizes line endings in attributes. The server's encoded link
-  // preserves the exact configured name used by panel controls and refresh.
-  for (const panel of document.querySelectorAll(".panel[data-panel]")) {
-    const link = panel.querySelector(".chart-open");
-    panel.dataset.panel = new URLSearchParams(link.search).get("panel");
+  function exportPeriod() {
+    if (dashboardZoom) return dashboardZoom;
+    if (appliedSelection === "fixed") return document.getElementById("absolute-range").dataset;
+    const minutes = parseInt(appliedSelection, 10) * (appliedSelection.endsWith("h") ? 60 : 1);
+    const end = Date.now();
+    return {from: new Date(end - minutes * 60000).toISOString(), to: new Date(end).toISOString()};
   }
+
+  function categoryName(group) {
+    const name = group.querySelector(".panel-header")?.dataset.category;
+    return name ? new URLSearchParams("name=" + name).get("name") : group.querySelector("summary").textContent;
+  }
+
+  function exportPreferences() {
+    const keys = new Set();
+    for (const panel of dashboard.querySelectorAll(".panel:not([data-table])")) {
+      const name = panel.dataset.panel;
+      keys.add(compactKey(name));
+      keys.add(panel.hasAttribute("data-family") ? dynamicFilterKey(panel) : "p." + name + ".series");
+    }
+    return {
+      query: viewQueryFields().filter(field => keys.has(queryFieldName(field))).join("&"),
+      open: Array.from(dashboard.querySelectorAll(".category[open]"), categoryName),
+      legends: Array.from(dashboard.querySelectorAll("[data-legend-open]"), panel => panel.dataset.panel),
+    };
+  }
+
+  // HTML normalizes line endings. Use the encoded name on the report
+  // header or the live chart link to recover the exact configured key.
+  for (const panel of document.querySelectorAll(".panel[data-panel]")) {
+    const query = offline ? "panel=" + panel.querySelector(".panel-header").dataset.name : panel.querySelector(".chart-open").search;
+    panel.dataset.panel = new URLSearchParams(query).get("panel");
+    if (!panel.hasAttribute("data-table")) setupInspection(panel);
+  }
+  window.addEventListener("resize", () => restore());
+  document.addEventListener("scroll", () => restore(), {capture: true, passive: true});
   setupHeader();
+  const areaResize = chartLayout ? null : new ResizeObserver(entries => {
+    for (const {target} of entries) refreshPlot(target);
+    restore();
+  });
+  for (const body of bodies) {
+    if (Number(body.closest(".panel")?.dataset.smoothingPx) > 0) areaResize?.observe(body);
+  }
+
+  if (offline) {
+    window.startYamaReport = state => {
+      report = window.YamaReport(state, {dashboard, setupPeriod, categoryName, epochNanos, readingTime,
+        rememberPanelFocus, restorePanelView, updateChartReport, displayed, clear});
+      setupCategories();
+      document.getElementById("report-status").hidden = true;
+      dashboard.inert = false;
+    };
+    return;
+  }
+
   const calendar = setupAbsoluteRange(setupRefresh());
+  window.YamaExport?.({dashboard, setupPeriod, period: exportPeriod, preferences: exportPreferences,
+    localDate, twoDigits, localFieldsAsUTC, offsetLabel});
   if (sourceId || hostNotice && dashboard.dataset.hostId === "invalid") {
     const url = new URL(location.href);
     let fields = sourceId ? viewQueryFields().filter(field => queryFieldName(field) !== "source-changed") :
@@ -2060,13 +2147,8 @@
   updateChartLinks();
   // Observe persistent panel bodies. The focused layout already observes its
   // own body and must reflow the label gutter before we measure the plot.
-  const areaResize = chartLayout ? null : new ResizeObserver(entries => {
-    for (const {target} of entries) refreshPlot(target);
-    restore();
-  });
   localizeReports(document);
   for (const body of document.querySelectorAll(".panel-body")) {
-    if (Number(body.closest(".panel")?.dataset.smoothingPx) > 0) areaResize?.observe(body);
     restorePanelView(body);
     installSnapshot(body);
   }
@@ -2162,7 +2244,7 @@
   window.addEventListener("pageshow", event => {
     if (event.persisted) reloadPinnedView();
   });
-  for (const panel of document.querySelectorAll(".panel:not([data-table])")) {
+  function setupInspection(panel) {
     panel.addEventListener("pointermove", event => {
       if (suspended || event.pointerType === "touch" || drag) return;
       const {clientX: x, clientY: y} = event;
@@ -2206,6 +2288,4 @@
     }
     restorePanelView(body);
   });
-  window.addEventListener("resize", () => restore());
-  document.addEventListener("scroll", () => restore(), {capture: true, passive: true});
 })();

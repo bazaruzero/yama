@@ -39,6 +39,50 @@ type DynamicPalette struct {
 	recent  list.List
 }
 
+// ReportColor is one existing assignment for a selectable report identity.
+type ReportColor struct {
+	Key   string
+	Group string `json:",omitempty"`
+	Index int
+}
+
+func (p *DynamicPalette) ReportColors(source string, keys map[string]bool) []ReportColor {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var colors []ReportColor
+	for item := p.recent.Front(); item != nil; item = item.Next() {
+		v := item.Value.(colorEntry)
+		if v.source == source && keys[v.key] {
+			colors = append(colors, ReportColor{Key: v.key, Group: v.group, Index: v.index})
+		}
+	}
+	return colors
+}
+
+// LoadReportColors seeds a reader's private palette once, before its first
+// render. Subsequent selections also remember newly discovered winners.
+func (p *DynamicPalette) LoadReportColors(colors []ReportColor) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.entries != nil {
+		return
+	}
+	p.entries = make(map[colorIdentity]*list.Element, len(colors))
+	for _, v := range colors {
+		if v.Index < 0 || v.Index >= len(familyColors) || v.Group != "" && v.Index >= len(shadeOffsets) {
+			continue
+		}
+		id := colorIdentity{key: v.Key}
+		p.entries[id] = p.recent.PushBack(colorEntry{colorIdentity: id, group: v.Group, index: v.Index})
+	}
+}
+
 // Include a lightness term in the RGB distance so that the palette also
 // favors different brightness levels. The divider check uses the same units.
 func colorDistance(a, b string) int {

@@ -1,5 +1,5 @@
 // Table headers survive htmx swaps. The scrollport and its buttons do not.
-window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, transitionHost}) {
+window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, transitionHost, offline}) {
   const positions = new WeakMap();
   const dialog = document.getElementById("metric-history");
   const label = dialog.querySelector("#history-label");
@@ -148,7 +148,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
   }
 
   function readingValue(value) {
-    if (!current.query.host_id) return String(value);
+    if (!current.panel.hasAttribute("data-os")) return String(value);
     switch (current.metric) {
       case "host.boot_time": return readingTime(value);
       case "host.fqdn": return value.includes(".") ? value : value + " (short hostname)";
@@ -268,6 +268,22 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
   async function load(cursors) {
     const owner = current;
     if (!owner || owner.request) return;
+    if (offline) {
+      const {panel, metric, from, to} = owner.query;
+      const raw = window.yamaReportHistory(panel, metric, from, to, cursors.length);
+      if (!raw) {
+        status.textContent = "History unavailable in this report.";
+        return;
+      }
+      const data = JSON.parse(raw);
+      render(data, cursors.length);
+      owner.cursors = cursors;
+      owner.next = data.next;
+      newer.disabled = !cursors.length;
+      older.disabled = !data.next;
+      status.textContent = "";
+      return;
+    }
     const query = new URLSearchParams(owner.query);
     if (cursors.length) query.set("cursor", cursors.at(-1));
     owner.request = new AbortController();
@@ -319,7 +335,7 @@ window.YamaTable = function ({dashboard, sourceId, readingTime, sourceConflict, 
   }
 
   function open(button) {
-    if (current || !sourceId) return;
+    if (current || !(offline || sourceId)) return;
     const panel = button.closest("[data-table]");
     const {from, to} = button.closest(".table-window").dataset;
     const metric = metricName(button);

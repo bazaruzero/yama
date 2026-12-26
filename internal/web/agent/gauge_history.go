@@ -66,13 +66,39 @@ func exactOmission(raw []byte, value float64) bool {
 // SourceNumericHistory reads actual samples in [from, to]. An empty kind
 // accepts one consistent numeric type. A page failure discards the input.
 func (c *Client) SourceNumericHistory(ctx context.Context, sourceID, name string, from, to time.Time, kind string) ([]Point, error) {
+	if kind != "" && kind != "counter" && kind != "gauge" {
+		return nil, ErrNumericType
+	}
 	return c.numericHistory(ctx, sourceID, name, from, to, kind, nil, nil)
 }
 
 func (c *Client) numericHistory(ctx context.Context, sourceID, name string, from, to time.Time, kind string, settings *GaugeBudget, check numberCheck) ([]Point, error) {
+	readings, err := c.chartHistory(ctx, sourceID, name, from, to, kind, settings, check)
+	if err != nil {
+		return nil, err
+	}
+	var points []Point
+	for _, r := range readings {
+		at := r.Timestamp
+		if at.Before(from) {
+			at = from
+		}
+		points = append(points, Point{Timestamp: at, Value: r.Value.(float64)})
+	}
+	return points, nil
+}
+
+// SourceStatusHistory keeps the actual timestamp of the opening text, so a
+// report can date the last known status at any subsequent cutoff.
+func (c *Client) SourceStatusHistory(ctx context.Context, sourceID, name string, from, to time.Time) ([]Scalar, error) {
+	return c.chartHistory(ctx, sourceID, name, from, to, "text", nil, nil)
+}
+
+func (c *Client) chartHistory(ctx context.Context, sourceID, name string, from, to time.Time, kind string, settings *GaugeBudget, check numberCheck) ([]Scalar, error) {
 	ctx, cancel := c.tableContext(ctx)
 	defer cancel()
-	var points []Point
+	var points []Scalar
+	status := kind == "text"
 	var cursor string
 	var first *scalarPage
 	seen := make(map[string]bool)
@@ -100,13 +126,13 @@ func (c *Client) numericHistory(ctx context.Context, sourceID, name string, from
 		}
 		if !page.validReadings(func(p *Scalar) bool {
 			// An as-of state before the range is evidence for a setting only.
-			if settings == nil && p.Timestamp.Before(from) {
+			if !status && settings == nil && p.Timestamp.Before(from) {
 				return true
 			}
 			if kind == "" {
 				kind = p.Type
 			}
-			return p.Type == kind && (kind == "counter" || kind == "gauge")
+			return p.Type == kind && (status || kind == "counter" || kind == "gauge")
 		}) {
 			return nil, ErrNumericType
 		}
@@ -116,16 +142,14 @@ func (c *Client) numericHistory(ctx context.Context, sourceID, name string, from
 			len(page.records) == 0 || !page.records[0].Timestamp.Before(points[len(points)-1].Timestamp) {
 			return nil, errTableResponse
 		}
-		for _, reading := range page.records {
-			points = append(points, Point{Timestamp: reading.Timestamp, Value: reading.Value.(float64)})
-		}
+		points = append(points, page.records...)
 		if page.next == "" {
 			break
 		}
 		cursor = page.next
 	}
-	if first.start != nil && (settings != nil || first.start.Timestamp.Equal(from)) {
-		points = append(points, Point{Timestamp: from, Value: first.start.Value.(float64)})
+	if first.start != nil && (status || settings != nil || first.start.Timestamp.Equal(from)) {
+		points = append(points, *first.start)
 	}
 	slices.Reverse(points)
 	return points, nil

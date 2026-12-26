@@ -108,3 +108,15 @@ func TestGaugeHistoryLimits(t *testing.T) {
 		t.Errorf("canceled history error=%v", err)
 	}
 }
+
+func TestReportChartStatusSeparateFromNumericHistory(t *testing.T) {
+	const reading = `{"timestamp":"2026-09-15T15:00:00Z","type":"text","value":"ok"}`
+	c := tableClient(t, 200, `{"at_start":`+reading+`,"at_end":`+reading+`,"records":[],"next":""}`, historyID)
+	rows, err := c.SourceStatusHistory(t.Context(), historyID, "state", historyFrom, historyTo)
+	if err != nil || len(rows) != 1 || rows[0].Value != "ok" {
+		t.Fatalf("text status failed: %v", err)
+	}
+	if _, err := c.SourceNumericHistory(t.Context(), historyID, "state", historyFrom, historyTo, "text"); !errors.Is(err, ErrNumericType) {
+		t.Fatalf("numeric chart accepted a text input: %v", err)
+	}
+}

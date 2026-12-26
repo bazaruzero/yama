@@ -80,5 +80,5 @@ func (p *DynamicPlot) AddRatio(first, second *dynamic.Snapshot) {
 		}
 		first = &dynamic.Snapshot{Timestamp: second.Timestamp, ValueType: dynamic.Counter}
 	}
-	p.add(*first, p.members(second.Observations))
+	p.add(*first, p.members(second.Observations), nil)
 }

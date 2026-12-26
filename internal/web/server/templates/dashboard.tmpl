@@ -15,19 +15,13 @@
   <script src="/static/column-paint.js?v=1" defer></script>
   <script src="/static/panel-description.js?v=chart-details-1" defer></script>
   <script src="/static/table.js?v=records-1" defer></script>
+  {{if not (or .SingleChart .Self)}}<script src="/static/export.js" defer></script>{{end}}
   <script src="/static/app.js?v=chart-details-1" defer></script>
   {{if .Self}}<link rel="stylesheet" href="/static/self.css?v=3">
   <script src="/static/self.js?v=1" defer></script>{{end}}
 </head>
 <body{{if .SingleChart}} class="focused-chart"{{end}}>
-  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
-    <defs>
-      <!-- Make any covered 8-bit alpha opaque, while keeping empty pixels clear. -->
-      <filter id="opaque-column-paint" color-interpolation-filters="sRGB">
-        <feComponentTransfer><feFuncA type="linear" slope="255"/></feComponentTransfer>
-      </filter>
-    </defs>
-  </svg>
+  {{template "column-paint"}}
   <div id="dashboard" data-refresh-seconds="{{.RefreshSeconds}}" data-default-refresh="{{.DefaultRefresh}}" data-default-seconds="{{.DefaultRefreshSeconds}}" data-source-id="{{.Source.ID}}" data-follow-source="{{.Source.Follow}}" data-source-blocked="{{.Source.Blocked}}" {{with .Source.Host}}data-host-id="{{.ID}}" data-host-state="{{.State}}" data-follow-host="{{.Follow}}"{{if .UseCurrentURL}} data-host-blocked="true"{{end}} {{end}}data-prefix="{{.Prefix}}"{{if .ZoomFrom}} data-zoom-from="{{.ZoomFrom}}" data-zoom-to="{{.ZoomTo}}"{{end}}>
   {{$initialUpdate := "Awaiting data"}}
   {{if and .Categories (not .Ungrouped)}}{{$initialUpdate = "—"}}{{end}}
@@ -78,6 +72,13 @@
       </label>
       <span id="last-updated">Last updated <time>{{$initialUpdate}}</time></span>
       <div class="header-buttons">
+        {{if not (or .SingleChart .Self)}}
+        <button type="button" id="export-html" class="icon-action" aria-label="Export HTML" title="Export HTML" aria-haspopup="dialog" aria-controls="export-dialog" data-file-prefix="{{.ReportFilePrefix}}">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>
+          </svg>
+        </button>
+        {{end}}
         {{if .Categories}}
         <button type="button" id="toggle-categories" class="icon-action" aria-label="Show All" title="Show All">
           <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -97,28 +98,16 @@
   </form>
   <div id="refresh-feedback" role="status"></div>
   <form id="absolute-range" class="absolute-range" aria-label="Custom period"{{if .RangeFrom}} data-from="{{.RangeFrom}}" data-to="{{.RangeTo}}"{{end}} novalidate hidden>
-    <span id="absolute-timezone"></span>
-    <div class="absolute-fields">
-      <div class="range-control absolute-bound">
-        <label for="absolute-from">Start</label>
-        <input id="absolute-from" type="datetime-local" step="1" required aria-describedby="absolute-timezone absolute-feedback">
-        <div class="absolute-occurrence" hidden>
-          <label for="absolute-from-occurrence">Start occurrence</label>
-          <select id="absolute-from-occurrence" aria-describedby="absolute-feedback"></select>
-        </div>
-      </div>
-      <div class="range-control absolute-bound">
-        <label for="absolute-to">End</label>
-        <input id="absolute-to" type="datetime-local" step="1" required aria-describedby="absolute-timezone absolute-feedback">
-        <div class="absolute-occurrence" hidden>
-          <label for="absolute-to-occurrence">End occurrence</label>
-          <select id="absolute-to-occurrence" aria-describedby="absolute-feedback"></select>
-        </div>
-      </div>
-      <button type="submit" class="load-button">{{template "load-button" "Apply"}}</button>
-    </div>
-    <div id="absolute-feedback" role="status"></div>
+    {{template "period-fields" "absolute"}}
   </form>
+  {{if not (or .SingleChart .Self)}}
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <form id="export-range" class="absolute-range" aria-label="Export period" novalidate>
+      <h2 id="export-title">Export HTML</h2>
+      {{template "period-fields" "export"}}
+    </form>
+  </dialog>
+  {{end}}
   <div id="banner" hx-get="{{.Prefix}}/banner{{with .Source.ID}}?source={{.}}{{end}}" hx-trigger="refreshTick" hx-swap="innerHTML">{{template "banner.tmpl" .Source.Banner}}</div>
   {{with .Source.Host}}
   <div id="host-notice" role="status">
@@ -131,6 +120,54 @@
     {{template "panel" .}}
   </main>
   {{else}}
+  {{template "panel-groups" .}}
+  {{end}}
+  </div>
+  {{template "metric-history"}}
+</body>
+</html>
+
+{{define "period-fields"}}
+    {{if eq . "selection"}}<span id="report-timezone"><span id="selection-timezone"></span></span>{{else}}<span id="{{.}}-timezone"></span>{{end}}
+    <div class="absolute-fields">
+      <div class="range-control absolute-bound">
+        <label for="{{.}}-from">Start</label>
+        <input id="{{.}}-from" type="datetime-local" step="1" required aria-describedby="{{.}}-timezone {{.}}-feedback">
+        <div class="absolute-occurrence" hidden>
+          <label for="{{.}}-from-occurrence">Start occurrence</label>
+          <select id="{{.}}-from-occurrence" aria-describedby="{{.}}-feedback"></select>
+        </div>
+      </div>
+      <div class="range-control absolute-bound">
+        <label for="{{.}}-to">End</label>
+        <input id="{{.}}-to" type="datetime-local" step="1" required aria-describedby="{{.}}-timezone {{.}}-feedback">
+        <div class="absolute-occurrence" hidden>
+          <label for="{{.}}-to-occurrence">End occurrence</label>
+          <select id="{{.}}-to-occurrence" aria-describedby="{{.}}-feedback"></select>
+        </div>
+      </div>
+      {{if eq . "export"}}
+      <button type="submit" class="load-button">{{template "load-button" "Export"}}</button>
+      <button type="button" id="export-cancel">Cancel</button>
+      {{else}}
+      <button type="submit" class="load-button">{{template "load-button" "Apply"}}</button>
+      {{end}}
+    </div>
+    <div id="{{.}}-feedback" role="status"></div>
+{{end}}
+
+{{define "column-paint"}}
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+    <defs>
+      <!-- Make any covered 8-bit alpha opaque, while keeping empty pixels clear. -->
+      <filter id="opaque-column-paint" color-interpolation-filters="sRGB">
+        <feComponentTransfer><feFuncA type="linear" slope="255"/></feComponentTransfer>
+      </filter>
+    </defs>
+  </svg>
+{{end}}
+
+{{define "panel-groups"}}
   <main class="categories">
     {{with .Ungrouped}}
     <div class="grid">
@@ -146,8 +183,9 @@
     </details>
     {{end}}
   </main>
-  {{end}}
-  </div>
+{{end}}
+
+{{define "metric-history"}}
   <dialog id="metric-history" aria-labelledby="history-heading history-label">
     <header>
       {{template "history-icon"}}
@@ -184,12 +222,11 @@
       <section class="history-snapshot" id="history-snapshot" hidden></section>
     </div>
   </dialog>
-</body>
-</html>
+{{end}}
 
 {{define "panel"}}
     <section class="panel" data-panel="{{.Graph.Name}}"{{if .Graph.OS}} data-os{{end}}{{if .Graph.Table}} data-table{{end}}{{if .Graph.Family}} {{.DynamicFamilyAttribute}}{{end}}{{if .Graph.FamilyLines}} data-family-lines{{end}}{{if .Graph.ColumnChart}} data-column-chart{{end}}{{with .Graph.Transparency}} data-plot-opacity="{{.}}" style="--plot-opacity:calc({{.}} / 100)"{{end}}{{if .Graph.StackedArea}} data-stacked-area{{end}}{{with .Graph.SmoothingPx}} data-smoothing-px="{{.}}"{{end}}{{if eq .Graph.SmoothingMissing "zero"}} data-smoothing-missing="zero"{{end}}>
-      <header class="panel-header">
+      <header class="panel-header"{{if .Offline}} data-name="{{urlquery .Graph.Name}}"{{end}}{{with .Graph.Category}} data-category="{{urlquery .}}"{{end}}>
         <div class="panel-title">
           <h2>{{.Graph.Name}}</h2>
           {{$description := trimSpace .Graph.Description}}
@@ -230,25 +267,31 @@
           {{end}}
         </div>
         <div class="panel-controls">
+          {{if not .Offline}}
           <label class="range-control">
             <select class="panel-range" aria-label="Time range for {{.Graph.Name}}" title="Panel range"{{with .BaseRangeValue}} data-base-range="{{.}}" disabled{{end}}>
               <option value="inherit"{{if eq .RangeValue "inherit"}} selected{{end}}>Dashboard · {{if eq .DashboardRange "fixed"}}Fixed{{else}}{{.DashboardRange}}{{end}}</option>
               {{template "range-options" .}}
             </select>
           </label>
+          {{end}}
           <div class="panel-actions">
             {{if not .Graph.Table}}
             <button type="button" class="compact-toggle" aria-pressed="{{.Compact}}" aria-label="Compact Y-axis labels for {{.Graph.Name}}" title="Compact Y-axis labels"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10h6m-3-3 3 3-3 3M18 10h-6m3-3-3 3 3 3"/></svg></button>
             <button type="button" class="zoom-reset"{{if ne .RangeValue "fixed"}} hidden{{end}} aria-label="{{if .BaseRangeValue}}Reset dashboard zoom{{else}}Reset time range for {{.Graph.Name}}{{end}}">Reset</button>
             {{end}}
             {{$kind := "chart"}}{{if .Graph.Table}}{{$kind = "table"}}{{end}}
+            {{if .Offline}}
+            <button type="button" class="chart-open" aria-label="Expand {{$kind}} {{.Graph.Name}}" aria-pressed="false" title="Expand {{$kind}}"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></button>
+            {{else}}
             <a class="chart-open" href="{{.ChartURL}}"{{if not .ChartAvailable}} hidden{{end}} target="_blank" rel="noopener" aria-label="Open {{$kind}} {{.Graph.Name}} in a new tab" title="Open {{$kind}} {{.Graph.Name}} in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3H3v10h10V9M9 3h4v4m0-4L7 9"/></svg></a>
+            {{end}}
           </div>
         </div>
       </header>
       {{with .Graph.Unit}}<template class="unit-plot-template"><div class="unit-plot">{{template "chart-unit" .}}</div></template>{{end}}
       {{if and (not .Graph.HasSampledThresholds) (not .Graph.Derived)}}{{with .Graph.Thresholds}}<script type="application/json" class="graph-thresholds">{{.}}</script>{{end}}{{end}}
-      <div class="panel-body" hx-get="{{.PanelURL}}" hx-trigger="refreshTick, rangeChanged" hx-swap="innerHTML">{{if .State}}{{template "panel-content" .}}{{end}}</div>
+      <div class="panel-body"{{if not .Offline}} hx-get="{{.PanelURL}}" hx-trigger="refreshTick, rangeChanged" hx-swap="innerHTML"{{end}}>{{if .State}}{{template "panel-content" .}}{{end}}</div>
       {{if not .Graph.Table}}
       <div class="chart-tooltip" role="tooltip" hidden>
         <time></time>

@@ -15,7 +15,9 @@ func namedPlotSeries(series []Series, opts Options) ([]Series, string) {
 	clipped := Clip(series, opts)
 	if opts.change() {
 		for i := range clipped {
-			deriveGaugeChanges(&clipped[i], series[i].Points, opts)
+			if !series[i].savedChanges {
+				deriveGaugeChanges(&clipped[i], series[i].Points, opts)
+			}
 		}
 	} else if opts.counter() {
 		if invalid := deriveCounterSeries(clipped, opts); invalid != "" {

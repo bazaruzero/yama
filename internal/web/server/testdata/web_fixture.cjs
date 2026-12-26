@@ -14,7 +14,7 @@ async function listen(server) {
   return server.address().port;
 }
 
-async function launch(t, graphs, agentRequest) {
+async function launch(t, graphs, agentRequest, agentID) {
   const agent = http.createServer(agentRequest);
   const scratch = await mkdtemp(path.join(tmpdir(), 'yama-dashboard-browser-'));
   const config = path.join(scratch, 'webui.yaml'), panels = path.join(scratch, 'graphs.yaml');
@@ -33,7 +33,9 @@ async function launch(t, graphs, agentRequest) {
   const reservation = http.createServer();
   const port = await listen(reservation);
   await new Promise(resolve => reservation.close(resolve));
-  await writeFile(config, JSON.stringify({agent: {host, port: agentPort}, ui: {listen: host + ':' + port}}));
+  const agentConfig = {host, port: agentPort};
+  const registry = agentID ? {agents: {[agentID]: agentConfig}} : {agent: agentConfig};
+  await writeFile(config, JSON.stringify({...registry, ui: {listen: host + ':' + port}}));
   await writeFile(panels, JSON.stringify({graphs}));
   const binary = process.env.YAMA_WEB_BINARY || path.resolve(__dirname, '../../../../bin',
     process.platform === 'win32' ? 'yama-web.exe' : 'yama-web');

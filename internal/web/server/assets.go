@@ -9,7 +9,7 @@ import (
 )
 
 //go:embed assets/htmx.min.js assets/app.css assets/axis-labels.js assets/zoom.js assets/area-smoothing.js assets/stacked.js assets/chart-layout.js assets/column-paint.js assets/panel-description.js assets/app.js
-//go:embed assets/table.js assets/agents.css assets/agents.js
+//go:embed assets/table.js assets/export.js assets/agents.css assets/agents.js
 //go:embed assets/self.css assets/self.js
 var assetsFS embed.FS
 
@@ -69,6 +69,9 @@ func staticHandler() http.Handler {
 	})
 	mux.HandleFunc("GET /static/table.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "table.js", "text/javascript; charset=utf-8")
+	})
+	mux.HandleFunc("GET /static/export.js", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, "export.js", "text/javascript; charset=utf-8")
 	})
 	mux.HandleFunc("GET /static/app.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, "app.js", "text/javascript; charset=utf-8")

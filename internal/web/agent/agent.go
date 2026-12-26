@@ -49,6 +49,13 @@ type SourceConflict struct {
 	CurrentID string
 }
 
+// ErrSourceMismatch marks a response whose claimed source cannot be verified.
+var ErrSourceMismatch = errors.New("agent response lacks a matching source ID")
+
+// ErrResponseLimit identifies local byte and count limits, independently
+// of HTTP status. Only the report collector maps it to a range refusal.
+var ErrResponseLimit = errors.New("agent response exceeds a local limit")
+
 func (e *SourceConflict) Error() string {
 	return fmt.Sprintf("agent current source changed to %s", e.CurrentID)
 }
@@ -139,6 +146,15 @@ func (c *Client) discover(ctx context.Context) (source.Descriptor, http.Header, 
 // SourcePoints fetches an ascending point array for the inclusive bounds and
 // verifies its source ID. An empty array means there are no observations.
 func (c *Client) SourcePoints(ctx context.Context, sourceID, name string, from, to time.Time) ([]Point, error) {
+	return c.sourcePoints(ctx, sourceID, name, from, to, false)
+}
+
+// ReportPoints bounds an original series before retaining it for offline use.
+func (c *Client) ReportPoints(ctx context.Context, sourceID, name string, from, to time.Time) ([]Point, error) {
+	return c.sourcePoints(ctx, sourceID, name, from, to, true)
+}
+
+func (c *Client) sourcePoints(ctx context.Context, sourceID, name string, from, to time.Time, report bool) ([]Point, error) {
 	if !source.ValidID(sourceID) {
 		return nil, &Error{Metric: name, Err: errors.New("invalid source ID")}
 	}
@@ -162,7 +178,26 @@ func (c *Client) SourcePoints(ctx context.Context, sourceID, name string, from, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &Error{Metric: name, Err: HTTPStatusError(resp.StatusCode)}
 	}
-	points, err := decodePoints(ctx, resp.Body)
+	var body io.Reader = resp.Body
+	var limit *io.LimitedReader
+	if report {
+		if resp.ContentLength > dynamic.MaxHistoryBytes {
+			return nil, &Error{Metric: name, Err: ErrDynamicRange}
+		}
+		limit = &io.LimitedReader{R: body, N: dynamic.MaxHistoryBytes + 1}
+		body = limit
+	}
+	points, err := decodePoints(ctx, body)
+	if report {
+		if limit.N == 0 || len(points) > dynamic.MaxObservations {
+			return nil, &Error{Metric: name, Err: ErrDynamicRange}
+		}
+		for i, point := range points {
+			if point.Timestamp.Before(from) || point.Timestamp.After(to) || i > 0 && point.Timestamp.Before(points[i-1].Timestamp) {
+				return nil, &Error{Metric: name, Err: errors.New("invalid report point timestamp")}
+			}
+		}
+	}
 	if err != nil {
 		return nil, &Error{Metric: name, Err: fmt.Errorf("decode agent response: %w", err)}
 	}
@@ -214,7 +249,7 @@ func verifyResponseSource(resp *http.Response, requestedID string) error {
 	case http.StatusConflict:
 		ids := resp.Header.Values(source.IDHeader)
 		if len(ids) != 1 || !source.ValidID(ids[0]) || ids[0] == requestedID {
-			return errors.New("agent conflict response lacks a valid differing source ID")
+			return ErrSourceMismatch
 		}
 		return &SourceConflict{CurrentID: ids[0]}
 	}
@@ -224,7 +259,7 @@ func verifyResponseSource(resp *http.Response, requestedID string) error {
 func verifyMatchingSource(resp *http.Response, requestedID string) error {
 	ids := resp.Header.Values(source.IDHeader)
 	if len(ids) != 1 || ids[0] != requestedID {
-		return errors.New("agent response lacks a matching source ID")
+		return ErrSourceMismatch
 	}
 	return nil
 }

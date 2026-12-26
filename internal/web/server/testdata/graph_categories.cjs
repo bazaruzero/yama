@@ -270,6 +270,15 @@ test('dot and slash graph names select the exact chart on expansion and refresh'
   }
 });
 
+async function tabThroughHeader(page, buttons) {
+  assert.deepEqual(await page.locator('.header-buttons > button').evaluateAll(nodes => nodes.map(n => n.id)), buttons);
+  await page.focus('#dashboard-range');
+  for (const id of ['refresh-cadence', ...buttons]) {
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), id);
+  }
+}
+
 test('an ungrouped-only dashboard loads exact chart names and effective ranges without a bulk button', async t => {
   const graphsYAML = `graphs:
   - {name: ".", metric: total, category: false}
@@ -282,6 +291,7 @@ test('an ungrouped-only dashboard loads exact chart names and effective ranges w
   const url = fx.origin + view + '&panel=other&pa%6Eel=other&p.%2F.from=' + start + '&p.%2F.to=' + to;
   await page.goto(url);
   assert.equal(await page.locator('details, #toggle-categories').count(), 0);
+  await tabThroughHeader(page, ['export-html', 'refresh-now']);
   await page.locator('#last-updated time[datetime]').waitFor();
   assert.equal(await page.locator('svg.chart:visible').count(), 3);
   assert.equal(await page.locator('[data-panel="/"] .hit').count(), 1);
@@ -600,11 +610,7 @@ test('native keyboard and touch disclosure keeps focus visible, skips hidden cha
   const row = await summary.boundingBox();
   assert.ok(row.height >= 40, 'larger target for touch');
   assert.equal((await next.boundingBox()).y - row.y - row.height, 0);
-  await page.focus('#dashboard-range');
-  for (const id of ['refresh-cadence', 'toggle-categories', 'refresh-now']) {
-    await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.activeElement.id), id);
-  }
+  await tabThroughHeader(page, ['export-html', 'toggle-categories', 'refresh-now']);
   await page.keyboard.press('Tab');
   assert.ok(await summary.evaluate(node => node === document.activeElement && getComputedStyle(node).outlineStyle !== 'none'));
   await page.keyboard.press('Enter');
@@ -624,7 +630,10 @@ test('native keyboard and touch disclosure keeps focus visible, skips hidden cha
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const refresh = await page.locator('#refresh-now').boundingBox();
     const bulk = await page.locator('#toggle-categories').boundingBox();
-    assert.ok(bulk.x + bulk.width <= refresh.x);
+    const download = await page.locator('#export-html').boundingBox();
+    assert.ok(download.x + download.width <= bulk.x && bulk.x + bulk.width <= refresh.x);
+    assert.equal(download.width, bulk.width);
+    assert.equal(download.y, bulk.y);
     assert.equal(refresh.width, bulk.width);
     assert.equal(refresh.y, bulk.y);
   }
@@ -890,7 +899,7 @@ test('dashboard zoom retains scheduled refresh and accessible Reset at narrow wi
   for (const width of [900, 560, 390, 320]) {
     await page.setViewportSize({width, height: 800});
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), width);
-    for (const id of ['dashboard-range', 'toggle-categories', 'dashboard-reset', 'refresh-cadence', 'refresh-now']) {
+    for (const id of ['dashboard-range', 'toggle-categories', 'dashboard-reset', 'refresh-cadence', 'export-html', 'refresh-now']) {
       const rect = await page.locator('#' + id).boundingBox();
       assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= width, id + ' at ' + width);
     }

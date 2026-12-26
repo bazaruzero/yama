@@ -127,13 +127,16 @@ func (c *Client) readOS(ctx context.Context, sourceID, hostID, path string, q ur
 		return err
 	}
 	if resp.ContentLength > dynamic.MaxHistoryBytes {
-		return errOSResponse
+		return ErrResponseLimit
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, dynamic.MaxHistoryBytes+1))
 	if err != nil {
 		return tableTransportError{err}
 	}
-	if len(body) > dynamic.MaxHistoryBytes || !utf8.Valid(body) {
+	if len(body) > dynamic.MaxHistoryBytes {
+		return ErrResponseLimit
+	}
+	if !utf8.Valid(body) {
 		return errOSResponse
 	}
 	err = decode(ctx, body)
@@ -176,8 +179,11 @@ func (c *Client) OSHistory(ctx context.Context, sourceID, hostID string, names [
 		keys := make(map[string]bool)
 		count := 0
 		for d.More() {
-			if ctx.Err() != nil || len(samples) >= dynamic.MaxSnapshots {
-				return errOSResponse
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if len(samples) >= dynamic.MaxSnapshots {
+				return ErrResponseLimit
 			}
 			var sample osmetrics.Sample
 			err := decodeHistoryObject(d, []string{"timestamp", "values"}, func(i int) error {
@@ -195,7 +201,10 @@ func (c *Client) OSHistory(ctx context.Context, sourceID, hostID string, names [
 				return err
 			})
 			count += len(sample.Values)
-			if err != nil || count > dynamic.MaxObservations ||
+			if errors.Is(err, ErrResponseLimit) || count > dynamic.MaxObservations {
+				return ErrResponseLimit
+			}
+			if err != nil ||
 				sample.Timestamp.Before(from) || sample.Timestamp.After(to) ||
 				len(samples) > 0 && !sample.Timestamp.After(samples[len(samples)-1].Timestamp) {
 				return errOSResponse
@@ -232,7 +241,10 @@ func decodeOSValues(d *json.Decoder, body []byte, keys map[string]bool, names []
 			}
 		}
 		keys[key] = true
-		if _, duplicate := values[key]; duplicate || len(keys) > dynamic.MaxCategories {
+		if len(keys) > dynamic.MaxCategories {
+			return nil, ErrResponseLimit
+		}
+		if _, duplicate := values[key]; duplicate {
 			return nil, errOSResponse
 		}
 		var value *float64

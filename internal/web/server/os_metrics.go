@@ -29,25 +29,7 @@ func (s *Server) fetchOS(ctx context.Context, view panelView, window chart.Optio
 		info, err = s.client.OSInfo(ctx, sourceID, view.HostID, window.To)
 		finish(err)
 		if err == nil {
-			rows := make([]tableRow, len(g.Metric))
-			for i, name := range g.Metric {
-				row := &rows[i]
-				row.Name, row.Label = name, cmp.Or(g.MetricLabels[name], name)
-				if point := info[name]; point != nil {
-					display := *point
-					switch name {
-					case "host.memory":
-						display.Value = binarySize(point.Value.(float64))
-					case "host.fqdn":
-						if value := point.Value.(string); value != "" && !strings.Contains(value, ".") {
-							display.Value = value + " (short hostname)"
-						}
-					}
-					row.Reading = &display
-					row.Timestamp = point.Timestamp.UTC().Format(time.RFC3339Nano)
-				}
-			}
-			return s.renderTable(view, rows)
+			return s.renderOSInfo(view, info)
 		}
 	} else {
 		name := g.Family
@@ -75,6 +57,29 @@ func (s *Server) fetchOS(ctx context.Context, view panelView, window chart.Optio
 		view.Message = "OS metrics unavailable."
 	}
 	return view
+}
+
+func (s *Server) renderOSInfo(view panelView, info map[string]*agent.Scalar) panelView {
+	g := view.Graph
+	rows := make([]tableRow, len(g.Metric))
+	for i, name := range g.Metric {
+		row := &rows[i]
+		row.Name, row.Label = name, cmp.Or(g.MetricLabels[name], name)
+		if point := info[name]; point != nil {
+			display := *point
+			switch name {
+			case "host.memory":
+				display.Value = binarySize(point.Value.(float64))
+			case "host.fqdn":
+				if value := point.Value.(string); value != "" && !strings.Contains(value, ".") {
+					display.Value = value + " (short hostname)"
+				}
+			}
+			row.Reading = &display
+			row.Timestamp = point.Timestamp.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	return s.renderTable(view, rows)
 }
 
 // Each label belongs to the OS catalog, independently of any SQL names.
@@ -137,6 +142,10 @@ func (s *Server) renderOS(ctx context.Context, view panelView, window chart.Opti
 				frame.Observations = append(frame.Observations, dynamic.Observation{Key: key, Value: value * factor})
 			}
 			plot.Add(frame)
+		}
+		if sourceID == "" {
+			rendered := plot.RenderWithPalette(ctx, s.palettes[g.Name], "")
+			return s.renderDynamic(ctx, view, plot, rendered, nil, nil)
 		}
 		rendered := plot.RenderWithPalette(ctx, s.palettes[g.Name], sourceID+view.HostID)
 		snapshot, err := plot.ZoomSnapshot(ctx, sourceID)

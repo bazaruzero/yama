@@ -100,10 +100,11 @@ type Series struct {
 	// ThreeDecimals is shared by the series of a high-precision panel.
 	ThreeDecimals bool
 	// UnitScale is shared by series converted to a common unit.
-	UnitScale  *UnitScale
-	rate       bool
-	pairStarts []time.Time
-	rejected   []time.Time // Invalid delta endpoints for interval coverage.
+	UnitScale    *UnitScale
+	rate         bool
+	savedChanges bool
+	pairStarts   []time.Time
+	rejected     []time.Time // Invalid delta endpoints for interval coverage.
 }
 
 func (s Series) displayLabel() string {

@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-Use Go 1.27.1 as specified in [go.mod](../go.mod) and Make.
+Use Go 1.27.1 as specified in [go.mod](../go.mod), Make and gzip.
 Run shell commands from the repository root. For a fresh checkout see
 [contributor setup](#after-cloning-to-a-new-computer).
 If your assistant does not load repository instructions automatically, ask it
@@ -12,6 +12,7 @@ to read [AGENTS.md](../AGENTS.md) before starting work.
 
 ```sh
 make build         # build both binaries (yama, yama-web)
+make report        # refresh the embedded offline reader alone
 make check-version # check the product version against the active proposal
 make test          # run tests
 make lint          # go vet + gofmt check
@@ -22,7 +23,17 @@ make clean         # remove build artifacts
 The [Makefile](../Makefile) builds both programs with `CGO_ENABLED=0`.
 The optional CSS target uses the committed stylesheet unless both
 `tailwindcss` and `internal/web/server/assets/tailwind.src.css` are available.
-Rebuild after editing embedded assets. `make clean` removes `bin/`.
+Rebuild after editing embedded assets. `make clean` removes `bin/` and
+the generated reader files.
+
+`make build` and `make test` run `make report` first. It builds
+[`cmd/yama-report`](../cmd/yama-report) for `js/wasm`, compresses it with
+`gzip` and copies the matching Go `wasm_exec.js`, license and notices into
+`internal/web/server/reader/`. Keep generated assets out of Git.
+`yama-web` embeds these files so a recipient can open an
+[offline report](charts.md#share-an-offline-report) from disk. A plain
+`go build ./cmd/yama-web` on a fresh checkout lacks the reader and
+export returns HTTP 503. Use `make build` to prepare a complete binary.
 
 **Linux 0.19.0+ can rewrite the input YAML.** Never put a real password
 in a tracked file. For password tests, use copies in a private directory
@@ -164,6 +175,7 @@ export PLAYWRIGHT_MODULE="$browser_tools/node_modules/playwright"
 node --test internal/web/server/testdata/chart_tab.cjs
 node --test internal/web/server/testdata/reuse_samples_on_zoom.cjs
 node --test internal/web/server/testdata/date_time_picker.cjs
+node --test internal/web/server/testdata/offline_report.cjs
 node --test internal/web/server/testdata/compact_axis_labels.cjs
 node --test internal/web/server/testdata/compact_axis_toggle.cjs
 node --test internal/web/server/testdata/chart_units.cjs
@@ -198,6 +210,12 @@ to use Playwright from another location, or `CHROME_PATH` to use an installed
 Chrome or Chromium executable. The checks run the built dashboard against a
 temporary loopback agent fixture. The dashboard itself runs from the Go
 binary with embedded assets.
+
+The offline check downloads a real HTML file, stops the fixture and
+dashboard and opens the file in a fresh, offline Chromium context.
+It checks that zoom, table history, series changes and reload work
+without network requests. Run `go test ./internal/web/server -run Report`
+after `make build` to check capture, replay and attachment limits.
 
 For [ranked families](graphs.md#rank-a-family), run
 `go test ./internal/web/... -run Rank` and `go test . -run TestGroupedTemplates`.
@@ -375,6 +393,7 @@ for an example.
 ```
 cmd/yama/              Agent entry point
 cmd/yama-web/          Dashboard frontend entry point
+cmd/yama-report/       Offline dashboard reader for WebAssembly
 internal/config/       Agent configuration loading and validation
 internal/logging/      Shared structured events, output and archives
 internal/logname/      Agent and dashboard log filename rules

@@ -197,14 +197,14 @@ func (c *Client) readTable(ctx context.Context, sourceID, name, operation string
 		return nil, HTTPStatusError(resp.StatusCode)
 	}
 	if resp.ContentLength > limit {
-		return nil, errTableResponse
+		return nil, ErrResponseLimit
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, tableTransportError{err}
 	}
 	if int64(len(body)) > limit {
-		return nil, errTableResponse
+		return nil, ErrResponseLimit
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		d := json.NewDecoder(bytes.NewReader(body))

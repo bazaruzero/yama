@@ -68,6 +68,7 @@ PostgreSQL sample and check it with curl.
   [derive percentages and signed changes](graphs.md#derived-values)
   and [rank tables over a period](graphs.md#rank-a-family).
 - [Explore charts](charts.md) — [read title details](charts.md#open-chart-details),
+  [share an offline report](charts.md#share-an-offline-report),
   [change the time range](charts.md#chart-time-ranges),
   [show hidden series](charts.md#series-visibility) and [check refresh timing](charts.md#refresh-cadence).
 - [Inspect metric history](charts.md#inspect-metric-history) — check the role at

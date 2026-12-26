@@ -12,6 +12,13 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+With **`yama-web` 0.37.0+**, select the **Export HTML** download arrow
+on an agent dashboard to [share an offline report](docs/charts.md#share-an-offline-report).
+Check the period and select **Export**. The recipient can zoom across
+charts and inspect table history without access to either service.
+The file includes the PostgreSQL host, port and database, closed
+categories and hidden series.
+
 With **`yama-web` 0.36.0+**, [serve HTTPS directly](docs/dashboard.md#serve-https-directly)
 on the dashboard port. Add the `https` section in [webui.yaml](configs/webui.yaml.example)
 with a PEM server chain and private key. Restart and verify the URL with
@@ -90,7 +97,7 @@ to avoid repeating a rejected login or setting.
 
 ## Quick Start
 
-You need Go 1.27.1, Make, Bash, curl and a PostgreSQL role that can connect
+You need Go 1.27.1, Make, gzip, Bash, curl and a PostgreSQL role that can connect
 to your database and run `SELECT 1`. Open two terminals at the root of a fresh
 checkout. The example needs write access to `./data` and `./logs`.
 

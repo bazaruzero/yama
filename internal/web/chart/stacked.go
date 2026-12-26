@@ -95,6 +95,7 @@ type DynamicPlot struct {
 	seen, selected, mixed, negative, overflow bool
 	originals                                 []dynamic.Snapshot
 	observed                                  int
+	reportTotals                              *[]reportTotal
 }
 
 // NewDynamicPlot starts a chart for the exact selected bounds. A nil
@@ -199,10 +200,10 @@ func (p *DynamicPlot) record(category *stackCategory, value float64) {
 
 // Add appends a verified snapshot in ascending time order.
 func (p *DynamicPlot) Add(snapshot dynamic.Snapshot) {
-	p.add(snapshot, nil)
+	p.add(snapshot, nil, nil)
 }
 
-func (p *DynamicPlot) add(snapshot dynamic.Snapshot, other []dynamic.Observation) {
+func (p *DynamicPlot) add(snapshot dynamic.Snapshot, other []dynamic.Observation, changes map[string]float64) {
 	if p.invalidIdentity || snapshot.Timestamp.Before(p.opts.InputFrom()) || snapshot.Timestamp.After(p.opts.To) {
 		return
 	}
@@ -220,9 +221,8 @@ func (p *DynamicPlot) add(snapshot dynamic.Snapshot, other []dynamic.Observation
 	if p.invalidIdentity {
 		return
 	}
-	var changes map[string]float64
 	if p.opts.change() {
-		if p.changeError == "" {
+		if p.changeError == "" && changes == nil {
 			changes = p.gaugeChanges(snapshot.Timestamp, snapshot.ValueType, members)
 		}
 		if snapshot.Timestamp.Before(p.opts.From) {
@@ -349,6 +349,15 @@ func (p *DynamicPlot) add(snapshot dynamic.Snapshot, other []dynamic.Observation
 	}
 	p.previous = snapshot.Timestamp
 	empty := len(snapshot.Observations) == 0
+	if p.reportTotals != nil {
+		// Save this pair before reduction, without retaining member inputs.
+		pair := reportTotal{At: snapshot.Timestamp, Empty: empty, Reset: rateReset, Partial: partial, Overflow: valid > 0 && math.IsInf(total, 0)}
+		if len(p.latest) != 0 {
+			pair.Valid, pair.Value = true, p.latest[0].Value
+		}
+		*p.reportTotals = append(*p.reportTotals, pair)
+		return
+	}
 	if p.ranking != nil {
 		p.observed += len(snapshot.Observations)
 		p.ranking.frames = append(p.ranking.frames, rankFrame{

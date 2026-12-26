@@ -59,6 +59,40 @@ func deriveGaugeChanges(s *Series, original []agent.Point, opts Options) {
 	}
 }
 
+// GaugeChanges retains signed differences and unavailable endpoints only.
+// Neither the original levels nor their lead-in history leave the server.
+type GaugeChanges struct {
+	Values  []agent.Point
+	Missing []time.Time
+}
+
+func CaptureGaugeChanges(original []agent.Point, opts Options) *GaugeChanges {
+	var s Series
+	deriveGaugeChanges(&s, original, opts)
+	return &GaugeChanges{Values: s.Points, Missing: s.Breaks}
+}
+
+// LoadChanges restores a selection's gaps and latest validity. The usual
+// conversion, unit selection and reduction still happen at render time.
+func (s *Series) LoadChanges(changes *GaugeChanges, opts Options) {
+	s.Points = changes.Values
+	s.savedChanges = true
+	for _, at := range changes.Missing {
+		if !at.Before(opts.From) && !at.After(opts.To) {
+			s.Breaks = append(s.Breaks, at)
+		}
+	}
+	if len(s.Breaks) > 0 {
+		s.MissingCurrent = true
+		for _, point := range s.Points {
+			if point.Timestamp.After(s.Breaks[len(s.Breaks)-1]) && !point.Timestamp.After(opts.To) {
+				s.MissingCurrent = false
+				break
+			}
+		}
+	}
+}
+
 // Rebuild the live set at each successful snapshot. A missing identity
 // loses its queue, even if it reappears under the same label.
 func (p *DynamicPlot) gaugeChanges(at time.Time, kind dynamic.ValueType, members []dynamic.Observation) map[string]float64 {

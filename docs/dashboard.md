@@ -256,8 +256,12 @@ arrows set **Auto-refresh**. Select **Custom** in the clock menu to edit
 a [fixed period](charts.md#chart-time-ranges) and pause polling. Select
 **Custom** in the repeat menu to set a [refresh interval](charts.md#refresh-cadence).
 **Last updated** shows the oldest successful refresh among visible panels.
-The double chevron immediately before **Refresh** opens or closes all
-categories.
+In `yama-web` 0.37.0+, the first icon after **Last updated** is the
+**Export HTML** download arrow. Select it to
+[save the agent dashboard for offline use](charts.md#share-an-offline-report).
+The file includes the PostgreSQL address and database, hidden series and
+table history. If the dashboard has categories, the double chevron between
+the arrow and **Refresh** opens or closes them all.
 
 ## Inspect agent health
 

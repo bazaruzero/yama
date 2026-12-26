@@ -337,6 +337,9 @@ func TestSourcePointsRejectsUnverifiedResponses(t *testing.T) {
 			if got := errors.As(err, &conflict); got != tc.conflict {
 				t.Fatalf("conflict = %t, want %t (error: %v)", got, tc.conflict, err)
 			}
+			if tc.status == http.StatusConflict && !tc.conflict && !errors.Is(err, ErrSourceMismatch) {
+				t.Fatalf("unverified conflict must invalidate combined histories: %v", err)
+			}
 			if tc.conflict {
 				if conflict.CurrentID != other {
 					t.Errorf("current ID = %q, want %q", conflict.CurrentID, other)

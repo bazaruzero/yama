@@ -236,16 +236,23 @@ func (s *Server) fetchFamilyOmissions(ctx context.Context, view *panelView, sour
 	name := view.Graph.OmittedMetric
 	finish := s.observe(ctx, "history", view.Graph.Name, name)
 	points, err := s.client.SourceOmissionHistory(ctx, sourceID, name, view.from, view.to, budget)
+	finish(err)
+	if err == nil {
+		view.FamilyOmissions = omissionSummary(points, view.from)
+	}
+	conflict, _ := errors.AsType[*agent.SourceConflict](err)
+	return conflict
+}
+
+func omissionSummary(points []agent.Point, from time.Time) *omissionPeak {
+	if len(points) == 0 {
+		return nil
+	}
 	var peak float64
 	for _, point := range points {
 		peak = max(peak, point.Value)
 	}
-	finish(err)
-	if err == nil && len(points) != 0 {
-		view.FamilyOmissions = &omissionPeak{Count: uint64(peak), OpeningUnknown: points[0].Timestamp.After(view.from)}
-	}
-	conflict, _ := errors.AsType[*agent.SourceConflict](err)
-	return conflict
+	return &omissionPeak{Count: uint64(peak), OpeningUnknown: points[0].Timestamp.After(from)}
 }
 
 func (s *Server) renderDynamic(ctx context.Context, view panelView, plot *chart.DynamicPlot, rendered chart.View, snapshot []byte, zoomErr error) panelView {
@@ -274,7 +281,14 @@ func (s *Server) renderDynamic(ctx context.Context, view panelView, plot *chart.
 	return view
 }
 
-func (s *Server) foldDynamicHistory(ctx context.Context, plot *chart.DynamicPlot, sourceID string, graph config.Graph, from, to time.Time) error {
+type familyAccumulator interface {
+	Add(dynamic.Snapshot)
+	AddReset(dynamic.Snapshot)
+	AddRatio(*dynamic.Snapshot, *dynamic.Snapshot)
+	RankLimitExceeded() bool
+}
+
+func (s *Server) foldDynamicHistory(ctx context.Context, plot familyAccumulator, sourceID string, graph config.Graph, from, to time.Time) error {
 	// One diagnostic per logical family, even if the shared window splits.
 	var names []string
 	observers := make(map[string]func(error))

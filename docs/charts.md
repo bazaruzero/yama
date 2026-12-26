@@ -81,6 +81,95 @@ graph names and timestamp offsets. Invalid or conflicting panel selections
 inherit the dashboard range. The dashboard and standalone panels use a rolling
 15-minute window when the dashboard range is absent or invalid.
 
+## Share an offline report
+
+Use `yama-web` 0.37.0+ [built with Make](development.md#build-and-test).
+Existing agents work if they support the configured panels and their
+history reads. For example, a scalar table needs [metric history](api.md#page-through-metric-history)
+from agent 0.7.0+. No configuration change is needed.
+
+1. On the agent's main dashboard, select **Export HTML**, the first icon
+   after **Last updated**. The editor starts with the active zoom
+   or the applied dashboard period if you haven't zoomed. A rolling **1h**
+   ends when you open the editor and stays fixed as the dashboard
+   refreshes. Unapplied Custom edits stay separate.
+2. Check **Start**, **End** and the browser timezone. Edit either bound to
+   the second. Unchanged bounds retain fractional seconds. If a local hour
+   repeats, choose the occurrence by UTC offset. Both bounds are included.
+3. Select **Export** to download the HTML file. **Cancel** or **Escape**
+   closes the editor and stops a pending export. Your live zoom, panel
+   ranges, calendar draft and refresh cadence stay in place.
+
+The browser suggests `yama-{agent}-{start}-{end}.html`. Each bound uses
+your local date and time to the minute (`DDMMYYYYTHHmm`) and the timezone
+abbreviation or compact UTC offset in effect at that instant. For example,
+an export for `agent-example` from December 1, 2026 at 11:00 to December 2
+at 16:00 in Moscow suggests
+`yama-agent-example-01122026T1100MSK-02122026T1600MSK.html`.
+Direct HTTP downloads use UTC. The filename keeps up to 180 characters
+of the agent ID. The file itself retains the full ID and exact timestamps.
+
+The same period applies to **every configured chart and table**, including
+ungrouped panels, closed categories and panels with their own ranges.
+The file starts with the category and legend openings, colors, visible
+series and compact labels in use when you select **Export**. It includes
+OS panels, with a message for disabled or unsupported OS metrics.
+The separate Self-monitoring page and standalone panels have no export
+button. The file excludes self-monitoring, other agents, credentials,
+agent API and web addresses, and other connection settings. The dashboard
+keeps no copy on disk.
+
+**Share the file only with people allowed to see the underlying data.**
+It identifies the verified PostgreSQL host, port and database. It also
+contains original chart detail, hidden series, object names, panel
+descriptions, host information, table values, stored history and operation
+snapshots. Closing a group or hiding a series changes the opening view only.
+
+### Investigate from disk
+
+Open the HTML file directly in a current browser that allows local
+JavaScript, WebAssembly and gzip decompression. No installation, network
+connection or running YAMA service is needed. The header shows the same
+agent ID and PostgreSQL `host:port/database` as the live dashboard.
+The summary below it shows when the file was **Exported**, the
+full **Saved** interval and the period you are **Viewing**. Only **Viewing**
+changes as you zoom or reset. Times use your browser timezone. If the
+two bounds have different UTC offsets, the summary shows both offsets.
+Hover over any time in the summary for its exact UTC timestamp.
+
+- Expand a category or use **Show All**. Use the expand button on a
+  chart or table to focus on it. Select it again to return to the grid.
+  Open title details, hover to inspect readings with crosshairs, change
+  [series visibility](#series-visibility) and switch compact labels.
+- [Drag across a plot](#drag-to-zoom) as often as needed. The file
+  recalculates the charts together, including rankings and automatic
+  units. A short interval can reveal individual samples within an
+  interval mean. Categories opened later follow the same selection.
+- Enter **Start** and **End** and select **Apply**, even on a dashboard
+  with only tables. Both must stay within **Saved**. Tables show the last
+  reading through the selected end and its observation time, which may
+  predate the start. Select a metric for the opening and closing readings
+  and every stored reading after the start through the end, newest first
+  in pages of 25. Use **View snapshot** to inspect a recorded operation.
+- **Reset** returns to the saved period. Reloading the file also restores
+  the original display choices. The report never refreshes or contacts
+  the installation.
+
+### If the download fails
+
+The dashboard accepts two simultaneous reports across all agents. It
+allows one minute for capture and sets a two-minute write deadline from
+request arrival, including capture. The settings request is limited to
+64 KiB, uncompressed report data to 64 MiB and the HTML file to 96 MiB.
+The existing per-operation timeouts and history limits also apply.
+
+If the dashboard is busy, retry after another report finishes. For a
+timeout or oversized report, choose a shorter period. For oversized
+settings, simplify the series selection. If the source or OS host
+changes, reload and verify the agent before exporting again. If a
+required read fails, check agent availability and history support.
+The dashboard offers a download only after completing the whole report.
+
 ## Read family status
 
 On a [panel with a status metric](graphs.md#family-status), open the title

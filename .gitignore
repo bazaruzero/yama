@@ -1,5 +1,9 @@
 # Build output
 bin/
+/internal/web/server/reader/yama-report.wasm.gz
+/internal/web/server/reader/wasm_exec.js
+/internal/web/server/reader/THIRD_PARTY_NOTICES.md
+/internal/web/server/reader/LICENSE
 
 # Runtime data (BadgerDB data directory)
 data/

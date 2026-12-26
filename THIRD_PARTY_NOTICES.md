@@ -6,6 +6,15 @@
 
 ## Bundled code
 
+### Go WebAssembly reader
+
+The dashboard and its offline HTML files include YAMA's Go WebAssembly
+reader and the matching unmodified `lib/wasm/wasm_exec.js` support script
+from Go 1.27.1. Copyright 2018 The Go Authors. All rights reserved.
+The [Go license](#go-license) and [patent grant](#go-patent-grant) apply
+to the support script and runtime. Each HTML report embeds these notices
+and YAMA's license.
+
 ### htmx 2.0.4
 
 The dashboard embeds `internal/web/server/assets/htmx.min.js` from
@@ -60,8 +69,9 @@ SOFTWARE.
 ## Go build inventory
 
 The standard `CGO_ENABLED=0` builds of `yama` and `yama-web` use Go 1.27.1.
-Both programs include the [Go runtime and standard library](#go-toolchain)
-and the YAML module. The remaining modules are used by `yama`.
+Both programs include the [Go runtime and standard library](#go-toolchain),
+`golang.org/x/sys` and the YAML module. The remaining modules are used by
+`yama`. The WebAssembly reader uses Go and `gopkg.in/yaml.v3`.
 
 | Module | Version | Terms and notices |
 | --- | --- | --- |

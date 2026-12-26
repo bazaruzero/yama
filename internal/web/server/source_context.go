@@ -25,6 +25,10 @@ type bannerView struct {
 	SourceError, UseCurrentSourceURL              string
 }
 
+func metricsEndpoint(desc source.Descriptor) string {
+	return agent.FormatEndpoint(desc.Host, desc.Port) + "/" + desc.Database
+}
+
 func (s *Server) loadDashboardSource(r *http.Request, q url.Values, focused *panelView) sourceView {
 	expected, pinned, err := source.ParseSelector(r.URL.RawQuery)
 	view := sourceView{Follow: !pinned, Endpoint: "Unavailable", requestedID: expected}
@@ -80,7 +84,7 @@ func (s *Server) loadDashboardSource(r *http.Request, q url.Values, focused *pan
 				}
 			}
 			view.ID = desc.ID
-			view.Endpoint = agent.FormatEndpoint(desc.Host, desc.Port) + "/" + desc.Database
+			view.Endpoint = metricsEndpoint(desc)
 			view.Banner.SourceChanged = !pinned && q.Get("source-changed") == "1"
 			return view
 		}
