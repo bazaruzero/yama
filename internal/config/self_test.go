@@ -46,7 +46,7 @@ func TestSelfStorageSetting(t *testing.T) {
 			t.Errorf("%s: %v", body, err)
 		}
 	}
-	for _, file := range []string{"../../configs/config.yaml.example", "../../sandbox/config.yaml"} {
+	for _, file := range []string{"../../configs/config.yaml.example", "../../sandbox/configs/config.yaml"} {
 		cfg, err := LoadAgent(file)
 		if err != nil || !cfg.SelfMonitoring.Enabled || !cfg.SelfMonitoring.StorageBySource {
 			t.Errorf("%s: expected source accounting enabled", file)

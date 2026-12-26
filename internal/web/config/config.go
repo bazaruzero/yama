@@ -89,11 +89,19 @@ func (r RefreshConfig) EffectiveAgentHealthcheckInterval() time.Duration {
 	return r.AgentHealthcheckInterval.Duration
 }
 
+// HTTPSConfig holds the resolved dashboard HTTPS input paths.
+type HTTPSConfig struct {
+	ServerCert string `yaml:"server_cert"`
+	ServerKey  string `yaml:"server_key"`
+	CACert     string `yaml:"ca_cert,omitempty"`
+}
+
 // SystemConfig is the root of the frontend system configuration file.
 type SystemConfig struct {
 	Agent   AgentConfig            `yaml:"agent"`
 	Agents  map[string]AgentConfig `yaml:"agents"`
 	UI      UIConfig               `yaml:"ui"`
+	HTTPS   *HTTPSConfig           `yaml:"https,omitempty"`
 	Refresh RefreshConfig          `yaml:"refresh"`
 	Log     config.LogConfig       `yaml:"-"`
 }
@@ -131,16 +139,28 @@ func DiagnosticPath(path string) string {
 
 // LogOutputCause keeps a safe cause when the writer's error includes
 // sensitive directory, generated file or protected input paths.
-func LogOutputCause(err error) error {
-	if !privatePath.MatchString(err.Error()) {
+func (cfg *SystemConfig) LogOutputCause(err error) error {
+	if !cfg.privateLogPath(err.Error()) {
 		return err
 	}
 	for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(cause) {
-		if !privatePath.MatchString(cause.Error()) {
+		if !cfg.privateLogPath(cause.Error()) {
 			return fmt.Errorf("log.dir: %w", cause)
 		}
 	}
 	return errors.New("cannot access log.dir (path redacted)")
+}
+
+func (cfg *SystemConfig) privateLogPath(message string) bool {
+	if h := cfg.HTTPS; h != nil {
+		// The writer quotes both paths in a collision, including aliases.
+		for _, path := range []string{h.ServerCert, h.ServerKey, h.CACert} {
+			if path != "" && strings.Contains(message, strconv.Quote(path)) {
+				return true
+			}
+		}
+	}
+	return privatePath.MatchString(message)
 }
 
 // The caller supplies the display path once. Keep the underlying OS cause.
@@ -153,9 +173,9 @@ func fileCause(err error) error {
 
 // LoadSystem reads and validates the frontend system configuration file,
 // applying documented defaults for all optional fields.
-func LoadSystem(path string) (*SystemConfig, error) {
-	data, err := os.ReadFile(path)
-	path = DiagnosticPath(path)
+func LoadSystem(configPath string) (*SystemConfig, error) {
+	data, err := os.ReadFile(configPath)
+	path := DiagnosticPath(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("read system config %q: %w", path, fileCause(err))
 	}
@@ -171,7 +191,7 @@ func LoadSystem(path string) (*SystemConfig, error) {
 		}
 		return nil, fmt.Errorf("system config %q: expected a single YAML document", path)
 	}
-	cfg, err := parseSystem(doc.Content[0])
+	cfg, err := parseSystem(doc.Content[0], configPath)
 	if err != nil {
 		return nil, fmt.Errorf("parse system config %q: %w", path, err)
 	}

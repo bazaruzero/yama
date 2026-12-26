@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-[Version](#check-the-dashboard-version) · [Multiple agents](#configure-multiple-agents) · [Health checks](#find-an-agent) ·
+[Version](#check-the-dashboard-version) · [HTTPS](#serve-https-directly) · [Multiple agents](#configure-multiple-agents) · [Health checks](#find-an-agent) ·
 [Logs](logging.md#dashboard-logging) · [Bookmarks](#source-context-and-shared-links) · [Upgrades](#upgrade-and-rollback)
 
 One `yama-web` process serves a directory of YAMA agents and a dashboard for
@@ -63,6 +63,55 @@ address and configured agent count. Healthy refreshes stay quiet at INFO.
 To trace discovery, series and family reads, restart with
 `YAMA_WEB_LOG_LEVEL=debug`.
 
+## Serve HTTPS directly
+
+With `yama-web` **0.36.0+**, add this top-level section to `webui.yaml`.
+It switches the existing `ui.listen` socket to HTTPS only, with TLS 1.2
+or later. There is no separate HTTP listener or redirect. Omit the entire
+section to keep HTTP, including behind a proxy that terminates TLS.
+
+```yaml
+https:
+  server_cert: tls/server.crt
+  server_key: tls/server.key
+  ca_cert: tls/ca.crt
+```
+
+- Put the current server certificate first in `server_cert`, followed by
+  any intermediate certificates in PEM order toward the root. Request a
+  certificate for server authentication with the exact DNS names or IP
+  addresses clients use in its subject alternative names (SANs).
+- Supply the matching unencrypted PEM private key in `server_key`. Limit
+  read access to the service account. Keep the CA signing key off the server.
+- Optionally set `ca_cert` to a PEM file of trusted CA certificates to
+  check the chain for server use at startup. Without it, the server still
+  checks the pair and leaf validity. Clients verify trust and names independently.
+
+Both server paths are required. Each supplied path must be a nonblank
+string, absolute or relative to the directory containing `webui.yaml`.
+Keep the files separate from logs. Restart `yama-web` after changing
+settings or replacing any certificate or key. Check for
+[`ready` with `scheme=https`](logging.md#dashboard-logging).
+
+For a private issuer, distribute only the public CA certificate through a
+trusted channel to the intended clients. Add it to the trust store used
+by the browser. Test from a client with the actual hostname and port.
+
+```sh
+curl --fail --cacert ./ca.crt https://monitor.example.com:19269/
+```
+
+If the issuer is already trusted, omit `--cacert`. For verification
+failures check the URL against the SANs, client trust, intermediate chain,
+clock and validity dates. See the [sandbox walkthrough](development.md#sandbox-https)
+for a local issuer. HTTPS protects browser traffic to the dashboard.
+It adds no login or client certificate requirement. Restrict access to
+the dashboard and keep the server-to-agent HTTP connections on a trusted network.
+
+To roll back, remove the entire `https` section before downgrading, restore
+the previous proxy or restricted HTTP listener, and restart. Update links,
+health checks and proxy targets together when switching schemes.
+
 ## Configure multiple agents
 
 For example, to monitor a primary and a replica with the same dashboard and
@@ -115,6 +164,7 @@ Each omitted port defaults to 19260, even when another entry uses it.
 | `agents.<id>.group` | `Default` | Group heading in the directory |
 | `agents.<id>.graphs` | `--graphs` | Complete replacement graph file for this agent |
 | `ui.listen` | `:19269` | Dashboard listen address |
+| `https` | Omitted | [HTTPS server certificate, key and optional CA](#serve-https-directly) |
 | `ui.name` | Hostname and configured listen port | Optional log identity for the dashboard process |
 | `log` | INFO text on stderr | [Dashboard levels, files and rotation](logging.md#dashboard-logging) |
 | `refresh.interval` | `5s` | Automatic panel refresh interval |

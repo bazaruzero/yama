@@ -122,7 +122,7 @@ func TestShippedPostgresSessionParams(t *testing.T) {
 		{"max_parallel_workers_per_gather", "0"},
 		{"default_transaction_read_only", "on"},
 	}
-	for _, path := range []string{"../../configs/config.yaml.example", "../../sandbox/config.yaml", "../../sandbox/config_uat.yaml"} {
+	for _, path := range []string{"../../configs/config.yaml.example", "../../sandbox/configs/config.yaml"} {
 		t.Run(path, func(t *testing.T) {
 			cfg, err := LoadAgent(path)
 			if err != nil {

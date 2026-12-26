@@ -29,7 +29,7 @@ PostgreSQL sample and check it with curl.
   reuse [one SQL file](../configs/sql/pg_stat_user_tables.sql) for two databases,
   share the connection limit and [keep histories separate](agent.md#keep-history-across-restarts).
 - [Collect related metrics in one query](metrics.md#grouped-queries) — [compare wait totals and events](metrics.md#compare-wait-totals-and-events),
-  [read six activity outputs](metrics.md#sandbox-activity-query) or
+  [inspect the sandbox activity query](metrics.md#sandbox-activity-query) or
   [preserve existing history](metrics.md#keep-or-rename-existing-series).
 - [Bound large families](metrics.md#bound-large-families) — preserve full totals,
   count excluded members and [check omissions in a chart](charts.md#read-family-omissions).
@@ -54,7 +54,8 @@ PostgreSQL sample and check it with curl.
 - [Monitor the agent](self-monitoring.md) — inspect collector health,
   [diagnose missing IOPS](self-monitoring.md#diagnose-missing-iops) and
   [query self history](api.md#read-agent-health-and-history).
-- [Run the dashboard](dashboard.md) — [connect multiple agents](dashboard.md#configure-multiple-agents)
+- [Run the dashboard](dashboard.md) — [serve HTTPS directly](dashboard.md#serve-https-directly),
+  [connect multiple agents](dashboard.md#configure-multiple-agents)
   and [check their status](dashboard.md#find-an-agent).
 - [Read dashboard logs](logging.md#dashboard-logging) — [locate the current file](logging.md#find-the-dashboard-log)
   and [diagnose a failed request](logging.md#diagnose-an-agent-request).
@@ -74,9 +75,9 @@ PostgreSQL sample and check it with curl.
 
 ## Configuration examples
 
-For PostgreSQL 12+ and YAMA 0.33.0+, [run the Workload dashboard](metrics.md#postgresql-monitoring-template)
-from [template/](../template). Two SQL files supply four graphs covering
-transaction rates and wait events. The agent example contains no password.
+For PostgreSQL 12+ and YAMA 0.36.0+, [run the Workload dashboard](metrics.md#postgresql-monitoring-template)
+in the [HTTPS sandbox](development.md#sandbox-https). Two SQL files supply
+four graphs covering transaction rates and wait events.
 
 For the Quick Start, copy each example below to the repository root without the `.example` suffix.
 Restart the listed process after editing its files.

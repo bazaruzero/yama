@@ -422,7 +422,7 @@ func TestDashboardHTTPDiagnostics(t *testing.T) {
 			var fatal error
 			done := make(chan int, 1)
 			go func() {
-				done <- serve(ctx, listener, handler, events, out, func(err error) { fatal = err })
+				done <- serve(ctx, listener, nil, handler, events, out, func(err error) { fatal = err })
 			}()
 			client := &http.Client{Timeout: 2 * time.Second}
 			resp, err := client.Get("http://" + listener.Addr().String() + "/?token=private")
@@ -549,41 +549,27 @@ func TestDashboardExamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	type endpoint struct {
-		id, path string
-		port     int
-	}
 	for _, tc := range []struct {
-		path   string
-		agents []endpoint
+		dir, suffix, listen, id, agentHost string
 	}{
-		{"../../configs/webui.yaml.example", []endpoint{
-			{"local", "../../configs/config.yaml.example", 19260},
-		}},
-		{"../../sandbox/webui.yaml", []endpoint{
-			{"agent-prod", "../../sandbox/config.yaml", 19260},
-			{"agent-uat", "../../sandbox/config_uat.yaml", 19261},
-		}},
+		{"../..", ".example", ":19269", "local", "localhost"},
+		{"../../sandbox", "", "127.0.0.1:19269", "agent-example", "127.0.0.1"},
 	} {
-		t.Run(tc.path, func(t *testing.T) {
-			cfg, err := webconfig.LoadSystem(tc.path)
+		t.Run(tc.id, func(t *testing.T) {
+			t.Chdir(tc.dir)
+			cfg, err := webconfig.LoadSystem("configs/webui.yaml" + tc.suffix)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.UI.Listen != ":19269" {
-				t.Errorf("ui.listen = %q, want :19269", cfg.UI.Listen)
+			if cfg.UI.Listen != tc.listen || (cfg.HTTPS != nil) != (tc.id == "agent-example") {
+				t.Errorf("unexpected dashboard transport or listener %q", cfg.UI.Listen)
 			}
-			for _, a := range tc.agents {
-				agent, err := config.LoadAgent(a.path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if want := fmt.Sprintf(":%d", a.port); agent.API.Listen != want {
-					t.Errorf("%s api.listen = %q, want %q", a.path, agent.API.Listen, want)
-				}
-				if got := cfg.Agents[a.id]; got.Host != "localhost" || got.Port != a.port {
-					t.Errorf("agents.%s = %s:%d, want localhost:%d", a.id, got.Host, got.Port, a.port)
-				}
+			agent, err := config.LoadAgent("configs/config.yaml" + tc.suffix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Agents[tc.id]; len(cfg.Agents) != 1 || got.Host != tc.agentHost || got.Port != 19260 || agent.API.Listen != ":19260" {
+				t.Errorf("expected one agent %s at %s:19260 matching API listener :19260", tc.id, tc.agentHost)
 			}
 			if got, want := cfg.InstanceName(), host+":19269"; cfg.UI.Name != "" || got != want {
 				t.Errorf("ui.name = %q, instance = %q, want empty name and instance %q", cfg.UI.Name, got, want)

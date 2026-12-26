@@ -12,8 +12,13 @@ metric tables from one or more agents.
 
 **[Full documentation](docs/README.md)** · [Add a metric and graph](docs/metrics.md#show-active-sessions) · [HTTP API](docs/api.md)
 
+With **`yama-web` 0.36.0+**, [serve HTTPS directly](docs/dashboard.md#serve-https-directly)
+on the dashboard port. Add the `https` section in [webui.yaml](configs/webui.yaml.example)
+with a PEM server chain and private key. Restart and verify the URL with
+a trusted CA. Omit the section to keep HTTP. The agent API still uses HTTP.
+
 Try the [Workload dashboard](docs/metrics.md#postgresql-monitoring-template)
-in [template/](template) on PostgreSQL 12+. Compare total transaction
+in the [HTTPS sandbox](docs/development.md#sandbox-https) on PostgreSQL 12+. Compare total transaction
 rates with rates by database, then inspect wait types and individual
 events from the same activity sample.
 
@@ -296,7 +301,7 @@ before startup. See [upgrade and rollback](docs/agent.md#upgrade-and-rollback).
 | --- | --- | --- |
 | 19260 | First agent API (default) | `api.listen` in `config.yaml` |
 | 19261–19268 | Additional agent APIs on the same host (suggested) | Set a distinct `api.listen` for each agent |
-| 19269 | Dashboard (default) | `ui.listen` in `webui.yaml` |
+| 19269 | Dashboard (HTTP by default, HTTPS with `https`) | `ui.listen` in `webui.yaml` |
 
 You can set either listener to an available port outside this range.
 Match each API port in `agents.<id>.port` or the legacy `agent.port`

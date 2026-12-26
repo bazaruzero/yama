@@ -2,6 +2,11 @@ ui:
   name: ""
   listen: "127.0.0.1:19269"
 
+https:
+  server_cert: "../tls/server.crt"
+  server_key: "../tls/server.key"
+  ca_cert: "../tls/ca.crt"
+
 agents:
   agent-example:
     host: "127.0.0.1"

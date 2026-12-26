@@ -91,8 +91,8 @@ func TestCheckCommand(t *testing.T) {
 	})
 	t.Run("tracked group and SQL directory", func(t *testing.T) {
 		t.Chdir("../../sandbox")
-		run(t, true, "mode=template status=ok", "--check-template")
-		run(t, true, "mode=template status=ok", "--check-template", "--config", "config_uat.yaml", "--graphs", "graphs_uat.yaml")
+		run(t, true, "mode=template status=ok", "--check-template", "--config", "configs/config.yaml",
+			"--metrics", "configs/metrics.yaml", "--graphs", "configs/graphs.yaml")
 	})
 	t.Run("safe YAML location", func(t *testing.T) {
 		t.Chdir(t.TempDir())

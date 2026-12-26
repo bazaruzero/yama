@@ -3,7 +3,6 @@ package yama
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,87 +14,6 @@ import (
 	"github.com/bazaruzero/yama/internal/records"
 	webconfig "github.com/bazaruzero/yama/internal/web/config"
 )
-
-func TestGroupedSandbox(t *testing.T) {
-	t.Chdir("sandbox")
-	ui, err := webconfig.LoadSystem("webui.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	panels, err := webconfig.LoadAgentGraphs(ui, "webui.yaml", "graphs.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tt := range []struct{ agent, path, child string }{
-		{"agent-prod", "config.yaml", "yama-sandbox"},
-		{"agent-uat", "config_uat.yaml", "yama-agent-uat"},
-	} {
-		t.Run(tt.agent, func(t *testing.T) {
-			agent, metrics, err := config.Load(tt.path, "metrics.yaml", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wantPath, err := filepath.Abs(filepath.Join("data", tt.child))
-			if err != nil || agent.StorageDir() != wantPath {
-				t.Errorf("storage path %q, want %q (%v)", agent.StorageDir(), wantPath, err)
-			}
-			checkExamplePolicy(t, agent)
-			if tt.agent == "agent-prod" {
-				checkSQLExamples(t, agent, metrics)
-			}
-			job := checkGroupExample(t, metrics, "postgres_activity", map[string]config.MetricType{
-				"connection_utilization": config.MetricTypeGauge,
-				"sessions_by_state":      config.MetricTypeMulti,
-				"sessions_by_user":       config.MetricTypeDynamic,
-				"wait_event_types":       config.MetricTypeMulti,
-				"wait_events":            config.MetricTypeDynamic,
-				"autovacuum_workers":     config.MetricTypeMulti,
-			})
-			input := regexp.MustCompile(`(?is)\bas\s+materialized\s*\(.*?\bfrom\s+pg_catalog\.pg_stat_activity\b`)
-			if job.QueryFile() != "activity.sql" || !input.MatchString(job.Query) {
-				t.Error("activity.sql must materialize the activity input")
-			}
-			reads := 0
-			for _, metric := range metrics.Metrics {
-				if selected, ok := metric.ForVersion(17); ok && metric.IsEnabled() {
-					reads += strings.Count(strings.ToLower(selected.Query), "pg_stat_activity")
-				}
-			}
-			if reads != 1 {
-				t.Errorf("enabled queries read pg_stat_activity %d times, want one", reads)
-			}
-
-			seen := checkPanelSources(t, metrics, panels[tt.agent])
-			want := []string{"connection_utilization", "autovacuum_workers.current", "autovacuum_workers.max", "dead_tuples"}
-			if tt.agent == "agent-prod" {
-				os := agent.OSMetrics
-				if !os.HostInfo || !os.CPU || !os.Memory || !os.Network || !os.IO || os.Interval != 5*time.Second {
-					t.Errorf("expected all OS groups at 5s in the primary sandbox, got %+v", os)
-				}
-				checkOSPanels(t, panels[tt.agent], true)
-				checkWALPanels(t, panels[tt.agent], true)
-				want = append(want, "server_role", "server_version", "transactions.total",
-					"sessions_by_state.active", "sessions_by_user", "wait_events")
-			} else {
-				if agent.OSMetrics.Enabled() || slices.ContainsFunc(panels[tt.agent], func(g webconfig.Graph) bool { return g.OS }) {
-					t.Error("UAT should remain SQL-only")
-				}
-				override, err := webconfig.LoadGraphs("graphs_uat.yaml")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !reflect.DeepEqual(panels[tt.agent], override.Graphs) {
-					t.Error("UAT dashboard does not match graphs_uat.yaml")
-				}
-			}
-			for _, name := range want {
-				if !seen[name] {
-					t.Errorf("no panel for %s", name)
-				}
-			}
-		})
-	}
-}
 
 func checkExamplePolicy(t *testing.T, agent *config.AgentConfig) {
 	t.Helper()
@@ -204,29 +122,31 @@ func TestGroupedTemplates(t *testing.T) {
 	}
 }
 
-func TestPostgresTemplate(t *testing.T) {
-	t.Chdir("template")
-	agent, metrics, err := config.Load("config.yaml.example", "metrics.yaml", nil)
+func TestGroupedSandbox(t *testing.T) {
+	t.Chdir("sandbox")
+	agent, metrics, err := config.Load("configs/config.yaml", "configs/metrics.yaml", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pg := agent.Postgres
-	if pg.Host != "localhost" || pg.Port != 5432 || pg.Database != "postgres" || pg.User != "yama" ||
-		pg.InlinePassword || agent.SQLDir != "./sql" || agent.API.Listen != "127.0.0.1:19260" {
-		t.Error("expected portable local settings without an inline password")
+	wantPath, err := filepath.Abs("data/yama-agent-example")
+	if err != nil || agent.StorageDir() != wantPath || agent.Storage.CompressionMethod != "zstd-1" {
+		t.Errorf("expected zstd-1 storage in %q, got %q (%v)", wantPath, agent.StorageDir(), err)
+	}
+	if agent.SQLDir != "./sql" || agent.API.Listen != ":19260" || agent.OSMetrics.Enabled() {
+		t.Error("expected SQL-only Workload agent on :19260 using ./sql")
 	}
 	checkExamplePolicy(t, agent)
-	ui, err := webconfig.LoadSystem("webui.yaml")
+	ui, err := webconfig.LoadSystem("configs/webui.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	panels, err := webconfig.LoadAgentGraphs(ui, "webui.yaml", "graphs.yaml")
+	panels, err := webconfig.LoadAgentGraphs(ui, "configs/webui.yaml", "configs/graphs.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := ui.Agents["agent-example"]
-	if target.Host != "127.0.0.1" || target.Port != 19260 || ui.UI.Listen != "127.0.0.1:19269" {
-		t.Error("expected a loopback dashboard connected to the example agent")
+	if h := ui.HTTPS; h == nil || filepath.Clean(h.ServerCert) != filepath.FromSlash("tls/server.crt") ||
+		filepath.Clean(h.ServerKey) != filepath.FromSlash("tls/server.key") || filepath.Clean(h.CACert) != filepath.FromSlash("tls/ca.crt") {
+		t.Error("expected HTTPS server pair and public CA in sandbox/tls")
 	}
 	if len(metrics.Metrics) != 2 {
 		t.Fatalf("got %d Workload jobs, want two", len(metrics.Metrics))
@@ -256,6 +176,10 @@ func TestPostgresTemplate(t *testing.T) {
 		"wait_event_types": config.MetricTypeMulti,
 		"wait_events":      config.MetricTypeDynamic,
 	})
+	if !regexp.MustCompile(`(?is)\bas\s+materialized\s*\(.*?\bfrom\s+pg_catalog\.pg_stat_activity\b`).MatchString(activity.Query) ||
+		strings.Count(strings.ToLower(activity.Query+stats.Query), "pg_stat_activity") != 1 {
+		t.Error("expected one materialized read of pg_stat_activity")
+	}
 	if slices.ContainsFunc(activity.Outputs, func(out config.MetricOutput) bool {
 		return out.MemberLimit != 0 || out.OmittedMetric != ""
 	}) {

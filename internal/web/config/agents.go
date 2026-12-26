@@ -46,7 +46,7 @@ func graphPath(configPath, graphsPath, override string) (string, error) {
 	return path, nil
 }
 
-// LogInputs protects the system file, CLI graphs and each graph override
+// LogInputs protects system settings, TLS files, CLI graphs and graph overrides
 // from log creation, rotation and archive maintenance.
 func (cfg *SystemConfig) LogInputs(configPath, graphsPath string) ([]string, error) {
 	common, err := graphPath(configPath, graphsPath, "")
@@ -55,6 +55,12 @@ func (cfg *SystemConfig) LogInputs(configPath, graphsPath string) ([]string, err
 	}
 	// Keep the exact system path passed to os.ReadFile, including symlink/.. steps.
 	inputs := []string{configPath, common}
+	if h := cfg.HTTPS; h != nil {
+		inputs = append(inputs, h.ServerCert, h.ServerKey)
+		if h.CACert != "" {
+			inputs = append(inputs, h.CACert)
+		}
+	}
 	seen := map[string]bool{common: true}
 	for id, agent := range cfg.Agents {
 		if agent.Graphs == "" {
@@ -127,8 +133,8 @@ func systemFields(node *yaml.Node, scope string, allowed ...string) (map[string]
 	return fields, nil
 }
 
-func parseSystem(root *yaml.Node) (*SystemConfig, error) {
-	fields, err := systemFields(root, "config", "agent", "agents", "ui", "refresh", "log")
+func parseSystem(root *yaml.Node, configPath string) (*SystemConfig, error) {
+	fields, err := systemFields(root, "config", "agent", "agents", "ui", "https", "refresh", "log")
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +142,12 @@ func parseSystem(root *yaml.Node) (*SystemConfig, error) {
 		return nil, fmt.Errorf("agent and agents cannot be combined")
 	}
 	cfg := &SystemConfig{Agents: make(map[string]AgentConfig)}
+	if fields["https"] != nil {
+		cfg.HTTPS, err = parseHTTPS(fields["https"], configPath)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if fields["agents"] == nil {
 		cfg.Agent, err = parseAgent(fields["agent"], "agent", true)
 		if err != nil {
@@ -197,6 +209,38 @@ func parseSystem(root *yaml.Node) (*SystemConfig, error) {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+func parseHTTPS(node *yaml.Node, configPath string) (*HTTPSConfig, error) {
+	fields, err := systemFields(node, "https", "server_cert", "server_key", "ca_cert")
+	if err != nil {
+		return nil, err
+	}
+	// Preserve symlink/.. components in both the system path and its inputs.
+	dir, _ := filepath.Split(configPath)
+	var h HTTPSConfig
+	for _, field := range []struct {
+		name string
+		dest *string
+	}{
+		{"server_cert", &h.ServerCert},
+		{"server_key", &h.ServerKey},
+		{"ca_cert", &h.CACert},
+	} {
+		v := fields[field.name]
+		if v == nil && field.name == "ca_cert" {
+			continue
+		}
+		if v == nil || v.Kind != yaml.ScalarNode || v.Tag != "!!str" || strings.TrimSpace(v.Value) == "" {
+			return nil, fmt.Errorf("https.%s requires a nonblank string path", field.name)
+		}
+		path := v.Value
+		if !filepath.IsAbs(path) {
+			path = dir + filepath.FromSlash(path)
+		}
+		*field.dest = path
+	}
+	return &h, nil
 }
 
 func parseAgent(node *yaml.Node, scope string, legacy bool) (AgentConfig, error) {

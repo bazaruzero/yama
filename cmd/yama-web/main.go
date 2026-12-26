@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -65,7 +66,7 @@ func run(ctx context.Context, configPath, graphsPath string, stderr io.Writer) (
 		}
 		reported = true
 		log, _ := logging.New(cfg.Log, instance, stderr)
-		build.WithIdentity(log).Error("logging_failed", "component", "logger", "config_file", configFile, "cause", webconfig.LogOutputCause(err))
+		build.WithIdentity(log).Error("logging_failed", "component", "logger", "config_file", configFile, "cause", cfg.LogOutputCause(err))
 	}
 	out, err := logging.OpenOutput(cfg.Log, stderr, inputs...)
 	if err != nil {
@@ -86,6 +87,11 @@ func run(ctx context.Context, configPath, graphsPath string, stderr io.Writer) (
 		return 1
 	}
 
+	tlsConfig, err := loadTLS(cfg.HTTPS)
+	if err != nil {
+		startup.Error("startup_failed", "component", "config", "config_file", configFile, "cause", err)
+		return 1
+	}
 	graphs, err := webconfig.LoadAgentGraphs(cfg, configPath, graphsPath)
 	if err != nil {
 		logGraphFailure(startup, err)
@@ -109,14 +115,18 @@ func run(ctx context.Context, configPath, graphsPath string, stderr io.Writer) (
 		startup.Error("startup_failed", "component", "http", "config_file", configFile, "cause", "cannot bind ui.listen")
 		return 1
 	}
+	scheme := "http"
+	if tlsConfig != nil {
+		scheme = "https"
+	}
 	events.Info("ready", "component", "dashboard", "message", "dashboard listening",
-		"address", listener.Addr().String(), "agents", len(cfg.Agents),
+		"scheme", scheme, "address", listener.Addr().String(), "agents", len(cfg.Agents),
 		"refresh_interval_ms", cfg.Refresh.EffectiveInterval().Milliseconds())
 	if out.Err() != nil {
 		listener.Close()
 		return 1
 	}
-	return serve(ctx, listener, srv.Handler(), events, out, emergency)
+	return serve(ctx, listener, tlsConfig, srv.Handler(), events, out, emergency)
 }
 
 func logGraphFailure(log *slog.Logger, err error) {
@@ -127,16 +137,25 @@ func logGraphFailure(log *slog.Logger, err error) {
 	log.Error("startup_failed", "component", "config", "cause", err)
 }
 
-func serve(ctx context.Context, listener net.Listener, handler http.Handler, events *slog.Logger, out *logging.Output, emergency func(error)) (status int) {
+func serve(ctx context.Context, listener net.Listener, tlsConfig *tls.Config, handler http.Handler, events *slog.Logger, out *logging.Output, emergency func(error)) (status int) {
 	httpLog := events.With("component", "http")
 	httpServer := &http.Server{
-		Handler:  handler,
-		ErrorLog: log.New(serverDiagnostics{httpLog}, "", 0),
+		TLSConfig: tlsConfig,
+		Handler:   handler,
+		ErrorLog:  log.New(serverDiagnostics{httpLog}, "", 0),
+	}
+	if tlsConfig != nil {
+		// net/http also uses this limit for the TLS handshake.
+		httpServer.ReadHeaderTimeout = 10 * time.Second
 	}
 	serveDone := make(chan struct{})
 	var serveErr error
 	go func() {
 		defer close(serveDone)
+		if tlsConfig != nil {
+			serveErr = httpServer.ServeTLS(listener, "", "")
+			return
+		}
 		serveErr = httpServer.Serve(listener)
 	}()
 

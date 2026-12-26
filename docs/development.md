@@ -31,53 +31,88 @@ directory and a disposable role or protocol fixture. A nonempty inline
 password triggers [automatic import](agent.md#local-postgresql-passwords)
 before the first login. Even a failed login can leave a modified file.
 
-The shared Linux [sandbox launcher](../sandbox/run.sh) changes into
-`sandbox/` and runs `pkill yama`. **This can stop any matching process
-you can signal on the host**, including those outside the sandbox.
-The dashboard on `:19269` lists `agent-prod` at
-`localhost:19260` (agent name `sandbox`, `config.yaml`) and `agent-uat`
-at `localhost:19261` (`config_uat.yaml`). Before 0.8.0 the sandbox used
-8080 and 8081 for the APIs and 8089 for the dashboard.
-
-For the [PostgreSQL monitoring template](metrics.md#postgresql-monitoring-template),
-run these checks after building both binaries at 0.33.0+.
+For [Workload](metrics.md#postgresql-monitoring-template) use 0.36.0+.
+These checks load the two SQL jobs and four graphs without starting
+services or executing SQL. The launcher tests use temporary copies.
 
 ```sh
-go test . -run 'Grouped|Template'
-(cd template && ../bin/yama --check-template --config config.yaml.example --metrics metrics.yaml --graphs graphs.yaml)
+go test ./sandbox . -run 'Certificates|Server|Reject|Grouped|Template'
+(cd sandbox && ../bin/yama --check-template --config configs/config.yaml --metrics configs/metrics.yaml --graphs configs/graphs.yaml)
 ```
-
-The Go tests load the public agent and dashboard settings, resolve both
-SQL files and check the Workload panels. The CLI checks four graphs and
-two jobs without executing SQL. Keep local `template/config.yaml`, data
-and logs out of version control.
 
 The tests also enable the optional examples in [configs/](../configs)
 using temporary files. Use 0.34.0+ for the [checkpoint duration](graphs.md#duration-units)
 and 0.35.0+ for [automatic comparisons and stacks](graphs.md#automatic-units-for-comparisons-and-stacks).
-
-Both sandbox agents load the [shared activity query](metrics.md#sandbox-activity-query)
-from `sandbox/sql/activity.sql` on PostgreSQL 12 or later. Use
-`go test . -run Group` to check the templates, SQL file resolution and
-both graph files without starting any services.
-
-Both agents report statistics every five minutes. All three processes
-manage their own numbered files in `sandbox/logs/`. See how to
-[find each agent's current log](logging.md#find-the-current-log) and
-[locate the dashboard log](logging.md#find-the-dashboard-log). The launcher
-leaves existing data in place and discards all three processes' stdout
-and stderr, including early startup and fatal log errors. To diagnose a
-failed start, run the stopped program in the foreground from `sandbox/`
-with the same flags, for example `../bin/yama-web -config webui.yaml -graphs graphs.yaml`.
-See [startup and disk errors](logging.md#handle-startup-and-disk-errors).
-For an isolated run, start the [agent](agent.md) and
-[dashboard](dashboard.md) directly with your own paths and ports.
 
 When adding diagnostics to either binary, follow the
 [contributor checklist](../AGENTS.md#review-logging-for-both-binaries)
 and the [logging guide](logging.md). Test safe fields and level filtering
 in text and JSON. For dashboard request changes, include cancellation,
 overlapping tabs and partial history in `go test -race ./internal/web/...`.
+
+## Sandbox HTTPS
+
+Use Linux with Bash, OpenSSL 3, `flock`, `cmp` and standard GNU utilities.
+Work in a private copy on a filesystem that enforces owner-only permissions.
+In WSL use your Linux home if the Windows mount cannot enforce these modes.
+
+From the repository root, prepare certificates without building, accessing
+PostgreSQL or stopping or starting any process.
+
+```sh
+bash sandbox/run.sh --certs-only
+openssl verify -purpose sslserver -verify_hostname localhost \
+  -CAfile sandbox/tls/ca.crt sandbox/tls/server.crt
+```
+
+Expect `sandbox/tls/server.crt: OK`. The ignored `sandbox/tls/` holds
+a private CA pair and a server pair. Protect both keys. This CA can sign
+other names, so share only `ca.crt` with designated test clients over a
+trusted channel. The launcher never installs trust. See
+[browser verification](dashboard.md#serve-https-directly).
+
+The certificate covers `localhost`, `127.0.0.1` and `::1`. Set
+`YAMA_WEB_HOST=lab.example.test` or a single IPv4 address on **each**
+invocation to add one SAN. This leaves the listener unchanged.
+[webui.yaml](../sandbox/configs/webui.yaml) uses `../tls/server.crt`,
+`../tls/server.key` and `../tls/ca.crt` relative to the YAML file.
+To check the dashboard alone after `make build`, run it in the foreground.
+Run curl from another terminal at the repository root.
+
+```sh
+(cd sandbox && ../bin/yama-web --config configs/webui.yaml --graphs configs/graphs.yaml)
+```
+
+```sh
+curl --fail --cacert sandbox/tls/ca.crt https://127.0.0.1:19269/
+```
+
+Rerun preparation to reuse a valid pair or renew a missing, unsuitable
+or mismatched server pair, including within seven days of expiry.
+Restart the dashboard after replacement. If the CA is damaged, restore
+the original pair. To deliberately replace it, retire the entire TLS
+directory securely, remove old client trust, prepare again and distribute
+the new public CA.
+
+**The shared [launcher](../sandbox/run.sh) without flags runs `pkill yama`.**
+It can stop any matching process you can signal, including unrelated
+services. Use it only on an isolated host with a disposable configuration.
+Review the [agent settings](../sandbox/configs/config.yaml) before launch.
+The supplied file contains an inline password and Linux may rewrite it.
+Use the [Workload instructions](metrics.md#postgresql-monitoring-template)
+to start each process separately.
+
+Normal launch prepares TLS and builds before stopping processes. It starts
+one `agent-example` on `:19260` and an HTTPS dashboard on `127.0.0.1:19269`
+using `sandbox/configs/`. Restrict API access or bind the agent to loopback.
+For a second local agent use a distinct name and `127.0.0.1:19261` with a
+[matching directory entry](dashboard.md#configure-multiple-agents).
+
+The launcher preserves data and discards both programs' stdout and stderr.
+Check the separate [agent](logging.md#find-the-current-log) and
+[dashboard](logging.md#find-the-dashboard-log) files under `sandbox/logs/`.
+For early configuration or logging failures, run the stopped program in
+the foreground with the same arguments to inspect stderr.
 
 ## Product version policy
 
@@ -351,8 +386,7 @@ internal/api/          REST API handlers
 internal/web/          Dashboard frontend (config, agent client, chart, server)
 logo/                  YAMA logo, SVG tab icon and transparent logo PNGs
 configs/               Example configuration files
-template/              PostgreSQL monitoring files and SQL for a local agent and dashboard
 docs/                  Operating and contributor guides
 openspec/              Specifications, changes and workflow schemas
-sandbox/               Local multi-agent example
+sandbox/               Local Workload agent and HTTPS dashboard
 ```

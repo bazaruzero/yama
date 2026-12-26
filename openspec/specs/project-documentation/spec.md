@@ -201,7 +201,7 @@ disabled rotation and replacing the development-only log.file key.
 #### Scenario: Run the shared sandbox
 
 - **WHEN** an operator uses the sandbox launcher
-- **THEN** both agents and the dashboard manage their own log files in the shared directory
+- **THEN** the example agent and HTTPS dashboard manage their own log files in the shared directory
 - **AND** the development guide explains the shared process scope and where to look for startup failures
 
 ### Requirement: Dashboard logging guidance
@@ -310,8 +310,12 @@ upgrade one component at a time and roll back.
 - **WHEN** a reader follows the Quick Start with the example configurations
 - **THEN** API requests and the dashboard's local agent use 19260 and the browser uses 19269
 
-#### Scenario: Two sandbox agents
+#### Scenario: Sandbox agent and HTTPS dashboard
 - **WHEN** a contributor checks the sandbox settings against the guide
+- **THEN** agent-example matches the API listener on 19260 and the dashboard serves HTTPS at 127.0.0.1:19269
+
+#### Scenario: Two sandbox agents
+- **WHEN** a contributor extends the sandbox with a second agent on the first suggested additional port
 - **THEN** the directory entries match the API listeners on 19260 and 19261 and the dashboard listens on 19269
 
 #### Scenario: Avoid a failed connection after an upgrade
@@ -586,3 +590,19 @@ The project SHALL ship a password-free example agent configuration, dashboard, g
 #### Scenario: Preserve old histories
 - **WHEN** an operator replaces decimal megabyte inputs
 - **THEN** the guide gives distinct names for byte inputs and explains how to keep old histories and revert
+
+### Requirement: Dashboard HTTPS deployment guidance
+
+The README, web configuration example and guides SHALL explain how to
+enable HTTPS, supply the server chain and key, use the optional CA check,
+verify trust and names, diagnose failures, renew certificates and roll
+back. The sandbox guide SHALL explain the launcher scope, certificate-only
+mode, public CA distribution, private key protection and listener defaults.
+
+#### Scenario: Deploy on a server
+- **WHEN** a DBA follows the guide
+- **THEN** the DBA can verify the HTTPS URL without bypassing certificate checks and distinguish browser trust from server configuration and agent transport
+
+#### Scenario: Try the sandbox
+- **WHEN** a contributor follows the certificate-only instructions
+- **THEN** they can identify the public CA, verify the signed certificate and find the matching dashboard configuration without stopping any process

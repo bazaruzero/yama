@@ -26,6 +26,15 @@ ui:
   name: ""             # optional log identity, defaults to hostname and listen port
   listen: ":19269"     # yama-web bind address, use 127.0.0.1:19269 for loopback
 
+# Optional direct HTTPS on ui.listen with yama-web 0.36.0+.
+# Omit https for plain HTTP. Paths are relative to this file or absolute.
+# Use the browser hostname in the certificate SAN and trust the issuer
+# on each client. Restart after renewal. See docs/dashboard.md.
+# https:
+#   server_cert: "tls/server.crt"  # PEM leaf followed by intermediates
+#   server_key: "tls/server.key"   # matching unencrypted private PEM key
+#   ca_cert: "tls/ca.crt"          # optional PEM roots for startup verification
+
 # This example selects managed files. Omit log for INFO text on stderr.
 # Give each dashboard a distinct name in a shared log directory.
 # See docs/logging.md for file ownership, rotation and retention.

@@ -8,6 +8,7 @@ data/
 *.log
 /logs/
 /sandbox/logs/
+/sandbox/tls/
 /template/logs/
 
 # Local runtime configs (examples live in configs/; anchored to repo root

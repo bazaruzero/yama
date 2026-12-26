@@ -99,8 +99,8 @@ out-of-range values and overflow stop startup.
 
 With the default mask, the first files on 2026-12-15 UTC would be
 `yama-monitor-5432-2026-12-15-1.log` on a host named `monitor` with the
-shipped example settings, and `yama-sandbox-2026-12-15-1.log` and
-`yama-agent-uat-2026-12-15-1.log` for the two sandbox agents.
+shipped example settings, and `yama-agent-example-2026-12-15-1.log`
+for the sandbox agent.
 
 For a running agent with rotation enabled, the second line of its age
 marker contains the active basename after the first record is written.
@@ -114,8 +114,8 @@ if active=$(tail -n 1 -- "./logs/.yama-$agent.yama-start") && [ -n "$active" ]; 
 fi
 ```
 
-For the [sandbox launcher](development.md#build-and-test), run the same
-commands from `sandbox/` with `agent=sandbox` or `agent=agent-uat` in the
+For the [sandbox launcher](development.md#sandbox-https), run the same
+commands from `sandbox/` with `agent=agent-example` in the
 first line. Use the configured directory in both paths if you changed
 `log.dir`. If rotation changes the marker or the file while you read it,
 run the commands again. A single `tail -F` on a numbered path will not
@@ -553,7 +553,7 @@ rejects collector options `log.stats`, `log.include_sql` and
 Set `ui.name` to a stable string such as `ops` to use it as `instance` and
 the filename identity. A blank or omitted name uses the local hostname
 and the configured `ui.listen` port. On host `lab` both the example and
-the [sandbox](../sandbox/webui.yaml) use `instance=lab:19269` and
+the [sandbox](../sandbox/configs/webui.yaml) use `instance=lab:19269` and
 `yama-web-lab-19269-2026-12-15-1.log` for the first file on 2026-12-15 UTC.
 When [changing ports](dashboard.md#migrate-network-ports) with no explicit
 name, update collectors that match the instance, filenames or
@@ -702,20 +702,29 @@ configuration paths.
 ### Check dashboard startup and shutdown
 
 INFO adds `startup` with `program`, `version`, `commit`, `dirty` and `api`,
-then `ready` with `address`, `agents` and `refresh_interval_ms`. At ERROR,
+then `ready` with `scheme` (`http` or `https` from 0.36.0), `address`,
+`agents` and `refresh_interval_ms`. At ERROR,
 successful startup is silent. Use `yama-web --version` offline at any level.
 Invalid system settings or unresolved input paths produce `startup_failed`
-on stderr. After logging opens, check the selected destination for graph and
-bind errors. Startup failures carry build identity. Use local paths for
+on stderr. After logging opens, check the selected destination for TLS,
+graph and bind errors. Startup failures carry build identity. Use local paths for
 `--config`, `--graphs`, agent graph overrides and `log.dir`. Diagnostics hide
 paths that look like URLs or contain credentials or query strings.
 
 Keep stderr available. A busy file, conflicting input, or failure to open,
 write, rotate or close output reports `logging_failed` there and exits
-with status 1, including in `both` mode. Keep `webui.yaml`, `--graphs` and
-all per-agent graph files out of the log directory. The writer protects
+with status 1, including in `both` mode. Keep `webui.yaml`, TLS inputs,
+`--graphs` and all per-agent graph files out of the log directory. The writer protects
 those inputs during creation and maintenance. An archive cleanup or
 compression failure emits `archive_maintenance_failed` and service continues.
+
+For [direct HTTPS](dashboard.md#serve-https-directly), a bad certificate,
+key or CA causes one ERROR `startup_failed` with `component=config` and
+the relevant setting. Check file permissions, the PEM chain, matching key,
+server purpose and validity dates. The dashboard exits before listening.
+TLS handshake failures can produce ERROR `server_error` with `component=http`.
+Check the client's trust store, hostname and TLS version. These records
+omit raw TLS errors and private input. They have no repeat or recovery events.
 
 `render_failed`, `zoom_encoding_failed`, `response_failed` and `server_error`
 describe local rendering, response or HTTP server failures. On SIGINT or

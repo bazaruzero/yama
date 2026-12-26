@@ -27,40 +27,48 @@ Only the selected SQL variant and the rows it returns are tested.
 
 ## PostgreSQL monitoring template
 
-Use both binaries at **0.33.0+** with [template/](../template). Check
-the public files from a fresh checkout without a database or credentials.
-The working directory matters because `sql_dir` is `./sql`.
+Use PostgreSQL 12+ and YAMA **0.36.0+** with the [HTTPS sandbox](development.md#sandbox-https).
+From the repository root, build the programs and check the configuration
+without connecting to a database. Run the programs from `sandbox/` so
+`sql_dir: ./sql` resolves correctly.
 
 ```sh
 make build
-cd template
-../bin/yama --check-template --config config.yaml.example --metrics metrics.yaml --graphs graphs.yaml
+bash sandbox/run.sh --certs-only
+cd sandbox
+../bin/yama --check-template --config configs/config.yaml --metrics configs/metrics.yaml --graphs configs/graphs.yaml
 ```
 
 Expect `status=ok graphs=4 enabled=2 disabled=0 executed=0`. The
 [offline check](agent.md#check-monitoring-files) loads both SQL files.
-It leaves PostgreSQL and [dashboard settings](../template/webui.yaml)
+It leaves PostgreSQL and [dashboard settings](../sandbox/configs/webui.yaml)
 unchecked. To test the queries, use a [disposable fixture](agent.md#test-the-sql).
 
-To collect data, use PostgreSQL 12+ and a monitoring role with `CONNECT`
-on the anchor database. For a complete view of other users' waits, the
-role also needs `pg_read_all_stats` privileges. In `template/`, copy
-`config.yaml.example` to `config.yaml` only if that file does not already
-exist. Review the defaults of `localhost`, port `5432`, database `postgres`
-and user `yama`.
-Use a [protected passfile](agent.md#local-postgresql-passwords) if needed.
-Keep credentials out of the public files. Check that `./data` and
-`./logs` are writable and that ports 19260 and 19269 are free.
+Work with a **private copy** of the [agent settings](../sandbox/configs/config.yaml)
+on a Linux filesystem. Save it outside the repository as `$HOME/yama-lab/config.yaml`
+with owner-only permissions. Remove the inline password in the copy and use
+a [protected passfile](agent.md#local-postgresql-passwords) if needed.
+Set `api.listen` to `127.0.0.1:19260` for local access and configure your
+PostgreSQL target with a monitoring role that has `CONNECT` on the anchor
+database. For a complete view of other users' waits, the role also needs
+`pg_read_all_stats` privileges. Check that `./data` and `./logs` are writable
+and that ports 19260 and 19269 are free.
 
-Run `../bin/yama` and `../bin/yama-web` in separate terminals from
-`template/`. Both HTTP listeners use loopback. Open the
-[local dashboard](http://127.0.0.1:19269), select **agent-example** in
-**YAMA** and open **Workload**. Both [jobs](../template/metrics.yaml)
-inherit `collector.interval` and `collector.query_timeout` from the
-[agent settings](../template/config.yaml.example). The example uses
-`5s` and `3s` respectively. Each job supplies two [graphs](../template/graphs.yaml).
+Run these commands in separate terminals from `sandbox/`.
 
-The [database query](../template/sql/pg_stat_database.sql) collects
+```sh
+../bin/yama --config "$HOME/yama-lab/config.yaml" --metrics configs/metrics.yaml
+../bin/yama-web --config configs/webui.yaml --graphs configs/graphs.yaml
+```
+
+[Verify the CA and browser trust](development.md#sandbox-https), open the
+[local dashboard](https://127.0.0.1:19269), select **agent-example** in
+**YAMA** and open **Workload**. Both [jobs](../sandbox/configs/metrics.yaml)
+inherit `collector.interval` and `collector.query_timeout` from the agent.
+The example uses `5s` and `3s` respectively. Each job supplies two
+[graphs](../sandbox/configs/graphs.yaml).
+
+The [database query](../sandbox/sql/pg_stat_database.sql) collects
 cumulative counters. Allow two successful polls for rates to appear.
 
 - **Transaction Rate Total** shows commits, rollbacks and their sum in
@@ -71,7 +79,7 @@ cumulative counters. Allow two successful polls for rates to appear.
   The query keeps the first 256 databases by OID and reports the remaining
   count in `stats_omitted`.
 
-The [activity query](../template/sql/pg_stat_activity.sql) samples visible
+The [activity query](../sandbox/sql/pg_stat_activity.sql) samples visible
 sessions once per poll. It excludes the sampling PID and rows with an
 idle or NULL state. Sessions idle in a transaction still count.
 The `CPU` label means PostgreSQL reported no wait event.
@@ -287,8 +295,7 @@ When either job uses a selector, the agent rejects YAML aliases that reuse
 inline SQL as a job name, output name, column or enabled SQL file reference.
 
 The template also offers `wal_replay_pause_requested` on PostgreSQL 10+
-replicas. A value of 1 means a pause was requested. Both WAL examples
-are active in the [sandbox](../sandbox/metrics.yaml). Read-only session
+replicas. A value of 1 means a pause was requested. Read-only session
 settings and [stored role history](#record-server-role-and-version) play
 no part in selection.
 
@@ -571,7 +578,7 @@ Badger transaction. A query or final cursor error, invalid output, timeout,
 cancellation before publication or failed write leaves the entire sample
 unpublished. The next scheduled poll tries again. Keep groups small enough
 for one transaction and keep unrelated jobs separate. For example, a 257th
-distinct user key in the sandbox also prevents saving that poll's wait counts.
+distinct wait event in the sandbox also prevents saving that poll's wait type totals.
 
 **Keep `changes_only` off for point-in-time comparisons.** Enabling it on
 an output filters each scalar, each multi child or the complete dynamic or records
@@ -835,26 +842,14 @@ Existing source histories remain readable under ordinary retention.
 
 ### Sandbox activity query
 
-The [main agent](../sandbox/config.yaml) and [UAT agent](../sandbox/config_uat.yaml)
-share [metrics.yaml](../sandbox/metrics.yaml) and [activity.sql](../sandbox/sql/activity.sql).
-On PostgreSQL 12+, each runs its own `postgres_activity` query every five
-seconds with a three-second timeout. To use the full example, replace the inline group
-with the sandbox group, put `activity.sql` under your configured
-[`sql_dir`](#queries-in-sql-files) and restart the agent. Keep your existing
-connection, data directory and access settings.
-
-Both wait examples use [PostgreSQL 12+ syntax](https://www.postgresql.org/docs/12/release-12.html).
-The sandbox uses a [materialized common table expression](https://www.postgresql.org/docs/current/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION)
-to read `pg_catalog.pg_stat_activity` once. It reuses those rows for six outputs.
-
-| Output | What the sandbox counts |
-| --- | --- |
-| `connection_utilization` | All rows, including the sampling backend and background processes, times 100 divided by `max_connections`, rounded to two decimals. It can exceed 100%. |
-| `sessions_by_state` | Seven configured states, excluding the sampling PID. A NULL state matches none. |
-| `sessions_by_user` | All rows except the sampling PID, grouped by user. A NULL user joins the `-` category. |
-| `wait_event_types` | Fixed category counts from the same rows as `wait_events`. Each absent category has a recorded zero. |
-| `wait_events` | Counts by `type:event` or `CPU`. Both wait outputs exclude the sampling PID and require `state <> 'idle'`. This includes idle-in-transaction sessions and excludes NULL states. |
-| `autovacuum_workers` | `max` reports `autovacuum_max_workers`. `current` counts rows with `backend_type = 'autovacuum worker'`. |
+The [Workload example](#postgresql-monitoring-template) runs
+[pg_stat_activity.sql](../sandbox/sql/pg_stat_activity.sql) every five
+seconds with a three-second timeout. Its [materialized common table expression](https://www.postgresql.org/docs/current/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION)
+reads `pg_catalog.pg_stat_activity` once on PostgreSQL 12+. It reuses the
+same rows for `wait_event_types` and `wait_events`. To adopt the pair,
+copy the group from [metrics.yaml](../sandbox/configs/metrics.yaml),
+put its SQL file under your [`sql_dir`](#queries-in-sql-files) and restart
+the agent.
 
 `CPU` means PostgreSQL reported no wait event. CPU usage cannot be inferred
 from that label alone. The PID filter leaves other agent connections in
@@ -871,7 +866,9 @@ before interpreting differences between [averaged or smoothed charts](graphs.md#
 
 ### Keep or rename existing series
 
-The sandbox now uses these names. Other child names stay the same.
+For older sandbox installations, use this mapping when migrating your
+own queries. The current Workload example collects the transaction and
+wait series only.
 
 | Previous name | New name |
 | --- | --- |
@@ -897,7 +894,7 @@ multi keys. For example, use `AS avw`, the JSONB key `curr` and
 `name: avw` with `columns: {max: gauge, curr: gauge}`. Remove superseded
 definitions completely, since disabled names still count as duplicates.
 Keep the corresponding `metric`, `family` and `stack_groups.metric_prefix`
-in [graphs.yaml](../sandbox/graphs.yaml) and [graphs_uat.yaml](../sandbox/graphs_uat.yaml).
+in [graphs.yaml](../sandbox/configs/graphs.yaml) and any agent overrides.
 If adopting the new names, update those references, links and API clients
 together. Restart the affected processes. For rollback, [restore the
 standalone definitions, SQL files and matching panels](agent.md#upgrade-and-rollback)
