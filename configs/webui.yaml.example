@@ -1,0 +1,59 @@
+# Copy to webui.yaml. Restart yama-web after editing the configuration or graphs.
+# Use stable agent IDs in links. Each named agent needs its API host.
+# Suggested ports for more agents are 19261–19268. The dashboard uses 19269.
+agents:
+  local:
+    host: "localhost"       # YAMA API host, separate from the PostgreSQL host
+    port: 19260             # optional, from the agent's api.listen
+    timeout: 5s             # optional deadline for a request to this agent
+    # description: "Main billing database"
+    # environment: "Production"
+    # group: "Billing"
+
+  # billing-replica:
+  #   host: "db02.example.com"
+  #   description: "Read replica"
+  #   environment: "Production"
+  #   group: "Billing"
+  #   graphs: "graphs/replica.yaml"  # relative to webui.yaml, replaces --graphs
+
+# To monitor one agent, you can replace agents above with this section.
+# agent:
+#   host: "localhost"
+#   port: 19260
+
+ui:
+  name: ""             # optional log identity, defaults to hostname and listen port
+  listen: ":19269"     # yama-web bind address, use 127.0.0.1:19269 for loopback
+
+# Optional direct HTTPS on ui.listen.
+# Omit https for plain HTTP. Paths are relative to this file or absolute.
+# Use the browser hostname in the certificate SAN and trust the issuer
+# on each client. Restart after renewal. See docs/dashboard.md.
+# https:
+#   server_cert: "tls/server.crt"  # PEM leaf followed by intermediates
+#   server_key: "tls/server.key"   # matching unencrypted private PEM key
+#   ca_cert: "tls/ca.crt"          # optional PEM roots for startup verification
+
+# This example selects managed files. Omit log for INFO text on stderr.
+# Give each dashboard a distinct name in a shared log directory.
+# See docs/logging.md for file ownership, rotation and retention.
+log:
+  level: info
+  output: file
+  dir: "./logs"
+  file_mask: "yama-web-{ui.name}-{date}-{seq}.log"
+  format: text
+
+  rotation:
+    enabled: true
+    interval: 24h
+    max_size: 100MB
+    retention: 7d
+    max_total_size: 1GB
+    compress: true
+
+refresh:
+  # Use positive duration strings or integer seconds for intervals and timeouts.
+  interval: 5s                     # default polling cadence inside a dashboard
+  agent_healthcheck_interval: 30s  # visible directory checks, separate from charts

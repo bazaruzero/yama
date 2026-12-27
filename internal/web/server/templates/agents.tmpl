@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YAMA Agents</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
+  <link rel="stylesheet" href="/static/app.css?v=categories-1">
+  <link rel="stylesheet" href="/static/agents.css?v=copper-2">
+  <script src="/static/agents.js?v=copper-1" defer></script>
+</head>
+<body data-interval="{{.IntervalSeconds}}">
+<header class="head" id="heading">
+  <div class="brand">
+    {{template "brand" .}}
+    <h2>Agents</h2>
+  </div>
+  <div class="filters" hidden>
+    <div class="search">
+      <input type="search" id="search" aria-label="Search agents, hosts or databases" placeholder="Search agents, hosts or databases" title="Press / to search" autocomplete="off" spellcheck="false">
+      <button id="clear-search" aria-label="Clear search" title="Clear search" hidden><svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </div>
+    <select id="env" aria-label="Environment"><option value="">All environments</option></select>
+    <select id="group" aria-label="Group"><option value="">All groups</option></select>
+    <select id="order" aria-label="Sort agents"></select>
+    <button class="icon-action" id="clear" aria-label="Clear filters" title="Clear filters" hidden>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M3 4h18l-7 8v3l-4 3v-6L3 4zm13 12 5 5m0-5-5 5"/></svg>
+    </button>
+  </div>
+  <div class="info">
+    <div id="caption"><span>Web UI</span><code>{{.WebEndpoint}}</code></div>
+    <div class="stamp"><span>Last check</span><time id="checked">—</time></div>
+  </div>
+  <div class="actions" hidden>
+    <button class="icon-action" id="expand" aria-controls="results" aria-label="Expand all" title="Expand all">
+      <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m6.5 8 5.5-5.5L17.5 8M6.5 16l5.5 5.5 5.5-5.5"/></svg>
+    </button>
+    {{template "refresh" "refresh"}}
+  </div>
+</header>
+<main id="directory" aria-label="YAMA agents">
+  <div id="results">
+    {{/* Contiguous groups in the sorted directory are also usable without scripts. */}}
+    {{$start := 0}}
+    {{range $i, $agent := .Agents}}
+      {{if ne .Group (index $.Agents $start).Group}}
+        {{template "agent-group" (slice $.Agents $start $i)}}
+        {{$start = $i}}
+      {{end}}
+    {{end}}
+    {{if .Agents}}{{template "agent-group" (slice .Agents $start)}}{{end}}
+  </div>
+  <div id="empty">
+    <div id="empty-status" role="status"></div>
+    <button id="reset" hidden>Clear filters</button>
+  </div>
+  <div id="source-note" role="tooltip" hidden>Source last verified<br><time></time></div>
+  <template id="sort-arrow">
+    <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
+  </template>
+</main>
+</body>
+</html>
+
+{{define "agent-group"}}
+  {{$name := (index . 0).Group}}
+  <details class="grouped">
+    <summary class="groupbar" data-group="{{$name}}">
+      <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+      <b>{{$name}}</b><small>({{len .}})</small>
+    </summary>
+    <table aria-label="{{$name}} agents">
+      <thead><tr>
+        <th scope="col" data-sort="id">Agent</th>
+        <th scope="col" data-sort="env">Environment</th>
+        <th scope="col" data-sort="endpoint">Agent endpoint</th>
+        <th scope="col" data-sort="status">Agent status</th>
+        <th scope="col" data-sort="source">Metrics source</th>
+        <th scope="col" class="self-heading">Self monitor</th>
+      </tr></thead>
+      <tbody>
+        {{range .}}
+        <tr class="agent-row" data-id="{{.ID}}">
+          <td class="identity"><span class="agent-name">
+            <a class="agent-link" {{localHref .URL}}>{{.ID}}</a>
+            {{if .Description}}<span class="description">{{.Description}}</span>{{end}}
+          </span></td>
+          <td class="where"><span class="cell-label">Environment</span><span class="env">{{if .Environment}}{{.Environment}}{{else}}—{{end}}</span></td>
+          <td class="server-cell"><span class="cell-label">Agent endpoint</span><code>{{.Endpoint}}</code></td>
+          <td class="agent-state">
+            <span class="status checking" role="img" aria-label="Checking" title="Checking">
+              <svg aria-hidden="true" class="ico" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/><path/></svg>
+            </span>
+          </td>
+          <td class="source-cell">
+            <span class="cell-label">Metrics source</span>
+            <span class="source">
+              <code class="db unavailable">—</code>
+              <button class="source-time" aria-controls="source-note" aria-expanded="false" hidden>
+                <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 .6 6M12 7v5l3 2"/></svg>
+              </button>
+            </span>
+          </td>
+          <td class="self-cell" data-url="{{.SelfURL}}">
+            <span class="cell-label">Self monitor</span>
+            <span class="self-icon" role="img" aria-label="Unavailable" title="Unavailable">
+              <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
+            </span>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </details>
+{{end}}

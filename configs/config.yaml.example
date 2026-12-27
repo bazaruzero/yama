@@ -1,0 +1,134 @@
+# Agent configuration. Copy to config.yaml and edit the PostgreSQL target.
+# Use spaces for YAML indentation. Restart yama after configuration changes.
+# Run ./bin/yama --check-template beside the three YAML files.
+# Use a private fixture config for --check-fixture. See docs/agent.md.
+agent:
+  name: ""  # Portable storage and log identity. A blank name uses hostname-port for paths.
+
+# This example selects file output. Omitting output uses stderr.
+# Use distinct agent names in a shared log directory with OS locking.
+# A blank name uses hostname-port in filenames. The date is UTC.
+# Keep .yama-<agent>.yama-lock and .yama-<agent>.yama-start across restarts.
+# See docs/logging.md for rotation and retention.
+log:
+  level: info
+  output: file
+  dir: "./logs"
+  file_mask: "yama-{agent.name}-{date}-{seq}.log"
+  format: text
+  include_sql: false
+  slow_query_threshold_pct: 80
+
+  stats:
+    enabled: true
+    report_interval: 1m
+
+  rotation:
+    enabled: true
+    interval: 24h
+    max_size: 100MB
+    retention: 7d
+    max_total_size: 1GB
+    compress: true
+
+# History limits apply to SQL, self and OS samples in this agent's directory.
+# Set either limit to integer 0 to disable it. Log rotation is independent.
+housekeeping:
+  enabled: true
+  retention: 30d
+  retention_max_size: 1GB      # target allocated space, 1 GB = 1,000,000,000 bytes
+  check_interval: 5m
+
+# Set enabled to false to stop self sampling and history access. See docs/self-monitoring.md.
+self_monitoring:
+  enabled: true
+  interval: 5s                  # minimum 1s
+  cgroup_io: auto               # auto, enabled or disabled
+  storage_by_source:
+    enabled: true               # false stops size samples and panel access
+    checkpoint_interval: 60s    # minimum 10s. Accounting continues even if either switch is off.
+
+# Linux host running yama. Set only the groups you need to true.
+# Restrict API and dashboard access before exposing host details. See docs/os-metrics.md.
+os_metrics:
+  host_info: false  # Includes all local IP addresses. Checks every minute.
+  cpu: false
+  memory: false
+  network: false
+  io: false
+  # interval: 5s  # Performance groups inherit collector.interval (10s here). Minimum 1s.
+  # Literal lists replace automatic selection.
+  # network_interfaces: [bond0, lo]
+  # io_devices: [nvme0n1, vg_pg-data]
+
+postgres:
+  host: "localhost"    # required
+  port: 5432           # default 5432
+  database: "postgres" # Anchor for startup, source identity and jobs without a database.
+  user: "yama"         # required, with access to run the configured queries
+  # password: ""
+  sslmode: "prefer"    # default prefer
+  # A blank or omitted application_name falls back to PGAPPNAME, then "yama monitoring".
+  # Omit other settings to inherit the session defaults.
+  session_params:
+    application_name: "yama monitoring"
+    max_parallel_workers_per_gather: 0
+    default_transaction_read_only: on
+    # work_mem: "16MB"
+    # statement_timeout: "30s"
+    # lock_timeout: "2s"
+    # jit: off
+    # search_path: "pg_catalog,public"
+  # max_db_connections: 1  # shared across all databases, integer at least 1
+  # These optional settings show the defaults. Use positive durations or integer seconds.
+  connect_timeout: 5s  # limit for one connection attempt, independent of query_timeout
+  reconnect:
+    initial_delay: 2s
+    max_delay: 30s     # must be at least initial_delay
+    jitter: true       # randomize each wait between half and all of the current delay
+
+# Use duration strings or integer seconds. Omitted settings use these defaults.
+# A metric can override either value in metrics.yaml. Its effective timeout
+# must be at most its effective interval, including inherited values.
+collector:
+  interval: 10s
+  query_timeout: 3s
+
+# Collect related metrics in one query and connection slot.
+# For PostgreSQL 12+, see the inline waits in metrics.yaml.example or the
+# Workload group in sandbox/configs/metrics.yaml and sandbox/sql/pg_stat_activity.sql.
+# The shorter example below uses backend_type from PostgreSQL 10+.
+# Copy it to a separate metrics.yaml and remove each leading "# ".
+# For an existing metrics list, append only the item starting at "- name".
+# Keep this block commented here. The group inherits the collector settings.
+# metrics:
+#   - name: client_activity
+#     type: group
+#     pg_version:
+#       - min: 10
+#         query: |
+#           SELECT count(*) AS client_sessions,
+#                  count(*) FILTER (WHERE state = 'active') AS active_clients
+#           FROM pg_catalog.pg_stat_activity
+#           WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()
+#     outputs:
+#       - name: client_sessions
+#         type: gauge
+#       - name: active_clients
+#         type: gauge
+
+# Optional query directory, relative to the process working directory.
+# If configured, it must be accessible to yama even with no file queries.
+# sql_dir: "./sql"
+
+storage:
+  data_dir: "./data"   # writable parent of yama-{agent.name}, relative to the working directory
+  # Restart after changing. Omission selects snappy.
+  # Choices: none, snappy, zstd-1, zstd-3, zstd-6, zstd-10. See docs/storage-compression.md.
+  compression_method: zstd-1
+
+# SQL history uses postgres.host, port and database. OS history uses the local host identity.
+# Use 127.0.0.1:19260 for loopback only.
+# Suggested ports for more agents are 19261–19268. The dashboard uses 19269.
+api:
+  listen: ":19260"     # match this port in webui.yaml for this agent

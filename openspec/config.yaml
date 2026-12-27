@@ -1,0 +1,220 @@
+# OpenSpec project configuration.
+#
+# schema:      default workflow schema (resolution order: CLI flag >
+#              change metadata > this file > built-in default).
+# context:     project background injected into EVERY artifact prompt.
+# rules:       per-artifact content constraints, injected only into the
+#              matching artifact's prompt (keys are schema artifact IDs).
+# operations:  advisory guidance for the apply/archive workflows.
+
+schema: superpowers-bridge
+
+context: |
+  Project: YAMA (Yet Another Monitoring Agent) — a minimal PostgreSQL
+  metrics collector (binary: yama) plus a companion web dashboard
+  (binary: yama-web). Pure Go, single static binaries (CGO_ENABLED=0),
+  zero runtime dependencies beyond a reachable PostgreSQL and a
+  writable data directory. File logging also needs a writable log path.
+
+  Tech stack:
+  - Go 1.27, module github.com/bazaruzero/yama
+  - Direct dependencies: github.com/jackc/pgx/v5 (driver + pool),
+    github.com/dgraph-io/badger/v4 (embedded storage), gopkg.in/yaml.v3
+    (configs) and golang.org/x/sys (file locking and marker publication).
+    htmx is vendored for the dashboard. Do not introduce new
+    dependencies without explicit justification in the change.
+  - No Node/npm toolchain at runtime; dashboard CSS is committed
+    (optional `make css` rebuilds it with the Tailwind standalone CLI).
+
+  Package map:
+  - cmd/yama            agent entrypoint: config -> store -> pool ->
+                        scheduler -> API -> graceful shutdown
+  - cmd/yama-web        dashboard entrypoint
+  - internal/config     agent + metrics YAML loading, strict validation
+  - internal/logging    scoped events, output and archives for both programs
+  - internal/logname    agent and dashboard filename validation and discovery
+  - internal/postgres   pgx pool and result validation for numeric and
+                        text scalars, multi rows and dynamic snapshots
+  - internal/collect    Collector (query and persist observations) and
+                        Scheduler (cycle-based, per-metric intervals,
+                        per-metric dedup dispatch, bounded worker pool)
+  - internal/store      Source-scoped Badger history, change detection,
+                        latest and paged scalar reads
+  - internal/api        read-only REST API (net/http ServeMux patterns)
+  - internal/web/*      dashboard: config, agent HTTP client, chart
+                        and table rendering, server (htmx panel fragments,
+                        embedded assets)
+
+  Runtime configs (examples in configs/, working copies at repo root are
+  gitignored): config.yaml + metrics.yaml (agent), webui.yaml +
+  graphs.yaml (dashboard). The password may come from PG_PASSWORD.
+
+  Hard invariants — every change must preserve these:
+  - Fail fast: all config validation happens at startup; invalid config
+    exits non-zero with an error naming the file and field. YAML parsing
+    is strict (yaml.v3 KnownFields) — unknown fields are rejected.
+  - Duration fields accept "30s"-style strings or integer seconds.
+  - postgres.max_db_connections (default 1, minimum 1) is a hard ceiling
+    on concurrent PostgreSQL connections; the scheduler never exceeds it.
+  - No metric's effective query_timeout may exceed its effective interval
+    (per-metric overrides combined with collector.* globals); equality
+    is allowed; violations abort startup naming both values and sources.
+  - Scalar queries return one row and one non-null column, numeric for
+    gauge/counter and textual for text. Multi returns one numeric row.
+    Dynamic returns one complete snapshot, which may be empty.
+  - changes_only defaults to false. When enabled, compare each scalar,
+    multi child or whole dynamic snapshot with its last stored reading
+    for the same source. An equal reading keeps its timestamp.
+  - Collection is cycle-based: every point in a cycle carries the same
+    UTC timestamp (the cycle wake time); a metric still in flight when
+    due again is skipped that cycle — no queue pile-up.
+  - Agent API is read-only: GET /api/v1/metrics/{name}/data with RFC3339
+    from/to (inclusive; to defaults to now, from defaults to last 3h);
+    responses are ascending arrays of stored {timestamp, value} points,
+    numeric by default or strings for type=text. Text responses over
+    32 MiB return 422. A text history preparation timeout returns 408.
+    Invalid requests, source conflicts and storage errors
+    return JSON {"error": ...} with 400, 409 and 500 respectively.
+    Unsupported methods return 405.
+    GET /api/v1/metrics/{name}/latest returns the latest stored
+    {timestamp, type, value} for a scalar or multi child at or before
+    an optional inclusive RFC3339 to. Ignore from for this lookup.
+    Missing values at the requested time return a JSON 404.
+    GET /api/v1/metrics/{name}/history requires increasing RFC3339
+    from and to bounds. Accept optional source and cursor selectors.
+    Return nullable at_start and at_end readings, up to 25 records
+    in (from, to] newest first (latest write first on ties), and
+    next (empty at the end). Preserve repeated values and types.
+    Limit encoded JSON to 32 MiB and preparation to 30 seconds.
+    Discard partial results on failure.
+  - Graceful shutdown on SIGINT/SIGTERM: stop the API, cancel collection,
+    drain workers, close storage and logging. Keep existing I/O timeouts.
+    Synchronous log writes can block on the destination.
+  - Dashboard talks to the agent server-side; the browser only contacts
+    the frontend origin; all assets are embedded (no CDN). The frontend
+    starts and degrades gracefully while the agent is down, and recovers
+    without restart.
+  - Graph format defaults to chart. A table reads each named scalar
+    or multi child through the same inclusive panel end on one source.
+    Only table metric list objects may set display_name. Keep original
+    names for lookups. Fetch history only on demand, pin the source
+    and preserve the drawer's exact bounds through refresh. Close the
+    drawer on source change.
+  - Store and transport timestamps in UTC (RFC3339Nano in the API).
+    Display dashboard times in the browser's timezone.
+
+  Diagnostics for both binaries on every change, including unrelated features
+  - Assess logging impact against docs/logging.md and the agent-logging,
+    ui-config and web-dashboard specs. State when unchanged.
+    Specify stable snake_case events, component,
+    safe fields, units, levels, repeat grouping and recovery for new behavior.
+  - Use ERROR for failures, INFO for lifecycle and transitions, DEBUG for
+    routine detail. Preserve independent collector statistics and group repeated
+    collection failures by metric or confirmed source outage.
+  - Log safe causes and available SQLSTATE. Exclude credentials, DSNs, raw
+    driver errors, rows and SQL except opted-in inline SQL at DEBUG startup.
+  - Keep dashboard diagnostics scoped by instance and configured agent_id.
+    Include safe operation, graph, metric or family context. Observe latest
+    and history separately. Exclude display labels, cursors, URLs, request
+    arguments, raw errors, response bodies and samples. Use existing
+    requests only. Group connection failures by agent and other failures by
+    operation and metric or family. Report changed causes, limit repeated
+    notices to once per minute and require a later complete success for recovery.
+    Ignore cancellations, local queues, source changes and range splitting.
+  - Place .yama-<agent>.yama-lock and .yama-<agent>.yama-start beside the
+    active log on every platform. Derive both from the stable filename
+    identity, independent of mask, date and sequence. Use the same rules for
+    .yama-web-<ui>.yama-lock and .yama-web-<ui>.yama-start on the dashboard.
+    Keep the identity lock across rotation and claim each active file by identity.
+  - Discover and maintain numbered files by exact identity and mask match,
+    with an optional .gz suffix for closed archives. Order by UTC date
+    and numeric sequence. Isolate generated paths from system settings,
+    metric definitions, enabled SQL inputs and all graph files.
+  - Test affected text and JSON events, level filtering, redaction with
+    sensitive fixtures, repeat counts, recovery and statistics. Exercise
+    per-agent isolation, overlapping requests, queue cancellation and partial
+    history for dashboard incidents. Keep the operator guide current.
+
+  Product version:
+  - Both executables use root VERSION and report the HTTP API generation
+    separately. Review HTTP routes and JSON, YAML configuration, CLI flags,
+    on-disk storage and metric semantics for compatibility. Specify the
+    minimum agent version or capability when a feature needs a newer agent.
+  - Include one plain Version impact: <kind> line in the active proposal
+    and explain the choice. A breaking change needs an operator warning
+    and migration steps.
+  - Compute one target from git show HEAD:VERSION. Use initial for 0.1.0
+    only if VERSION is absent from a readable HEAD. Use none for docs,
+    tests and internal refactors that preserve behavior, patch for a fix
+    and minor for a feature. Use breaking for incompatible changes.
+    Increment minor at 0.x or major from 1.x onward for breaking. Reset lower
+    fields on every increment. Use stable only for an explicitly
+    authorized transition from 0.x to 1.0.0.
+  - During apply, update VERSION yourself exactly once when required,
+    before review. Keep the same target after feedback. Run
+    make check-version before review, after feedback and immediately before
+    archival while the proposal is still active. Wait for explicit
+    maintainer approval of the current work before finalization. Include
+    the version in the single approved commit. Get explicit authorization
+    before creating tags or publishing releases.
+
+  Code conventions:
+  - Every package has a doc comment; exported identifiers are documented.
+  - Errors wrap with %w and carry context (config file, metric name).
+  - Logging via log/slog with key-value attributes.
+  - Testability via small interfaces (store.Store, collect.Querier),
+    injectable now/clock funcs, and an in-memory Badger store for tests.
+  - Table-driven tests live in the same package as the code; interface
+    compliance is asserted via `var _ Store = (*BadgerStore)(nil)`.
+  - Build/test: `make build`, `make check-version`, `make test`
+    (fresh version check + go test ./...), `make lint` (go vet + gofmt check).
+
+  Existing spec capabilities (openspec/specs/): agent-config, agent-logging,
+  metric-collection, metric-storage, metric-api, web-dashboard,
+  ui-config, project-documentation. Check them before proposing a change.
+  New work should fit these capabilities or explicitly justify adding new ones.
+
+rules:
+  proposal:
+    - "Open openspec/specs/ for the affected capabilities before writing; name each capability the change touches and whether it adds to or modifies existing requirements."
+    - "Brownfield project: default to modifying existing behavior. Explicitly call out any breaking change to the agent API JSON shape, YAML config fields, CLI flags, or on-disk storage format."
+    - "Add exactly one plain Version impact: <kind> line. Explain the decision across HTTP routes and JSON, YAML configuration, CLI flags, storage and metric semantics. Warn operators and give migration steps for breaking changes."
+    - "Keep scope minimal: one change = one coherent capability delta; include an explicit non-goals section."
+    - "State the motivation (what problem, for whom) before the solution."
+  specs:
+    - "Match the existing spec style exactly: '## Purpose', delta headers ('## ADDED/MODIFIED/REMOVED Requirements'), '### Requirement: <name>' with SHALL statements, and '#### Scenario: <name>' blocks using '- **WHEN**' / '- **THEN**' bullets."
+    - "Specify observable, testable behavior only — no implementation details (package names, Go APIs, or data structures) in requirements."
+    - "Every requirement has at least one scenario; cover success, edge, and failure cases."
+    - "MODIFIED requirements carry the full replacement requirement text, not a diff."
+    - "Preserve the hard invariants: cycle-shared timestamps, max_db_connections ceiling, effective query_timeout <= effective interval, fail-fast strict config validation, the per-type query contracts, read-only API, embedded assets."
+    - "Reuse existing capability directories including agent-logging when the change fits. Create a new capability only when no existing one covers it."
+  design:
+    - "Keep design proportional: a few lines for small changes; only elaborate where a decision is non-obvious."
+    - "Respect hard constraints: pure Go, CGO_ENABLED=0 static binaries, no new third-party dependencies without explicit justification, no external services (no separate DB server, no CDN)."
+    - "Specify how errors surface: startup fail-fast (which message names which field) versus logged-and-continue at runtime."
+    - "For anything concurrent or long-running: state its shutdown behavior and which timeout bounds it."
+    - "If config is touched: define validation order, defaults, and error messages that name the file and field."
+  tasks:
+    - "Numbered, atomic, verifiable steps grouped in '## N. Section' groups with N.M items, like existing tasks.md files."
+    - "Reference concrete repo-root file paths (e.g. internal/collect/scheduler.go); state the verification for each step inline ('verify ...')."
+    - "Every implementation task has a corresponding test task in the project's table-driven style, in the same package as the code."
+    - "Plan the single VERSION update from HEAD when required, before the first full-suite run. Include make check-version before review and before archival."
+    - "Final section: run `make lint` and `make test`; update README.md and configs/*.example when user-facing behavior or config fields change."
+    - "No tasks outside the change's scope; no drive-by refactors."
+  verify:
+    - "After explicit maintainer approval, record make check-version while the proposal is active. Keep the version target and the single approved commit."
+
+operations:
+  apply:
+    guidance:
+      - "Read the change's tasks.md and design.md before coding; implement in listed order and keep the diff minimal."
+      - "Read the proposal's Version impact: <kind> and derive the target from git show HEAD:VERSION. If required, update VERSION yourself exactly once before review. Retain the target through feedback and run make check-version before review and after edits."
+      - "Follow existing code conventions: package doc comments, %-wrapped errors with context, slog key-value logging, table-driven tests in the same package, small interfaces for testable seams."
+      - "Verify after each task: build the affected package and run its tests; before declaring done run `make lint` and `make test`."
+      - "Never expand scope or refactor untouched code; if a task reveals a needed decision or a spec conflict, stop and surface it instead of improvising."
+      - "Update tasks.md checkboxes as tasks complete."
+  archive:
+    guidance:
+      - "Before archiving, confirm every task is complete, `make lint` and `make test` pass, and the delta specs merged cleanly into the main specs."
+      - "Require explicit approval of the current work and run make check-version while the proposal is still active. Include VERSION in the single approved commit."
+      - "Keep the completion summary concise."

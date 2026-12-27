@@ -1,0 +1,34 @@
+# Build output
+bin/
+/internal/web/server/reader/yama-report.wasm.gz
+/internal/web/server/reader/wasm_exec.js
+/internal/web/server/reader/THIRD_PARTY_NOTICES.md
+/internal/web/server/reader/LICENSE
+
+# Runtime data (BadgerDB data directory)
+data/
+
+# Logs
+*.log
+/logs/
+/sandbox/logs/
+/sandbox/tls/
+/template/logs/
+
+# Local runtime configs (examples live in configs/; anchored to repo root
+# so openspec/config.yaml stays tracked)
+/config.yaml
+/template/config.yaml
+/metrics.yaml
+/webui.yaml
+/graphs.yaml
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Go
+# (go.sum is tracked; nothing else to ignore)

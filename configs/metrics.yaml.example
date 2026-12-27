@@ -1,0 +1,468 @@
+# Agent metrics. Copy to metrics.yaml and edit. Use spaces for YAML indentation.
+# Check all enabled SQL files offline with yama --check-template.
+# Test selected queries on a disposable database with --check-fixture.
+# Remove the first "# " from every line of an
+# optional list item, including nested ranges, SQL and outputs.
+# For optional chart metrics, also enable the matching panels in graphs.yaml.
+# Names and derived series names must be distinct. Names and SQL aliases match
+# exactly, including case. Restart yama to reload this file.
+metrics:
+  # Use query alone for version-independent SQL or pg_version as below.
+  # min and max are inclusive PostgreSQL majors. Omitted bounds are open.
+  # Set role on the parent only. Use any (default), master or replica.
+  # The agent loads all enabled variants at startup and checks the role
+  # when restricted jobs are due. See docs/metrics.md for switchover behavior.
+  # Only select_1 runs by default. min: 1 matches any known major.
+  # Scalar gauge and counter queries return one row with one non-NULL numeric
+  # column. Use integer, bigint, real, double precision, or numeric results.
+  # Counters store the reported value. Calculate rates separately.
+  - name: select_1
+    pg_version:
+      - min: 1
+        query: "SELECT 1"
+    type: gauge
+    # interval: 5s       # optional, inherits collector.interval
+    # query_timeout: 2s  # optional, inherits collector.query_timeout
+    # enabled: false     # optional, defaults to true
+
+  # For a file query, configure sql_dir in config.yaml and save the SQL as
+  # select_1.sql (containing SELECT 1) in that directory. Replace the
+  # nested query above with query: {file: select_1.sql}. The agent checks
+  # every definition and reads files only for enabled metrics.
+  # Restart yama after editing a SQL file.
+
+  # Optional database-local table counts. Back up the
+  # closed store before enabling these jobs. See docs/agent.md for rollback.
+  # From the repository root set sql_dir: ./configs/sql in config.yaml.
+  # Replace the database names before first use. Grant the monitoring role
+  # CONNECT and read access in each. Both jobs share max_db_connections.
+  # - name: sales_tables
+  #   database: sales
+  #   type: gauge
+  #   pg_version:
+  #     - min: 1
+  #       query: {file: pg_stat_user_tables.sql}
+
+  # - name: warehouse_tables
+  #   database: warehouse
+  #   type: gauge
+  #   pg_version:
+  #     - min: 1
+  #       query: {file: pg_stat_user_tables.sql}
+
+  # Optional statement inventory in the selected database.
+  # Set sql_dir: ./configs/sql and check the extension schema in the SQL file.
+  # The extension must also be preloaded. See docs/metrics.md for privileges.
+  # - name: pg_stat_statements
+  #   type: group
+  #   role: any
+  #   interval: 5m
+  #   query_timeout: 10s
+  #   extensions: [pg_stat_statements]
+  #   pg_version:
+  #     - min: 12
+  #       query: {file: pg_stat_statements.sql}
+  #   outputs:
+  #     - {name: statement_entries, type: gauge}
+  #     - name: statement_frequency
+  #       type: dynamic
+  #       value_type: gauge
+  #       status_metric: statement_status
+  #     - {name: statement_status, type: text, changes_only: true}
+
+  # Use duration strings or integer seconds for interval and query_timeout.
+  # The effective timeout must be at most the effective interval, even for
+  # disabled metrics. Shorten the timeout when reducing the interval below it.
+
+  # Optional WAL metrics for opposite roles. The replica gauge is 1 when
+  # a replay pause was requested. The checkpoint counter works on both roles.
+  # - name: current_wal_lsn
+  #   type: text
+  #   role: master
+  #   pg_version:
+  #     - min: 10
+  #       query: "SELECT pg_catalog.pg_current_wal_lsn()::text"
+
+  # - name: wal_replay_pause_requested
+  #   type: gauge
+  #   role: replica
+  #   pg_version:
+  #     - min: 10
+  #       query: "SELECT pg_catalog.pg_is_wal_replay_paused()::int"
+
+  # Keep the counter in milliseconds for the optional Checkpoint Write Time graph.
+  # - name: checkpoint_write_time_ms
+  #   type: counter
+  #   role: any
+  #   pg_version:
+  #     - min: 12
+  #       max: 16
+  #       query: "SELECT checkpoint_write_time FROM pg_catalog.pg_stat_bgwriter"
+  #     - min: 17
+  #       query: "SELECT write_time FROM pg_catalog.pg_stat_checkpointer"
+
+  # Optional alternative to checkpoint_write_time_ms. Both counters share a poll.
+  # - name: checkpoint_ms
+  #   type: multi
+  #   columns: {write_ms: counter, sync_ms: counter}
+  #   role: any
+  #   pg_version:
+  #     - min: 12
+  #       max: 16
+  #       query: >-
+  #         SELECT checkpoint_write_time AS write_ms, checkpoint_sync_time AS sync_ms
+  #         FROM pg_catalog.pg_stat_bgwriter
+  #     - min: 17
+  #       query: >-
+  #         SELECT write_time AS write_ms, sync_time AS sync_ms
+  #         FROM pg_catalog.pg_stat_checkpointer
+
+  # Optional history. Neither text metric controls live query selection.
+  # changes_only saves the first value and later changes at the normal poll cadence.
+  # - name: server_role
+  #   type: text
+  #   changes_only: true
+  #   pg_version:
+  #     - min: 9
+  #       query: "SELECT CASE WHEN pg_is_in_recovery() THEN 'Replica' ELSE 'Master' END"
+
+  # - name: server_version
+  #   type: text
+  #   changes_only: true
+  #   pg_version:
+  #     - min: 1
+  #       query: "SELECT version()"
+
+  # Optional scalar gauge for the Active Sessions and Activity Comparison panels.
+  # - name: active_sessions
+  #   type: gauge
+  #   pg_version:
+  #     - min: 10
+  #       query: |
+  #         SELECT count(*) FROM pg_stat_activity
+  #         WHERE state = 'active' AND backend_type = 'client backend'
+  #           AND pid <> pg_backend_pid()
+
+  # A multi query returns one row with the same numeric types. Declare its exact
+  # aliases in columns with type gauge or counter. Each output is stored as
+  # <metric>.<column>. Keep columns aligned with type and query in YAML.
+  # - name: database_stats
+  #   type: multi
+  #   columns:
+  #     commits: counter
+  #     rollbacks: counter
+  #     reads: counter
+  #   pg_version:
+  #     - min: 9
+  #       query: |
+  #         SELECT xact_commit AS commits, xact_rollback AS rollbacks, blks_read AS reads
+  #         FROM pg_stat_database
+  #         WHERE datname = current_database()
+
+  # Optional table estimates. Keep a stable collection order.
+  # The dashboard ranks only the retained tables over the selected period.
+  # - name: pg_stat_user_tables
+  #   type: group
+  #   interval: 1m
+  #   query_timeout: 3s
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         WITH tables AS (
+  #           SELECT relid, schemaname, relname, n_live_tup,
+  #                  row_number() OVER (ORDER BY relid) <= 256 AS selected
+  #           FROM pg_catalog.pg_stat_user_tables
+  #         )
+  #         SELECT COALESCE(jsonb_object_agg(
+  #                  pg_catalog.format('v1:%s::%s.%s', relid, schemaname, relname), n_live_tup)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS table_live_rows,
+  #                count(*) FILTER (WHERE NOT selected) AS table_rows_omitted
+  #         FROM tables
+  #   outputs:
+  #     - name: table_live_rows
+  #       type: dynamic
+  #       value_type: gauge
+  #       member_limit: 256
+  #       omitted_metric: table_rows_omitted
+  #     - {name: table_rows_omitted, type: gauge, changes_only: true}
+
+  # Optional Database XID Age chart. Keep settings out of
+  # the database keys. Match the SQL cutoff to member_limit in each group.
+  # - name: pg_database
+  #   type: group
+  #   interval: 1m
+  #   query_timeout: 3s
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         WITH ranked AS (
+  #           SELECT d.datname, d.datfrozenxid, row_number() OVER (ORDER BY d.oid) <= 256 AS selected
+  #           FROM pg_catalog.pg_database AS d
+  #           WHERE d.datconnlimit <> -2
+  #         )
+  #         SELECT COALESCE(jsonb_object_agg(pg_catalog.quote_ident(datname), pg_catalog.age(datfrozenxid))
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS xid_age_by_database,
+  #                count(*) FILTER (WHERE NOT selected) AS age_omitted,
+  #                pg_catalog.current_setting('autovacuum_freeze_max_age')::bigint
+  #                    AS autovacuum_freeze_max_age
+  #         FROM ranked
+  #   outputs:
+  #     - name: xid_age_by_database
+  #       type: dynamic
+  #       value_type: gauge
+  #       member_limit: 256
+  #       omitted_metric: age_omitted
+  #     - name: autovacuum_freeze_max_age
+  #       type: gauge
+  #       changes_only: true
+  #     - {name: age_omitted, type: gauge, changes_only: true}
+
+  # PostgreSQL 14+ applies a minimum of 105% of the freeze limit.
+  # - name: effective_vacuum_failsafe_age
+  #   type: gauge
+  #   changes_only: true
+  #   interval: 1m
+  #   query_timeout: 3s
+  #   pg_version:
+  #     - min: 14
+  #       query: |
+  #         SELECT greatest(pg_catalog.current_setting('vacuum_failsafe_age')::bigint,
+  #                         pg_catalog.current_setting('autovacuum_freeze_max_age')::bigint * 105 / 100)
+
+  # Optional fallback for Deadlocks if you only collect the stored total.
+  # Skip this query when using the per-database group below.
+  # - name: deadlocks
+  #   type: counter
+  #   pg_version:
+  #     - min: 12
+  #       query: SELECT sum(deadlocks) FROM pg_catalog.pg_stat_database
+
+  # Optional database sizes in bytes (PostgreSQL 12+).
+  # Measure only selected readable databases. Report privilege exclusions
+  # separately from omissions due to the selection limit.
+  # - name: pg_database_size
+  #   type: group
+  #   interval: 5m
+  #   query_timeout: 30s
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         WITH eligible AS (
+  #           SELECT pg_catalog.quote_ident(d.datname) AS database_name, d.oid,
+  #                  (pg_catalog.has_database_privilege(d.oid, 'CONNECT')
+  #                   OR pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')) AS readable
+  #           FROM pg_catalog.pg_database AS d
+  #           WHERE NOT d.datistemplate AND d.datconnlimit <> -2
+  #         ), ranked AS (
+  #           SELECT database_name, readable, oid,
+  #                  readable AND count(*) FILTER (WHERE readable) OVER (ORDER BY oid) <= 256 AS selected
+  #           FROM eligible
+  #         ), sizes AS MATERIALIZED (
+  #           SELECT database_name, readable, selected,
+  #                  CASE WHEN selected THEN pg_catalog.pg_database_size(oid) END AS bytes
+  #           FROM ranked
+  #         )
+  #         SELECT COALESCE(jsonb_object_agg(database_name, bytes)
+  #                  FILTER (WHERE bytes IS NOT NULL), '{}'::jsonb) AS database_size_bytes,
+  #                count(*) FILTER (WHERE readable AND NOT selected) AS size_omitted,
+  #                CASE WHEN count(*) = 0 THEN 'empty'
+  #                     WHEN NOT bool_or(readable) THEN 'insufficient_privileges'
+  #                     WHEN count(bytes) = 0 THEN 'unavailable'
+  #                     WHEN NOT bool_and(readable) THEN 'partial_privileges'
+  #                     ELSE 'ok'
+  #                END AS database_size_status
+  #         FROM sizes
+  #   outputs:
+  #     - name: database_size_bytes
+  #       type: dynamic
+  #       value_type: gauge
+  #       status_metric: database_size_status
+  #       member_limit: 256
+  #       omitted_metric: size_omitted
+  #     - {name: size_omitted, type: gauge, changes_only: true}
+  #     - {name: database_size_status, type: text, changes_only: true}
+
+  # Optional group for transactions, deadlocks, cache hits, temporary I/O
+  # and checksums. Use one key for counters and reset times.
+  # Keep totals over all connectable databases. Checksums cover every
+  # non-null reading, including nonconnectable databases and shared objects.
+  # This query has no generation value. Database OIDs can eventually be reused.
+  # If you already collect these families, update the existing group instead.
+  # Keep every counter sample. The reset gauge stores changes in Unix seconds.
+  # - name: pg_stat_database
+  #   type: group
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         WITH candidates AS (
+  #           SELECT 'v1:' || s.datid::text || '::' || COALESCE(s.datname::text, 'Shared objects') AS member_key,
+  #                  s.datid, d.datallowconn IS TRUE AS eligible,
+  #                  s.xact_commit, s.xact_rollback, s.deadlocks, s.stats_reset,
+  #                  s.blks_hit, s.blks_read, s.temp_bytes,
+  #                  CASE WHEN pg_catalog.current_setting('data_checksums') = 'on'
+  #                       THEN s.checksum_failures END AS failures
+  #           FROM pg_catalog.pg_stat_database AS s
+  #           LEFT JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
+  #         ), stats AS (
+  #           SELECT *,
+  #                  eligible AND count(*) FILTER (WHERE eligible) OVER (ORDER BY datid) <= 256 AS selected,
+  #                  failures IS NOT NULL AND count(failures) OVER (ORDER BY datid) <= 256 AS checked
+  #           FROM candidates
+  #         )
+  #         SELECT COALESCE(sum(xact_commit + xact_rollback) FILTER (WHERE eligible), 0) AS transactions_total,
+  #                COALESCE(sum(temp_bytes) FILTER (WHERE eligible), 0) AS temp_bytes,
+  #                count(*) FILTER (WHERE eligible AND NOT selected) AS stats_omitted,
+  #                COALESCE(jsonb_object_agg(member_key, xact_commit + xact_rollback)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS transactions_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, deadlocks)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS deadlocks_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, blks_hit)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS hits_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, blks_read)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS reads_by_database,
+  #                COALESCE(jsonb_object_agg(member_key, temp_bytes)
+  #                  FILTER (WHERE selected), '{}'::jsonb) AS temp_bytes_by_database,
+  #                count(*) FILTER (WHERE failures IS NOT NULL AND NOT checked) AS checksum_omitted,
+  #                COALESCE(jsonb_object_agg(member_key, failures)
+  #                  FILTER (WHERE checked), '{}'::jsonb) AS checksum_failures,
+  #                CASE WHEN pg_catalog.current_setting('data_checksums') = 'off'
+  #                          THEN 'checksums_disabled'
+  #                     WHEN count(failures) > 0 THEN 'ok'
+  #                     WHEN count(*) = 0 THEN 'empty'
+  #                     ELSE 'unavailable'
+  #                END AS checksum_status,
+  #                COALESCE(jsonb_object_agg(member_key, extract(epoch FROM stats_reset))
+  #                  FILTER (WHERE selected AND stats_reset IS NOT NULL), '{}'::jsonb) AS database_stats_reset
+  #         FROM stats
+  #   outputs:
+  #     - {name: transactions_total, type: counter}
+  #     - {name: temp_bytes, type: counter}
+  #     - {name: stats_omitted, type: gauge, changes_only: true}
+  #     - {name: checksum_omitted, type: gauge, changes_only: true}
+  #     - name: transactions_by_database
+  #       type: dynamic
+  #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
+  #     - name: deadlocks_by_database
+  #       type: dynamic
+  #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
+  #     - name: hits_by_database
+  #       type: dynamic
+  #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
+  #     - name: reads_by_database
+  #       type: dynamic
+  #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
+  #     - name: temp_bytes_by_database
+  #       type: dynamic
+  #       value_type: counter
+  #       member_limit: 256
+  #       omitted_metric: stats_omitted
+  #     - name: checksum_failures
+  #       type: dynamic
+  #       value_type: counter
+  #       status_metric: checksum_status
+  #       member_limit: 256
+  #       omitted_metric: checksum_omitted
+  #     - name: checksum_status
+  #       type: text
+  #       changes_only: true
+  #     - name: database_stats_reset
+  #       type: dynamic
+  #       value_type: gauge
+  #       changes_only: true
+
+  # Optional PostgreSQL 12+ group for the Vacuum Progress panel.
+  # Only include rows readable by the monitoring role. See docs/metrics.md.
+  # - name: pg_stat_progress_vacuum
+  #   type: group
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         SELECT COALESCE(jsonb_agg(jsonb_build_object(
+  #                  'operation', pid::text,
+  #                  'phase', phase,
+  #                  'total', heap_blks_total,
+  #                  'scanned', heap_blks_scanned
+  #                )), '[]'::jsonb) AS vacuum_progress
+  #         FROM pg_catalog.pg_stat_progress_vacuum
+  #         WHERE pid IS NOT NULL AND phase IS NOT NULL
+  #           AND heap_blks_total IS NOT NULL AND heap_blks_scanned IS NOT NULL
+  #   outputs:
+  #     - name: vacuum_progress
+  #       type: records
+  #       record_key: operation
+  #       fields: {operation: text, phase: text, total: number, scanned: number}
+  #       changes_only: true
+
+  # Optional group for Wait Event Types and Wait Events. Requires
+  # PostgreSQL 12+ for MATERIALIZED. Uncomment the entire postgres_activity
+  # item. For the Workload variant, see sandbox/configs/metrics.yaml.
+  # Only the parent sets SQL, role, enabled, interval and query_timeout. Each alias
+  # in the one result row matches one output. For point-in-time comparisons
+  # leave changes_only off on each output so all successful polls are saved.
+  # A bad output fails the whole poll. See docs/metrics.md for limits.
+  # - name: postgres_activity
+  #   type: group
+  #   pg_version:
+  #     - min: 12
+  #       query: |
+  #         WITH waits AS MATERIALIZED (
+  #           SELECT CASE WHEN wait_event IS NULL THEN 'CPU'
+  #                       ELSE wait_event_type END AS kind,
+  #                  wait_event
+  #           FROM pg_catalog.pg_stat_activity
+  #           WHERE state = 'active' AND backend_type = 'client backend'
+  #             AND pid <> pg_backend_pid()
+  #         ), event_counts AS (
+  #           SELECT CASE WHEN wait_event IS NULL THEN 'CPU'
+  #                       ELSE kind || ':' || wait_event END AS event_key,
+  #                  count(*) AS sessions
+  #           FROM waits
+  #           GROUP BY 1
+  #         )
+  #         SELECT jsonb_build_object(
+  #                  'CPU',  count(*) FILTER (WHERE kind = 'CPU'),
+  #                  'IO',   count(*) FILTER (WHERE kind = 'IO'),
+  #                  'Lock', count(*) FILTER (WHERE kind = 'Lock')
+  #                ) AS wait_event_types,
+  #                (SELECT COALESCE(jsonb_object_agg(event_key, sessions), '{}'::jsonb)
+  #                 FROM event_counts) AS wait_events
+  #         FROM waits
+  #   outputs:
+  #     - name: wait_event_types
+  #       type: multi
+  #       columns:
+  #         CPU: gauge
+  #         IO: gauge
+  #         Lock: gauge
+  #     - name: wait_events
+  #       type: dynamic
+  #       value_type: gauge
+
+  # Optional standalone dynamic family for the Wait Activity panels. Keys come
+  # from the SQL results. CPU labels sessions with no reported wait type.
+  # Use exact aliases for the category and numeric value, in either order.
+  # Each result can have 0 to 256 rows with unique nonblank UTF-8 keys of up
+  # to 256 bytes and finite numeric values. A zero value is a reading. Zero
+  # rows record a successful empty snapshot. value_type is gauge or counter.
+  # - name: wait_activity
+  #   type: dynamic
+  #   value_type: gauge
+  #   key_column: wait_type
+  #   value_column: session_count
+  #   pg_version:
+  #     - min: 10
+  #       query: |
+  #         SELECT COALESCE(wait_event_type, 'CPU') AS wait_type,
+  #                count(*) AS session_count
+  #         FROM pg_stat_activity
+  #         WHERE state = 'active' AND backend_type = 'client backend'
+  #           AND pid <> pg_backend_pid()
+  #         GROUP BY 1
