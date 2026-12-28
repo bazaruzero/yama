@@ -36,8 +36,8 @@ cd sandbox
 ../bin/yama --check-template --config configs/config.yaml --metrics configs/metrics.yaml --graphs configs/graphs.yaml
 ```
 
-Expect `status=ok graphs=4 enabled=2 disabled=0 executed=0`. The
-[offline check](agent.md#check-monitoring-files) loads both SQL files.
+Expect `status=ok graphs=14 enabled=2 disabled=0 executed=0`. The
+[offline check](agent.md#check-monitoring-files) loads both jobs and their SQL files.
 It leaves PostgreSQL and [dashboard settings](../sandbox/configs/webui.yaml)
 unchecked. To test the queries, use a [disposable fixture](agent.md#test-the-sql).
 
@@ -49,9 +49,9 @@ rewrite the YAML before login. To use a [protected passfile](agent.md#local-post
 omit `postgres.password` from the private copy and set `PGPASSFILE`.
 Set `api.listen` to `127.0.0.1:19260` for local access and configure your
 PostgreSQL target with a monitoring role that has `CONNECT` on the anchor
-database. For a complete view of other users' waits, the role also needs
-`pg_read_all_stats` privileges. Check that `./data` and `./logs` are writable
-and that ports 19260 and 19269 are free.
+database. For a complete view of other users' states, waits and transaction
+start times, the role also needs `pg_read_all_stats` privileges. Check
+that `./data` and `./logs` are writable and that ports 19260 and 19269 are free.
 
 Run these commands in separate terminals from `sandbox/`.
 
@@ -62,13 +62,19 @@ Run these commands in separate terminals from `sandbox/`.
 
 [Verify the CA and browser trust](development.md#sandbox-https), open the
 [local dashboard](https://127.0.0.1:19269), select **agent-example** in
-**YAMA** and open **Workload**. Both [jobs](../sandbox/configs/metrics.yaml)
-inherit `collector.interval` and `collector.query_timeout` from the agent.
-The example uses `5s` and `3s` respectively. Each job supplies two
-[graphs](../sandbox/configs/graphs.yaml).
+**YAMA** and open **Workload** or **Activity**. The two
+[jobs](../sandbox/configs/metrics.yaml) supply all 14
+[graphs](../sandbox/configs/graphs.yaml). Both inherit the agent's
+`collector.interval` of `5s` and `collector.query_timeout` of `3s`.
+The remaining categories, including **Blocking Sessions & Heavyweight Locks**
+and **Vacuum & Analyze**, are empty.
 
-The [database query](../sandbox/sql/pg_stat_database.sql) collects
-cumulative counters. Allow two successful polls for rates to appear.
+### Workload
+
+The database job reads cumulative counters from `pg_stat_database`. It uses
+[one query for PostgreSQL 12 and 13](../sandbox/sql/pg_stat_database_12_13.sql)
+and [another for PostgreSQL 14+](../sandbox/sql/pg_stat_database.sql).
+Allow two successful polls for rates to appear.
 
 - **Transaction Rate Total** shows commits, rollbacks and their sum in
   transactions per second across all databases accepting connections.
@@ -78,9 +84,9 @@ cumulative counters. Allow two successful polls for rates to appear.
   The query keeps the first 256 databases by OID and reports the remaining
   count in `stats_omitted`.
 
-The [activity query](../sandbox/sql/pg_stat_activity.sql) samples visible
-sessions once per poll. It excludes the sampling PID and rows with an
-idle or NULL state. Sessions idle in a transaction still count.
+The two wait graphs share one [activity sample](../sandbox/sql/pg_stat_activity.sql).
+They exclude the sampling PID and rows with an idle or NULL state.
+Sessions idle in a transaction still count.
 The `CPU` label means PostgreSQL reported no wait event.
 
 - **Wait Event Types** counts sessions in 13 fixed categories and records
@@ -94,11 +100,50 @@ The `CPU` label means PostgreSQL reported no wait event.
   Events counted under `Other` retain their original keys and use automatic colors.
   The query returns every observed key. A sample with no matching sessions
   stores an empty snapshot. If a poll exceeds the agent's
-  [256-key limit](#group-result-contract), both wait graphs miss that sample.
+  [256-key limit](#group-result-contract), the entire activity job misses that sample.
 
-When adapting Workload, update SQL, metrics and graphs together. Preserve
-transaction names and units for continuity. Keep the SQL and outputs for
-any additional database metrics you need. See the [optional jobs](../configs/metrics.yaml.example)
+### Activity
+
+Use the connection counts to see who is connected. These graphs include
+idle clients and the sampling connection.
+
+| Graph | What to look for |
+| --- | --- |
+| **Connections Utilization** | Client connections as a percentage of `max_connections`. The warning and critical thresholds are 90% and 95%. |
+| **Connections by Database** and **Connections by User** | Up to 255 databases or login roles with the most connections. **Total** includes omitted groups. |
+| **Connections by State** | The number of clients in each state and the total across all states. |
+
+**Connection Rate by Database** and **Connection Rate by Status** require
+PostgreSQL 14+. On both graphs, **Total** shows new connections per second
+from the increase in `pg_stat_database.sessions` across databases accepting
+connections. The database graph also shows up to 255 individual databases.
+On the status graph, `abandoned`, `fatal` and `killed` count session endings.
+The `normal` estimate subtracts those endings from starts and can include
+open sessions. If those endings exceed starts, the estimate has a gap.
+On PostgreSQL 12 and 13, both graphs report that data is unavailable.
+
+Compare the four duration graphs to distinguish a long transaction from a
+long stay in one state. Each colored segment shows one group's maximum at
+sample time. The full column adds the visible maxima. Hover over a column
+to read the individual durations.
+
+- **Connections by State (Max Duration)** measures time since `state_change`.
+  It excludes plain `idle` and shows `idle in transaction` and
+  `idle in transaction (aborted)` separately.
+- **Max Transaction Duration by User**, **Max Transaction Duration by Database**
+  and **Max Transaction Duration by State** measure time since `xact_start`
+  across state changes. They exclude the sampling session and rows with
+  no transaction start. If an aborted session has a NULL `xact_start`,
+  use the state duration graph to see how long it has been in that state.
+  The user and database graphs each keep up to 256 groups with the longest
+  open transactions.
+
+**Upgrading the sandbox from 1.0.0** changes the total transaction counter
+from `transactions.total` to `transactions.Total`. The new name starts a
+[separate history](#keep-or-rename-existing-series). Update custom references
+and deploy the SQL, metrics and graphs together.
+
+See the [optional jobs](../configs/metrics.yaml.example)
 and [matching graphs](../configs/graphs.yaml.example) for more examples.
 
 ### Migrate byte histories
@@ -839,18 +884,20 @@ Existing source histories remain readable under ordinary retention.
 
 ### Sandbox activity query
 
-The [Workload example](#postgresql-monitoring-template) runs
+The [monitoring template](#postgresql-monitoring-template) runs
 [pg_stat_activity.sql](../sandbox/sql/pg_stat_activity.sql) every five
 seconds with a three-second timeout. Its [materialized common table expression](https://www.postgresql.org/docs/current/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION)
 reads `pg_catalog.pg_stat_activity` once on PostgreSQL 12+. It reuses the
-same rows for `wait_event_types` and `wait_events`. To adopt the pair,
-copy the group from [metrics.yaml](../sandbox/configs/metrics.yaml),
+same rows for `wait_event_types`, `wait_events`, client connection counts
+and duration graphs. To use these metrics, copy the entire group from
+[metrics.yaml](../sandbox/configs/metrics.yaml),
 put its SQL file under your [`sql_dir`](#queries-in-sql-files) and restart
 the agent.
 
 `CPU` means PostgreSQL reported no wait event. CPU usage cannot be inferred
-from that label alone. The PID filter leaves other agent connections in
-scope. Run the query as the monitoring role to check visibility.
+from that label alone. The wait and transaction duration graphs exclude
+the sampling PID. Other agent connections remain in scope. Run the query
+as the monitoring role to check visibility.
 PostgreSQL [can hide other sessions' fields](https://www.postgresql.org/docs/current/monitoring-stats.html#MONITORING-STATS-VIEWS)
 from roles without `pg_read_all_stats` privileges. A successful poll can
 therefore undercount some states and waits.

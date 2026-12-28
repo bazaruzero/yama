@@ -16,7 +16,7 @@ and open each dashboard. Choose agents that share the same audience.
 Run `./bin/yama-web --version` from any directory using the path to the
 installed binary. The command exits before loading settings or contacting
 agents. For example, a review build prints
-`yama-web 1.0.0-dev (commit: a076fec, dirty, api: v1)`.
+`yama-web 1.0.1-dev (commit: a076fec, dirty, api: v1)`.
 
 `-dev` and `dirty` indicate recorded local changes. The commit identifies
 the base revision and reads `unknown` if revision metadata is unavailable.
@@ -414,7 +414,7 @@ source** to reopen the view for that target.
 
 ## Upgrade and rollback
 
-YAMA 1.0.0 includes both programs. Check `yama-web --version` and
+YAMA 1.0.1 includes both programs. Check `yama-web --version` and
 [`yama --version`](agent.md#check-the-agent-version) separately. The API
 generation `api: v1` alone does not guarantee support for every panel.
 Verify source discovery at `GET /api/v1/source` and the metric history routes

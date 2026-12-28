@@ -302,7 +302,7 @@ Look for `config_file` and `field` on the PostgreSQL error.
 For example, this typo stops the agent before the API opens.
 
 ```text
-time=2026-12-17T09:10:00.123Z level=ERROR event=startup_failed instance=monitor:5432 program=yama version=1.0.0 commit=unknown dirty=false api=v1 sqlstate=42704 config_file=config.yaml field=postgres.session_params.maxx_parallel_workers_per_gather component=postgres cause="unknown PostgreSQL session parameter" retryable=false exit_status=78 connect_timeout_ms=5000
+time=2026-12-17T09:10:00.123Z level=ERROR event=startup_failed instance=monitor:5432 program=yama version=1.0.1 commit=unknown dirty=false api=v1 sqlstate=42704 config_file=config.yaml field=postgres.session_params.maxx_parallel_workers_per_gather component=postgres cause="unknown PostgreSQL session parameter" retryable=false exit_status=78 connect_timeout_ms=5000
 ```
 
 Correct the key to `max_parallel_workers_per_gather` in the named file,

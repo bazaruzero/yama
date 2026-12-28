@@ -253,7 +253,7 @@ remove records panels from shared and per-agent graph files.
 
 In your copies of the metrics and graphs templates, uncomment each metric
 you want to collect and its matching panel below. Restart `yama` and
-`yama-web`. These panels are optional and separate from Workload.
+`yama-web`. These optional panels are separate from the sandbox dashboard.
 
 | Panel | Metric | How to read it |
 | --- | --- | --- |
@@ -415,8 +415,8 @@ Enable the matching agent metric and allow it to collect before expecting data.
 A named chart with at least two configured series uses the text after the
 last dot in legends and readings when every name has a nonempty suffix and
 the same nonempty parent. Parents match case-sensitively.
-For example, `[transactions.total, transactions.commits]` displays
-`total` and `commits`, and `[wait_event_types.CPU, wait_event_types.IO]`
+For example, `[transactions.Total, transactions.commits]` displays
+`Total` and `commits`, and `[wait_event_types.CPU, wait_event_types.IO]`
 displays `CPU` and `IO`. The full
 configured list determines eligibility, including hidden, empty, and
 unavailable series. Other named graphs display the configured names. Dynamic
@@ -790,7 +790,7 @@ graphs:
 For increases A and B over the same two consecutive observations,
 `mode: sum` gives **100 × A / (A + B)**. Two rollbacks and 98 commits
 give 2%. If your query already returns all transactions, use
-`ratio: {denominator: transactions.total, mode: total, numerator_unit: tx, denominator_unit: tx}`
+`ratio: {denominator: transactions.Total, mode: total, numerator_unit: tx, denominator_unit: tx}`
 with your rollback metric. This gives **100 × A / B**. Leave `rate`,
 `delta`, `change` and `convert` off for percentages.
 

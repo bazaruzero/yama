@@ -734,7 +734,7 @@ the endpoint again. Release anywhere to apply the selected interval across
 this agent's dashboard, or press **Escape** before release to cancel.
 The band must span at least eight screen pixels inside the plot.
 
-In the [Workload dashboard](../sandbox/configs/graphs.yaml), select 14:05
+In the [sandbox dashboard](../sandbox/configs/graphs.yaml), select 14:05
 to 14:12 on **Transaction Rate Total**. Compare **Transaction Rate by Database**,
 **Wait Event Types** and **Wait Events** over those same seven minutes.
 

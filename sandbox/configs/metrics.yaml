@@ -3,12 +3,15 @@ metrics:
     type: group
     pg_version:
       - min: 12
+        max: 13
+        query: {file: pg_stat_database_12_13.sql}
+      - min: 14
         query: {file: pg_stat_database.sql}
     outputs:
       - name: transactions
         type: multi
         columns:
-          total: counter
+          Total: counter
           commits: counter
           rollbacks: counter
       - name: stats_omitted
@@ -19,6 +22,33 @@ metrics:
         member_limit: 256
         omitted_metric: stats_omitted
         value_type: counter
+      - name: sessions_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: sessions_omitted
+        status_metric: sessions_status
+        value_type: counter
+      - name: sessions_omitted
+        type: gauge
+        changes_only: true
+      - name: sessions_status
+        type: text
+        changes_only: true
+      - name: session_database_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+      - name: sessions_by_status
+        type: dynamic
+        value_type: counter
+        status_metric: session_status_availability
+      - name: session_status_availability
+        type: text
+        changes_only: true
+      - name: session_status_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
       - name: database_stats_reset
         type: dynamic
         value_type: gauge
@@ -47,5 +77,56 @@ metrics:
           InjectionPoint: gauge
           Other: gauge
       - name: wait_events
+        type: dynamic
+        value_type: gauge
+      - name: connection_utilization
+        type: gauge
+      - name: connections_by_state
+        type: multi
+        columns:
+          Total: gauge
+          active: gauge
+          idle: gauge
+          "idle in transaction": gauge
+          "idle in transaction (aborted)": gauge
+          starting: gauge
+          disabled: gauge
+          Other: gauge
+      - name: connection_state_max_duration
+        type: dynamic
+        value_type: gauge
+      - name: connections_by_database_omitted
+        type: gauge
+        changes_only: true
+      - name: connections_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: connections_by_database_omitted
+        value_type: gauge
+      - name: connections_by_user_omitted
+        type: gauge
+        changes_only: true
+      - name: connections_by_user
+        type: dynamic
+        member_limit: 256
+        omitted_metric: connections_by_user_omitted
+        value_type: gauge
+      - name: max_transaction_duration_by_user_omitted
+        type: gauge
+        changes_only: true
+      - name: max_transaction_duration_by_user
+        type: dynamic
+        member_limit: 256
+        omitted_metric: max_transaction_duration_by_user_omitted
+        value_type: gauge
+      - name: max_transaction_duration_by_database_omitted
+        type: gauge
+        changes_only: true
+      - name: max_transaction_duration_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: max_transaction_duration_by_database_omitted
+        value_type: gauge
+      - name: max_transaction_duration_by_state
         type: dynamic
         value_type: gauge

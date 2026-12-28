@@ -45,7 +45,7 @@ os_metrics:
   # io_devices: [nvme0n1, vg_pg-data]
 ```
 
-The [Workload agent](../sandbox/configs/config.yaml) leaves OS collection
+The [sandbox agent](../sandbox/configs/config.yaml) leaves OS collection
 off. Its [graphs](../sandbox/configs/graphs.yaml) show only PostgreSQL.
 Use the [optional OS panels](../configs/graphs.yaml.example) for host data.
 

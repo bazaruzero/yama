@@ -2,7 +2,7 @@
 
 The agent can compress blocks in newly built Badger sorted
 tables (SSTs). Omitting the setting selects Snappy. The [agent template](../configs/config.yaml.example)
-and [Workload agent](../sandbox/configs/config.yaml) explicitly select `zstd-1`.
+and [sandbox agent](../sandbox/configs/config.yaml) explicitly select `zstd-1`.
 To change methods, edit the agent configuration and restart.
 
 ```yaml

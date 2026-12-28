@@ -89,10 +89,21 @@ func TestCheckCommand(t *testing.T) {
 		run(t, true, "mode=template status=ok", "--check-template", "--config", "configs/config.yaml.example",
 			"--metrics", "configs/metrics.yaml.example", "--graphs", "configs/graphs.yaml.example")
 	})
-	t.Run("tracked group and SQL directory", func(t *testing.T) {
-		t.Chdir("../../sandbox")
-		run(t, true, "mode=template status=ok", "--check-template", "--config", "configs/config.yaml",
-			"--metrics", "configs/metrics.yaml", "--graphs", "configs/graphs.yaml")
+	t.Run("group and SQL directory", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		if err := os.Mkdir("sql", 0700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, "config.yaml", "postgres: {host: localhost, user: monitor}\nsql_dir: ./sql\n")
+		writeFile(t, "sql/activity.sql", "SELECT 1 AS sessions")
+		writeFile(t, "metrics.yaml", `metrics:
+  - name: activity
+    type: group
+    query: {file: activity.sql}
+    outputs: [{name: sessions, type: gauge}]
+`)
+		writeFile(t, "graphs.yaml", "graphs: [{name: Sessions, metric: sessions}]")
+		run(t, true, "graphs=1 enabled=1 disabled=0 executed=0", "--check-template")
 	})
 	t.Run("safe YAML location", func(t *testing.T) {
 		t.Chdir(t.TempDir())

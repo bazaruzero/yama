@@ -42,18 +42,19 @@ directory and a disposable role or protocol fixture. A nonempty inline
 password triggers [automatic import](agent.md#local-postgresql-passwords)
 before the first login. Even a failed login can leave a modified file.
 
-These checks load the two [Workload](metrics.md#postgresql-monitoring-template)
-SQL jobs and four graphs without starting
-services or executing SQL. The launcher tests use temporary copies.
+`make test` and `go test ./...` run independently of `sandbox/`. They use
+temporary files to check the optional examples in [configs/](../configs),
+including [checkpoint duration](graphs.md#duration-units) and
+[automatic comparisons and stacks](graphs.md#automatic-units-for-comparisons-and-stacks).
+
+To check the sandbox separately, run the launcher tests on temporary copies
+and validate the current monitoring files offline. Neither command starts
+services or executes SQL.
 
 ```sh
-go test ./sandbox ./tests -run 'Certificates|Server|Reject|Grouped|Template'
+go test -tags sandbox ./sandbox
 (cd sandbox && ../bin/yama --check-template --config configs/config.yaml --metrics configs/metrics.yaml --graphs configs/graphs.yaml)
 ```
-
-The tests also enable the optional examples in [configs/](../configs)
-using temporary files, including [checkpoint duration](graphs.md#duration-units)
-and [automatic comparisons and stacks](graphs.md#automatic-units-for-comparisons-and-stacks).
 
 When adding diagnostics to either binary, follow the
 [contributor checklist](../AGENTS.md#review-logging-for-both-binaries)
@@ -115,7 +116,7 @@ when [importing the password](agent.md#local-postgresql-passwords) before
 login. To use `PGPASSFILE`, omit `postgres.password` from the private copy
 and point `PGPASSFILE` to a passfile readable only by the agent account
 (mode `0600` on Linux).
-Use the [Workload instructions](metrics.md#postgresql-monitoring-template)
+Use the [sandbox instructions](metrics.md#postgresql-monitoring-template)
 to start each process separately.
 
 Normal launch prepares TLS and builds before stopping processes. It starts
@@ -166,10 +167,10 @@ as well. With no active proposal it checks the numeric file alone.
 Wait for explicit maintainer approval of the current work before finalizing.
 Get explicit authorization for the first stable version, tags and publication.
 For a separately authorized release, use a tag of the form
-`vMAJOR.MINOR.PATCH`, such as `v1.0.0`. Build from a clean checkout of the
+`vMAJOR.MINOR.PATCH`, such as `v1.0.1`. Build from a clean checkout of the
 approved commit for an unmarked version and the seven-character revision.
 On a review build, when Go records local changes, both programs report
-`1.0.0-dev` for a `1.0.0` base and mark the commit `dirty`. Both report API
+`1.0.1-dev` for a `1.0.1` base and mark the commit `dirty`. Both report API
 generation `v1` independently of the product version.
 
 ## Export release sources
@@ -177,7 +178,7 @@ generation `v1` independently of the product version.
 Export the approved release commit from a clean checkout with that commit at `HEAD`.
 
 ```sh
-git archive --format=tar.gz --prefix=yama-1.0.0/ --output=../yama-1.0.0.tar.gz HEAD
+git archive --format=tar.gz --prefix=yama-1.0.1/ --output=../yama-1.0.1.tar.gz HEAD
 ```
 
 `git archive HEAD` reads committed files only. Uncommitted edits to the
@@ -453,6 +454,6 @@ logo/                  YAMA logo, SVG tab icon and transparent logo PNGs
 configs/               Example configuration files
 docs/                  Operating and contributor guides
 openspec/              Specifications, changes and workflow schemas
-sandbox/               Local Workload agent and HTTPS dashboard
+sandbox/               Local agent and HTTPS dashboard for Workload and Activity
 tests/                 Repository checks for configuration examples and version policy
 ```

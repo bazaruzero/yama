@@ -15,7 +15,7 @@ Run one `yama` process per PostgreSQL target. It executes
 Run `./bin/yama --version` on the host with the binary. The flag prints
 one line and exits before loading settings, opening storage or using the
 network. For example, a clean build prints
-`yama 1.0.0 (commit: 4f8a2bc, api: v1)`.
+`yama 1.0.1 (commit: 4f8a2bc, api: v1)`.
 
 The product number identifies the executable. `api: v1` identifies the
 HTTP contract separately. The commit field shows the first seven characters
@@ -350,7 +350,7 @@ more groups. SQL collection and self-monitoring run independently.
 
 Edit `session_params` inside the existing `postgres` section
 and restart `yama`. The [template](../configs/config.yaml.example) and
-[Workload sandbox](../sandbox/configs/config.yaml)
+[sandbox agent](../sandbox/configs/config.yaml)
 enable the same three settings. The template leaves five more commented out.
 
 ```yaml

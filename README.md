@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-**YAMA 1.0.0** collects PostgreSQL metrics on a schedule. The `yama` agent runs
+**YAMA 1.0.1** collects PostgreSQL metrics on a schedule. The `yama` agent runs
 your SQL queries, stores the results locally and serves them through a
 read-only HTTP API. The optional `yama-web` dashboard shows charts and
 metric tables from one or more agents.
@@ -89,14 +89,15 @@ Select the `select_1` key below the plot to see [statistics](docs/charts.md#seri
 For startup errors, check terminal 2 and the [dashboard log](docs/logging.md#find-the-dashboard-log).
 Stop each process with **Ctrl+C** in its terminal.
 
-## Workload dashboard
+## Sandbox dashboard
 
-On PostgreSQL 12+, try the [Workload example](docs/metrics.md#postgresql-monitoring-template)
+On PostgreSQL 12+, try the [monitoring template](docs/metrics.md#postgresql-monitoring-template)
 in the [HTTPS sandbox](docs/development.md#sandbox-https). Two SQL jobs feed
-four graphs. Compare total transaction rates with rates by database, then
-inspect wait types and individual events from the same activity sample.
-The sandbox [reserves ten more sections](docs/graphs.md#panel-placement)
-after **Workload** for graphs you add later.
+14 graphs. Open **Workload** to compare transaction rates and inspect wait
+events. Open **Activity** to check connection usage, find long-running
+transactions and see how long sessions stay in each state. The two
+connection rate graphs require PostgreSQL 14+.
+
 The sandbox uses its own [settings](sandbox/configs) and [SQL](sandbox/sql).
 The settings include a public example password. Start the agent with a
 [private copy](docs/metrics.md#postgresql-monitoring-template) because Linux

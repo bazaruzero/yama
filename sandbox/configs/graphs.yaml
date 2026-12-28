@@ -1,11 +1,12 @@
 categories:
   - Workload
   - Activity
+  - Blocking Sessions & Heavyweight Locks
   - I/O
   - WAL
   - Physical Replication
   - Logical Replication
-  - Vacuum and Analyze
+  - Vacuum & Analyze
   - Progress
   - Size
   - Objects
@@ -15,7 +16,7 @@ graphs:
   - name: "Transaction Rate Total"
     category: "Workload"
     metric:
-      - name: transactions.total
+      - name: transactions.Total
         color_hex: "#264CC7"
       - name: transactions.commits
         color_hex: "#15805D"
@@ -99,3 +100,164 @@ graphs:
       Each layer counts sessions reporting one event in the same sample as
       Wait Event Types. Events grouped under Other retain their original
       type and event names here. CPU means no wait was reported.
+
+  - name: "Connections Utilization"
+    category: "Activity"
+    metric: connection_utilization
+    unit: "%"
+    color_hex: "#264CC7"
+    thresholds:
+      - value: 90
+        label: "Warning"
+        color_hex: "#B45309"
+        line_style: dashed
+      - value: 95
+        label: "Critical"
+        color_hex: "#C63D49"
+        line_style: solid
+    description: >-
+      Shows the percentage of max_connections used by client connections
+      across all databases, including idle sessions and the sampling connection.
+      Reserved slots count toward the limit, so PostgreSQL may refuse ordinary
+      connections before utilization reaches 100%.
+
+  - name: "Connections by Database"
+    category: "Activity"
+    family: connections_by_database
+    omitted_metric: connections_by_database_omitted
+    chart: line
+    identity_keys: true
+    unit: sessions
+    description: >-
+      Total counts all client connections, including idle sessions, the sampling
+      connection and connections to databases omitted from the chart. Each sample
+      shows up to 255 individual entries with the most connections. Databases
+      accepting connections show zero when empty. Unassigned covers clients
+      without a known database.
+
+  - name: "Connections by State"
+    category: "Activity"
+    unit: sessions
+    metric:
+      - name: connections_by_state.Total
+        color_hex: "#253752"
+      - name: connections_by_state.active
+        color_hex: "#3EA31C"
+      - name: connections_by_state.idle
+        color_hex: "#264CC7"
+      - name: "connections_by_state.idle in transaction"
+        color_hex: "#F5A627"
+      - name: "connections_by_state.idle in transaction (aborted)"
+        color_hex: "#C63D49"
+      - name: connections_by_state.starting
+        color_hex: "#8055C8"
+      - name: connections_by_state.disabled
+        color_hex: "#64748B"
+      - name: connections_by_state.Other
+        color_hex: "#0AACA4"
+    description: >-
+      Total counts all client connections across all databases, including
+      states hidden in the legend. The sampling connection normally appears
+      as active. Other includes fastpath function calls, unknown states and
+      sessions with no reported state.
+
+  - name: "Connections by State (Max Duration)"
+    category: "Activity"
+    family: connection_state_max_duration
+    chart: stacked_bar
+    convert: {from: seconds, to: auto_duration}
+    description: >-
+      Each segment shows the longest time a client connection has spent in
+      that state across all databases, measured from state_change. The column
+      height is the sum of the visible state maxima. The chart excludes plain
+      idle and sessions with an unknown state_change. It shows idle in
+      transaction and idle in transaction (aborted) separately.
+
+  - name: "Connections by User"
+    category: "Activity"
+    family: connections_by_user
+    omitted_metric: connections_by_user_omitted
+    chart: line
+    identity_keys: true
+    unit: sessions
+    description: >-
+      Counts client connections by login role across all databases, including
+      idle sessions and the sampling connection. Login roles with no sessions
+      show zero. Unassigned covers clients without a known role. Each sample
+      shows up to 255 entries with the most connections. Total includes all
+      client connections, even those omitted from the chart.
+
+  - name: "Connection Rate by Database"
+    category: "Activity"
+    family: sessions_by_database
+    omitted_metric: sessions_omitted
+    status_metric: sessions_status
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: session_database_reset
+    unit: sessions/s
+    precision: 2
+    description: >-
+      Total shows new connections per second across all databases accepting
+      connections, including those outside the 255 individual database lines.
+      Rates use the increase in pg_stat_database.sessions between samples.
+      A statistics reset breaks the interval for that database and Total.
+      Requires PostgreSQL 14 or later.
+
+  - name: "Connection Rate by Status"
+    category: "Activity"
+    family: sessions_by_status
+    status_metric: session_status_availability
+    chart: line
+    rate: true
+    reset_family: session_status_reset
+    unit: sessions/s
+    precision: 2
+    description: >-
+      Total shows new connections per second across all databases accepting
+      connections. Abandoned, fatal and killed count sessions ended by a lost
+      client connection, a fatal error or operator intervention, respectively.
+      Normal estimates starts minus these endings and includes open sessions.
+      If abnormal endings outnumber starts, normal shows a gap while Total
+      still counts new connections. A statistics reset starts a new baseline
+      for all lines. Requires PostgreSQL 14 or later.
+
+  - name: "Max Transaction Duration by User"
+    category: "Activity"
+    family: max_transaction_duration_by_user
+    omitted_metric: max_transaction_duration_by_user_omitted
+    chart: stacked_bar
+    identity_keys: true
+    convert: {from: seconds, to: auto_duration}
+    description: >-
+      Each segment shows the longest open client transaction for one login
+      role across all databases. Column height sums the visible role maxima.
+      Duration runs from xact_start to the sample time. Each sample shows up
+      to 256 roles with the longest transactions. The sampling session and
+      sessions without a known xact_start are excluded.
+
+  - name: "Max Transaction Duration by Database"
+    category: "Activity"
+    family: max_transaction_duration_by_database
+    omitted_metric: max_transaction_duration_by_database_omitted
+    chart: stacked_bar
+    identity_keys: true
+    convert: {from: seconds, to: auto_duration}
+    description: >-
+      Each segment shows the longest open client transaction in one database.
+      Column height sums the visible database maxima. Duration runs from
+      xact_start to the sample time. Each sample shows up to 256 databases
+      with the longest transactions. The sampling session and sessions
+      without a known xact_start are excluded.
+
+  - name: "Max Transaction Duration by State"
+    category: "Activity"
+    family: max_transaction_duration_by_state
+    chart: stacked_bar
+    convert: {from: seconds, to: auto_duration}
+    description: >-
+      Each segment shows the longest open client transaction for one current
+      session state. Column height sums the visible state maxima. Duration
+      includes time spent in earlier states since xact_start. The sampling
+      session and sessions without a known xact_start are excluded.

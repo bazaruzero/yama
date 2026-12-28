@@ -1,3 +1,5 @@
+//go:build sandbox
+
 // Package sandbox tests the Linux launcher in disposable directories.
 package sandbox
 

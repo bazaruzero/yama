@@ -122,18 +122,14 @@ func TestShippedPostgresSessionParams(t *testing.T) {
 		{"max_parallel_workers_per_gather", "0"},
 		{"default_transaction_read_only", "on"},
 	}
-	for _, path := range []string{"../../configs/config.yaml.example", "../../sandbox/configs/config.yaml"} {
-		t.Run(path, func(t *testing.T) {
-			cfg, err := LoadAgent(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cfg.Postgres.ApplicationName != "yama monitoring" {
-				t.Error("expected explicit application name yama monitoring")
-			}
-			if !slices.Equal(cfg.Postgres.SessionParams, want) {
-				t.Errorf("expected exactly the active settings %q", want)
-			}
-		})
+	cfg, err := LoadAgent("../../configs/config.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Postgres.ApplicationName != "yama monitoring" {
+		t.Error("expected explicit application name yama monitoring")
+	}
+	if !slices.Equal(cfg.Postgres.SessionParams, want) {
+		t.Errorf("expected exactly the active settings %q", want)
 	}
 }

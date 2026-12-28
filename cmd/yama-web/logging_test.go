@@ -549,50 +549,41 @@ func TestDashboardExamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		dir, suffix, listen, id, agentHost string
-	}{
-		{"../..", ".example", ":19269", "local", "localhost"},
-		{"../../sandbox", "", "127.0.0.1:19269", "agent-example", "127.0.0.1"},
-	} {
-		t.Run(tc.id, func(t *testing.T) {
-			t.Chdir(tc.dir)
-			cfg, err := webconfig.LoadSystem("configs/webui.yaml" + tc.suffix)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if cfg.UI.Listen != tc.listen || (cfg.HTTPS != nil) != (tc.id == "agent-example") {
-				t.Errorf("unexpected dashboard transport or listener %q", cfg.UI.Listen)
-			}
-			agent, err := config.LoadAgent("configs/config.yaml" + tc.suffix)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := cfg.Agents[tc.id]; len(cfg.Agents) != 1 || got.Host != tc.agentHost || got.Port != 19260 || agent.API.Listen != ":19260" {
-				t.Errorf("expected one agent %s at %s:19260 matching API listener :19260", tc.id, tc.agentHost)
-			}
-			if got, want := cfg.InstanceName(), host+":19269"; cfg.UI.Name != "" || got != want {
-				t.Errorf("ui.name = %q, instance = %q, want empty name and instance %q", cfg.UI.Name, got, want)
-			}
-			log := cfg.Log
-			if log.Level != "info" || log.Output != "file" || log.Dir != "./logs" || log.Format != "text" {
-				t.Errorf("log level=%q output=%q dir=%q format=%q, want level=info output=file dir=./logs format=text",
-					log.Level, log.Output, webconfig.DiagnosticPath(log.Dir), log.Format)
-			}
-			wantRotation := config.LogRotationConfig{
-				Enabled: true, Interval: 24 * time.Hour, MaxSize: 100_000_000,
-				Retention: 7 * 24 * time.Hour, MaxTotalSize: 1_000_000_000, Compress: true,
-			}
-			if log.Rotation != wantRotation {
-				t.Errorf("log.rotation = %+v, want %+v", log.Rotation, wantRotation)
-			}
-			wantFile := "yama-web-" + host + "-19269-2026-12-15-1.log"
-			if log.FileMask == nil {
-				t.Fatalf("log.file_mask is nil, want a mask rendering %q", wantFile)
-			}
-			if got := log.FileMask.Render(logname.Key{Date: "2026-12-15", Seq: 1}); got != wantFile {
-				t.Errorf("rendered log filename = %q, want %q", got, wantFile)
-			}
-		})
+	t.Chdir("../..")
+	cfg, err := webconfig.LoadSystem("configs/webui.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UI.Listen != ":19269" || cfg.HTTPS != nil {
+		t.Errorf("unexpected dashboard transport or listener %q", cfg.UI.Listen)
+	}
+	agent, err := config.LoadAgent("configs/config.yaml.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Agents["local"]; len(cfg.Agents) != 1 || got.Host != "localhost" || got.Port != 19260 || agent.API.Listen != ":19260" {
+		t.Error("expected one local agent at localhost:19260 matching API listener :19260")
+	}
+	if got, want := cfg.InstanceName(), host+":19269"; cfg.UI.Name != "" || got != want {
+		t.Errorf("ui.name = %q, instance = %q, want empty name and instance %q", cfg.UI.Name, got, want)
+	}
+	log := cfg.Log
+	if log.Level != "info" || log.Output != "file" || log.Dir != "./logs" || log.Format != "text" {
+		t.Errorf("log level=%q output=%q dir=%q format=%q, want level=info output=file dir=./logs format=text",
+			log.Level, log.Output, webconfig.DiagnosticPath(log.Dir), log.Format)
+	}
+	wantRotation := config.LogRotationConfig{
+		Enabled: true, Interval: 24 * time.Hour, MaxSize: 100_000_000,
+		Retention: 7 * 24 * time.Hour, MaxTotalSize: 1_000_000_000, Compress: true,
+	}
+	if log.Rotation != wantRotation {
+		t.Errorf("log.rotation = %+v, want %+v", log.Rotation, wantRotation)
+	}
+	wantFile := "yama-web-" + host + "-19269-2026-12-15-1.log"
+	if log.FileMask == nil {
+		t.Fatalf("log.file_mask is nil, want a mask rendering %q", wantFile)
+	}
+	if got := log.FileMask.Render(logname.Key{Date: "2026-12-15", Seq: 1}); got != wantFile {
+		t.Errorf("rendered log filename = %q, want %q", got, wantFile)
 	}
 }

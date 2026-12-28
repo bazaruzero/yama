@@ -1,4 +1,4 @@
-# YAMA 1.0.0 documentation
+# YAMA 1.0.1 documentation
 
 Follow the [Quick Start](../README.md#quick-start) to collect your first
 PostgreSQL sample and check it with curl.
@@ -76,9 +76,10 @@ PostgreSQL sample and check it with curl.
 
 ## Configuration examples
 
-On PostgreSQL 12+, [run the Workload dashboard](metrics.md#postgresql-monitoring-template)
-in the [HTTPS sandbox](development.md#sandbox-https). Two SQL files supply
-four graphs covering transaction rates and wait events.
+On PostgreSQL 12+, [run the monitoring template](metrics.md#postgresql-monitoring-template)
+in the [HTTPS sandbox](development.md#sandbox-https). Two SQL jobs feed four
+**Workload** graphs and ten **Activity** graphs. The two connection rate
+graphs require PostgreSQL 14+.
 
 For the Quick Start, copy each example below to the repository root without the `.example` suffix.
 Restart the listed process after editing its files.
