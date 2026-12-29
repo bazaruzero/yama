@@ -1,6 +1,6 @@
 categories:
   - Activity
-  #- Blocking Sessions & Heavyweight Locks
+  - Blocking Sessions & Heavyweight Locks
   #- I/O
   #- WAL
   #- Physical Replication
@@ -263,6 +263,57 @@ graphs:
       session state. Column height sums the visible state maxima. Duration
       includes time spent in earlier states since xact_start. The sampling
       session and sessions without a known xact_start are excluded.
+
+  - name: "Blocking Sessions"
+    category: "Blocking Sessions & Heavyweight Locks"
+    metric: blocking_sessions
+    unit: sessions
+    color_hex: "#D97706"
+    precision: 0
+    description: >-
+      Counts distinct backend PIDs holding a heavyweight lock that conflicts
+      with another process's request across the instance. A holder counts
+      once regardless of queue length. Processes ahead in the queue count
+      only if they also hold a conflicting lock. Prepared transactions have
+      no backend PID and are excluded.
+
+  - name: "Blocked Sessions"
+    category: "Blocking Sessions & Heavyweight Locks"
+    metric: blocked_sessions
+    unit: sessions
+    color_hex: "#C63D49"
+    precision: 0
+    description: >-
+      Counts backend PIDs waiting for a heavyweight lock across the instance.
+      This includes waits behind other requests and prepared transactions.
+      The 15-second sampling interval can miss short waits.
+
+  - name: "Heavyweight Locks by Mode"
+    category: "Blocking Sessions & Heavyweight Locks"
+    family: heavyweight_locks
+    chart: line
+    unit: locks
+    precision: 0
+    description: >-
+      Each line counts pg_locks entries across the instance by
+      mode:granted:fastpath. The first flag indicates a granted lock and
+      the second indicates fast-path acquisition. Total sums all groups,
+      including pending requests and SIReadLock entries. Virtual transaction
+      ID locks, the sampling backend and entries without a PID are excluded.
+
+  - name: "Total Lock Wait Duration by Database"
+    category: "Blocking Sessions & Heavyweight Locks"
+    family: total_lock_wait_duration_by_database
+    omitted_metric: lock_wait_omitted
+    chart: line
+    identity_keys: true
+    convert: {from: seconds, to: auto_duration}
+    description: >-
+      Each database line sums time since state_change for sessions currently
+      reporting wait_event_type = 'Lock' in pg_stat_activity. This estimate
+      can include time spent executing before the wait began. Sessions with
+      no visible state_change are skipped. Total includes all databases,
+      even those outside the 255 shown.
 
   - name: "Autovacuum Workers"
     category: "Vacuum & Analyze"

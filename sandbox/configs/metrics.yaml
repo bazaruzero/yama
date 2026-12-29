@@ -91,6 +91,14 @@ metrics:
       - name: wait_events
         type: dynamic
         value_type: gauge
+      - name: total_lock_wait_duration_by_database
+        type: dynamic
+        value_type: gauge
+        member_limit: 256
+        omitted_metric: lock_wait_omitted
+      - name: lock_wait_omitted
+        type: gauge
+        changes_only: true
       - name: connection_utilization
         type: gauge
       - name: connections_by_state
@@ -168,6 +176,21 @@ metrics:
           BufferPin: gauge
           VacuumDelay: gauge
           Other: gauge
+
+  - name: pg_locks
+    type: group
+    interval: 15s
+    pg_version:
+      - min: 12
+        query: {file: pg_locks.sql}
+    outputs:
+      - name: blocking_sessions
+        type: gauge
+      - name: blocked_sessions
+        type: gauge
+      - name: heavyweight_locks
+        type: dynamic
+        value_type: gauge
 
   - name: xmin_horizon
     type: group

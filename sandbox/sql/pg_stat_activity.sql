@@ -11,6 +11,26 @@ WITH activity AS MATERIALIZED (
            END AS autovacuum_operation
     FROM pg_catalog.pg_stat_activity
 ),
+lock_waits AS (
+    -- Use one clock reading for all current waiters. The state may predate the lock wait.
+    SELECT datid, greatest(0, extract(epoch FROM sample.at_time - state_change)) AS seconds
+    FROM activity
+    CROSS JOIN (SELECT pg_catalog.clock_timestamp() AS at_time) AS sample
+    WHERE wait_event_type = 'Lock' AND state_change IS NOT NULL
+      AND pid <> pg_catalog.pg_backend_pid()
+),
+lock_wait_databases AS MATERIALIZED (
+    -- Keep idle databases at zero and rank by the sum of current state durations.
+    SELECT CASE WHEN d.oid IS NULL THEN 'v1:0::Unassigned'
+                ELSE 'v1:' || d.oid::text || '::' || pg_catalog.quote_ident(d.datname)
+           END AS member_key,
+           coalesce(sum(w.seconds), 0) AS seconds,
+           row_number() OVER (ORDER BY sum(w.seconds) DESC NULLS LAST, d.oid) AS member_rank
+    FROM pg_catalog.pg_database AS d
+    FULL JOIN lock_waits AS w ON w.datid = d.oid
+    WHERE d.datallowconn OR w.seconds IS NOT NULL
+    GROUP BY d.oid, d.datname
+),
 autovacuum_workers AS MATERIALIZED (
     SELECT datid, autovacuum_operation AS operation,
            CASE WHEN wait_event IS NULL THEN 'CPU'
@@ -146,6 +166,11 @@ SELECT (SELECT jsonb_object_agg(t.kind, coalesce(c.sessions, 0))
                 ELSE kind || ':' || wait_event END,
            sessions
        ), '{}'::jsonb) AS wait_events,
+       (SELECT jsonb_build_object('v1:total::Total', coalesce(sum(seconds), 0))
+               || coalesce(jsonb_object_agg(member_key, seconds)
+                           FILTER (WHERE member_rank <= 255), '{}'::jsonb)
+        FROM lock_wait_databases) AS total_lock_wait_duration_by_database,
+       (SELECT count(*) FROM lock_wait_databases WHERE member_rank > 255) AS lock_wait_omitted,
        (SELECT round(100.0 * coalesce(sum(sessions), 0) /
                      pg_catalog.current_setting('max_connections')::integer, 4)
         FROM state_counts) AS connection_utilization,
