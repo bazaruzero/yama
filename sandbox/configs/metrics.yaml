@@ -192,6 +192,90 @@ metrics:
         type: dynamic
         value_type: gauge
 
+  - name: pg_stat_wal
+    type: group
+    role: master
+    pg_version:
+      - min: 12
+        max: 13
+        query: {file: pg_stat_wal_12_13.sql}
+      - min: 14
+        query: {file: pg_stat_wal.sql}
+    outputs:
+      - name: wal_generation_bytes
+        type: dynamic
+        value_type: counter
+        status_metric: wal_generation_status
+      - name: wal_generation_status
+        type: text
+        changes_only: true
+      - name: wal_records_and_fpi
+        type: dynamic
+        value_type: counter
+        status_metric: wal_records_status
+      - name: wal_records_status
+        type: text
+        changes_only: true
+      - name: wal_buffers_full
+        type: dynamic
+        value_type: counter
+        status_metric: wal_buffers_full_status
+      - name: wal_buffers_full_status
+        type: text
+        changes_only: true
+      - name: wal_stats_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+
+  - name: pg_stat_archiver
+    type: group
+    pg_version:
+      - min: 12
+        query: {file: pg_stat_archiver.sql}
+    outputs:
+      - name: wal_archiving
+        type: dynamic
+        value_type: counter
+        status_metric: wal_archiving_status
+      - name: wal_archiving_status
+        type: text
+        changes_only: true
+      - name: wal_archiving_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+
+  - name: pg_ls_waldir
+    type: group
+    interval: 60s
+    pg_version:
+      - min: 12
+        query: {file: pg_ls_waldir.sql}
+    outputs:
+      - name: wal_directory_size
+        type: dynamic
+        value_type: gauge
+        status_metric: wal_directory_status
+      - name: wal_directory_status
+        type: text
+        changes_only: true
+
+  - name: pg_ls_archive_statusdir
+    type: group
+    interval: 60s
+    pg_version:
+      - min: 12
+        query: {file: pg_ls_archive_statusdir.sql}
+    outputs:
+      - name: wal_archive_queue
+        type: dynamic
+        value_type: gauge
+        status_metric: wal_archive_queue_status
+      - name: wal_archive_queue_status
+        type: text
+        changes_only: true
+
   - name: xmin_horizon
     type: group
     pg_version:

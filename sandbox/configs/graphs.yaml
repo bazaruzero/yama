@@ -1,15 +1,15 @@
 categories:
   - Activity
   - Blocking Sessions & Heavyweight Locks
-  #- I/O
-  #- WAL
-  #- Physical Replication
-  #- Logical Replication
+  - (TODO) I/O
+  - WAL
+  - (TODO) Physical Replication
+  - (TODO) Logical Replication
   - Vacuum & Analyze
-  #- Progress
-  #- Size
-  #- Objects
-  #- Queries
+  - (TODO) Progress
+  - (TODO) Size
+  - (TODO) Objects
+  - (TODO) Queries
 
 graphs:
   - name: "Transaction Rate Total"
@@ -314,6 +314,91 @@ graphs:
       can include time spent executing before the wait began. Sessions with
       no visible state_change are skipped. Total includes all databases,
       even those outside the 255 shown.
+
+  - name: "WAL Generation Rate"
+    category: "WAL"
+    family: wal_generation_bytes
+    status_metric: wal_generation_status
+    chart: line
+    rate: true
+    reset_family: wal_stats_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Shows WAL bytes generated per second on the primary. PostgreSQL 14 and
+      later use pg_stat_wal.wal_bytes. PostgreSQL 12 and 13 estimate the rate
+      from the WAL insert position, including unused space skipped when
+      switching segments.
+
+  - name: "WAL Directory Size"
+    category: "WAL"
+    family: wal_directory_size
+    status_metric: wal_directory_status
+    chart: line
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      WAL Size sums regular file sizes directly in pg_wal every 60 seconds.
+      Min WAL Size and Max WAL Size show the min_wal_size and max_wal_size
+      settings. WAL can exceed max_wal_size during heavy activity or when
+      archiving or replication retains old segments.
+
+  - name: "WAL Records & Full Page Images"
+    category: "WAL"
+    family: wal_records_and_fpi
+    status_metric: wal_records_status
+    chart: line
+    rate: true
+    reset_family: wal_stats_reset
+    unit: events/s
+    precision: 2
+    description: >-
+      Shows WAL records and full page images generated per second on the
+      primary. A record may contain multiple images. With full_page_writes
+      enabled, the first change to a page after a checkpoint can increase
+      the image count. Requires PostgreSQL 14 or later.
+
+  - name: "WAL Buffers Full"
+    category: "WAL"
+    family: wal_buffers_full
+    status_metric: wal_buffers_full_status
+    chart: stacked_bar
+    rate: true
+    reset_family: wal_stats_reset
+    unit: events/s
+    transparency: 100
+    description: >-
+      Counts writes per second triggered by full WAL buffers on the primary.
+      Each column shows the rate between samples of pg_stat_wal.wal_buffers_full.
+      Requires PostgreSQL 14 or later.
+
+  - name: "WAL Archiving Activity"
+    category: "WAL"
+    family: wal_archiving
+    status_metric: wal_archiving_status
+    chart: stacked_bar
+    delta: true
+    reset_family: wal_archiving_reset
+    unit: events per interval
+    transparency: 100
+    description: >-
+      Archived counts files archived successfully between samples. Failed
+      counts failed attempts reported by pg_stat_archiver, including retries
+      for the same file. A statistics reset starts a new interval. Unavailable
+      when archiving is disabled or during recovery unless archive_mode is always.
+
+  - name: "WAL Archive Queue"
+    category: "WAL"
+    family: wal_archive_queue
+    status_metric: wal_archive_queue_status
+    chart: line
+    unit: files
+    precision: 0
+    description: >-
+      Pending counts .ready files in pg_wal/archive_status every 60 seconds.
+      A growing queue can indicate that archiving is falling behind even
+      without reported failures. Unavailable when archiving is disabled or
+      during recovery unless archive_mode is always.
 
   - name: "Autovacuum Workers"
     category: "Vacuum & Analyze"
