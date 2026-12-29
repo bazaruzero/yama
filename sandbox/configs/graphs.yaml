@@ -12,6 +12,34 @@ categories:
   - (TODO) Queries
 
 graphs:
+  - name: "Info"
+    category: false
+    format: table
+    metric:
+      - name: server_role
+        display_name: Role
+      - name: server_version
+        display_name: Version
+      - name: server_address
+        display_name: Server Address
+      - name: cluster_name
+        display_name: Cluster Name
+      - name: server_started_at
+        display_name: Started At
+      - name: wal_level
+        display_name: WAL Level
+      - name: synchronous_commit
+        display_name: Commit Mode
+      - name: synchronous_standby_names
+        display_name: Sync Replica
+      - name: archive_mode
+        display_name: Archive Mode
+    description: >-
+      Shows the last values recorded by the end of the selected period.
+      Commit Mode reflects synchronous_commit in the monitoring session.
+      Sync Replica shows the configured synchronous_standby_names expression.
+      Select a metric to inspect its change history.
+
   - name: "Transaction Rate Total"
     category: "Activity"
     metric:

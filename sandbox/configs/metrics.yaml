@@ -1,4 +1,39 @@
 metrics:
+  - name: server_info
+    type: group
+    interval: 5s
+    pg_version:
+      - min: 12
+        query: {file: server_info.sql}
+    outputs:
+      - name: server_role
+        type: text
+        changes_only: true
+      - name: server_version
+        type: text
+        changes_only: true
+      - name: server_address
+        type: text
+        changes_only: true
+      - name: cluster_name
+        type: text
+        changes_only: true
+      - name: server_started_at
+        type: text
+        changes_only: true
+      - name: wal_level
+        type: text
+        changes_only: true
+      - name: synchronous_commit
+        type: text
+        changes_only: true
+      - name: synchronous_standby_names
+        type: text
+        changes_only: true
+      - name: archive_mode
+        type: text
+        changes_only: true
+
   - name: pg_stat_database
     type: group
     pg_version:
