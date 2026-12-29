@@ -1,20 +1,19 @@
 categories:
-  - Workload
   - Activity
-  - Blocking Sessions & Heavyweight Locks
-  - I/O
-  - WAL
-  - Physical Replication
-  - Logical Replication
+  #- Blocking Sessions & Heavyweight Locks
+  #- I/O
+  #- WAL
+  #- Physical Replication
+  #- Logical Replication
   - Vacuum & Analyze
-  - Progress
-  - Size
-  - Objects
-  - Queries
+  #- Progress
+  #- Size
+  #- Objects
+  #- Queries
 
 graphs:
   - name: "Transaction Rate Total"
-    category: "Workload"
+    category: "Activity"
     metric:
       - name: transactions.Total
         color_hex: "#264CC7"
@@ -31,7 +30,7 @@ graphs:
       A drop in a cumulative counter starts a new baseline.
 
   - name: "Transaction Rate by Database"
-    category: "Workload"
+    category: "Activity"
     family: transactions_by_database
     omitted_metric: stats_omitted
     chart: line
@@ -45,7 +44,7 @@ graphs:
       starts a new baseline for that database.
 
   - name: "Wait Event Types"
-    category: "Workload"
+    category: "Activity"
     unit: sessions
     chart: stacked_area
     smoothing_px: 11
@@ -79,12 +78,13 @@ graphs:
         color_hex: "#64748B"
     description: >-
       Counts sessions by wait type, including sessions idle in a transaction.
-      Idle sessions and the sampling connection are excluded. CPU means no
-      wait was reported. BufferPin and Buffer follow the PostgreSQL type
-      names. Other combines unrecognized types.
+      Idle sessions and the sampling connection are excluded. BufferPin and
+      Buffer follow the PostgreSQL type names. Other combines unrecognized types.
+      CPU indicates that PostgreSQL reports no wait event. The process may be
+      running or waiting for CPU time.
 
   - name: "Wait Events"
-    category: "Workload"
+    category: "Activity"
     unit: sessions
     family: wait_events
     chart: stacked_area
@@ -99,7 +99,9 @@ graphs:
     description: >-
       Each layer counts sessions reporting one event in the same sample as
       Wait Event Types. Events grouped under Other retain their original
-      type and event names here. CPU means no wait was reported.
+      type and event names here.
+      CPU indicates that PostgreSQL reports no wait event. The process may be
+      running or waiting for CPU time.
 
   - name: "Connections Utilization"
     category: "Activity"
@@ -261,3 +263,156 @@ graphs:
       session state. Column height sums the visible state maxima. Duration
       includes time spent in earlier states since xact_start. The sampling
       session and sessions without a known xact_start are excluded.
+
+  - name: "Autovacuum Workers"
+    category: "Vacuum & Analyze"
+    family: autovacuum_workers
+    chart: line
+    unit: workers
+    thresholds:
+      - metric: autovacuum_worker_limit
+        label: "Max Workers"
+        color_hex: "#C63D49"
+        line_style: dashed
+    description: >-
+      Active counts autovacuum workers across all databases, including workers
+      waiting on locks or I/O. It excludes the launcher. Max Workers shows
+      autovacuum_max_workers, capped by autovacuum_worker_slots on PostgreSQL 18
+      and later.
+
+  - name: "Autovacuum Workers by Operation"
+    category: "Vacuum & Analyze"
+    unit: workers
+    column_chart: true
+    transparency: 100
+    metric:
+      - name: autovacuum_workers_by_operation.VACUUM
+        color_hex: "#264CC7"
+      - name: autovacuum_workers_by_operation.ANALYZE
+        color_hex: "#15805D"
+      - name: "autovacuum_workers_by_operation.VACUUM ANALYZE"
+        color_hex: "#F5A627"
+      - name: autovacuum_workers_by_operation.Other
+        color_hex: "#64748B"
+    thresholds:
+      - metric: autovacuum_worker_limit
+        label: "Max Workers"
+        color_hex: "#C63D49"
+        line_style: dashed
+    description: >-
+      Each worker counts once by the command reported in pg_stat_activity.
+      VACUUM ANALYZE covers both phases of a combined command. Other includes
+      BRIN summarization and commands that are hidden or unrecognized.
+      The full stack matches Active on the Autovacuum Workers chart.
+
+  - name: "Xmin Horizon Age"
+    category: "Vacuum & Analyze"
+    metric: xmin_horizon_age
+    unit: XIDs
+    color_hex: "#264CC7"
+    description: >-
+      Shows the maximum XID age across all sources on Xmin Horizon Age by Source.
+      A high value can indicate delayed cleanup. The actual VACUUM cutoff
+      depends on the database and relation. Zero means no older XID was observed.
+
+  - name: "Xmin Horizon Age by Source"
+    category: "Vacuum & Analyze"
+    unit: XIDs
+    metric:
+      - name: "xmin_horizon_age_by_source.Backend Xmin"
+        color_hex: "#264CC7"
+      - name: "xmin_horizon_age_by_source.Autovacuum Xmin"
+        color_hex: "#C02683"
+      - name: "xmin_horizon_age_by_source.Backend XID"
+        color_hex: "#15805D"
+      - name: "xmin_horizon_age_by_source.Replication Slot Xmin"
+        color_hex: "#C63D49"
+      - name: "xmin_horizon_age_by_source.Replication Slot Catalog Xmin"
+        color_hex: "#8055C8"
+      - name: "xmin_horizon_age_by_source.Standby Feedback"
+        color_hex: "#F5A627"
+      - name: "xmin_horizon_age_by_source.Prepared Transactions"
+        color_hex: "#087F8C"
+    description: >-
+      Each line shows the oldest visible XID age for one source across the
+      instance. Autovacuum Xmin covers all autovacuum workers. A worker's
+      xmin can delay cleanup during ANALYZE. Concurrent VACUUM operations
+      ignore it during the VACUUM phase. Backend Xmin excludes autovacuum
+      workers and WAL senders shown under Standby Feedback. Slot catalog
+      xmin affects catalog cleanup. The sampling session is excluded.
+
+  - name: "Autovacuum Workers by Database"
+    category: "Vacuum & Analyze"
+    family: autovacuum_workers_by_database
+    chart: stacked_bar
+    identity_keys: true
+    unit: workers
+    transparency: 100
+    thresholds:
+      - metric: autovacuum_worker_limit
+        label: "Max Workers"
+        color_hex: "#C63D49"
+        line_style: dashed
+    description: >-
+      Each column counts autovacuum workers by database. Databases accepting
+      connections show zero when idle. Unassigned covers workers without a
+      known database. The chart shows up to 255 entries with the most workers
+      and groups the rest under Other.
+
+  - name: "Autovacuum Workers by Wait Event"
+    category: "Vacuum & Analyze"
+    unit: workers
+    column_chart: true
+    transparency: 100
+    metric:
+      - name: autovacuum_workers_by_wait_event.CPU
+        color_hex: "#15805D"
+      - name: autovacuum_workers_by_wait_event.IO
+        color_hex: "#264CC7"
+      - name: autovacuum_workers_by_wait_event.Lock
+        color_hex: "#F72107"
+      - name: autovacuum_workers_by_wait_event.LWLock
+        color_hex: "#9C2007"
+      - name: autovacuum_workers_by_wait_event.BufferPin
+        color_hex: "#087F8C"
+      - name: autovacuum_workers_by_wait_event.VacuumDelay
+        color_hex: "#F5A627"
+      - name: autovacuum_workers_by_wait_event.Other
+        color_hex: "#64748B"
+    thresholds:
+      - metric: autovacuum_worker_limit
+        label: "Max Workers"
+        color_hex: "#C63D49"
+        line_style: dashed
+    description: >-
+      Counts workers by wait type at sample time. VacuumDelay identifies
+      cost-based pauses on PostgreSQL 13 and later. Other includes all
+      remaining waits.
+      CPU indicates that PostgreSQL reports no wait event. The process may be
+      running or waiting for CPU time.
+
+  - name: "Tuple Modification Rate by Database"
+    category: "Vacuum & Analyze"
+    family: tuple_modifications_by_database
+    omitted_metric: tuple_modifications_omitted
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: tuple_modifications_reset
+    unit: tuples/s
+    precision: 2
+    description: >-
+      Separate lines show rows inserted, updated and deleted per second for
+      each database accepting connections. The first 85 databases by OID
+      contribute three lines each. A statistics reset or counter decrease
+      starts a new baseline.
+
+  - name: "Dead Tuples"
+    category: "Vacuum & Analyze"
+    family: dead_tuples
+    chart: line
+    unit: tuples
+    description: >-
+      Estimates the total number of dead tuples across all user, system and
+      TOAST tables in the connected database shown in the legend. Samples
+      come from pg_stat_all_tables every 30 seconds.

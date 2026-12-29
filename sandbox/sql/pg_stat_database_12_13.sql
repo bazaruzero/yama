@@ -2,10 +2,24 @@ WITH members AS (
     -- The database OID is stable across renames. No creation generation is available.
     SELECT 'v1:' || s.datid::text || '::' || pg_catalog.quote_ident(s.datname) AS member_key,
            row_number() OVER (ORDER BY s.datid) AS member_rank,
+           s.datid, s.datname, s.tup_inserted, s.tup_updated, s.tup_deleted,
            s.xact_commit, s.xact_rollback, s.stats_reset
     FROM pg_catalog.pg_stat_database AS s
     JOIN pg_catalog.pg_database AS d ON d.oid = s.datid
     WHERE d.datallowconn
+),
+tuple_modifications AS (
+    -- Keep each database's three counters together under the 256-member limit.
+    SELECT 'v1:' || m.datid::text || '-' || t.operation || '::' ||
+           pg_catalog.quote_ident(m.datname) || ' / ' || t.operation AS member_key,
+           t.tuples, m.stats_reset
+    FROM members AS m
+    CROSS JOIN LATERAL (VALUES
+        ('INSERT', m.tup_inserted),
+        ('UPDATE', m.tup_updated),
+        ('DELETE', m.tup_deleted)
+    ) AS t(operation, tuples)
+    WHERE m.member_rank <= 85
 )
 SELECT jsonb_build_object(
            'commits',   coalesce(sum(xact_commit), 0),
@@ -27,5 +41,10 @@ SELECT jsonb_build_object(
        '{}'::jsonb AS session_status_reset,
        coalesce(jsonb_object_agg(member_key, extract(epoch FROM stats_reset))
                 FILTER (WHERE member_rank <= 256 AND stats_reset IS NOT NULL),
-                '{}'::jsonb) AS database_stats_reset
+                '{}'::jsonb) AS database_stats_reset,
+       (SELECT coalesce(jsonb_object_agg(member_key, tuples), '{}'::jsonb)
+        FROM tuple_modifications) AS tuple_modifications_by_database,
+       3 * count(*) FILTER (WHERE member_rank > 85) AS tuple_modifications_omitted,
+       (SELECT coalesce(jsonb_object_agg(member_key, extract(epoch FROM stats_reset)), '{}'::jsonb)
+        FROM tuple_modifications WHERE stats_reset IS NOT NULL) AS tuple_modifications_reset
 FROM members;

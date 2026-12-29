@@ -1,8 +1,37 @@
 WITH activity AS MATERIALIZED (
     -- Idle clients and the sampling connection also occupy connection slots.
     SELECT pid, datid, usesysid, backend_type, state, state_change, xact_start,
-           wait_event_type, wait_event
+           wait_event_type, wait_event,
+           -- Keep only the command type. VACUUM ANALYZE also matches the VACUUM prefix.
+           CASE WHEN backend_type IS DISTINCT FROM 'autovacuum worker' THEN NULL
+                WHEN query LIKE 'autovacuum: VACUUM ANALYZE %' THEN 'VACUUM ANALYZE'
+                WHEN query LIKE 'autovacuum: VACUUM %' THEN 'VACUUM'
+                WHEN query LIKE 'autovacuum: ANALYZE %' THEN 'ANALYZE'
+                ELSE 'Other'
+           END AS autovacuum_operation
     FROM pg_catalog.pg_stat_activity
+),
+autovacuum_workers AS MATERIALIZED (
+    SELECT datid, autovacuum_operation AS operation,
+           CASE WHEN wait_event IS NULL THEN 'CPU'
+                WHEN wait_event = 'VacuumDelay' THEN 'VacuumDelay'
+                WHEN wait_event_type IN ('IO', 'Lock', 'LWLock', 'BufferPin') THEN wait_event_type
+                ELSE 'Other'
+           END AS wait_class
+    FROM activity
+    WHERE autovacuum_operation IS NOT NULL
+),
+worker_databases AS (
+    -- Keep idle databases at zero and count workers even before database assignment.
+    SELECT CASE WHEN d.oid IS NULL THEN 'v1:0::Unassigned'
+                ELSE 'v1:' || d.oid::text || '::' || pg_catalog.quote_ident(d.datname)
+           END AS member_key,
+           count(w.operation) AS workers,
+           row_number() OVER (ORDER BY count(w.operation) DESC, d.oid) AS member_rank
+    FROM pg_catalog.pg_database AS d
+    FULL JOIN autovacuum_workers AS w ON w.datid = d.oid
+    WHERE d.datallowconn OR w.operation IS NOT NULL
+    GROUP BY d.oid, d.datname
 ),
 event_counts AS MATERIALIZED (
     -- Keep native type names for the breakdown and count each session once.
@@ -148,5 +177,33 @@ SELECT (SELECT jsonb_object_agg(t.kind, coalesce(c.sessions, 0))
        (SELECT coalesce(jsonb_object_agg(member_key, max_duration), '{}'::jsonb)
         FROM xact_durations_by_database WHERE duration_rank <= 256) AS max_transaction_duration_by_database,
        (SELECT coalesce(jsonb_object_agg(state, max_duration), '{}'::jsonb)
-        FROM xact_durations_by_state) AS max_transaction_duration_by_state
+        FROM xact_durations_by_state) AS max_transaction_duration_by_state,
+       (SELECT jsonb_build_object('Active', count(*))
+        FROM autovacuum_workers) AS autovacuum_workers,
+       -- Before PostgreSQL 18 the slot setting is absent and LEAST ignores its NULL.
+       least(pg_catalog.current_setting('autovacuum_max_workers')::integer,
+             pg_catalog.current_setting('autovacuum_worker_slots', true)::integer)
+           AS autovacuum_worker_limit,
+       (SELECT jsonb_build_object(
+           'VACUUM', count(*) FILTER (WHERE operation = 'VACUUM'),
+           'ANALYZE', count(*) FILTER (WHERE operation = 'ANALYZE'),
+           'VACUUM ANALYZE', count(*) FILTER (WHERE operation = 'VACUUM ANALYZE'),
+           'Other', count(*) FILTER (WHERE operation = 'Other')
+       ) FROM autovacuum_workers) AS autovacuum_workers_by_operation,
+       -- Preserve the stack height when more than 255 databases are present.
+       (SELECT coalesce(jsonb_object_agg(member_key, workers)
+                        FILTER (WHERE member_rank <= 255), '{}'::jsonb)
+               || CASE WHEN count(*) > 255 THEN
+                      jsonb_build_object('v1:other::Other', sum(workers) FILTER (WHERE member_rank > 255))
+                  ELSE '{}'::jsonb END
+        FROM worker_databases) AS autovacuum_workers_by_database,
+       (SELECT jsonb_build_object(
+           'CPU', count(*) FILTER (WHERE wait_class = 'CPU'),
+           'IO', count(*) FILTER (WHERE wait_class = 'IO'),
+           'Lock', count(*) FILTER (WHERE wait_class = 'Lock'),
+           'LWLock', count(*) FILTER (WHERE wait_class = 'LWLock'),
+           'BufferPin', count(*) FILTER (WHERE wait_class = 'BufferPin'),
+           'VacuumDelay', count(*) FILTER (WHERE wait_class = 'VacuumDelay'),
+           'Other', count(*) FILTER (WHERE wait_class = 'Other')
+       ) FROM autovacuum_workers) AS autovacuum_workers_by_wait_event
 FROM event_counts;
