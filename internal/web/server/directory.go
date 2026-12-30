@@ -45,7 +45,7 @@ func NewDirectory(cfg config.SystemConfig, graphs map[string]config.GraphsConfig
 	for id, a := range cfg.Agents {
 		client := agent.NewClient(a.Host, a.Port, a.EffectiveTimeout())
 		set := graphs[id]
-		s := f.dashboard(id, config.SystemConfig{Agent: a, Refresh: cfg.Refresh}, set.Graphs, client)
+		s := f.dashboard(id, config.SystemConfig{Agent: a, Refresh: cfg.Refresh, Export: cfg.Export}, set.Graphs, client)
 		s.categories = set.Categories
 		s.prefix = "/agents/" + id
 		s.register(d.mux)

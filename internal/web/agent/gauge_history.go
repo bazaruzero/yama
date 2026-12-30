@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -36,6 +37,19 @@ func (c *Client) SourceGaugeHistory(ctx context.Context, sourceID, name string, 
 // both boundary readings and all records, before accepting the history.
 func (c *Client) SourceOmissionHistory(ctx context.Context, sourceID, name string, from, to time.Time, budget *GaugeBudget) ([]Point, error) {
 	return c.numericHistory(ctx, sourceID, name, from, to, "gauge", budget, exactOmission)
+}
+
+// ReportChartPage verifies one bounded history response. The export walker
+// checks types, cursor progress and continuity across pages and intervals.
+func (c *Client) ReportChartPage(ctx context.Context, sourceID, name string, from, to time.Time, cursor string, omissions bool) (json.RawMessage, error) {
+	ctx, cancel := c.tableContext(ctx)
+	defer cancel()
+	var check numberCheck
+	if omissions {
+		check = exactOmission
+	}
+	body, _, err := c.historyPage(ctx, sourceID, name, from, to, cursor, 64<<10, check)
+	return body, err
 }
 
 // A JSON fraction can round to an integer or underflow to zero. Compare the

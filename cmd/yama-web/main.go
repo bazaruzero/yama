@@ -139,10 +139,23 @@ func logGraphFailure(log *slog.Logger, err error) {
 
 func serve(ctx context.Context, listener net.Listener, tlsConfig *tls.Config, handler http.Handler, events *slog.Logger, out *logging.Output, emergency func(error)) (status int) {
 	httpLog := events.With("component", "http")
+	exports, stopExports := context.WithCancel(ctx)
+	defer stopExports()
 	httpServer := &http.Server{
 		TLSConfig: tlsConfig,
-		Handler:   handler,
-		ErrorLog:  log.New(serverDiagnostics{httpLog}, "", 0),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Exports are the dashboard's only POST operation. Let live
+			// reads finish normally during graceful shutdown.
+			if r.Method == http.MethodPost {
+				job, cancel := context.WithCancel(r.Context())
+				defer cancel()
+				unsubscribe := context.AfterFunc(exports, cancel)
+				defer unsubscribe()
+				r = r.WithContext(job)
+			}
+			handler.ServeHTTP(w, r)
+		}),
+		ErrorLog: log.New(serverDiagnostics{httpLog}, "", 0),
 	}
 	if tlsConfig != nil {
 		// net/http also uses this limit for the TLS handshake.
@@ -168,6 +181,9 @@ func serve(ctx context.Context, listener net.Listener, tlsConfig *tls.Config, ha
 	case <-serveDone:
 	}
 
+	// Stop in-flight exports and their upstream calls before the grace
+	// period, even on a fatal logging error with no shutdown signal.
+	stopExports()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {

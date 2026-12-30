@@ -622,6 +622,10 @@ func (s *Server) renderSeries(ctx context.Context, view panelView, window chart.
 	} else {
 		rendered = chart.Render(series, window)
 	}
+	return finishSeries(view, rendered)
+}
+
+func finishSeries(view panelView, rendered chart.View) panelView {
 	view.State = stateNoData
 	view.Message = rendered.Message
 	view.Legend = template.HTML(rendered.Legend)

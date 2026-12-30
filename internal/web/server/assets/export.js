@@ -130,6 +130,13 @@ window.YamaExport = function ({dashboard, setupPeriod, period, preferences,
         throw new Error("Missing attachment");
       }
       const file = await response.blob();
+      // Fetch decodes the body, but a proxy's Content-Length counts the encoded bytes.
+      const length = response.headers.get("Yama-Report-Bytes") ??
+        (response.headers.has("Content-Encoding") ? null : response.headers.get("Content-Length"));
+      if (!file.size || !/^\d+$/.test(length ?? "") || file.size !== Number(length) ||
+          !(await file.slice(-64).text()).trimEnd().endsWith("</html>")) {
+        throw new Error("Incomplete attachment");
+      }
       if (pending !== request) return;
       const link = document.createElement("a");
       link.href = URL.createObjectURL(file);

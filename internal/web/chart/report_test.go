@@ -2,13 +2,73 @@ package chart
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/dynamic"
+	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/config"
 )
+
+func TestReplayBlocksLargeRank(t *testing.T) {
+	opts := Options{From: winFrom, To: deltaTime(dynamic.MaxSnapshots + 1), FamilyLines: true, Rank: &config.FamilyRank{Limit: 1, By: "max"}}
+	p := NewDynamicPlot("sizes", nil, opts)
+	if err := p.ReplayBlocks(t.Context(), func(add func(*FamilyHistory) error) error {
+		var piece FamilyHistory
+		for i := 0; i <= dynamic.MaxSnapshots+1; i++ {
+			s := lineSnapshot(deltaTime(i), dynamic.Gauge)
+			if i == 0 {
+				s.Observations = []dynamic.Observation{{Key: "early", Value: 11}}
+			}
+			if i == dynamic.MaxSnapshots+1 {
+				s.Observations = []dynamic.Observation{{Key: "late", Value: 12}}
+			}
+			piece.Frames = append(piece.Frames, reportFrame{Sample: s})
+			if len(piece.Frames) == 2048 {
+				if err := add(&piece); err != nil {
+					return err
+				}
+				piece.Frames = piece.Frames[:0]
+			}
+		}
+		return add(&piece)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := p.Render(t.Context())
+	if got.Chart == "" || !strings.Contains(got.Legend, "late") || strings.Contains(got.Legend, "early") {
+		t.Fatalf("ranked history lost its last observation: %v", got.Message)
+	}
+}
+
+func TestReplayBlocksCompactedGaps(t *testing.T) {
+	const n = 180001
+	points := make([]agent.Point, n)
+	for i := range points {
+		v := float64(i % 317)
+		if i > 4100 && i < 110001 {
+			v = float64(n - i)
+		}
+		points[i] = agent.Point{Timestamp: deltaTime(i), Value: v}
+	}
+	for _, rate := range []bool{true, false} {
+		opts := Options{From: winFrom, To: deltaTime(n - 1), Rate: rate, Delta: !rate}
+		p := NewNamedReplay([]Series{{Name: "x"}}, opts)
+		for block := range slices.Chunk(points, 2303) {
+			p.Add([]Series{{Name: "x", Points: block}})
+		}
+		got, want := p.Render(), Render([]Series{{Name: "x", Points: points}}, opts)
+		if got.Chart == "" || got != want {
+			t.Fatalf("rate %t lost a gap, endpoint or coverage flag during compaction", rate)
+		}
+		s := p.series[0]
+		if len(s.Points)+len(s.Breaks)+len(s.rejected) >= n {
+			t.Fatalf("rate %t kept the entire history despite interval reduction", rate)
+		}
+	}
+}
 
 func TestReportChartScopedColors(t *testing.T) {
 	start := time.Unix(1800000000, 0).UTC()

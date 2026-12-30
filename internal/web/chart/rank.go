@@ -15,6 +15,7 @@ import (
 type rankHistory struct {
 	snapshots, observations int
 	frames                  []rankFrame
+	report                  bool // An offline source can supply another bounded pass.
 }
 
 type rankFrame struct {
@@ -28,7 +29,7 @@ type rankFrame struct {
 // subranges, including lookback observations and unusable pairs.
 func (p *DynamicPlot) RankLimitExceeded() bool {
 	r := p.ranking
-	return r != nil && (r.snapshots > dynamic.MaxSnapshots || r.observations > dynamic.MaxObservations || len(p.categories) > maxPlotValues)
+	return r != nil && !r.report && (r.snapshots > dynamic.MaxSnapshots || r.observations > dynamic.MaxObservations || len(p.categories) > maxPlotValues)
 }
 
 // FinalizeRank selects the winners after all snapshots and before sampled
@@ -82,20 +83,30 @@ func (p *DynamicPlot) FinalizeRank(ctx context.Context) error {
 	staged := *p
 	staged.plot = newPlotAccumulator[*stackCategory](p.opts.From, p.opts.To)
 	staged.plot.aggregation = p.opts.aggregation()
+	staged.categories, staged.ranked, staged.ranking = selected, order, nil
 	for _, frame := range r.frames {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		staged.readings = staged.readings[:0]
-		for _, reading := range frame.readings {
-			if reading.key.visible {
-				staged.readings = append(staged.readings, reading)
-			}
-		}
-		reset := slices.ContainsFunc(frame.rejected, func(c *stackCategory) bool { return c.visible })
-		staged.addFrame(frame.at, frame.empty, reset, false)
+		staged.addWinnerFrame(frame)
 	}
-	staged.categories, staged.ranked, staged.ranking = selected, order, nil
 	*p = staged
 	return nil
+}
+
+// A second offline pass has fresh baselines. Match its readings to the
+// winning identities while preserving the original statistics and labels.
+func (p *DynamicPlot) addWinnerFrame(frame rankFrame) {
+	p.readings = p.readings[:0]
+	for _, reading := range frame.readings {
+		if winner := p.categories[reading.key.key]; winner != nil && winner.visible {
+			reading.key = winner
+			p.readings = append(p.readings, reading)
+		}
+	}
+	reset := slices.ContainsFunc(frame.rejected, func(c *stackCategory) bool {
+		winner := p.categories[c.key]
+		return winner != nil && winner.visible
+	})
+	p.addFrame(frame.at, frame.empty, reset, false)
 }

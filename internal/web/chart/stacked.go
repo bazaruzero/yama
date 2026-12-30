@@ -223,7 +223,7 @@ func (p *DynamicPlot) add(snapshot dynamic.Snapshot, other []dynamic.Observation
 	}
 	if p.opts.change() {
 		if p.changeError == "" && changes == nil {
-			changes = p.gaugeChanges(snapshot.Timestamp, snapshot.ValueType, members)
+			changes = p.gaugeChanges(snapshot.Timestamp, snapshot.ValueType, members, true)
 		}
 		if snapshot.Timestamp.Before(p.opts.From) {
 			if p.ranking != nil {

@@ -77,9 +77,11 @@ type Options struct {
 	displayDivisor float64
 	// Thresholds are graph-wide reference values in the same units as the data.
 	Thresholds []config.Threshold
-	// GaugeHistory contains complete ascending settings for this window,
-	// including their opening readings clipped to From when known.
+	// GaugeHistory contains ascending settings for this window with their
+	// opening clipped to From. A replay can retain just the extrema for
+	// axis measurement and stream the original settings during painting.
 	GaugeHistory map[string][]agent.Point
+	GaugeSteps   func(metric string, emit func(agent.Point))
 }
 
 // Series is one named metric series.
@@ -107,7 +109,8 @@ type Series struct {
 	rate         bool
 	savedChanges bool
 	pairStarts   []time.Time
-	rejected     []time.Time // Invalid delta endpoints for interval coverage.
+	rejected     []time.Time    // Invalid delta endpoints for interval coverage.
+	summary      *seriesSummary // Offline statistics before resolution reduction.
 }
 
 func (s Series) displayLabel() string {
@@ -230,25 +233,45 @@ func Render(series []Series, opts Options) View {
 	if invalid != "" {
 		return chartState(View{}, invalid, opts)
 	}
+	p := newNamedPlot(opts)
+	p.addLines(in, opts)
+	return p.renderLines(in, opts)
+}
+
+type namedPlot struct {
+	plot                  *plotAccumulator[int]
+	peak, overwrittenPeak float64
+	invalid               string
+}
+
+func newNamedPlot(opts Options) namedPlot {
 	from, to := opts.From, opts.To
 	if !from.Before(to) {
 		to = from.Add(time.Second)
 	}
 	plot := newPlotAccumulator[int](from, to)
 	plot.aggregation = opts.aggregation()
-	var peak float64
+	return namedPlot{plot: plot}
+}
+
+func (p *namedPlot) addLines(in []Series, opts Options) {
 	visitNamedFrames(in, func(at time.Time, readings []plotReading[int]) bool {
 		if opts.automaticUnits() {
 			for _, reading := range readings {
-				peak = max(peak, math.Abs(reading.value))
+				p.peak = max(p.peak, math.Abs(reading.value))
 			}
 		}
-		plot.addFrame(at, readings)
+		p.plot.addFrame(at, readings)
 		return true
 	})
+}
+
+func (p *namedPlot) renderLines(in []Series, opts Options) View {
+	plot := p.plot
+	from, to := plot.from, plot.to
 	var unit string
 	if opts.automaticUnits() {
-		unit = opts.selectDisplayUnit(peak, 0)
+		unit = opts.selectDisplayUnit(p.peak, 0)
 	}
 	frames, reduced, fits := plot.result()
 	if !fits {
@@ -414,23 +437,23 @@ func namedLegend(series []Series, emptyWindow bool, opts Options) string {
 			if opts.Derived != nil {
 				format, suffix = opts.derivedSummary(false), escapedIdentity(opts.derivedSuffix())
 			}
+			stats := s.summary
+			if stats == nil {
+				stats = &seriesSummary{}
+				stats.add(s.Points)
+			}
 			current := "—"
-			if len(s.Points) > 0 && !s.MissingCurrent {
-				current = format(s.Points[len(s.Points)-1].Value) + suffix
+			if stats.mean.count > 0 && !s.MissingCurrent {
+				current = format(stats.last) + suffix
 				if visible == 1 {
 					current = "current " + current
 				}
 			}
 			fmt.Fprintf(&b, ` <strong class="legend-current">%s</strong>`, current)
-			if len(s.Points) > 0 {
-				low, high := s.Points[0].Value, s.Points[0].Value
-				for _, p := range s.Points[1:] {
-					low = min(low, p.Value)
-					high = max(high, p.Value)
-				}
+			if stats.mean.count > 0 {
 				fmt.Fprintf(&b, ` <span class="legend-min">min %s%s</span> <span class="legend-max">max %s%s</span>`,
-					format(low), suffix, format(high), suffix)
-				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(s, opts), suffix)
+					format(stats.low), suffix, format(stats.high), suffix)
+				fmt.Fprintf(&b, ` <span class="legend-mean">mean %s%s</span>`, meanValue(stats.mean, s, opts), suffix)
 			}
 		}
 		if interactive {
@@ -446,12 +469,24 @@ func decimalValue(value float64) string {
 	return strconv.FormatFloat(value, 'f', -1, 64)
 }
 
-// meanValue uses all selected-window readings before display averaging.
-func meanValue(s Series, opts Options) string {
-	var mean valueMean
-	for _, point := range s.Points {
-		mean.add(point.Value)
+type seriesSummary struct {
+	low, high, last float64
+	mean            valueMean
+}
+
+func (s *seriesSummary) add(points []agent.Point) {
+	for _, point := range points {
+		if s.mean.count == 0 {
+			s.low, s.high = point.Value, point.Value
+		}
+		s.low, s.high = min(s.low, point.Value), max(s.high, point.Value)
+		s.last = point.Value
+		s.mean.add(point.Value)
 	}
+}
+
+// meanValue uses all selected-window readings before display averaging.
+func meanValue(mean valueMean, s Series, opts Options) string {
 	if opts.Derived != nil {
 		return opts.derivedSummary(true)(mean.average())
 	}

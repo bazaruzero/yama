@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"strconv"
 	"syscall/js"
 
@@ -14,7 +15,15 @@ func main() {
 	raw := make([]byte, data.Get("length").Int())
 	js.CopyBytesToGo(raw, data)
 	window.Delete("yamaReportData")
-	reader, err := server.OpenReport(raw)
+	reader, err := server.OpenReportBlocks(raw, func(id int) ([]byte, error) {
+		block := window.Call("yamaReportBlock", id)
+		if !block.Truthy() {
+			return nil, errors.New("unavailable report block")
+		}
+		data := make([]byte, block.Get("length").Int())
+		js.CopyBytesToGo(data, block)
+		return data, nil
+	})
 	if err != nil {
 		return
 	}

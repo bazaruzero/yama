@@ -134,7 +134,7 @@ func systemFields(node *yaml.Node, scope string, allowed ...string) (map[string]
 }
 
 func parseSystem(root *yaml.Node, configPath string) (*SystemConfig, error) {
-	fields, err := systemFields(root, "config", "agent", "agents", "ui", "https", "refresh", "log")
+	fields, err := systemFields(root, "config", "agent", "agents", "ui", "https", "refresh", "log", "export")
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +205,19 @@ func parseSystem(root *yaml.Node, configPath string) (*SystemConfig, error) {
 		return nil, err
 	}
 	cfg.Refresh.AgentHealthcheckInterval, err = positiveDuration(refresh["agent_healthcheck_interval"], "refresh.agent_healthcheck_interval")
+	if err != nil {
+		return nil, err
+	}
+	export, err := systemFields(fields["export"], "export", "max_size", "timeout")
+	if err != nil {
+		return nil, err
+	}
+	if size := export["max_size"]; size != nil {
+		if err := config.SizeField(&cfg.Export.MaxSize)(size, "export.max_size"); err != nil {
+			return nil, err
+		}
+	}
+	cfg.Export.Timeout, err = positiveDuration(export["timeout"], "export.timeout")
 	if err != nil {
 		return nil, err
 	}

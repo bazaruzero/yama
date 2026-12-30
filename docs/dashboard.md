@@ -169,6 +169,8 @@ Each omitted port defaults to 19260, even when another entry uses it.
 | `log` | INFO text on stderr | [Dashboard levels, files and rotation](logging.md#dashboard-logging) |
 | `refresh.interval` | `5s` | Automatic panel refresh interval |
 | `refresh.agent_healthcheck_interval` | `30s` | Automatic checks while the directory is visible |
+| `export.max_size` | `1GB` | Final report size and separate temporary allowance for one chart |
+| `export.timeout` | `30m` | Time to prepare an offline report |
 
 Durations accept positive strings such as `5s` or positive integer seconds.
 **Auto-refresh Off** pauses a dashboard independently of directory checks.
@@ -181,6 +183,59 @@ The common `--graphs` path still starts in the working directory. Multiple
 agents can share one file. Each file defines its own graph names. The
 frontend validates referenced files at startup even if an agent is down.
 Restart yama-web after changing settings or graph definitions.
+
+## Plan offline export capacity
+
+**Export HTML** can cover any interval in the retained history. Duration
+alone does not predict file size. The number of samples, changing labels,
+host metrics and record snapshots all matter. Start with the defaults
+and test a representative download on a workstation like the recipient's.
+
+Add this optional top-level section to `webui.yaml` to set limits for
+every agent. Omit either key to keep its default.
+
+```yaml
+export:
+  max_size: 1GB
+  timeout: 30m
+```
+
+- `max_size` accepts a positive whole number followed by `B`, `KB`,
+  `MB` or `GB` in decimal units. For example, `750MB` allows
+  750,000,000 bytes. The limit counts the final HTML, including its
+  embedded reader, base64 data and both comparison periods. One chart's
+  temporary compressed inputs must separately fit this same allowance
+  before filtering. This can matter when few of many members qualify.
+- `timeout` accepts a positive duration or integer seconds. For example,
+  `900` allows 15 minutes for preparation. Each upstream call still uses
+  the agent's timeout. Allow enough time and response size at any reverse
+  proxy. Preserve the `Yama-Report-Bytes` response header so the browser
+  can verify the decoded file size. The dashboard sends no attachment
+  headers until preparation finishes. A blocked write during delivery
+  has a one-minute deadline.
+- The dashboard rejects unknown, repeated, null, invalid or overflowing
+  fields at startup. Check the reported file and field, fix the YAML
+  and restart `yama-web`.
+
+Each staging buffer holds up to 8 MiB of compressed data before spilling
+to a private file in the service's OS temporary directory. The dashboard
+unlinks it on opening or requests automatic deletion on close on Windows.
+It closes the handle after delivery, cancellation, failure or shutdown.
+Compression provides no encryption. Give the service a private, writable
+temporary directory, for example via `TMPDIR` on Linux. If the directory
+is on a memory-backed filesystem, its contents also consume RAM.
+
+Allow space for the report and one chart being filtered per active export.
+With two concurrent exports, a conservative disk allowance is four times
+`max_size` plus filesystem overhead. The server also needs memory for the
+reader assets, index, individual responses, distinct identities and active
+lookback samples. Check disk and memory before raising either setting.
+
+Existing configurations need no change. Rebuild with `make build`, deploy
+the new `yama-web` and [try an offline report](charts.md#share-an-offline-report).
+Keep the agent and its storage in place. For rollback, remove the optional
+`export` section before restarting the previous dashboard binary. Saved
+files include their own reader and continue to work independently.
 
 ## Find an agent
 

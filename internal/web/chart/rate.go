@@ -12,6 +12,10 @@ import (
 // namedPlotSeries leaves the original samples available for verified zoom
 // coverage. Rates and deltas use only the samples inside this selection.
 func namedPlotSeries(series []Series, opts Options) ([]Series, string) {
+	return namedBlock(series, opts, nil)
+}
+
+func namedBlock(series []Series, opts Options, cursors []counterCursor) ([]Series, string) {
 	clipped := Clip(series, opts)
 	if opts.change() {
 		for i := range clipped {
@@ -20,7 +24,7 @@ func namedPlotSeries(series []Series, opts Options) ([]Series, string) {
 			}
 		}
 	} else if opts.counter() {
-		if invalid := deriveCounterSeries(clipped, opts); invalid != "" {
+		if invalid := deriveCounterSeries(clipped, opts, cursors); invalid != "" {
 			return nil, invalid
 		}
 	}
@@ -35,12 +39,25 @@ func namedPlotSeries(series []Series, opts Options) ([]Series, string) {
 	return clipped, ""
 }
 
-func deriveCounterSeries(clipped []Series, opts Options) string {
+// counterCursor preserves only the adjacent operands and gap state across
+// cuts. A live selection starts fresh for each series.
+type counterCursor struct {
+	previous, denominator *agent.Point
+	lastRatio             time.Time
+	breakBefore           bool
+}
+
+func deriveCounterSeries(clipped []Series, opts Options, cursors []counterCursor) string {
 	remaining := maxPlotValues
 	for i := range clipped {
 		if !clipped[i].Hidden {
+			var fresh counterCursor
+			cursor := &fresh
+			if cursors != nil {
+				cursor = &cursors[i]
+			}
 			if opts.ratio() {
-				deriveRatio(&clipped[i], opts)
+				cursor.deriveRatio(&clipped[i], opts)
 				continue
 			}
 			// Sorting after subtraction would detach observed starts and
@@ -50,7 +67,7 @@ func deriveCounterSeries(clipped []Series, opts Options) string {
 			}) {
 				return "Cannot plot deltas. Counter timestamps are out of order"
 			}
-			deriveChanges(&clipped[i], opts.Rate, remaining)
+			cursor.deriveChanges(&clipped[i], opts.Rate, remaining)
 			remaining -= len(clipped[i].pairStarts)
 		}
 	}
@@ -58,16 +75,20 @@ func deriveCounterSeries(clipped []Series, opts Options) string {
 }
 
 // deriveChanges replaces the clipped copy in place with one result per valid pair.
-func deriveChanges(series *Series, perSecond bool, remaining int) {
+func (c *counterCursor) deriveChanges(series *Series, perSecond bool, remaining int) {
 	series.rate = perSecond
 	samples := series.Points
 	series.Points = samples[:0]
-	if len(samples) < 2 {
+	if len(samples) == 0 {
 		return
 	}
-	previous := samples[0]
-	breakBefore := false
-	for _, sample := range samples[1:] {
+	var previous agent.Point
+	if c.previous == nil {
+		previous, samples = samples[0], samples[1:]
+	} else {
+		previous = *c.previous
+	}
+	for _, sample := range samples {
 		elapsed := elapsedNanoseconds(previous.Timestamp, sample.Timestamp)
 		start := previous.Timestamp
 		value, valid := counterChange(sample.Value-previous.Value, elapsed, perSecond)
@@ -78,15 +99,15 @@ func deriveChanges(series *Series, perSecond bool, remaining int) {
 				// A duplicate can coincide with a valid endpoint. Its bucket
 				// loses coverage there, but the next valid pair starts a new run.
 				series.rejected = append(series.rejected, sample.Timestamp)
-				breakBefore = true
+				c.breakBefore = true
 			} else if elapsed > 0 {
 				series.Breaks = append(series.Breaks, sample.Timestamp)
 			}
 			continue
 		}
-		if breakBefore {
+		if c.breakBefore {
 			series.Breaks = append(series.Breaks, sample.Timestamp)
-			breakBefore = false
+			c.breakBefore = false
 		}
 		// A dense plot needs only reset times. Retain starts up to the
 		// raw plot budget across all visible series.
@@ -96,6 +117,7 @@ func deriveChanges(series *Series, perSecond bool, remaining int) {
 		sample.Value = value
 		series.Points = append(series.Points, sample)
 	}
+	c.previous = &previous
 }
 
 func counterChange(increase, elapsed float64, perSecond bool) (float64, bool) {

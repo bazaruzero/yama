@@ -118,16 +118,17 @@ func withoutSelection(requestURL *url.URL, keys ...string) string {
 
 func (s *Server) discoverSource(ctx context.Context) (source.Descriptor, agent.OSState, error) {
 	finish := s.observe(ctx, "source", "", "")
-	var desc source.Descriptor
-	var os agent.OSState
-	var err error
-	if s.hasOS {
-		desc, os, err = s.client.SourceWithOS(ctx)
-	} else {
-		desc, err = s.client.CurrentSource(ctx)
-	}
+	desc, os, err := s.fetchSource(ctx)
 	finish(err)
 	return desc, os, err
+}
+
+func (s *Server) fetchSource(ctx context.Context) (source.Descriptor, agent.OSState, error) {
+	if s.hasOS {
+		return s.client.SourceWithOS(ctx)
+	}
+	desc, err := s.client.CurrentSource(ctx)
+	return desc, agent.OSState{}, err
 }
 
 // fragmentSource handles discovery for the banner and for any document that

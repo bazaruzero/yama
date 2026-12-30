@@ -109,7 +109,7 @@ func TestReportComparisonCapture(t *testing.T) {
 			if got := w.Header().Get("Content-Disposition"); w.Code != 200 || got != want || !strings.Contains(w.Body.String(), id) {
 				t.Fatalf("comparison attachment status %d, disposition %q", w.Code, got)
 			}
-			reader, err := OpenReport(reportAttachment(t, w.Body.String(), "report-data"))
+			reader, err := openAttachment(t, w.Body.String())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -156,10 +156,13 @@ func TestReportComparisonHostChange(t *testing.T) {
 	}
 }
 
-func TestReportComparisonSharedBudget(t *testing.T) {
+func TestReportComparisonAboveOldBudget(t *testing.T) {
+	if _, err := fs.Stat(reportFiles, "reader/yama-report.wasm.gz"); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("make report required")
+	}
 	desc := fixtureSource(t)
 	// Each report reading expands to 3 MiB in escaped JSON. Eleven panels
-	// fit either period alone but exceed the 64 MiB cap when paired.
+	// fit either period alone but exceeded the old 64 MiB cap when paired.
 	reading := `{"timestamp":"2027-01-15T07:59:00Z","type":"text","value":"` + strings.Repeat("<", 1<<19) + `"}`
 	ep := testEndpoint(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/source" {
@@ -175,8 +178,18 @@ func TestReportComparisonSharedBudget(t *testing.T) {
 	}
 	h := directoryHandler(t, map[string]config.AgentConfig{"east": ep}, map[string][]config.Graph{"east": graphs})
 	w := postReport(t.Context(), h, comparisonRoute, comparisonRequest(desc.ID, endA, endB))
-	if w.Code != 413 || w.Header().Get("Content-Disposition") != "" || !strings.Contains(w.Body.String(), "shorter") {
+	if w.Code != 200 || w.Header().Get("Content-Disposition") == "" {
 		t.Fatalf("combined histories returned %d", w.Code)
+	}
+	reader, err := openAttachment(t, w.Body.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{reader.History("Table0", "role", comparisonA, endA, 0), reader.HistoryB("Table10", "role", comparisonB, endB, 0)} {
+		var page reportHistoryPage
+		if json.Unmarshal([]byte(raw), &page) != nil || page.Start == nil || page.Start.Value != strings.Repeat("<", 1<<19) {
+			t.Fatal("lost original large opening")
+		}
 	}
 }
 
@@ -214,12 +227,13 @@ func TestReportComparisonFamilyPreferences(t *testing.T) {
 		t.Fatalf("family capture status %d", w.Code)
 	}
 	raw := reportAttachment(t, w.Body.String(), "report-data")
-	reader, err := OpenReport(raw)
+	reader, err := OpenReportBlocks(raw, attachmentLoader(w.Body.String()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	q, _ := url.ParseQuery(reader.state.Query)
-	if q.Get("p.Family.dynamic_series") != "include.c2l6ZXM.YQ,Yg" || strings.Contains(string(raw), "private") {
+	checkReportPrivacy(t, w.Body.String(), raw, "private", desc.ID)
+	if q.Get("p.Family.dynamic_series") != "include.c2l6ZXM.YQ,Yg" {
 		t.Errorf("wrong saved family identities %q", reader.state.Query)
 	}
 	a, b := reader.PanelPair(g.Name, comparisonA, endA, reader.state.Query)
@@ -245,7 +259,10 @@ func TestReportComparisonFailureInB(t *testing.T) {
 					sourcePoint(w, r, desc.ID, 1)
 					return
 				}
-				w.Header().Set(source.IDHeader, chartHost)
+				w.Header().Set(source.IDHeader, desc.ID)
+				if tc.status == http.StatusConflict {
+					w.Header().Set(source.IDHeader, chartHost)
+				}
 				http.Error(w, "private failure", tc.status)
 			})
 			h := directoryHandler(t, map[string]config.AgentConfig{"east": ep}, map[string][]config.Graph{
@@ -345,7 +362,7 @@ func TestReportComparisonReplay(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("comparison status %d", w.Code)
 	}
-	reader, err := OpenReport(reportAttachment(t, w.Body.String(), "report-data"))
+	reader, err := openAttachment(t, w.Body.String())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -35,7 +35,17 @@ type reportPanel struct {
 	Compare *reportEvidence `json:",omitempty"`
 }
 
+const reportVersion = 2
+
+type reportManifest struct {
+	Version int           `json:"version"`
+	Count   int           `json:"blocks"`
+	State   reportState   `json:"state"`
+	Panels  []reportPanel `json:"panels"`
+}
+
 type reportEvidence struct {
+	Index   *reportIndex `json:",omitempty"`
 	Chart   *reportChart `json:",omitempty"`
 	Table   *reportTable `json:",omitempty"`
 	OSState string       `json:",omitempty"`
@@ -96,18 +106,37 @@ type ReportReader struct {
 	renderer *Server
 	state    reportState
 	panels   map[string]reportPanel
+	read     func(int) ([]byte, error)
 }
 
 var errInvalidReport = errors.New("invalid offline report")
 
-// OpenReport decodes the uncompressed JSON carried in a report.
+// OpenReport opens an in-memory, single-piece payload.
 func OpenReport(raw []byte) (*ReportReader, error) {
-	var payload struct {
-		State  reportState
-		Panels []reportPanel
-	}
-	if len(raw) > maxReportBytes || json.Unmarshal(raw, &payload) != nil {
+	return openReport(raw, nil)
+}
+
+// OpenReportBlocks opens only the manifest. Read returns the compressed
+// bytes of one inert element each time the requested view needs it.
+func OpenReportBlocks(raw []byte, read func(int) ([]byte, error)) (*ReportReader, error) {
+	if read == nil {
 		return nil, errInvalidReport
+	}
+	return openReport(raw, read)
+}
+
+func openReport(raw []byte, read func(int) ([]byte, error)) (*ReportReader, error) {
+	var payload reportManifest
+	if json.Unmarshal(raw, &payload) != nil || read != nil && payload.Version != reportVersion ||
+		read == nil && (payload.Version != 0 || len(raw) > 64<<20) {
+		return nil, errInvalidReport
+	}
+	seen := make(map[int]string)
+	valid := func(g config.Graph, e reportEvidence, from, to time.Time) bool {
+		if e.Index == nil {
+			return (read == nil || e.OSState != "") && e.valid(g, from, to)
+		}
+		return read != nil && e.validIndex(g, from, to, payload.Count, seen)
 	}
 	state := payload.State
 	duration := state.To.Sub(state.From)
@@ -121,18 +150,21 @@ func OpenReport(raw []byte) (*ReportReader, error) {
 	}
 	generated := state.GeneratedAt
 	renderer := &Server{frontend: &frontend{tmpl: tmpl}, now: func() time.Time { return generated }, palettes: map[string]*chart.DynamicPalette{}}
-	reader := &ReportReader{renderer: renderer, state: state, panels: make(map[string]reportPanel, len(payload.Panels))}
+	reader := &ReportReader{renderer: renderer, read: read, state: state, panels: make(map[string]reportPanel, len(payload.Panels))}
 	for _, p := range payload.Panels {
 		g := p.Graph
-		if _, duplicate := reader.panels[g.Name]; duplicate || g.Name == "" || !p.valid(g, state.From, state.To) ||
+		if _, duplicate := reader.panels[g.Name]; duplicate || g.Name == "" || !valid(g, p.reportEvidence, state.From, state.To) ||
 			(p.Compare == nil) != (state.Compare == nil) ||
-			p.Compare != nil && !p.Compare.valid(g, state.Compare.From, state.Compare.To) {
+			p.Compare != nil && !valid(g, *p.Compare, state.Compare.From, state.Compare.To) {
 			return nil, errInvalidReport
 		}
 		if g.Family != "" {
 			renderer.palettes[g.Name] = &chart.DynamicPalette{}
 		}
 		reader.panels[g.Name] = p
+	}
+	if len(seen) != payload.Count {
+		return nil, errInvalidReport
 	}
 	return reader, nil
 }
@@ -187,7 +219,9 @@ func (r *ReportReader) PanelPair(name, from, to, query string) (string, string) 
 	}
 	if !p.Graph.Table {
 		scale = &chart.PairScale{}
-		replay()
+		if a, b := replay(); a.State == "" || b.State == "" {
+			return "", ""
+		}
 		factor := 1.0
 		if p.Graph.OS {
 			_, factor = displayScale(osUnit(p.Graph), scale.OSPeak)
@@ -214,8 +248,30 @@ func (r *ReportReader) replayPanel(g config.Graph, data reportEvidence, window t
 	switch {
 	case data.OSState != "":
 		view.State, view.Message = stateDynamicUnavailable, "OS metrics "+data.OSState+"."
+	case data.Index != nil && data.Index.Disabled:
+		view.State, view.Message = stateDynamicUnavailable, "OS metric group disabled."
 	case g.Table:
-		view = r.renderer.replayTable(data.Table, view)
+		table := data.Table
+		if data.Index != nil {
+			var err error
+			table, err = r.selectedTable(data, window.to)
+			if err != nil {
+				return panelView{}
+			}
+		}
+		view = r.renderer.replayTable(table, view)
+	case data.Index != nil:
+		if g.Family != "" {
+			r.renderer.palettes[g.Name].LoadReportColors(data.Chart.Colors)
+		}
+		visit := func(emit func(*reportChart) error) error {
+			return r.visitCharts(g, data.Index.Charts, window, emit)
+		}
+		var err error
+		view, err = r.renderer.replayBlocks(context.Background(), view, q, visit)
+		if err != nil {
+			return panelView{}
+		}
 	default:
 		view = r.renderer.replayChart(context.Background(), data.Chart, view, q)
 	}
@@ -232,7 +288,7 @@ func (r *ReportReader) panelBody(view panelView) string {
 
 // History returns one complete drawer page (zero-based) as JSON.
 func (r *ReportReader) History(name, metric, from, to string, page int) string {
-	return r.panels[name].reportEvidence.history(metric, from, to, page)
+	return r.history(r.panels[name].reportEvidence, metric, from, to, page)
 }
 
 // HistoryB uses B's own evidence and absolute bounds, even during an overlap.
@@ -241,15 +297,21 @@ func (r *ReportReader) HistoryB(name, metric, from, to string, page int) string 
 	if b == nil {
 		return ""
 	}
-	return b.history(metric, from, to, page)
+	return r.history(*b, metric, from, to, page)
 }
 
-func (p reportEvidence) history(metric, from, to string, page int) string {
+func (r *ReportReader) history(p reportEvidence, metric, from, to string, page int) string {
 	window, ok := reportRange(from, to)
 	if !ok || p.Table == nil || p.Table.Disabled {
 		return ""
 	}
-	data, err := p.Table.history(metric, window.from, window.to, page)
+	var data []byte
+	var err error
+	if p.Index != nil {
+		data, err = r.indexedHistory(p, metric, window, page)
+	} else {
+		data, err = p.Table.history(metric, window.from, window.to, page)
+	}
 	if err != nil {
 		return ""
 	}

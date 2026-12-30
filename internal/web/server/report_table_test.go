@@ -204,6 +204,11 @@ func TestReportTableLaterPageFailure(t *testing.T) {
 			first := firstTablePage()
 			first.Start = nil
 			s := chartServer(t, g, func(w http.ResponseWriter, r *http.Request) {
+				if failure == "limit" && requestedWindow(r).from.After(chartTime(0)) {
+					// Even the smallest subrange containing the last write fails.
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					return
+				}
 				p := first
 				if r.URL.Query().Get("cursor") != "" {
 					p.Records, p.Next = []chartReading{{chartTime(5), "gauge", 1}}, ""

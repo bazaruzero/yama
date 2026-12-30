@@ -11,6 +11,7 @@ window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epoc
   const report = {query: saved.query, comparison, draw, select, reset: () => select(saved)};
   const shift = saved.compare && epochNanos(saved.compare.from) - epochNanos(saved.from);
   let selection = saved;
+  const pending = new Set();
 
   function shifted({from, to}, delta) {
     return {from: window.YamaPlot.timestamp(epochNanos(from) + delta),
@@ -44,9 +45,29 @@ window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epoc
   function draw(panel) {
     interruptComparison();
     const body = panel.querySelector(".panel-body");
-    const html = window.yamaReportPanel(panel.dataset.panel, selection.from, selection.to, report.query);
     clear(panel);
     rememberPanelFocus(body);
+    // Yield between panels on larger dashboards. Only the identity is
+    // queued so a pending draw always uses the latest query and bounds.
+    if (panels.length > 8) {
+      if (!pending.size) setTimeout(drawNext, 0);
+      pending.add(panel);
+      body.textContent = "Reading report…";
+      updateChartReport(body, {loading: true});
+      return;
+    }
+    render(panel, body);
+  }
+
+  function drawNext() {
+    const panel = pending.values().next().value;
+    pending.delete(panel);
+    if (displayed(panel)) render(panel, panel.querySelector(".panel-body"));
+    if (pending.size) setTimeout(drawNext, 0);
+  }
+
+  function render(panel, body) {
+    const html = window.yamaReportPanel(panel.dataset.panel, selection.from, selection.to, report.query);
     if (html && comparison) {
       comparison.render(panel, body, html, selection);
     } else if (html) {
@@ -114,18 +135,29 @@ window.YamaReport = function (saved, {dashboard, setupPeriod, categoryName, epoc
 };
 
 (async () => {
-  async function unpack(id) {
+  function bytes(id, release) {
     const element = document.getElementById(id);
     const encoded = element.textContent;
-    element.remove();
-    let compressed;
-    if (Uint8Array.fromBase64) {
-      compressed = Uint8Array.fromBase64(encoded);
-    } else {
-      const raw = atob(encoded);
-      compressed = new Uint8Array(raw.length);
-      for (let i = 0; i < raw.length; i++) compressed[i] = raw.charCodeAt(i);
+    if (release) element.remove();
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(encoded);
+    const raw = atob(encoded);
+    const compressed = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) compressed[i] = raw.charCodeAt(i);
+    return compressed;
+  }
+
+  // Keep compressed evidence in its own inert element for subsequent
+  // selections. The reader checks its digest before decoding the block.
+  window.yamaReportBlock = id => {
+    try {
+      return bytes("report-block-" + id, false);
+    } catch {
+      return null;
     }
+  };
+
+  async function unpack(id) {
+    const compressed = bytes(id, true);
     const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }

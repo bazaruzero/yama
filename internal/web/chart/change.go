@@ -39,14 +39,23 @@ func (o Options) gaugeChange(queue []agent.Point, point agent.Point) ([]agent.Po
 }
 
 func deriveGaugeChanges(s *Series, original []agent.Point, opts Options) {
+	var c GaugeChangeCapture
+	c.derive(s, original, opts)
+}
+
+// GaugeChangeCapture carries only potential baselines across input pieces.
+type GaugeChangeCapture struct {
+	queue []agent.Point
+}
+
+func (c *GaugeChangeCapture) derive(s *Series, original []agent.Point, opts Options) {
 	s.Points = s.Points[:0]
-	var queue []agent.Point
 	for _, point := range original {
 		if point.Timestamp.Before(opts.InputFrom()) || point.Timestamp.After(opts.To) {
 			continue
 		}
 		var valid bool
-		queue, point.Value, valid = opts.gaugeChange(queue, point)
+		c.queue, point.Value, valid = opts.gaugeChange(c.queue, point)
 		if point.Timestamp.Before(opts.From) {
 			continue
 		}
@@ -67,8 +76,13 @@ type GaugeChanges struct {
 }
 
 func CaptureGaugeChanges(original []agent.Point, opts Options) *GaugeChanges {
+	return new(GaugeChangeCapture).Add(original, opts)
+}
+
+// Add returns signed results for this piece without exposing source levels.
+func (c *GaugeChangeCapture) Add(original []agent.Point, opts Options) *GaugeChanges {
 	var s Series
-	deriveGaugeChanges(&s, original, opts)
+	c.derive(&s, original, opts)
 	return &GaugeChanges{Values: s.Points, Missing: s.Breaks}
 }
 
@@ -95,7 +109,7 @@ func (s *Series) LoadChanges(changes *GaugeChanges, opts Options) {
 
 // Rebuild the live set at each successful snapshot. A missing identity
 // loses its queue, even if it reappears under the same label.
-func (p *DynamicPlot) gaugeChanges(at time.Time, kind dynamic.ValueType, members []dynamic.Observation) map[string]float64 {
+func (p *DynamicPlot) gaugeChanges(at time.Time, kind dynamic.ValueType, members []dynamic.Observation, live bool) map[string]float64 {
 	if kind != dynamic.Gauge {
 		p.changeError = "Signed changes require a gauge family"
 		return nil
@@ -107,7 +121,7 @@ func (p *DynamicPlot) gaugeChanges(at time.Time, kind dynamic.ValueType, members
 	for _, member := range members {
 		queue, value, valid := p.opts.gaugeChange(previous[member.Key], agent.Point{Timestamp: at, Value: member.Value})
 		retained += len(queue)
-		if retained > dynamic.MaxObservations || len(queue) > dynamic.MaxSnapshots {
+		if live && (retained > dynamic.MaxObservations || len(queue) > dynamic.MaxSnapshots) {
 			p.gauges = nil
 			p.changeError = "Gauge history exceeds the range limit. Select a shorter lookback."
 			return nil

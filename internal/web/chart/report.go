@@ -2,7 +2,6 @@ package chart
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -31,13 +30,12 @@ type reportTotal struct {
 	Valid, Empty, Reset, Partial, Overflow bool
 }
 
-// FamilyCapture receives the same verified stream as the live plot. Only
-// Finish produces a portable history, after label filtering and calculations.
+// FamilyCapture receives the same verified stream as the live plot. Keep
+// eligibility and baselines between pieces, never the emitted history.
 type FamilyCapture struct {
-	plot                           *DynamicPlot
-	history                        FamilyHistory
-	keys                           map[string]bool
-	bytes, observations, snapshots int
+	plot    *DynamicPlot
+	history FamilyHistory
+	keys    map[string]bool
 }
 
 func NewFamilyCapture(family string, opts Options) *FamilyCapture {
@@ -49,21 +47,7 @@ func NewFamilyCapture(family string, opts Options) *FamilyCapture {
 	return c
 }
 
-func (c *FamilyCapture) count(s dynamic.Snapshot) {
-	// A split history can be larger than any one bounded HTTP response.
-	raw, _ := json.Marshal(s)
-	c.bytes += len(raw)
-	c.observations += len(s.Observations)
-}
-
-// RankLimitExceeded also bounds unranked inputs across split responses.
-func (c *FamilyCapture) RankLimitExceeded() bool {
-	return c.snapshots > dynamic.MaxSnapshots || c.observations > dynamic.MaxObservations ||
-		c.bytes > dynamic.MaxHistoryBytes || len(c.keys) > maxPlotValues
-}
-
 func (c *FamilyCapture) AddReset(s dynamic.Snapshot) {
-	c.count(s)
 	if c.plot.opts.SumMembers {
 		c.plot.AddReset(s)
 		return
@@ -77,13 +61,6 @@ func (c *FamilyCapture) Add(s dynamic.Snapshot) {
 
 func (c *FamilyCapture) AddRatio(primary, other *dynamic.Snapshot) {
 	p := c.plot
-	if other != nil {
-		c.count(*other)
-	}
-	if primary != nil {
-		c.count(*primary)
-		c.snapshots++
-	}
 	if p.opts.SumMembers {
 		if other == nil {
 			p.Add(*primary)
@@ -103,32 +80,55 @@ func (c *FamilyCapture) AddRatio(primary, other *dynamic.Snapshot) {
 				label = member.Key
 			}
 			match := p.opts.Rank == nil || strings.Contains(label, p.opts.Rank.Contains)
-			c.keys[member.Key] = c.keys[member.Key] || match && !primary.Timestamp.Before(p.opts.From)
+			if match && !primary.Timestamp.Before(p.opts.From) {
+				c.keys[member.Key] = true
+			}
 		}
 	}
 	c.history.Frames = append(c.history.Frames, f)
 }
 
 func (c *FamilyCapture) Finish(ctx context.Context) (*FamilyHistory, map[string]bool, error) {
+	h, err := c.Take()
+	if err == nil {
+		err = c.Prepare(ctx, h)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return h, c.Keys(), nil
+}
+
+// Take detaches one verified piece for private staging. Do not publish
+// it until Prepare has applied the final eligibility set.
+func (c *FamilyCapture) Take() (*FamilyHistory, error) {
+	if c.plot.invalidIdentity || c.plot.rateTypeMessage() != "" {
+		return nil, agent.ErrNumericType
+	}
+	h := c.history
+	c.history = FamilyHistory{}
+	return &h, nil
+}
+
+// Keys returns the identities that could qualify in at least one selection.
+func (c *FamilyCapture) Keys() map[string]bool {
+	if c.plot.opts.SumMembers {
+		return map[string]bool{"Total": len(c.plot.categories) > 0}
+	}
+	return c.keys
+}
+
+// Prepare filters a detached piece before publication. Visit in chronological
+// order so a signed change can use a baseline from a previous piece.
+func (c *FamilyCapture) Prepare(ctx context.Context, h *FamilyHistory) error {
 	p := c.plot
-	if c.RankLimitExceeded() {
-		return nil, nil, agent.ErrDynamicRange
-	}
-	if p.invalidIdentity || p.rateTypeMessage() != "" {
-		return nil, nil, agent.ErrNumericType
-	}
 	if p.opts.SumMembers {
-		return &c.history, map[string]bool{"Total": len(p.categories) > 0}, ctx.Err()
-	}
-	for k, eligible := range c.keys {
-		if !eligible {
-			delete(c.keys, k)
-		}
+		return ctx.Err()
 	}
 	var result FamilyHistory
-	for _, f := range c.history.Frames {
+	for _, f := range h.Frames {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return err
 		}
 		if f.Other != nil {
 			other := *f.Other
@@ -141,9 +141,9 @@ func (c *FamilyCapture) Finish(ctx context.Context) (*FamilyHistory, map[string]
 			members := p.members(f.Sample.Observations)
 			var changes map[string]float64
 			if p.opts.change() {
-				changes = p.gaugeChanges(f.Sample.Timestamp, f.Sample.ValueType, members)
+				changes = p.gaugeChanges(f.Sample.Timestamp, f.Sample.ValueType, members, false)
 				if p.changeError != "" {
-					return nil, nil, agent.ErrNumericType
+					return agent.ErrNumericType
 				}
 				if f.Sample.Timestamp.Before(p.opts.From) {
 					continue
@@ -168,11 +168,12 @@ func (c *FamilyCapture) Finish(ctx context.Context) (*FamilyHistory, map[string]
 			f.Sample.Observations = selected
 		}
 		if p.invalidIdentity {
-			return nil, nil, agent.ErrNumericType
+			return agent.ErrNumericType
 		}
 		result.Frames = append(result.Frames, f)
 	}
-	return &result, c.keys, nil
+	*h = result
+	return ctx.Err()
 }
 
 // A companion supplies evidence for a primary identity only. Its display
@@ -189,6 +190,52 @@ func (c *FamilyCapture) companion(rows []dynamic.Observation) []dynamic.Observat
 
 // Replay rebuilds the original calculation and ranking for the selection.
 func (h *FamilyHistory) Replay(ctx context.Context, p *DynamicPlot) error {
+	if err := h.appendTo(ctx, p); err != nil {
+		return err
+	}
+	return p.FinalizeRank(ctx)
+}
+
+// ReplayBlocks consumes the verified selection in order. A ranked graph
+// scores the full range before a second pass draws only its winners.
+// Neither pass retains the calculated frames of earlier blocks.
+func (p *DynamicPlot) ReplayBlocks(ctx context.Context, visit func(func(*FamilyHistory) error) error) error {
+	if p.ranking == nil {
+		return visit(func(h *FamilyHistory) error { return h.appendTo(ctx, p) })
+	}
+	score := p.ranking
+	score.report = true
+	if err := visit(func(h *FamilyHistory) error {
+		err := h.appendTo(ctx, p)
+		score.frames = nil
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := p.FinalizeRank(ctx); err != nil {
+		return err
+	}
+	if len(p.ranked) == 0 || p.mixed || p.changeError != "" || p.rateTypeMessage() != "" {
+		return ctx.Err()
+	}
+	scan := NewDynamicPlot(p.family, nil, p.opts)
+	scan.ranking.report = true
+	return visit(func(h *FamilyHistory) error {
+		if err := h.appendTo(ctx, scan); err != nil {
+			return err
+		}
+		for _, frame := range scan.ranking.frames {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			p.addWinnerFrame(frame)
+		}
+		scan.ranking.frames = nil
+		return nil
+	})
+}
+
+func (h *FamilyHistory) appendTo(ctx context.Context, p *DynamicPlot) error {
 	p.originals = nil // The report itself supplies coverage for subsequent zooms.
 	for _, pair := range h.Totals {
 		if err := ctx.Err(); err != nil {
@@ -237,11 +284,14 @@ func (h *FamilyHistory) Replay(ctx context.Context, p *DynamicPlot) error {
 			p.observed++
 			p.mixed = p.mixed || p.baseType != "" && p.baseType != s.ValueType
 			p.baseType = s.ValueType
+			if p.ranking == nil || len(p.ranking.frames) == 0 {
+				return agent.ErrNumericType
+			}
 			frames := p.ranking.frames
 			frames[len(frames)-1].empty = false
 		}
 	}
-	return p.FinalizeRank(ctx)
+	return ctx.Err()
 }
 
 func (p *DynamicPlot) addTotal(pair reportTotal) {

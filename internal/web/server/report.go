@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -25,8 +24,7 @@ import (
 
 const (
 	maxReportRequest = 64 << 10
-	maxReportHTML    = 96 << 20
-	reportTimeout    = time.Minute
+	reportWriteIdle  = time.Minute
 )
 
 type reportRequest struct {
@@ -127,11 +125,33 @@ func reportStamps(window timeRange) string {
 	return window.from.Format(stamp) + "-" + window.to.Format(stamp)
 }
 
+// A canceled context alone cannot wake a blocked socket. Wait for an
+// already-running callback before clearing its deadline or returning the
+// response writer to net/http.
+func interruptReportIO(ctx context.Context, expire func()) func() {
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		expire()
+	})
+	return func() {
+		if !stop() {
+			<-done
+		}
+	}
+}
+
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
-	// The preparation context cannot interrupt a blocked socket write.
-	// Allow a further minute for delivery, including any error response.
 	controller := http.NewResponseController(w)
-	_ = controller.SetWriteDeadline(time.Now().Add(reportTimeout + time.Minute))
+	_ = controller.SetWriteDeadline(time.Now().Add(reportWriteIdle))
+	// A rejected or incomplete request may still have an unread body.
+	// Do not leave net/http waiting for those bytes during shutdown.
+	bodyComplete := false
+	defer func() {
+		if !bodyComplete {
+			_ = controller.SetReadDeadline(time.Now())
+		}
+	}()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -146,13 +166,26 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Report generation is busy. Try again shortly.", http.StatusServiceUnavailable)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), reportTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Export.EffectiveTimeout())
 	defer cancel()
 	// Bound an incomplete POST too. The existing dashboard has no global
 	// request body deadline and other handlers must retain their behavior.
-	_ = controller.SetReadDeadline(time.Now().Add(10 * time.Second))
+	deadline, _ := ctx.Deadline()
+	if short := time.Now().Add(10 * time.Second); short.Before(deadline) {
+		deadline = short
+	}
+	_ = controller.SetReadDeadline(deadline)
+	stopRead := interruptReportIO(ctx, func() { _ = controller.SetReadDeadline(time.Now()) })
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxReportRequest))
-	_ = controller.SetReadDeadline(time.Time{})
+	stopRead()
+	if err == nil {
+		bodyComplete = true
+		_ = controller.SetReadDeadline(time.Time{})
+	}
+	if ctx.Err() != nil {
+		reportError(w, ctx.Err())
+		return
+	}
 	if _, large := errors.AsType[*http.MaxBytesError](err); large {
 		http.Error(w, "Export settings are too large. Reduce the selected series and try again.", http.StatusRequestEntityTooLarge)
 		return
@@ -168,10 +201,19 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Choose a valid export period with Start before End.", http.StatusBadRequest)
 		return
 	}
-	document, err := s.buildReport(ctx, req, window, compare)
-	if err == nil {
+	// Keep temporary data private and the shared slot occupied through
+	// the last write. Only the preparation deadline ends before delivery.
+	blocks := &reportBlocks{spool: newReportSpool(s.cfg.Export.EffectiveMaxSize())}
+	defer blocks.spool.Close()
+	_ = controller.SetWriteDeadline(time.Time{})
+	document, err := s.buildReport(ctx, req, window, compare, blocks)
+	if ctx.Err() != nil {
 		err = ctx.Err()
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		err = errReportAgentTimeout
 	}
+	cancel()
+	_ = controller.SetWriteDeadline(time.Now().Add(reportWriteIdle))
 	if err != nil {
 		reportError(w, err)
 		return
@@ -183,9 +225,15 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	filename += ".html"
 	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(document)))
-	_, _ = w.Write(document)
+	w.Header().Set("Content-Length", strconv.FormatInt(document.size, 10))
+	// A compressing proxy may replace Content-Length with a wire size.
+	w.Header().Set("Yama-Report-Bytes", strconv.FormatInt(document.size, 10))
+	// Never append an error message to an attachment. A short transfer
+	// fails the advertised length check in the dashboard.
+	_ = document.send(r.Context(), w)
 }
+
+var errReportAgentTimeout = errors.New("agent request timed out during export")
 
 func reportError(w http.ResponseWriter, err error) {
 	_, sourceChanged := errors.AsType[*agent.SourceConflict](err)
@@ -193,12 +241,20 @@ func reportError(w http.ResponseWriter, err error) {
 	switch {
 	case sourceChanged || hostChanged || errors.Is(err, agent.ErrSourceMismatch):
 		http.Error(w, "The metrics source or OS host changed. Reload the dashboard before exporting.", http.StatusConflict)
+	case errors.Is(err, errReportSize):
+		http.Error(w, "The HTML file exceeds export.max_size. Increase the limit or select a shorter period.", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, errReportScratch):
+		http.Error(w, "Temporary chart data exceeds export.max_size. Increase the limit or select a shorter period.", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, errReportStorage):
+		http.Error(w, "Could not prepare the report in temporary storage. Check free space and permissions on the dashboard server.", http.StatusInsufficientStorage)
 	case errors.Is(err, agent.ErrDynamicRange):
-		http.Error(w, "The report is too large. Select a shorter period.", http.StatusRequestEntityTooLarge)
+		http.Error(w, "A single history input is too large to split. Check the source readings or select a shorter period.", http.StatusRequestEntityTooLarge)
 	case errors.Is(err, context.Canceled):
 		http.Error(w, "Export canceled.", http.StatusRequestTimeout)
 	case errors.Is(err, context.DeadlineExceeded):
-		http.Error(w, "Export timed out. Try a shorter period.", http.StatusGatewayTimeout)
+		http.Error(w, "Report preparation exceeded export.timeout. Increase the timeout or select a shorter period.", http.StatusGatewayTimeout)
+	case errors.Is(err, errReportAgentTimeout):
+		http.Error(w, "An agent request timed out. Check the agent and its configured timeout.", http.StatusGatewayTimeout)
 	case errors.Is(err, agent.ErrDynamicBusy) || errors.Is(err, agent.ErrOSQueue):
 		http.Error(w, "History is busy. Try again shortly.", http.StatusServiceUnavailable)
 	case errors.Is(err, errReportAssets):
@@ -208,37 +264,40 @@ func reportError(w http.ResponseWriter, err error) {
 	}
 }
 
-// Enforce both caps while assembling the file. Nothing is sent to the
-// browser until every panel, the compressed payload and the HTML are ready.
+// Bound the HTML shell during template execution.
 type reportWriter struct {
 	ctx       context.Context
 	dst       io.Writer
-	remaining int
+	remaining int64
 }
 
 func (b *reportWriter) Write(p []byte) (int, error) {
 	if err := b.ctx.Err(); err != nil {
 		return 0, err
 	}
-	if len(p) > b.remaining {
-		return 0, agent.ErrDynamicRange
+	if int64(len(p)) > b.remaining {
+		return 0, errReportSize
 	}
-	b.remaining -= len(p)
+	b.remaining -= int64(len(p))
 	return b.dst.Write(p)
 }
 
-func (s *Server) capturePanel(ctx context.Context, g config.Graph, window timeRange, sourceID string, os agent.OSState) (reportEvidence, error) {
-	var data reportEvidence
-	var err error
-	switch {
-	case g.OS && os.State != "enabled":
-		data.OSState = os.State
-	case g.Table:
-		data.Table, err = s.captureTable(ctx, g, window.from, window.to, sourceID, os.HostID)
-	default:
-		data.Chart, err = s.captureChart(ctx, g, window.from, window.to, sourceID, os.HostID)
+func (s *Server) indexPanel(ctx context.Context, blocks *reportBlocks, g config.Graph, window timeRange, sourceID string, os agent.OSState) (reportEvidence, error) {
+	index := &reportIndex{}
+	metadata, err := s.walkReport(ctx, g, window, sourceID, os, func(piece timeRange, e reportEvidence) error {
+		return blocks.stage(index, piece, e)
+	})
+	if err != nil {
+		return reportEvidence{}, err
 	}
-	return data, err
+	if index.OSState != "" {
+		return reportEvidence{OSState: index.OSState}, nil
+	}
+	data := reportEvidence{Chart: metadata, Index: index}
+	if g.Table {
+		data.Table = &reportTable{From: window.from, To: window.to, Disabled: index.Disabled}
+	}
+	return data, nil
 }
 
 // The offline palette is seeded once, when A is drawn. Save one snapshot
@@ -262,11 +321,19 @@ func (s *Server) pairPreferences(g config.Graph, a, b *reportChart, sourceID, ho
 	b.Colors = nil
 }
 
-func (s *Server) buildReport(ctx context.Context, req reportRequest, window timeRange, compare *timeRange) ([]byte, error) {
+func (s *Server) buildReport(ctx context.Context, req reportRequest, window timeRange, compare *timeRange, blocks *reportBlocks) (*preparedReport, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	desc, os, err := s.discoverSource(ctx)
+	finish := s.observe(ctx, "source", "", "")
+	desc, os, err := s.fetchSource(ctx)
+	// The preparation deadline cancels discovery locally. Only the
+	// agent's own timeout should open a source incident.
+	if ctx.Err() != nil {
+		finish(context.Canceled)
+		return nil, ctx.Err()
+	}
+	finish(err)
 	if err != nil {
 		return nil, err
 	}
@@ -282,15 +349,7 @@ func (s *Server) buildReport(ctx context.Context, req reportRequest, window time
 		}
 	}
 
-	var compressed bytes.Buffer
-	z, _ := gzip.NewWriterLevel(&compressed, gzip.BestSpeed)
-	payload := &reportWriter{ctx: ctx, dst: z, remaining: maxReportBytes}
-	// Encode one panel at a time to release its uncompressed history before
-	// collecting the next. The JSON object matches OpenReport's input.
-	if _, err := io.WriteString(payload, `{"panels":[`); err != nil {
-		return nil, err
-	}
-	encoder := json.NewEncoder(payload)
+	panels := make([]reportPanel, len(s.graphs))
 	q, _ := url.ParseQuery(strings.TrimPrefix(req.Query, "?"))
 	selected := url.Values{}
 	views := make([]panelView, len(s.graphs))
@@ -302,13 +361,13 @@ func (s *Server) buildReport(ctx context.Context, req reportRequest, window time
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		a, err := s.capturePanel(ctx, g, window, desc.ID, os)
+		a, err := s.indexPanel(ctx, blocks, g, window, desc.ID, os)
 		if err != nil {
 			return nil, err
 		}
 		p := reportPanel{Graph: g, reportEvidence: a}
 		if compare != nil {
-			b, err := s.capturePanel(ctx, g, *compare, desc.ID, os)
+			b, err := s.indexPanel(ctx, blocks, g, *compare, desc.ID, os)
 			if err != nil {
 				return nil, err
 			}
@@ -322,14 +381,13 @@ func (s *Server) buildReport(ctx context.Context, req reportRequest, window time
 		view := panelMetadata(g, selected, selected.Encode(), window, nil)
 		view.Offline, view.Index = true, i
 		views[i] = view
-		if i > 0 {
-			if _, err := io.WriteString(payload, ","); err != nil {
-				return nil, err
-			}
+		if p.Chart != nil {
+			p.Chart.keys = nil
 		}
-		if err := encoder.Encode(p); err != nil {
-			return nil, err
+		if p.Compare != nil && p.Compare.Chart != nil {
+			p.Compare.Chart.keys = nil
 		}
+		panels[i] = p
 	}
 	ungrouped, groups := groupPanels(views, s.categories)
 	for _, group := range groups {
@@ -338,19 +396,16 @@ func (s *Server) buildReport(ctx context.Context, req reportRequest, window time
 		}
 	}
 	state.Query, state.GeneratedAt = selected.Encode(), s.now().UTC()
-	if _, err := io.WriteString(payload, `],"state":`); err != nil {
+	manifest := reportManifest{Version: reportVersion, State: state, Panels: panels, Count: len(blocks.parts)}
+	raw, err := json.Marshal(manifest)
+	if err != nil {
 		return nil, err
 	}
-	if err := encoder.Encode(state); err != nil {
+	compressed, err := compressReport(raw)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := io.WriteString(payload, `}`); err != nil {
-		return nil, err
-	}
-	if err := z.Close(); err != nil {
-		return nil, err
-	}
-	return s.reportHTML(ctx, metricsEndpoint(desc), ungrouped, groups, state, compressed.Bytes())
+	return s.reportHTML(ctx, metricsEndpoint(desc), ungrouped, groups, state, compressed, blocks)
 }
 
 // Rebuild preferences from configured graph names and verified identities.

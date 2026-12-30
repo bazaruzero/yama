@@ -113,6 +113,11 @@ can rewrite the YAML when importing the password.
   Restart and verify the URL with a trusted CA. HTTPS covers browser traffic
   only. Keep the agent API private and review
   [what offline reports contain](docs/charts.md#share-an-offline-report).
+- [Export an incident](docs/charts.md#share-an-offline-report) over any
+  retained interval as a single interactive HTML file. Zoom in on original
+  readings or compare two runs offline.
+  [Plan disk space and adjust download limits](docs/dashboard.md#plan-offline-export-capacity)
+  for large reports.
 - [Check agent health](docs/self-monitoring.md) and
   [back up history](docs/agent.md#upgrade-and-rollback) before changing storage.
 

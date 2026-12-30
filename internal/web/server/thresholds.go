@@ -13,12 +13,6 @@ import (
 // Resolve settings only after the data has arrived. Give the renderer time
 // to publish verified observations even if an optional history stalls.
 func (s *Server) fetchThresholds(ctx context.Context, window chart.Options, graph config.Graph, sourceID string, budget *agent.GaugeBudget) *agent.SourceConflict {
-	err := s.readThresholds(ctx, window, graph, sourceID, budget, false)
-	conflict, _ := errors.AsType[*agent.SourceConflict](err)
-	return conflict
-}
-
-func (s *Server) readThresholds(ctx context.Context, window chart.Options, graph config.Graph, sourceID string, budget *agent.GaugeBudget, report bool) error {
 	if window.GaugeHistory == nil {
 		return nil
 	}
@@ -44,22 +38,12 @@ func (s *Server) readThresholds(ctx context.Context, window chart.Options, graph
 			continue
 		}
 		if budget.Exhausted() {
-			if report {
-				return agent.ErrDynamicRange
-			}
 			break
 		}
 		finish := s.observe(ctx, "history", graph.Name, name)
 		points, err := s.client.SourceGaugeHistory(ctx, sourceID, name, window.From, window.To, budget)
-		if report {
-			err = chartReadError(err)
-		}
 		finish(err)
-		if report {
-			if fatal := optionalChartError(err); fatal != nil {
-				return fatal
-			}
-		} else if conflict, ok := errors.AsType[*agent.SourceConflict](err); ok {
+		if conflict, ok := errors.AsType[*agent.SourceConflict](err); ok {
 			return conflict
 		}
 		// Errors and empty histories yield no points. Remember both outcomes

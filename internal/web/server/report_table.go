@@ -12,10 +12,7 @@ import (
 
 	"github.com/bazaruzero/yama/internal/records"
 	"github.com/bazaruzero/yama/internal/web/agent"
-	"github.com/bazaruzero/yama/internal/web/config"
 )
-
-const maxReportBytes = 64 << 20
 
 var errReportHistory = errors.New("invalid table history")
 
@@ -43,97 +40,189 @@ type reportHistoryPage struct {
 	Next    string         `json:"next"`
 }
 
-func (s *Server) captureTable(ctx context.Context, g config.Graph, from, to time.Time, sourceID, hostID string) (*reportTable, error) {
-	ctx, cancel := context.WithTimeout(ctx, s.cfg.Agent.EffectiveTimeout())
-	defer cancel()
-	operation := "history"
-	if g.OS {
-		// OSInfoHistory already shares admission with other OS histories.
-		operation = "os_info_history"
-	} else {
-		select {
-		case s.dynamicSlots <- struct{}{}:
-			defer func() { <-s.dynamicSlots }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-
-	data := &reportTable{From: from, To: to, Metrics: make(map[string]reportReadings)}
-	remaining := maxReportBytes
-	for _, name := range g.Metric {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		finish := s.observe(ctx, operation, g.Name, name)
-		err := s.captureTableMetric(ctx, data, g, name, sourceID, hostID, &remaining)
-		finish(err)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if data.Disabled {
-			return data, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	return data, nil
-}
-
-func (s *Server) captureTableMetric(ctx context.Context, data *reportTable, g config.Graph, name, sourceID, hostID string, remaining *int) error {
-	var start, end *reportReading
-	rows := reportReadings{}
-	seen := make(map[string]bool)
-	for cursor := ""; ; {
-		if err := ctx.Err(); err != nil {
+func (w *reportWalk) walkTable(ctx context.Context) error {
+	for _, name := range w.graph.Metric {
+		if err := w.tableWindows(ctx, name, w.window); err != nil {
 			return err
 		}
+		if w.meta.Disabled {
+			break
+		}
+	}
+	return ctx.Err()
+}
+
+// Walk the later half first, like the agent cursor. Its opening must be
+// exactly the closing value of the earlier half. A tied pair stays in that
+// earlier half and only the original opening is emitted separately.
+func (w *reportWalk) tableWindows(ctx context.Context, name string, bounds timeRange) error {
+	if err := w.admit(ctx); err != nil {
+		return err
+	}
+	history, err := w.pages(ctx, name, bounds, false)
+	w.release()
+	if errors.Is(err, errSmallerPiece) {
+		mid := bounds.from.Add(bounds.to.Sub(bounds.from) / 2)
+		if err := w.tableWindows(ctx, name, timeRange{from: mid, to: bounds.to}); err != nil {
+			return err
+		}
+		return w.tableWindows(ctx, name, timeRange{from: bounds.from, to: mid})
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	data := &reportTable{From: w.window.from, To: w.window.to, Disabled: w.meta.Disabled}
+	if !data.Disabled {
+		history.read.previous = history.Start
+		history.read.accepted = true
+		if bounds.from.Equal(w.window.from) {
+			history.read.previous = nil // No older piece for this metric.
+			if history.Start != nil {
+				history.Records = append(history.Records, *history.Start)
+			}
+		} else {
+			bounds.from = bounds.from.Add(time.Nanosecond)
+		}
+		data.Metrics = map[string]reportReadings{name: history.Records}
+	}
+	return w.emit(bounds, reportEvidence{Table: data})
+}
+
+// Keep attempts small enough to abandon on any late refusal. A single
+// valid page of large records may exceed the normal target on its own.
+const (
+	reportPiecePages     = 32
+	reportPiecePageBytes = 1 << 20
+)
+
+type reportPages struct {
+	reportHistoryPage
+	read *reportRead
+	kind string
+}
+
+func (w *reportWalk) pages(ctx context.Context, name string, bounds timeRange, optional bool) (*reportPages, error) {
+	g := w.graph
+	op := "history"
+	if g.OS {
+		op = "os_info_history"
+	}
+	r := w.input(ctx, reportInput{operation: op, name: name, optional: optional})
+	batch := &reportPages{read: r, kind: r.kind}
+	if r.absent {
+		return batch, nil
+	}
+	batch.Records = reportReadings{}
+	seen := make(map[string]bool)
+	total := 0
+	for cursor := ""; ; {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		from, to := bounds.from, bounds.to
+		call, cancel := context.WithTimeout(ctx, w.server.cfg.Agent.EffectiveTimeout())
 		var raw json.RawMessage
 		var err error
 		switch {
 		case g.OS:
-			raw, err = s.client.OSInfoHistory(ctx, sourceID, hostID, name, data.From, data.To, cursor)
-			// A disabled host_info group must be consistent for the entire
-			// table. A later 404 invalidates an earlier successful read.
-			if cursor == "" && len(data.Metrics) == 0 && errors.Is(err, agent.HTTPStatusError(http.StatusNotFound)) {
-				data.Disabled = true
+			raw, err = w.server.client.OSInfoHistory(call, w.source, w.host, name, from, to, cursor)
+			if !w.osRead && errors.Is(err, agent.HTTPStatusError(http.StatusNotFound)) {
+				w.meta.Disabled = true
+				r.failure = err
+				cancel()
+				return batch, nil
 			}
+			w.osRead = true
 		case g.Records:
-			raw, err = s.client.SourceRecordsHistory(ctx, sourceID, name, data.From, data.To, cursor)
+			raw, err = w.server.client.SourceRecordsHistory(call, w.source, name, from, to, cursor)
+		case g.Table:
+			raw, err = w.server.client.SourceHistory(call, w.source, name, from, to, cursor)
 		default:
-			raw, err = s.client.SourceHistory(ctx, sourceID, name, data.From, data.To, cursor)
+			raw, err = w.server.client.ReportChartPage(call, w.source, name, from, to, cursor, optional && name == g.OmittedMetric)
+		}
+		cancel()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if reportRefusal(err) {
+			return nil, r.sizeError(to.Sub(from) > time.Nanosecond)
+		}
+		if errors.Is(err, agent.ErrResponseLimit) {
+			return nil, r.fail(agent.ErrDynamicRange)
 		}
 		if err != nil {
-			return chartReadError(err)
+			return nil, r.fail(err)
 		}
-		*remaining -= len(raw)
-		if *remaining < 0 {
-			return agent.ErrDynamicRange
-		}
-		// The client verifies pins, bounds, types, record envelopes and
-		// ordering within each page. Verify continuity between pages here.
+
+		// The client has already verified source, host, range, scalar
+		// types and per-page order, including any records envelopes.
 		var p reportHistoryPage
 		if json.Unmarshal(raw, &p) != nil || seen[p.Next] {
-			return errReportHistory
+			return nil, r.fail(errReportHistory)
 		}
 		if cursor == "" {
-			start, end = p.Start, p.End
-		} else if !sameReading(start, p.Start) || !sameReading(end, p.End) || !rows.continuesWith(p.Records) {
-			return errReportHistory
+			batch.Start, batch.End = p.Start, p.End
+			boundary := p.Start
+			if g.Table {
+				boundary = p.End
+			}
+			if r.accepted && !sameReading(r.previous, boundary) {
+				return nil, r.fail(errReportHistory)
+			}
+			if optional && to.Equal(w.window.from) {
+				// A singleton first piece has to query (Start-1ns,Start].
+				// Only its closing state is effective at the original Start.
+				p.Start, batch.Start, p.Records = p.End, p.End, nil
+			}
+		} else if !sameReading(batch.Start, p.Start) || !sameReading(batch.End, p.End) || !batch.Records.continuesWith(p.Records) {
+			return nil, r.fail(errReportHistory)
 		}
-		rows = append(rows, p.Records...)
+		if !g.Table && !batch.validTypes(w, name, &p, optional) {
+			return nil, r.fail(agent.ErrNumericType)
+		}
+		batch.Records = append(batch.Records, p.Records...)
 		if p.Next == "" {
-			break
+			return batch, nil
+		}
+		seen[p.Next] = true
+		total += len(raw)
+		if len(seen) >= reportPiecePages || total >= reportPiecePageBytes {
+			return nil, r.sizeError(to.Sub(from) > time.Nanosecond)
 		}
 		cursor = p.Next
-		seen[cursor] = true
 	}
-	if start != nil {
-		rows = append(rows, *start)
+}
+
+func (h *reportPages) validTypes(w *reportWalk, name string, p *reportHistoryPage, optional bool) bool {
+	if optional {
+		h.kind = "gauge"
+		if name == w.graph.StatusMetric {
+			h.kind = "text"
+		}
+	} else if h.kind == "" {
+		h.kind = w.graph.InputType()
 	}
-	data.Metrics[name] = rows
-	return ctx.Err()
+	accept := func(point *reportReading) bool {
+		if point == nil || !optional && point.Timestamp.Before(w.options.InputFrom()) {
+			return true
+		}
+		if h.kind == "" && point.Type != "text" {
+			h.kind = point.Type
+		}
+		return point.Type == h.kind
+	}
+	if !accept(p.Start) || !accept(p.End) {
+		return false
+	}
+	for i := range p.Records {
+		if !accept(&p.Records[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func sameReading(a, b *reportReading) bool {

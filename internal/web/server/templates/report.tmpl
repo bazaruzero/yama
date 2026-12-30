@@ -49,9 +49,10 @@
   {{template "metric-history"}}
   <template id="report-licenses"><pre>{{.License}}
 {{.Notices}}</pre></template>
-  <script id="report-data" type="application/octet-stream">{{.Data}}</script>
+{{define "report-tail"}}  <script id="report-data" type="application/octet-stream">{{.Data}}</script>
   <script id="report-wasm" type="application/octet-stream">{{.WASM}}</script>
   {{range .Scripts}}<script nonce="{{$.Nonce}}">{{.}}</script>
   {{end}}
 </body>
 </html>
+{{end}}

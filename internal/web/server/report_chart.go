@@ -12,7 +12,6 @@ import (
 	"github.com/bazaruzero/yama/internal/osmetrics"
 	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/chart"
-	"github.com/bazaruzero/yama/internal/web/config"
 )
 
 // reportChart is the immutable input to a fresh render at any saved cutoff.
@@ -35,189 +34,305 @@ type reportStatus struct {
 	Code string
 }
 
-func (s *Server) captureChart(ctx context.Context, g config.Graph, from, to time.Time, sourceID, hostID string) (*reportChart, error) {
+// Bound the combined work for a block, including empty family frames.
+const reportPieceValues = 32_768
+
+// The agent buffers the entire numeric /data response. Keep even the
+// first request below the block target at one reading per second.
+const reportSeriesWindow = 8 * time.Hour
+
+type chartAttempt struct {
+	data                   reportChart
+	pages                  []*reportPages
+	primary, other, resets []dynamic.Snapshot
+	count                  int
+}
+
+func (w *reportWalk) readChart(ctx context.Context, piece timeRange) (*reportChart, error) {
+	if err := w.admit(ctx); err != nil {
+		return nil, err
+	}
+	defer w.release()
+	g := w.graph
+	if g.OS {
+		return w.readOS(ctx, piece)
+	}
+	var a chartAttempt
+	if g.Family != "" {
+		fetch := func(name string) ([]dynamic.Snapshot, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			r := w.input(ctx, reportInput{operation: "family", name: name})
+			call, cancel := context.WithTimeout(ctx, w.server.cfg.Agent.EffectiveTimeout())
+			defer cancel()
+			frames, err := w.server.client.DynamicHistory(call, w.source, name, piece.from, piece.to)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if errors.Is(err, agent.ErrDynamicRange) {
+				return nil, r.sizeError(piece.from.Before(piece.to))
+			}
+			if err != nil {
+				return nil, r.fail(err)
+			}
+			for _, frame := range frames {
+				a.count += 1 + len(frame.Observations)
+			}
+			if a.count > reportPieceValues && piece.from.Before(piece.to) {
+				return nil, errSmallerPiece
+			}
+			return frames, nil
+		}
+		var err error
+		if a.primary, err = fetch(g.Family); err != nil {
+			return nil, err
+		}
+		if g.Derived != nil && g.Derived.Denominator != "" {
+			if a.other, err = fetch(g.Derived.Denominator); err != nil {
+				return nil, err
+			}
+		}
+		if g.ResetFamily != "" {
+			if a.resets, err = fetch(g.ResetFamily); err != nil {
+				return nil, err
+			}
+		}
+	} else if err := w.readNamed(ctx, piece, &a); err != nil {
+		return nil, err
+	}
+
+	if !piece.to.Before(w.window.from) {
+		if err := w.readOptional(ctx, piece, &a); err != nil {
+			return nil, err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if g.OS {
-		return s.captureOSChart(ctx, g, from, to, sourceID, hostID)
-	}
 
-	ctx, cancel := context.WithTimeout(ctx, s.cfg.Agent.EffectiveTimeout())
-	defer cancel()
-	if g.Family != "" || g.Derived != nil {
-		select {
-		case s.dynamicSlots <- struct{}{}:
-			defer func() { <-s.dynamicSlots }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+	// Commit only after every input fits the same interval. A refusal by
+	// the last input must leave earlier types and baselines untouched.
+	for _, p := range a.pages {
+		p.read.previous, p.read.kind = p.End, p.kind
+		p.read.accepted = true
 	}
-	data := &reportChart{}
-	opts := panelView{Graph: g, from: from, to: to}.chartOptions()
-	if g.Family != "" {
-		capture := chart.NewFamilyCapture(g.Family, opts)
-		if err := s.foldDynamicHistory(ctx, capture, sourceID, g, opts.InputFrom(), to); err != nil {
+	if w.family != nil {
+		if err := mergeFamilyFrames(ctx, w.family, a.primary, a.other, a.resets, nil); err != nil {
 			return nil, err
 		}
-		history, keys, err := capture.Finish(ctx)
+		block, err := w.family.Take()
 		if err != nil {
 			return nil, err
 		}
-		data.Family = history
-		data.keys = keys
-		data.Colors = s.palettes[g.Name].ReportColors(sourceID, keys)
-	} else if err := s.captureNamed(ctx, data, g, opts, sourceID); err != nil {
-		return nil, err
-	}
-	// Reserve the end of the deadline for publishing verified inputs even
-	// if an optional status, omission or threshold request stalls.
-	deadline, _ := ctx.Deadline()
-	evidence, stop := context.WithTimeout(ctx, time.Until(deadline)*3/4)
-	defer stop()
-	if err := s.captureEvidence(evidence, data, g, opts, sourceID); err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return data, nil
-}
-
-func chartReadError(err error) error {
-	if errors.Is(err, agent.ErrNumericRange) || errors.Is(err, agent.ErrGaugeRange) ||
-		errors.Is(err, agent.ErrResponseLimit) || errors.Is(err, agent.HTTPStatusError(http.StatusUnprocessableEntity)) {
-		return agent.ErrDynamicRange
-	}
-	return err
-}
-
-// Ordinary optional failures mean unknown evidence. Identity or volume
-// failures invalidate the complete attachment, including optional reads.
-func optionalChartError(err error) error {
-	if _, conflict := errors.AsType[*agent.SourceConflict](err); conflict || errors.Is(err, agent.ErrSourceMismatch) || errors.Is(err, agent.ErrDynamicRange) {
-		return err
-	}
-	return nil
-}
-
-func (s *Server) captureEvidence(ctx context.Context, data *reportChart, g config.Graph, opts chart.Options, sourceID string) error {
-	var budget agent.GaugeBudget
-	if g.HasSampledThresholds() {
-		opts.GaugeHistory = make(map[string][]agent.Point)
-		if err := s.readThresholds(ctx, opts, g, sourceID, &budget, true); err != nil {
-			return err
-		}
-		data.Gauges = opts.GaugeHistory
-	}
-	if name := g.StatusMetric; name != "" && ctx.Err() == nil {
-		finish := s.observe(ctx, "history", g.Name, name)
-		rows, err := s.client.SourceStatusHistory(ctx, sourceID, name, opts.From, opts.To)
-		for _, row := range rows {
-			code, _ := row.Value.(string)
-			if _, ok := statusLabels[code]; !ok {
-				// Mark an unknown cutoff without disclosing arbitrary agent text.
-				code = ""
-				err = errors.New("invalid family status")
+		a.data.Family = block
+	} else if w.changes != nil {
+		a.data.Changes = make(map[string]*chart.GaugeChanges)
+		for name, points := range a.data.Inputs {
+			if w.changes[name] == nil {
+				w.changes[name] = new(chart.GaugeChangeCapture)
 			}
-			data.Status = append(data.Status, reportStatus{At: row.Timestamp, Code: code})
+			a.data.Changes[name] = w.changes[name].Add(points, w.options)
 		}
-		err = chartReadError(err)
-		finish(err)
-		if fatal := optionalChartError(err); fatal != nil {
-			return fatal
-		}
+		a.data.Inputs = nil
 	}
-	if name := g.OmittedMetric; name != "" && ctx.Err() == nil {
-		if budget.Exhausted() {
-			return agent.ErrDynamicRange
-		}
-		finish := s.observe(ctx, "history", g.Name, name)
-		points, err := s.client.SourceOmissionHistory(ctx, sourceID, name, opts.From, opts.To, &budget)
-		err = chartReadError(err)
-		finish(err)
-		if fatal := optionalChartError(err); fatal != nil {
-			return fatal
-		}
-		data.Omissions = points
-	}
-	return nil
+	return &a.data, nil
 }
 
-func (s *Server) captureNamed(ctx context.Context, data *reportChart, g config.Graph, opts chart.Options, sourceID string) error {
-	data.Inputs = make(map[string][]agent.Point)
+func (w *reportWalk) readNamed(ctx context.Context, piece timeRange, a *chartAttempt) error {
+	g := w.graph
+	if g.Derived == nil && piece.to.Sub(piece.from) > reportSeriesWindow {
+		return errSmallerPiece
+	}
+	a.data.Inputs = make(map[string][]agent.Point)
 	names := []string(g.Metric)
 	if g.Derived != nil && g.Derived.Denominator != "" {
 		names = append(names[:len(names):len(names)], g.Derived.Denominator)
 	}
-	var count int
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, done := data.Inputs[name]; done {
+		if _, ok := a.data.Inputs[name]; ok {
 			continue
 		}
-		operation := "series"
-		if g.Derived != nil {
-			operation = "history"
-		}
-		finish := s.observe(ctx, operation, g.Name, name)
 		var points []agent.Point
-		var err error
-		if g.Derived == nil {
-			points, err = s.client.ReportPoints(ctx, sourceID, name, opts.From, opts.To)
-		} else {
-			points, err = s.client.SourceNumericHistory(ctx, sourceID, name, opts.InputFrom(), opts.To, g.InputType())
-		}
-		count += len(points)
-		if count > dynamic.MaxObservations {
-			err = agent.ErrDynamicRange
-		}
-		err = chartReadError(err)
-		finish(err)
-		if err != nil {
-			return err
-		}
-		if g.Derived != nil && g.Derived.Lookback > 0 {
-			if data.Changes == nil {
-				data.Changes = make(map[string]*chart.GaugeChanges)
+		if g.Derived != nil {
+			batch, err := w.chartPages(ctx, piece, name, false, a)
+			if err != nil {
+				return err
 			}
-			data.Changes[name] = chart.CaptureGaugeChanges(points, opts)
+			points = batch.points(piece.from, false)
 		} else {
-			data.Inputs[name] = points
+			r := w.input(ctx, reportInput{operation: "series", name: name})
+			call, cancel := context.WithTimeout(ctx, w.server.cfg.Agent.EffectiveTimeout())
+			var err error
+			points, err = w.server.client.ReportPoints(call, w.source, name, piece.from, piece.to)
+			cancel()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if reportRefusal(err) {
+				return r.sizeError(piece.from.Before(piece.to))
+			}
+			if err != nil {
+				return r.fail(err)
+			}
+		}
+		a.data.Inputs[name] = points
+		a.count += len(points)
+		if a.count > reportPieceValues && piece.from.Before(piece.to) {
+			return errSmallerPiece
 		}
 	}
 	return nil
 }
 
-func (s *Server) captureOSChart(ctx context.Context, g config.Graph, from, to time.Time, sourceID, hostID string) (*reportChart, error) {
+// A subsequent page range starts at the previous inclusive end. Its
+// at_start verifies continuity, but is never another measured sample.
+func (w *reportWalk) chartPages(ctx context.Context, piece timeRange, name string, optional bool, a *chartAttempt) (*reportPages, error) {
+	first := w.options.InputFrom()
+	if optional {
+		first = w.window.from
+	}
+	if piece.from.After(first) || piece.from.Equal(piece.to) {
+		piece.from = piece.from.Add(-time.Nanosecond)
+	}
+	batch, err := w.pages(ctx, name, piece, optional)
+	if err != nil {
+		return nil, err
+	}
+	a.pages = append(a.pages, batch)
+	return batch, nil
+}
+
+func (h *reportPages) points(from time.Time, setting bool) []agent.Point {
+	var result []agent.Point
+	if p := h.Start; p != nil && (setting || p.Timestamp.Equal(from)) {
+		at := p.Timestamp
+		if at.Before(from) {
+			at = from
+		}
+		result = append(result, agent.Point{Timestamp: at, Value: p.Value.(float64)})
+	}
+	for i := len(h.Records) - 1; i >= 0; i-- {
+		p := h.Records[i]
+		result = append(result, agent.Point{Timestamp: p.Timestamp, Value: p.Value.(float64)})
+	}
+	return result
+}
+
+func (w *reportWalk) readOptional(ctx context.Context, piece timeRange, a *chartAttempt) error {
+	g := w.graph
+	if piece.from.Before(w.window.from) {
+		piece.from = w.window.from
+	}
+	d := &a.data
+	if g.HasSampledThresholds() {
+		d.Gauges = make(map[string][]agent.Point)
+	}
+	get := func(name string) (*reportPages, error) {
+		h, err := w.chartPages(ctx, piece, name, true, a)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if _, conflict := errors.AsType[*agent.SourceConflict](err); conflict || errors.Is(err, agent.ErrSourceMismatch) ||
+				errors.Is(err, agent.ErrDynamicRange) || errors.Is(err, errSmallerPiece) {
+				return nil, err
+			}
+			// Ordinary optional failures discard the entire logical input.
+			w.input(ctx, reportInput{operation: "history", name: name, optional: true}).absent = true
+			return &reportPages{}, nil
+		}
+		a.count += len(h.Records)
+		if a.count > reportPieceValues && piece.from.Before(piece.to) {
+			return nil, errSmallerPiece
+		}
+		return h, nil
+	}
+	for _, threshold := range g.Thresholds {
+		name := threshold.Metric
+		if _, ok := d.Gauges[name]; name == "" || ok {
+			continue
+		}
+		h, err := get(name)
+		if err != nil {
+			return err
+		}
+		d.Gauges[name] = h.points(w.window.from, true)
+	}
+	if name := g.StatusMetric; name != "" {
+		h, err := get(name)
+		if err != nil {
+			return err
+		}
+		add := func(row reportReading) {
+			code := row.Value.(string)
+			if _, ok := statusLabels[code]; !ok {
+				code = ""
+				h.read.failure = errors.New("invalid family status")
+			}
+			d.Status = append(d.Status, reportStatus{At: row.Timestamp, Code: code})
+		}
+		if h.Start != nil {
+			add(*h.Start)
+		}
+		for i := len(h.Records) - 1; i >= 0; i-- {
+			add(h.Records[i])
+		}
+	}
+	if name := g.OmittedMetric; name != "" {
+		h, err := get(name)
+		if err != nil {
+			return err
+		}
+		d.Omissions = h.points(w.window.from, true)
+	}
+	return nil
+}
+
+func (w *reportWalk) readOS(ctx context.Context, piece timeRange) (*reportChart, error) {
+	g := w.graph
 	name := g.Family
 	if len(g.Metric) == 1 {
 		name = g.Metric[0]
 	}
-	finish := s.observe(ctx, "os_history", g.Name, name)
-	samples, err := s.client.OSHistory(ctx, sourceID, hostID, g.Metric, g.Family, from, to)
-	err = chartReadError(err)
-	finish(err)
-	switch {
-	case errors.Is(err, agent.HTTPStatusError(http.StatusNotFound)):
-		return &reportChart{Disabled: true}, nil
-	case err != nil:
+	r := w.input(ctx, reportInput{operation: "os_history", name: name})
+	samples, err := w.server.client.OSHistory(ctx, w.source, w.host, g.Metric, g.Family, piece.from, piece.to)
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	data := &reportChart{OS: samples}
+	if !w.osRead && errors.Is(err, agent.HTTPStatusError(http.StatusNotFound)) {
+		r.failure = err
+		w.meta.Disabled = true
+		return &reportChart{Disabled: true}, nil
+	}
+	w.osRead = true
+	if reportRefusal(err) {
+		return nil, r.sizeError(piece.from.Before(piece.to))
+	}
+	if errors.Is(err, agent.ErrResponseLimit) {
+		return nil, r.fail(agent.ErrDynamicRange)
+	}
+	if err != nil {
+		return nil, r.fail(err)
+	}
+	count := len(samples)
+	for _, sample := range samples {
+		count += len(sample.Values)
+		if count > reportPieceValues && piece.from.Before(piece.to) {
+			return nil, errSmallerPiece
+		}
+	}
 	if g.Family != "" {
-		keys := make(map[string]bool)
 		for _, sample := range samples {
 			for key := range sample.Values {
-				keys[key] = true
+				w.meta.keys[key] = true
 			}
 		}
-		data.Colors = s.palettes[g.Name].ReportColors(sourceID+hostID, keys)
-		data.keys = keys
 	}
-	return data, ctx.Err()
+	return &reportChart{OS: samples}, ctx.Err()
 }
 
 // A setting is effective up to its next observation. Copy the last known
@@ -235,6 +350,31 @@ func selectedGauge(points []agent.Point, from, to time.Time) []agent.Point {
 		selected = append(selected, point)
 	}
 	return selected
+}
+
+func (data *reportChart) restoreSeries(series []chart.Series, opts chart.Options) {
+	for i, line := range series {
+		if line.Hidden {
+			continue
+		}
+		series[i].Points = data.Inputs[line.Name]
+		if changes := data.Changes[line.Name]; changes != nil {
+			series[i].LoadChanges(changes, opts)
+		}
+		if opts.Derived != nil && opts.Derived.Denominator != "" {
+			series[i].Denominator = data.Inputs[opts.Derived.Denominator]
+		}
+	}
+}
+
+func (view *panelView) applyReportStatus(status reportStatus) {
+	if v, ok := statusLabels[status.Code]; ok {
+		view.FamilyStatus = v
+		view.StatusAt = status.At.UTC().Format(time.RFC3339Nano)
+		if status.Code == dynamic.StatusChecksumsDisabled {
+			view.emptyReason = v.Label
+		}
+	}
 }
 
 func (s *Server) replayChart(ctx context.Context, data *reportChart, view panelView, q url.Values) panelView {
@@ -261,18 +401,7 @@ func (s *Server) replayChart(ctx context.Context, data *reportChart, view panelV
 	}
 	if g.Family == "" {
 		series := namedSeries(g, q)
-		for i, line := range series {
-			if line.Hidden {
-				continue
-			}
-			series[i].Points = data.Inputs[line.Name]
-			if changes := data.Changes[line.Name]; changes != nil {
-				series[i].LoadChanges(changes, opts)
-			}
-			if g.Derived != nil && g.Derived.Denominator != "" {
-				series[i].Denominator = data.Inputs[g.Derived.Denominator]
-			}
-		}
+		data.restoreSeries(series, opts)
 		return s.renderSeries(ctx, view, opts, series, "")
 	}
 	plot := chart.NewDynamicPlot(g.Family, view.filter.visible, opts)
@@ -282,14 +411,7 @@ func (s *Server) replayChart(ctx context.Context, data *reportChart, view panelV
 	rendered := plot.RenderWithPalette(ctx, s.palettes[g.Name], "")
 	i := sort.Search(len(data.Status), func(i int) bool { return data.Status[i].At.After(view.to) })
 	if i > 0 {
-		status := data.Status[i-1]
-		if v, ok := statusLabels[status.Code]; ok {
-			view.FamilyStatus = v
-			view.StatusAt = status.At.UTC().Format(time.RFC3339Nano)
-			if status.Code == dynamic.StatusChecksumsDisabled {
-				view.emptyReason = v.Label
-			}
-		}
+		view.applyReportStatus(data.Status[i-1])
 	}
 	view.FamilyOmissions = omissionSummary(selectedGauge(data.Omissions, view.from, view.to), view.from)
 	return s.renderDynamic(ctx, view, plot, rendered, nil, nil)

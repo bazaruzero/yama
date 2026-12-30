@@ -1630,8 +1630,8 @@
       alignHeaders(grid);
       let syncedOpen;
       function sync() {
-        // Restoring an open group queues a native toggle after the report
-        // has already drawn its initial panels synchronously.
+          // Restoring an open group queues a native toggle after the report
+          // has already requested its initial panels.
         if (offline && category) {
           if (syncedOpen === category.open) return;
           syncedOpen = category.open;

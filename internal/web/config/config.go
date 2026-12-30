@@ -96,6 +96,28 @@ type HTTPSConfig struct {
 	CACert     string `yaml:"ca_cert,omitempty"`
 }
 
+// ExportConfig applies to each complete offline download, including both periods.
+type ExportConfig struct {
+	MaxSize int64
+	Timeout *Duration
+}
+
+// EffectiveMaxSize counts bytes in the finished HTML attachment.
+func (e ExportConfig) EffectiveMaxSize() int64 {
+	if e.MaxSize > 0 {
+		return e.MaxSize
+	}
+	return 1_000_000_000
+}
+
+// EffectiveTimeout limits preparation independently of the agent request timeout.
+func (e ExportConfig) EffectiveTimeout() time.Duration {
+	if e.Timeout != nil {
+		return e.Timeout.Duration
+	}
+	return 30 * time.Minute
+}
+
 // SystemConfig is the root of the frontend system configuration file.
 type SystemConfig struct {
 	Agent   AgentConfig            `yaml:"agent"`
@@ -103,6 +125,7 @@ type SystemConfig struct {
 	UI      UIConfig               `yaml:"ui"`
 	HTTPS   *HTTPSConfig           `yaml:"https,omitempty"`
 	Refresh RefreshConfig          `yaml:"refresh"`
+	Export  ExportConfig           `yaml:"-"`
 	Log     config.LogConfig       `yaml:"-"`
 }
 

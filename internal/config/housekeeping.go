@@ -33,7 +33,7 @@ func (h *HousekeepingConfig) load(node *yaml.Node) error {
 	return logFields{
 		"enabled":            logBool(&h.Enabled),
 		"retention":          optionalLimit(&h.Retention, logDuration(&h.Retention, true)),
-		"retention_max_size": optionalLimit(&h.RetentionMaxSize, logSize(&h.RetentionMaxSize)),
+		"retention_max_size": optionalLimit(&h.RetentionMaxSize, SizeField(&h.RetentionMaxSize)),
 		"check_interval":     logDuration(&h.CheckInterval, false),
 	}.read(node, "housekeeping")
 }

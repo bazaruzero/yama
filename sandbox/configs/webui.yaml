@@ -7,6 +7,10 @@ https:
   server_key: "../tls/server.key"
   ca_cert: "../tls/ca.crt"
 
+export:
+  max_size: 1GB
+  timeout: 30m
+
 agents:
   agent-example:
     host: "127.0.0.1"

@@ -35,6 +35,13 @@ ui:
 #   server_key: "tls/server.key"   # matching unencrypted private PEM key
 #   ca_cert: "tls/ca.crt"          # optional PEM roots for startup verification
 
+# Optional limits per offline report, shared by both periods and applied
+# to every agent. Use a writable private temporary directory for large
+# reports. See docs/dashboard.md for temporary storage and proxy sizing.
+# export:
+#   max_size: 1GB      # final HTML and, separately, temporary inputs per chart
+#   timeout: 30m       # preparation time, positive duration or integer seconds
+
 # This example selects managed files. Omit log for INFO text on stderr.
 # Give each dashboard a distinct name in a shared log directory.
 # See docs/logging.md for file ownership, rotation and retention.

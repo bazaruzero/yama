@@ -2,7 +2,6 @@ package chart
 
 import (
 	"math"
-	"time"
 
 	"github.com/bazaruzero/yama/internal/dynamic"
 	"github.com/bazaruzero/yama/internal/web/agent"
@@ -21,12 +20,16 @@ func percentage(a, b float64, sum bool) (float64, bool) {
 
 // Compare consecutive intervals from the original series, before any
 // display reduction. An extra sample on either side breaks alignment.
-func deriveRatio(s *Series, opts Options) {
+func (c *counterCursor) deriveRatio(s *Series, opts Options) {
 	a := s.Points
 	b := Clip([]Series{{Points: s.Denominator}}, opts)[0].Points
+	if len(a) == 0 && len(b) == 0 {
+		return
+	}
+	a = withBaseline(a, &c.previous)
+	b = withBaseline(b, &c.denominator)
 	s.Points = nil
 	s.MissingCurrent = true
-	var last time.Time
 	for i, j := 1, 1; i < len(a) && j < len(b); {
 		at := a[i].Timestamp
 		switch at.Compare(b[j].Timestamp) {
@@ -43,17 +46,28 @@ func deriveRatio(s *Series, opts Options) {
 			numerator, okA := counterChange(a[i].Value-a[i-1].Value, elapsed, false)
 			denominator, okB := counterChange(b[j].Value-b[j-1].Value, elapsed, false)
 			if value, ok := percentage(numerator, denominator, opts.Derived.SumInputs); ok && okA && okB {
-				if !last.IsZero() && !last.Equal(start) {
+				if !c.lastRatio.IsZero() && !c.lastRatio.Equal(start) {
 					s.Breaks = append(s.Breaks, at)
 				}
 				s.Points = append(s.Points, agent.Point{Timestamp: at, Value: value})
-				last = at
+				c.lastRatio = at
 				s.MissingCurrent = i != len(a)-1 || j != len(b)-1
 			}
 		}
 		i++
 		j++
 	}
+}
+
+func withBaseline(points []agent.Point, baseline **agent.Point) []agent.Point {
+	if *baseline != nil {
+		points = append([]agent.Point{**baseline}, points...)
+	}
+	if len(points) > 0 {
+		last := points[len(points)-1]
+		*baseline = &last
+	}
+	return points
 }
 
 // AddRatio accepts a verified denominator snapshot and the numerator at

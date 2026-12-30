@@ -254,6 +254,26 @@ node --test internal/web/server/testdata/area_smoothing_browser.cjs
 ```
 
 The Go tests cover capture, replay, shared scales and attachment limits.
+For a focused regression run, include `TestReportDayAndSparseRange`,
+`TestReportComparisonAboveOldBudget`, `TestWalkReport` and
+`TestReplayBlocks`. Run `go test -race ./internal/web/...` for concurrent
+requests and cancellation. The shutdown tests in `./cmd/yama-web` include
+an incomplete POST.
+
+The HTML carries a versioned gzip manifest in `report-data` and individual
+inert `report-block-N` elements. The reader validates the index before
+asking for compressed bytes by ID. It checks the digest of each block
+on use. Changing the format requires rebuilding both the dashboard and
+its embedded reader. Previously saved files keep their matching reader.
+When inspecting an attachment for private strings, decode the evidence
+blocks as well as the manifest.
+
+The server prepares the complete response under
+[the export limits](dashboard.md#plan-offline-export-capacity).
+`Content-Length` and `Yama-Report-Bytes` both carry the HTML byte count
+at the origin. A proxy can change the former during compression. Preserve
+the latter so the download client can check the decoded size.
+
 The dashboard's `POST /agents/{id}/export` JSON uses `from` and `to` for A.
 For B, include `compare_from` and `compare_to` exactly once each. Omit both
 for a single period. Each pair must use increasing RFC3339 timestamps in

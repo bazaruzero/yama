@@ -124,6 +124,14 @@ Direct HTTP downloads use UTC. The filename keeps up to 180 characters of
 the agent ID for one period or 128 for a comparison. The file itself
 retains the full ID and exact timestamps.
 
+You can select any interval in the available history. Export has no limit
+on the number of days. It reads history in smaller pieces as needed.
+For example, a sample every 15 seconds gives 5,760 readings in 24 hours
+after the opening instant. All 5,760 are available when you zoom in,
+even if most of them are zero. An overview can show interval summaries.
+Zooming recalculates them from the saved evidence. Export cannot restore
+expired records or fill collection gaps.
+
 Each saved period covers **every configured chart and table**, including
 ungrouped panels, closed categories and panels with their own ranges.
 The file starts with the category and legend openings, colors, visible
@@ -132,7 +140,8 @@ OS panels, with a message for disabled or unsupported OS metrics.
 The separate Self-monitoring page and standalone panels have no export
 button. The file excludes self-monitoring, other agents, credentials,
 agent API and web addresses, and other connection settings. The dashboard
-keeps no copy on disk.
+may use [private temporary storage](dashboard.md#plan-offline-export-capacity)
+during preparation and transfer. It keeps no copy after the request ends.
 
 **Share the file only with people allowed to see the underlying data.**
 It identifies the verified PostgreSQL host, port and database. It also
@@ -204,19 +213,30 @@ B for B's history and operation snapshots, even if the two periods overlap.
 
 ### If the download fails
 
-The dashboard accepts two simultaneous reports across all agents. It
-allows one minute for capture and sets a two-minute write deadline from
-request arrival, including capture. The settings request is limited to
-64 KiB, uncompressed report data to 64 MiB and the HTML file to 96 MiB.
-Both periods share one report slot, the deadlines and all size limits.
-The existing per-operation timeouts and history limits also apply.
+Two exports can run across all agents at once. Both periods of a comparison
+share one slot, one preparation deadline and one finished file. The editor
+sends up to 64 KiB of settings with a ten-second read deadline. The default
+limits are **1 GB of finished HTML** and **30 minutes of preparation**.
+See [Plan offline export capacity](dashboard.md#plan-offline-export-capacity)
+before changing the limits.
 
-If the dashboard is busy, retry after another report finishes. For a
-timeout or oversized report, choose a shorter period or export a single
-run. For oversized settings, simplify the series selection. If the source
-or OS host changes, reload and verify the agent before exporting again.
-If a required read fails, check agent availability and history support.
-If either period fails, the dashboard offers no download.
+| Message or symptom | What to check |
+|---|---|
+| HTML file exceeds `export.max_size` | Allow more bytes for the full file or choose a smaller interval. |
+| Temporary chart data exceeds `export.max_size` | The compressed input before filtering is large. Check free space and increase the limit if appropriate. |
+| Temporary storage unavailable | Check the dashboard service's temporary directory, permissions, free space and quotas. |
+| Preparation exceeded `export.timeout` | Increase the preparation time and check proxy timeouts. |
+| Agent timeout or incomplete history | Check the agent's availability, per-request timeout and support for the configured history endpoints. |
+| One history input is too large to split | Inspect the affected source readings. A larger HTML allowance cannot make an indivisible agent response smaller. |
+| Busy or oversized settings | Retry after another export finishes, or simplify large series selections for a settings error. |
+| Source or OS host changed | Reload the dashboard and verify the current agent before trying again. |
+| Interrupted transfer or damaged file | Retry the download and open the complete file in a supported browser. |
+
+If either period fails, the dashboard offers no download. Opening the
+file still requires browser memory for the HTML, compressed data, visible
+charts and labels. Test the recipient's browser before sharing very large
+reports. Closing categories delays drawing their panels, while the file
+continues to contain all of their evidence.
 
 ## Read family status
 

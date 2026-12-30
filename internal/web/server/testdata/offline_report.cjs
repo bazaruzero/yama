@@ -425,6 +425,119 @@ async function offline(t, panels, prepare, {os = 'enabled', period = {from, to},
 
 const bounds = node => node.evaluate(el => [el.dataset.from, el.dataset.to]);
 
+function blockingAgent() {
+  const points = [['2026-01-01', 91], ['2026-01-03', 37]].flatMap(([day, peak]) =>
+    Array.from({length: 5760}, (_, i) => ({
+      timestamp: new Date(Date.parse(day) + (i + 1) * 15000).toISOString(),
+      type: 'gauge', value: i + 1 === 2880 ? peak : 0,
+    })));
+  const times = points.map(point => Date.parse(point.timestamp));
+  const cutoff = at => times.findLastIndex(time => time <= at);
+  return (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (serveSource(url, res)) return;
+    const {source, from, to, cursor} = Object.fromEntries(url.searchParams);
+    if (url.pathname !== '/api/v1/metrics/blocked/history' || source !== fixtureSource.source_id) {
+      return res.writeHead(404, pointHeaders()).end();
+    }
+    const start = cutoff(Date.parse(from)), end = cutoff(Date.parse(to));
+    const stop = end + 1 - Number(cursor || 0), first = Math.max(start + 1, stop - 25);
+    res.writeHead(200, pointHeaders()).end(JSON.stringify({
+      at_start: points[start] ?? null, at_end: points[end] ?? null,
+      records: points.slice(first, stop).reverse(), next: first > start + 1 ? String(end + 1 - first) : '',
+    }));
+  };
+}
+
+for (const mode of ['single', 'paired']) {
+  test('24-hour ' + mode + ' download preserves every gauge reading and pages across noon offline', async t => {
+    const panels = [
+      {name: 'Blocking', metric: 'blocked', precision: 0, category: 'Locks'},
+      {name: 'History', metric: 'blocked', format: 'table', category: 'Locks'},
+    ];
+    const period = {from: '2026-01-01T00:00:00Z', to: '2026-01-02T00:00:00Z'};
+    const compare = mode === 'paired' ? {from: '2026-01-03T00:00', to: '2026-01-04T00:00'} : undefined;
+    const page = await offline(t, panels, async live => {
+      assert.ok(await live.locator('[data-panel=Blocking]').isHidden());
+      // Allow the response the same time as the download while the agent serves hundreds of pages.
+      live.setDefaultTimeout(12000);
+    }, {period, compare, timezoneId: 'UTC', agent: blockingAgent()});
+    if (!page) return;
+    const days = [{day: '2026-01-01', end: period.to, peak: '91'}];
+    if (compare) days.push({day: '2026-01-03', end: '2026-01-04T00:00:00Z', peak: '37'});
+    const blocking = page.locator('[data-panel=Blocking]');
+    const charts = blocking.locator('svg.chart');
+    const tables = page.locator('[data-panel=History] .table-window');
+    async function checkFullDay() {
+      assert.equal(await charts.count(), days.length);
+      for (const [i, {day, end}] of days.entries()) {
+        assert.deepEqual(await bounds(charts.nth(i)), [day + 'T00:00:00Z', end]);
+        assert.equal(await charts.nth(i).getAttribute('data-resolution'), 'interval');
+      }
+    }
+    async function openLocks() {
+      assert.ok(await blocking.isHidden());
+      await page.getByText('Locks', {exact: true}).click();
+      await charts.first().waitFor();
+      await checkFullDay();
+    }
+    async function zoom(start, end) {
+      await page.fill('#selection-from', start);
+      await page.fill('#selection-to', end);
+      await page.locator('#selection-range').getByRole('button', {name: 'Apply'}).click();
+    }
+    await openLocks();
+    // Each half fits at original resolution. Check all timestamps, including the repeated zeros.
+    for (const [offset, start, end] of [
+      [0, '2026-01-01T00:00', '2026-01-01T12:00'],
+      [2880, '2026-01-01T12:00:15', '2026-01-02T00:00'],
+    ]) {
+      await zoom(start, end);
+      for (const [i, {day, peak}] of days.entries()) {
+        const points = await charts.nth(i).locator('.hit').evaluateAll(hits =>
+          hits.map(({dataset}) => [Date.parse(dataset.time), dataset.value]));
+        assert.equal(points.length, 2880);
+        for (const [index, [at, value]] of points.entries()) {
+          const sample = offset + index + 1;
+          assert.equal(at, Date.parse(day) + sample * 15000);
+          assert.equal(value, sample === 2880 ? peak : '0');
+        }
+      }
+    }
+    // The 25 newer readings fill the first page. Noon starts the second page.
+    await zoom('2026-01-01T11:59:30', '2026-01-01T12:06:15');
+    if (compare) {
+      await charts.last().locator('.hit[data-time="2026-01-03T12:00:00Z"]').hover();
+      assert.deepEqual(await readings(blocking, 'blocked'), ['91', '37', '+54']);
+    }
+    const drawer = page.locator('#metric-history');
+    const rows = drawer.locator('tbody tr');
+    for (const [i, {day, peak}] of days.entries()) {
+      const selection = [day + 'T11:59:30Z', day + 'T12:06:15Z'];
+      assert.deepEqual(await bounds(charts.nth(i)), selection);
+      assert.deepEqual(await bounds(tables.nth(i)), selection);
+      assert.deepEqual(await charts.nth(i).locator('.hit').evaluateAll(hits =>
+        hits.slice(1, 4).map(hit => hit.dataset.value)), ['0', peak, '0']);
+      await tables.nth(i).locator('.table-history').click();
+      assert.equal(await rows.count(), 25);
+      assert.equal(await rows.last().locator('time').getAttribute('datetime'), day + 'T12:00:15Z');
+      await drawer.locator('.history-older').click();
+      assert.deepEqual(await rows.locator('time').evaluateAll(times => times.map(time => time.dateTime)),
+        [day + 'T12:00:00Z', day + 'T11:59:45Z']);
+      assert.deepEqual(await rows.locator('.history-value').allTextContents(), [peak, '0']);
+      assert.ok(await drawer.locator('.history-older').isDisabled());
+      await page.keyboard.press('Escape');
+    }
+    await page.click('#dashboard-reset');
+    await checkFullDay();
+    await zoom('2026-01-01T11:59', '2026-01-01T12:01');
+    assert.deepEqual(await bounds(charts.first()), ['2026-01-01T11:59:00Z', '2026-01-01T12:01:00Z']);
+    await page.reload();
+    await page.locator('#report-status').waitFor({state: 'hidden'});
+    await openLocks();
+  });
+}
+
 function overlapAgent(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (!url.pathname.endsWith('/history') || url.searchParams.get('from') !== stamp(10)) {
@@ -1010,3 +1123,72 @@ test('table-only files accept local subintervals and reject both out-of-bounds e
   await page.click('#dashboard-reset');
   assert.deepEqual(await bounds(window), [from, to]);
 });
+
+test('a large group yields between offline draws and keeps the latest zoom', async t => {
+  const graphs = Array.from({length: 16}, (_, i) => ({
+    name: 'Plot ' + i, metric: 'load' + i, category: 'Group',
+  }));
+  const page = await offline(t, graphs, null, {timezoneId: 'UTC'});
+  const firstBatch = await page.evaluate(() => new Promise(resolve => {
+    setTimeout(() => resolve(Infinity), 5000);
+    const load = window.yamaReportBlock;
+    window.yamaReportBlock = id => {
+      if (window.draws.length === 1) setTimeout(() => resolve(window.draws.length), 0);
+      return load(id);
+    };
+    document.getElementById('toggle-categories').click();
+  }));
+  assert.ok(firstBatch < graphs.length, 'the first draw must yield before the whole group finishes');
+  await page.fill('#selection-from', '2026-01-01T00:05');
+  await page.fill('#selection-to', '2026-01-01T00:20');
+  await page.locator('#selection-range').getByRole('button', {name: 'Apply'}).click();
+  await page.waitForFunction(count =>
+    document.querySelectorAll('.panel .chart[data-from="2026-01-01T00:05:00Z"][data-to="2026-01-01T00:20:00Z"]').length === count,
+    graphs.length);
+});
+
+async function attachment(t, body, headers) {
+  const editor = await open(t, [graphs[0]], {from, to});
+  // Fetch exposes decoded bytes even when a proxy has applied a content encoding.
+  await editor.page.evaluate(({body, headers}) => {
+    const fetch = window.fetch;
+    window.fetch = (url, ...args) => String(url).endsWith('/export')
+      ? Promise.resolve(new Response(body, {headers: {
+        'Content-Type': 'text/html', 'Content-Disposition': 'attachment; filename="report.html"', ...headers,
+      }}))
+      : fetch(url, ...args);
+  }, {body, headers});
+  await editor.button.click();
+  return editor;
+}
+
+for (const [caseName, body, headers] of [
+  ['uncompressed', '<html></html>', {'Content-Length': '500'}],
+  ['proxy-encoded', '<html></html>', {'Content-Encoding': 'gzip', 'Yama-Report-Bytes': '500'}],
+  ['missing both lengths', '<html></html>', {}],
+  ['missing the decoded length', '<html></html>', {'Content-Encoding': 'gzip', 'Content-Length': '13'}],
+  ['given a malformed decoded length', '<html></html>', {'Yama-Report-Bytes': '1.3e1', 'Content-Length': '13'}],
+  ['given a malformed plain length', '<html></html>', {'Content-Length': '+13'}],
+  ['missing the closing tag', '<html>', {'Content-Length': '6'}],
+]) {
+  test('an incomplete attachment never becomes a dashboard download when ' + caseName, async t => {
+    const {page, submit, form} = await attachment(t, body, headers);
+    const downloads = [];
+    page.on('download', entry => downloads.push(entry));
+    await submit.click();
+    await form.getByText(/Could not download the report/).waitFor({timeout: 3000});
+    assert.equal(downloads.length, 0);
+    assert.ok(await submit.isEnabled());
+  });
+}
+
+for (const [caseName, headers] of [
+  ['uncompressed', {'Content-Length': '13'}],
+  ['proxy-encoded', {'Content-Encoding': 'gzip', 'Content-Length': '30', 'Yama-Report-Bytes': '13'}],
+]) {
+  test('a complete attachment becomes a dashboard download when ' + caseName, async t => {
+    const {page, submit} = await attachment(t, '<html></html>', headers);
+    const [download] = await Promise.all([page.waitForEvent('download'), submit.click()]);
+    assert.equal(await readFile(await download.path(), 'utf8'), '<html></html>');
+  });
+}

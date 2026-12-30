@@ -112,9 +112,9 @@ func (log *LogConfig) load(logNode *yaml.Node, source logSource) error {
 		"rotation": logFields{
 			"enabled":        logBool(&log.Rotation.Enabled),
 			"interval":       logDuration(&log.Rotation.Interval, false),
-			"max_size":       logSize(&log.Rotation.MaxSize),
+			"max_size":       SizeField(&log.Rotation.MaxSize),
 			"retention":      logDuration(&log.Rotation.Retention, true),
-			"max_total_size": logSize(&log.Rotation.MaxTotalSize),
+			"max_total_size": SizeField(&log.Rotation.MaxTotalSize),
 			"compress":       logBool(&log.Rotation.Compress),
 		}.read,
 	}
@@ -272,7 +272,8 @@ func logDuration(target *time.Duration, days bool) func(*yaml.Node, string) erro
 	}
 }
 
-func logSize(target *int64) func(*yaml.Node, string) error {
+// SizeField decodes a positive whole decimal byte size for a YAML setting.
+func SizeField(target *int64) func(*yaml.Node, string) error {
 	return func(node *yaml.Node, field string) error {
 		if value, ok := yamlString(node); ok {
 			for _, unit := range []struct {

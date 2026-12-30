@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/config"
 )
 
@@ -20,7 +21,7 @@ type valueAxis struct {
 	full, captions []string
 	left           float64
 	y              func(float64) float64
-	thresholds     []thresholdSpan
+	thresholds     bool
 }
 
 type thresholdSpan struct {
@@ -31,30 +32,40 @@ type thresholdSpan struct {
 
 // Use the same effective values for scale, painting and inspection. A
 // successful empty read leaves no span. Repeated observations stay flat.
-func (opts Options) thresholdSpans() []thresholdSpan {
-	var spans []thresholdSpan
+func (opts Options) visitThresholds(paint bool, emit func(thresholdSpan, float64)) {
 	for _, threshold := range opts.Thresholds {
 		if threshold.Metric == "" {
-			spans = append(spans, thresholdSpan{Threshold: threshold, from: opts.From, to: opts.To})
+			threshold.Value = opts.displayValue(threshold.Value)
+			emit(thresholdSpan{Threshold: threshold, from: opts.From, to: opts.To}, 0)
 			continue
 		}
-		first := len(spans)
-		for _, point := range opts.GaugeHistory[threshold.Metric] {
-			if len(spans) > first {
-				last := &spans[len(spans)-1]
+		var last thresholdSpan
+		have := false
+		step := func(point agent.Point) {
+			if have {
 				if last.Value == point.Value {
-					continue
+					return
 				}
 				last.to, last.changes = point.Timestamp, true
+				last.Value = opts.displayValue(last.Value)
+				emit(last, opts.displayValue(point.Value))
 			}
 			threshold.Value = point.Value
-			spans = append(spans, thresholdSpan{Threshold: threshold, from: point.Timestamp, to: opts.To})
+			last = thresholdSpan{Threshold: threshold, from: point.Timestamp, to: opts.To}
+			have = true
+		}
+		if paint && opts.GaugeSteps != nil && len(opts.GaugeHistory[threshold.Metric]) > 1 {
+			opts.GaugeSteps(threshold.Metric, step)
+		} else {
+			for _, point := range opts.GaugeHistory[threshold.Metric] {
+				step(point)
+			}
+		}
+		if have {
+			last.Value = opts.displayValue(last.Value)
+			emit(last, 0)
 		}
 	}
-	for i := range spans {
-		spans[i].Value = opts.displayValue(spans[i].Value)
-	}
-	return spans
 }
 
 type axisOptions struct {
@@ -62,29 +73,24 @@ type axisOptions struct {
 }
 
 func plotValueAxis(low, high float64, opts Options, layout axisOptions) valueAxis {
-	spans := opts.thresholdSpans()
+	hasThresholds := false
+	opts.visitThresholds(false, func(span thresholdSpan, _ float64) {
+		hasThresholds = true
+		low, high = min(low, span.Value), max(high, span.Value)
+	})
 	if pair := opts.PairScale; pair != nil && pair.ready {
 		axis := pair.axis
-		axis.thresholds = spans
+		axis.thresholds = hasThresholds
 		return axis
 	}
-	low, high = thresholdBounds(low, high, spans)
-	layout.fit = layout.fit || len(spans) > 0
+	layout.fit = layout.fit || hasThresholds
 	if opts.PairScale.Measuring() {
 		opts.PairScale.observe(low, high, opts, layout)
 		return valueAxis{}
 	}
 	axis := makeValueAxis(low, high, opts, layout)
-	axis.thresholds = spans
+	axis.thresholds = hasThresholds
 	return axis
-}
-
-func thresholdBounds(low, high float64, thresholds []thresholdSpan) (float64, float64) {
-	for _, threshold := range thresholds {
-		low = min(low, threshold.Value)
-		high = max(high, threshold.Value)
-	}
-	return low, high
 }
 
 func makeValueAxis(low, high float64, opts Options, layout axisOptions) valueAxis {
@@ -284,12 +290,12 @@ func writeTimeLabels(b *strings.Builder, x func(time.Time) float64, tickAt func(
 }
 
 func writeThresholds(b *strings.Builder, axis valueAxis, opts Options) {
-	if len(axis.thresholds) == 0 {
+	if !axis.thresholds {
 		return
 	}
 	x, _ := timeScale(opts.From, opts.To, axis.left)
 	b.WriteString(`<g class="threshold-lines">`)
-	for i, threshold := range axis.thresholds {
+	opts.visitThresholds(true, func(threshold thresholdSpan, next float64) {
 		caption := decimalValue(threshold.Value)
 		if opts.Derived != nil {
 			caption = opts.derivedFormat(false)(threshold.Value) + opts.derivedSuffix()
@@ -318,14 +324,14 @@ func writeThresholds(b *strings.Builder, axis valueAxis, opts Options) {
 		}
 		b.WriteString(`/>`)
 		if threshold.changes {
-			nextY := coord(axis.y(axis.thresholds[i+1].Value))
+			nextY := coord(axis.y(next))
 			fmt.Fprintf(b, `<line class="threshold-step" x1="%s" x2="%s" y1="%s" y2="%s" stroke="%s" stroke-width="1.5" vector-effect="non-scaling-stroke" pointer-events="none" aria-hidden="true"`, right, right, y, nextY, threshold.ColorHex)
 			if threshold.LineStyle == "dashed" {
 				b.WriteString(` stroke-dasharray="7 5"`)
 			}
 			b.WriteString(`/>`)
 		}
-	}
+	})
 	b.WriteString(`</g>`)
 }
 

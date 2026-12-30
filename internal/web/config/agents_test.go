@@ -10,6 +10,47 @@ import (
 	"time"
 )
 
+func TestExportConfig(t *testing.T) {
+	for _, tt := range []struct {
+		yaml    string
+		size    int64
+		timeout time.Duration
+	}{
+		{"", 1_000_000_000, 30 * time.Minute},
+		{"export: {}", 1_000_000_000, 30 * time.Minute},
+		{"export: {max_size: 750MB, timeout: 900}", 750_000_000, 15 * time.Minute},
+		{"export: {max_size: 50KB, timeout: 1h30m}", 50_000, 90 * time.Minute},
+		{"export: {max_size: 2GB}", 2_000_000_000, 30 * time.Minute},
+		{"export: {max_size: 123B}", 123, 30 * time.Minute},
+	} {
+		path := writeConfig(t, "webui.yaml", "agents: {a: {host: example}, b: {host: test}}\n"+tt.yaml)
+		cfg, err := LoadSystem(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Export.EffectiveMaxSize() != tt.size || cfg.Export.EffectiveTimeout() != tt.timeout ||
+			cfg.Agents["a"].EffectiveTimeout() != 5*time.Second {
+			t.Fatalf("%s: unexpected limits %+v", tt.yaml, cfg.Export)
+		}
+	}
+	for _, invalid := range []string{
+		"null", "false", "[]", "{unknown: true}", "{max_size: 1GB, max_size: 1B}",
+		"{max_size: null}", "{max_size: 1}", "{max_size: 0B}", "{max_size: 1.2MB}",
+		"{max_size: 10MiB}", "{max_size: 9223372037GB}", "{max_size: -1B}",
+		"{timeout: 0}", "{timeout: null}", "{timeout: false}", "{timeout: -2s}",
+		"{timeout: 9223372037}", "{timeout: 1.5}", "{timeout: 5, timeout: 6}",
+	} {
+		path := writeConfig(t, "webui.yaml", "agent: {}\nexport: "+invalid)
+		field := "export"
+		if key, _, ok := strings.Cut(invalid, ":"); ok {
+			field += "." + strings.TrimPrefix(key, "{")
+		}
+		if _, err := LoadSystem(path); err == nil || !strings.Contains(err.Error(), field) || !strings.Contains(err.Error(), "webui.yaml") {
+			t.Errorf("export: %s: expected path and %s, got %v", invalid, field, err)
+		}
+	}
+}
+
 func TestLoadAgentGraphsResolvesAndSharesFiles(t *testing.T) {
 	configPath := writeConfig(t, "webui.yaml", `
 agents:

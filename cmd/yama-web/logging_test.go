@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -23,12 +24,111 @@ import (
 	"github.com/bazaruzero/yama/internal/logname"
 	"github.com/bazaruzero/yama/internal/source"
 	webconfig "github.com/bazaruzero/yama/internal/web/config"
+	webserver "github.com/bazaruzero/yama/internal/web/server"
 )
 
 func writeFile(t *testing.T, name, data string) {
 	t.Helper()
 	if err := os.WriteFile(name, []byte(data), 0600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestShutdownCancelsRunningExport(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		t.Run(method, func(t *testing.T) {
+			cfg := config.LogConfig{Level: "error"}
+			out, err := logging.OpenOutput(cfg, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer out.Close()
+			events, _ := logging.New(cfg, "ops", out)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			canceled := make(chan bool, 1)
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				stop()
+				select {
+				case <-r.Context().Done():
+					canceled <- true
+				case <-time.After(250 * time.Millisecond):
+					canceled <- false
+				}
+			})
+			done := make(chan int, 1)
+			go func() { done <- serve(ctx, listener, nil, handler, events, out, func(err error) { t.Error(err) }) }()
+			client := http.Client{Timeout: 5 * time.Second}
+			path := "/agents/east/"
+			if method == http.MethodPost {
+				path += "export"
+			}
+			req, err := http.NewRequest(method, "http://"+listener.Addr().String()+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if status := <-done; status != 0 || (<-canceled) != (method == http.MethodPost) {
+				t.Fatalf("unexpected cancellation behavior for %s, status %d", method, status)
+			}
+		})
+	}
+}
+
+func TestShutdownInterruptsStalledExportBody(t *testing.T) {
+	cfg := config.LogConfig{Level: "error"}
+	out, err := logging.OpenOutput(cfg, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	events, _ := logging.New(cfg, "ops", out)
+	directory, err := webserver.NewDirectory(webconfig.SystemConfig{Agents: map[string]webconfig.AgentConfig{"east": {}}}, nil, events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	done := make(chan int, 1)
+	go func() {
+		done <- serve(ctx, listener, nil, directory.Handler(), events, out, func(err error) { t.Error(err) })
+	}()
+	conn, err := net.DialTimeout("tcp", listener.Addr().String(), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	// Wait until the real export handler starts reading the body, then
+	// leave the socket open with the promised bytes still outstanding.
+	_, err = io.WriteString(conn, "POST /agents/east/export HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 50\r\nExpect: 100-continue\r\n\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(conn).ReadString('\n'); err != nil || line != "HTTP/1.1 100 Continue\r\n" {
+		t.Fatalf("export did not request the body: %q %v", line, err)
+	}
+	stop()
+	select {
+	case status := <-done:
+		if status != 0 {
+			t.Fatalf("shutdown status %d", status)
+		}
+	case <-time.After(2 * time.Second):
+		conn.Close()
+		t.Fatalf("shutdown waited for the stalled upload, status after disconnect %d", <-done)
 	}
 }
 

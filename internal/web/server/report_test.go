@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"encoding/base64"
@@ -12,12 +13,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bazaruzero/yama/internal/source"
-	"github.com/bazaruzero/yama/internal/web/agent"
 	"github.com/bazaruzero/yama/internal/web/config"
 )
 
@@ -183,12 +184,9 @@ func TestReportExport(t *testing.T) {
 	if module := reportAttachment(t, page, "report-wasm"); !strings.HasPrefix(string(module[:4]), "\x00asm") {
 		t.Fatal("missing local WebAssembly module")
 	}
-	for _, bad := range []string{"private-db", "private-warehouse", desc.Host, desc.ID, agentAddress, "unrelated", "Other panel", "private-metric", "p.Rate.range"} {
-		if strings.Contains(string(data), bad) {
-			t.Errorf("report data leaked %q", bad)
-		}
-	}
-	reader, err := OpenReport(data)
+	checkReportPrivacy(t, page, data, "private-db", "private-warehouse", desc.Host, desc.ID, agentAddress,
+		"unrelated", "Other panel", "private-metric", "p.Rate.range")
+	reader, err := OpenReportBlocks(data, attachmentLoader(page))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,6 +230,29 @@ func TestReportExport(t *testing.T) {
 	}
 }
 
+func checkReportPrivacy(t *testing.T, page string, raw []byte, forbidden ...string) {
+	t.Helper()
+	check := func(id string, data []byte) {
+		for _, value := range forbidden {
+			if bytes.Contains(data, []byte(value)) {
+				t.Errorf("%s contains forbidden %q", id, value)
+			}
+		}
+	}
+	check("report-data", raw)
+	var manifest reportManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Count != strings.Count(page, `id="report-block-`) {
+		t.Fatal("unaccounted data elements")
+	}
+	for id := 0; id < manifest.Count; id++ {
+		name := "report-block-" + strconv.Itoa(id)
+		check(name, reportAttachment(t, page, name))
+	}
+}
+
 func reportAttachment(t *testing.T, page, id string) []byte {
 	t.Helper()
 	_, tail, found := strings.Cut(page, `id="`+id+`" type="application/octet-stream">`)
@@ -266,7 +287,10 @@ func TestReportExportStopsOnFailure(t *testing.T) {
 				case "/api/v1/metrics/a/data":
 					sourcePoint(w, r, desc.ID, 1)
 				case "/api/v1/metrics/b/data":
-					w.Header().Set(source.IDHeader, chartHost)
+					w.Header().Set(source.IDHeader, desc.ID)
+					if tc.status == http.StatusConflict {
+						w.Header().Set(source.IDHeader, chartHost)
+					}
 					http.Error(w, "private-upstream-error", tc.status)
 				default:
 					t.Error("read after failure")
@@ -330,21 +354,6 @@ func TestReportExportAdmissionAndCancellation(t *testing.T) {
 	}
 }
 
-func TestReportExportTableCumulativeBudget(t *testing.T) {
-	g := config.Graph{Name: "State", Table: true, Metric: config.MetricList{"a", "b"}}
-	data := reportTable{From: chartTime(0), To: chartTime(30), Metrics: make(map[string]reportReadings)}
-	raw := `{"at_start":null,"at_end":null,"records":[],"next":""}`
-	s := chartServer(t, g, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, raw) })
-	remaining := len(raw) + 1
-	id := fixtureSource(t).ID
-	if err := s.captureTableMetric(t.Context(), &data, g, "a", id, "", &remaining); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.captureTableMetric(t.Context(), &data, g, "b", id, "", &remaining); !errors.Is(err, agent.ErrDynamicRange) || data.Metrics["b"] != nil {
-		t.Fatal("second history ignored cumulative budget", err)
-	}
-}
-
 func TestReportExportReaderBoundsAndPreferences(t *testing.T) {
 	g := config.Graph{Name: "Family", Family: "sizes"}
 	q := url.Values{"p.Family.dynamic_series": {"exclude.c2l6ZXM.YQ,cHJpdmF0ZQ"}}
@@ -367,7 +376,7 @@ func TestReportExportCumulativeOutputLimit(t *testing.T) {
 	if _, err := io.WriteString(&out, "first"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.WriteString(&out, "second"); !errors.Is(err, agent.ErrDynamicRange) || b.String() != "first" {
+	if _, err := io.WriteString(&out, "second"); !errors.Is(err, errReportSize) || b.String() != "first" {
 		t.Fatal("output exceeded the remaining budget", err)
 	}
 }

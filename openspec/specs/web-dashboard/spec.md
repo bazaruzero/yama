@@ -2302,7 +2302,7 @@ A ranked family graph SHALL select up to its limit, ordered by descending maximu
 
 ### Requirement: Bounded ranked history
 
-The dashboard SHALL finalize one verified ranking across all pages and splits before plotting or deciding threshold eligibility. Limit the combined primary input to 100000 snapshots, 500000 observations and 48000 candidate identities, including empty snapshots and invalid pairs. Exceeding any bound SHALL request a shorter range without publishing partial results or causing another split. Keep normal range, rendering and incident limits. Ranked zoom and Reset SHALL fetch exact verified ranges on both views.
+The live dashboard and standalone view SHALL finalize one verified ranking across all pages and splits before plotting or deciding threshold eligibility. Limit the combined primary input to 100000 snapshots, 500000 observations and 48000 candidate identities, including empty snapshots and invalid pairs. Exceeding any bound SHALL request a shorter range without publishing partial results or causing another split. Keep normal range, rendering and incident limits. Ranked zoom and Reset SHALL fetch exact verified ranges on both views. Offline reports SHALL calculate exact winners from the complete selected evidence across all pieces without imposing the live cumulative snapshot or observation limits.
 
 #### Scenario: Dense input
 - **WHEN** a sharp spike would be hidden by reducing a long range
@@ -2311,6 +2311,10 @@ The dashboard SHALL finalize one verified ranking across all pages and splits be
 #### Scenario: Oversized history
 - **WHEN** the combined valid subranges exceed a ranking limit
 - **THEN** the graph offers a shorter period without presenting an approximate set
+
+#### Scenario: Offline ranking
+- **WHEN** the best candidate changes across capture boundaries
+- **THEN** the ranking uses the full selected interval and recalculates after zoom
 
 ### Requirement: Current and historical operation records
 
@@ -2470,7 +2474,7 @@ series choices. Include the verified PostgreSQL metrics source in the
 header. Exclude self-monitoring, other agents, credentials, the agent API
 and Web UI addresses and other connection settings. Verify the same source and
 applicable OS host for every read.
-Bound work and stop on cancellation. Preserve existing diagnostic safety.
+The chosen interval SHALL have no calendar limit. Preserve all observations across history pages and time boundaries, including repeated readings and ties. Stop on cancellation. Preserve existing diagnostic safety.
 
 #### Scenario: Hidden content
 - **WHEN** an ungrouped chart has a hidden series and a closed group has never loaded
@@ -2479,7 +2483,7 @@ Bound work and stop on cancellation. Preserve existing diagnostic safety.
 #### Scenario: Failed capture
 - **WHEN** the source or pinned host changes, required reads fail, or a limit is exceeded
 - **THEN** no partial attachment is offered and the operator receives a useful error
-- **AND** an oversized report suggests selecting a shorter period
+- **AND** a resource error identifies the file limit, an indivisible input, preparation time or temporary storage and offers a relevant remedy
 
 #### Scenario: No observations
 - **WHEN** a chart is empty or an OS group is confirmed disabled or unsupported
@@ -2498,6 +2502,15 @@ Bound work and stop on cancellation. Preserve existing diagnostic safety.
 - **WHEN** A succeeds and a required B read fails, changes source or host, or exceeds the remaining budget
 - **THEN** the entire export fails without an attachment
 
+#### Scenario: A day of readings
+- **WHEN** a typed chart has 5,760 readings after Start at 15-second intervals and the expanded report exceeds 64 MiB within the configured resources
+- **THEN** one file covers all 24 hours and every reading, including zeros, can be inspected
+
+#### Scenario: Bounded upstream histories
+- **WHEN** the agent can return complete history only in smaller pieces
+- **THEN** the file preserves each observation exactly once with its original precision and type
+- **AND** a failed required piece or inconsistent source yields no attachment
+
 ### Requirement: Offline investigation
 
 The report SHALL operate from disk without any network requests. Identify
@@ -2506,7 +2519,7 @@ category controls, panel focus, details, tooltips, crosshairs, legends,
 series visibility, compact labels and nested synchronized zoom. Allow
 explicit subintervals even with only tables. Reject selections outside
 the saved period. Reset SHALL restore the saved bounds. Treat labels and
-table contents as inert data. Provide no live actions.
+table contents as inert data. Open only the history needed for displayed panels, selections and history pages. A stale result SHALL NOT replace a newer selection. Provide no live actions.
 In a comparison, distinguish A and B in Saved and Viewing. A drag in
 either period or an explicit edit of A SHALL select the same elapsed
 subinterval of each saved range across all panels. Present tables for
@@ -2547,6 +2560,15 @@ both periods with their own cutoffs and history.
 #### Scenario: Inspect B history
 - **WHEN** a reader opens a table row in B after a range edit
 - **THEN** its history and record snapshots use B's evidence and selected cutoffs even if the periods overlap
+
+#### Scenario: Inspect a boundary
+- **WHEN** an interval spans adjacent saved pieces
+- **THEN** percentages, counter baselines, resets, lookback results, colors, gaps and statistics match the uninterrupted selection
+- **AND** tables preserve cutoff readings and page order at the join
+
+#### Scenario: Damaged evidence
+- **WHEN** a required saved piece is missing or corrupt
+- **THEN** the affected report or panel indicates failure without showing a partial result as complete
 
 ### Requirement: Paired chart inspection
 
@@ -2596,3 +2618,27 @@ narrow widths. Clearing inspection SHALL remove linked cursors.
 #### Scenario: Exit the plot
 - **WHEN** the pointer leaves the plots or inspection is interrupted by a redraw
 - **THEN** no stale synchronized readings or cursors remain
+
+### Requirement: Bounded offline export resources
+
+The dashboard SHALL admit at most two concurrent exports across agents,
+cap incoming settings at 64 KiB, apply one preparation deadline and bound
+the final HTML size. It SHALL keep staging private, release temporary
+storage on every exit and stop work on cancellation and shutdown.
+A successful download SHALL require a complete response.
+
+#### Scenario: Interrupted large download
+- **WHEN** a client disconnects during preparation or delivery after temporary storage is used
+- **THEN** the dashboard releases that storage and the slot without retaining a downloadable copy
+
+#### Scenario: Capacity
+- **WHEN** the configured final size or preparation time is exceeded, or private staging fails
+- **THEN** no attachment is offered and a safe error explains the cause without exposing data or paths
+
+#### Scenario: Provisional storage
+- **WHEN** a chart's compressed evidence before filtering exceeds `export.max_size`
+- **THEN** preparation fails with a distinct temporary chart size message and releases both staging buffers
+
+#### Scenario: Proxy compression
+- **WHEN** a proxy recompresses a completed report and changes its HTTP length
+- **THEN** the browser verifies the decoded byte count supplied by the dashboard before saving the file

@@ -175,6 +175,13 @@ func (c *Client) sourcePoints(ctx context.Context, sourceID, name string, from, 
 	if err := verifyResponseSource(resp, sourceID); err != nil {
 		return nil, &Error{Metric: name, Err: err}
 	}
+	if report && resp.StatusCode == http.StatusUnprocessableEntity {
+		// Only retry a smaller interval on the requested source.
+		if err := verifyMatchingSource(resp, sourceID); err != nil {
+			return nil, &Error{Metric: name, Err: err}
+		}
+		return nil, &Error{Metric: name, Err: ErrDynamicRange}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, &Error{Metric: name, Err: HTTPStatusError(resp.StatusCode)}
 	}

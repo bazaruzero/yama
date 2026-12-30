@@ -285,10 +285,9 @@ type familyAccumulator interface {
 	Add(dynamic.Snapshot)
 	AddReset(dynamic.Snapshot)
 	AddRatio(*dynamic.Snapshot, *dynamic.Snapshot)
-	RankLimitExceeded() bool
 }
 
-func (s *Server) foldDynamicHistory(ctx context.Context, plot familyAccumulator, sourceID string, graph config.Graph, from, to time.Time) error {
+func (s *Server) foldDynamicHistory(ctx context.Context, plot *chart.DynamicPlot, sourceID string, graph config.Graph, from, to time.Time) error {
 	// One diagnostic per logical family, even if the shared window splits.
 	var names []string
 	observers := make(map[string]func(error))
@@ -318,32 +317,7 @@ func (s *Server) foldDynamicHistory(ctx context.Context, plot familyAccumulator,
 				return err
 			}
 		}
-		// The client verifies ascending timestamps. A tied marker belongs
-		// to the pair ending at this counter, not the following pair.
-		for len(snapshots) > 0 || len(other) > 0 || len(resets) > 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if len(resets) > 0 && (len(snapshots) == 0 || !resets[0].Timestamp.After(snapshots[0].Timestamp)) &&
-				(len(other) == 0 || !resets[0].Timestamp.After(other[0].Timestamp)) {
-				plot.AddReset(resets[0])
-				resets = resets[1:]
-			} else if len(other) > 0 && (len(snapshots) == 0 || other[0].Timestamp.Before(snapshots[0].Timestamp)) {
-				plot.AddRatio(nil, &other[0])
-				other = other[1:]
-			} else if len(other) > 0 && other[0].Timestamp.Equal(snapshots[0].Timestamp) {
-				plot.AddRatio(&snapshots[0], &other[0])
-				snapshots, other = snapshots[1:], other[1:]
-			} else {
-				plot.Add(snapshots[0])
-				snapshots = snapshots[1:]
-			}
-			if plot.RankLimitExceeded() {
-				// The accumulated input cannot be made smaller by splitting.
-				return dynamic.ErrRangeLimit
-			}
-		}
-		return ctx.Err()
+		return mergeFamilyFrames(ctx, plot, snapshots, other, resets, plot.RankLimitExceeded)
 	})
 	if errors.Is(err, dynamic.ErrRangeLimit) {
 		err = agent.ErrDynamicRange
@@ -360,6 +334,35 @@ func (s *Server) foldDynamicHistory(ctx context.Context, plot familyAccumulator,
 		}
 	}
 	return err
+}
+
+func mergeFamilyFrames(ctx context.Context, plot familyAccumulator, snapshots, other, resets []dynamic.Snapshot, limit func() bool) error {
+	// The client verifies ascending timestamps. A tied marker belongs
+	// to the pair ending at this counter, not the following pair.
+	for len(snapshots) > 0 || len(other) > 0 || len(resets) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(resets) > 0 && (len(snapshots) == 0 || !resets[0].Timestamp.After(snapshots[0].Timestamp)) &&
+			(len(other) == 0 || !resets[0].Timestamp.After(other[0].Timestamp)) {
+			plot.AddReset(resets[0])
+			resets = resets[1:]
+		} else if len(other) > 0 && (len(snapshots) == 0 || other[0].Timestamp.Before(snapshots[0].Timestamp)) {
+			plot.AddRatio(nil, &other[0])
+			other = other[1:]
+		} else if len(other) > 0 && other[0].Timestamp.Equal(snapshots[0].Timestamp) {
+			plot.AddRatio(&snapshots[0], &other[0])
+			snapshots, other = snapshots[1:], other[1:]
+		} else {
+			plot.Add(snapshots[0])
+			snapshots = snapshots[1:]
+		}
+		if limit != nil && limit() {
+			// The accumulated input cannot be made smaller by splitting.
+			return dynamic.ErrRangeLimit
+		}
+	}
+	return ctx.Err()
 }
 
 // Read each piece in a separate call so a refusal releases both response
