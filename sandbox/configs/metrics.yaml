@@ -624,6 +624,193 @@ metrics:
       - name: wal_replay_pause_requested
         type: gauge
 
+  - name: pg_publication
+    type: group
+    interval: 60s
+    pg_version:
+      - min: 12
+        query: {file: pg_publication.sql}
+    outputs:
+      - name: publications
+        type: records
+        record_key: Publication
+        fields:
+          Publication: text
+          Tables: number
+          All Tables: text
+          INSERT: text
+          UPDATE: text
+          DELETE: text
+          TRUNCATE: text
+        changes_only: true
+
+  - name: pg_subscription
+    type: group
+    interval: 60s
+    pg_version:
+      - min: 12
+        query: {file: pg_subscription.sql}
+    outputs:
+      - name: subscriptions
+        type: records
+        record_key: Subscription
+        fields:
+          Subscription: text
+          Database: text
+          Enabled: text
+          Slot: text
+          Publications: text
+        changes_only: true
+
+  - name: pg_logical_replication_slots
+    type: group
+    pg_version:
+      - min: 12
+        query: {file: logical_replication_slots.sql}
+    outputs:
+      - name: logical_replication_slots
+        type: multi
+        columns:
+          Total: gauge
+          Active: gauge
+          Inactive: gauge
+      - name: logical_slots_by_wal_status
+        type: dynamic
+        value_type: gauge
+        status_metric: logical_slot_status_availability
+      - name: logical_slot_status_availability
+        type: text
+        changes_only: true
+      - name: logical_replay_lag_seconds
+        type: dynamic
+        value_type: gauge
+        member_limit: 256
+        omitted_metric: logical_replay_omitted
+      - name: logical_replay_omitted
+        type: gauge
+        changes_only: true
+      - name: logical_confirmed_flush_lag_bytes
+        type: dynamic
+        value_type: gauge
+        member_limit: 256
+        omitted_metric: logical_flush_omitted
+      - name: logical_flush_omitted
+        type: gauge
+        changes_only: true
+      - name: logical_slot_retained_bytes
+        type: dynamic
+        value_type: gauge
+        member_limit: 256
+        omitted_metric: logical_retained_omitted
+      - name: logical_retained_omitted
+        type: gauge
+        changes_only: true
+      - name: logical_restart_gap_bytes
+        type: dynamic
+        value_type: gauge
+        member_limit: 256
+        omitted_metric: logical_gap_omitted
+      - name: logical_gap_omitted
+        type: gauge
+        changes_only: true
+      - name: logical_slot_safe_bytes
+        type: dynamic
+        value_type: gauge
+        member_limit: 256
+        omitted_metric: logical_safe_omitted
+        status_metric: logical_slot_safe_status
+      - name: logical_safe_omitted
+        type: gauge
+        changes_only: true
+      - name: logical_slot_safe_status
+        type: text
+        changes_only: true
+
+  - name: pg_stat_replication_slots
+    type: group
+    pg_version:
+      - min: 12
+        max: 13
+        query: {file: pg_stat_replication_slots_12_13.sql}
+      - min: 14
+        query: {file: pg_stat_replication_slots.sql}
+    outputs:
+      - name: logical_spill_bytes
+        type: dynamic
+        value_type: counter
+        member_limit: 256
+        omitted_metric: logical_spill_omitted
+        status_metric: logical_spill_status
+      - name: logical_spill_omitted
+        type: gauge
+        changes_only: true
+      - name: logical_spill_status
+        type: text
+        changes_only: true
+      - name: logical_spill_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+
+  - name: pg_stat_subscription
+    type: group
+    pg_version:
+      - min: 12
+        query: {file: pg_stat_subscription.sql}
+    outputs:
+      - name: subscriptions_by_state
+        type: multi
+        columns:
+          Total: gauge
+          Running: gauge
+          Disabled: gauge
+          "Enabled Without Worker": gauge
+      - name: logical_replication_workers
+        type: dynamic
+        value_type: gauge
+      - name: logical_replication_worker_limit
+        type: gauge
+      - name: subscription_message_seconds
+        type: dynamic
+        value_type: gauge
+        member_limit: 256
+        omitted_metric: subscription_messages_omitted
+      - name: subscription_messages_omitted
+        type: gauge
+        changes_only: true
+      - name: subscription_sync_percent
+        type: dynamic
+        value_type: gauge
+        member_limit: 256
+        omitted_metric: subscription_progress_omitted
+      - name: subscription_progress_omitted
+        type: gauge
+        changes_only: true
+      - name: subscription_tables_by_sync_state
+        type: dynamic
+        value_type: gauge
+
+  - name: pg_stat_subscription_stats
+    type: group
+    pg_version:
+      - min: 12
+        max: 14
+        query: {file: pg_stat_subscription_stats_12_14.sql}
+      - min: 15
+        query: {file: pg_stat_subscription_stats.sql}
+    outputs:
+      - name: subscription_errors
+        type: dynamic
+        value_type: counter
+        status_metric: subscription_errors_status
+      - name: subscription_errors_status
+        type: text
+        changes_only: true
+      - name: subscription_errors_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+
   - name: xmin_horizon
     type: group
     pg_version:

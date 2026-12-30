@@ -4,7 +4,7 @@ categories:
   - Cache & I/O
   - WAL
   - Physical Replication
-  - (TODO) Logical Replication
+  - Logical Replication
   - Vacuum & Analyze
   - (TODO) Progress
   - (TODO) Size
@@ -1091,6 +1091,223 @@ graphs:
       On a standby, 1 means a WAL replay pause has been requested and
       0 means no request is pending. Replay can take time to stop after
       the request.
+
+  - name: "Publications"
+    category: "Logical Replication"
+    format: records
+    metric: publications
+    description: >-
+      Lists publications in the monitored database and the operations they
+      publish. The table count includes eligible tables from schema and all-table
+      publications. Refreshes every minute and records changes only.
+      Shows up to 256 publications.
+
+  - name: "Subscriptions"
+    category: "Logical Replication"
+    format: records
+    metric: subscriptions
+    description: >-
+      Lists subscriptions across the cluster, including disabled ones.
+      Duplicate names include the database name. Refreshes every minute and
+      records changes only. Shows up to 256 subscriptions within the snapshot
+      size limit. Long publication lists end with an ellipsis.
+
+  - name: "Logical Replay Lag by Slot"
+    category: "Logical Replication"
+    family: logical_replay_lag_seconds
+    omitted_metric: logical_replay_omitted
+    chart: line
+    convert: {from: seconds, to: auto_duration}
+    precision: 3
+    description: >-
+      Shows replay_lag reported for active logical slots across all plugins.
+      The measurement depends on feedback from the consumer. Missing timings
+      leave a gap. It does not predict catch-up time. Shows up to 256 slots
+      with the longest reported delays.
+
+  - name: "Confirmed Flush Lag by Slot"
+    category: "Logical Replication"
+    family: logical_confirmed_flush_lag_bytes
+    omitted_metric: logical_flush_omitted
+    chart: line
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Measures the distance from confirmed_flush_lsn to the local WAL position.
+      Includes WAL generated outside the publication. On a standby the later
+      of the received and replayed positions estimates the local WAL end.
+      Shows the largest 256 known gaps, including inactive slots.
+
+  - name: "WAL Retained by Logical Slot"
+    category: "Logical Replication"
+    family: logical_slot_retained_bytes
+    omitted_metric: logical_retained_omitted
+    chart: line
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Estimates the WAL range from restart_lsn to the local WAL position,
+      including inactive logical slots. Ranges can overlap across slots.
+      Excludes lost slots and slots with no restart position. Shows the
+      largest 256 ranges.
+
+  - name: "Restart LSN Gap by Slot"
+    category: "Logical Replication"
+    family: logical_restart_gap_bytes
+    omitted_metric: logical_gap_omitted
+    chart: line
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Measures the distance from restart_lsn to confirmed_flush_lsn.
+      A long transaction can keep the restart position behind a consumer
+      that is already caught up. This gap plus confirmed flush lag equals
+      the retained range for the same slot. Shows the largest 256 gaps.
+
+  - name: "Logical Replication Slots"
+    category: "Logical Replication"
+    unit: slots
+    metric:
+      - name: logical_replication_slots.Total
+        color_hex: "#253752"
+      - name: logical_replication_slots.Active
+        color_hex: "#15805D"
+      - name: logical_replication_slots.Inactive
+        color_hex: "#C63D49"
+    description: >-
+      Counts all logical replication slots across the cluster, including
+      third-party decoding plugins and initial table synchronization slots.
+      Inactive slots can still retain WAL.
+
+  - name: "Safe WAL Size by Logical Slot"
+    category: "Logical Replication"
+    family: logical_slot_safe_bytes
+    omitted_metric: logical_safe_omitted
+    status_metric: logical_slot_safe_status
+    chart: line
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Shows the remaining WAL budget before a logical slot risks losing
+      required segments. Requires PostgreSQL 13 or later and a finite
+      max_slot_wal_keep_size. Shows the smallest 256 reported budgets for
+      slots with a restart position and available WAL.
+
+  - name: "Logical Slots by WAL Status"
+    category: "Logical Replication"
+    family: logical_slots_by_wal_status
+    status_metric: logical_slot_status_availability
+    chart: line
+    unit: slots
+    precision: 0
+    description: >-
+      Counts logical slots by WAL availability. Reserved and extended slots
+      still have their WAL. Unreserved slots risk losing needed segments.
+      Lost slots cannot be used. Unknown means no status was reported.
+      Requires PostgreSQL 13 or later.
+
+  - name: "Logical Decoding Spill Rate by Slot"
+    category: "Logical Replication"
+    family: logical_spill_bytes
+    omitted_metric: logical_spill_omitted
+    status_metric: logical_spill_status
+    chart: line
+    rate: true
+    reset_family: logical_spill_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Measures decoded transaction data spilled to disk per second.
+      Repeated spills can indicate pressure on logical_decoding_work_mem.
+      A statistics reset starts a new baseline. Shows up to 256 slots by
+      name. Requires PostgreSQL 14 or later.
+
+  - name: "Subscriptions by State"
+    category: "Logical Replication"
+    unit: subscriptions
+    metric:
+      - name: subscriptions_by_state.Total
+        color_hex: "#253752"
+      - name: subscriptions_by_state.Running
+        color_hex: "#15805D"
+      - name: subscriptions_by_state.Disabled
+        color_hex: "#64748B"
+      - name: subscriptions_by_state.Enabled Without Worker
+        color_hex: "#C63D49"
+    description: >-
+      Counts subscriptions across all databases. Running requires a live
+      main apply worker. Enabled Without Worker can indicate startup, a
+      restart or repeated failures. Table sync and parallel workers do
+      not count as additional subscriptions.
+
+  - name: "Logical Replication Workers by Type"
+    category: "Logical Replication"
+    family: logical_replication_workers
+    chart: line
+    unit: workers
+    thresholds:
+      - metric: logical_replication_worker_limit
+        label: "Limit"
+        color_hex: "#C63D49"
+        line_style: dashed
+    description: >-
+      Counts live apply, table synchronization and parallel apply workers
+      across all databases. Parallel apply is available from PostgreSQL 16.
+      Limit shows max_logical_replication_workers. The launcher is excluded.
+
+  - name: "Time Since Last Message by Subscription"
+    category: "Logical Replication"
+    family: subscription_message_seconds
+    omitted_metric: subscription_messages_omitted
+    chart: line
+    identity_keys: true
+    convert: {from: seconds, to: auto_duration}
+    precision: 3
+    description: >-
+      Shows the time since the main apply worker last received a message,
+      including keepalives. Missing workers or timestamps leave a gap.
+      This measures communication with the publisher. Duplicate names
+      include the database when known. Shows the 256 longest intervals.
+
+  - name: "Subscription Errors by Type"
+    category: "Logical Replication"
+    family: subscription_errors
+    status_metric: subscription_errors_status
+    chart: stacked_bar
+    delta: true
+    reset_family: subscription_errors_reset
+    unit: errors per interval
+    transparency: 100
+    description: >-
+      Counts new apply and initial table synchronization errors between
+      samples across all subscriptions. A reported statistics reset starts
+      a new baseline for both totals. Requires PostgreSQL 15 or later.
+
+  - name: "Initial Sync Progress by Subscription"
+    category: "Logical Replication"
+    family: subscription_sync_percent
+    omitted_metric: subscription_progress_omitted
+    chart: line
+    identity_keys: true
+    unit: "%"
+    precision: 2
+    description: >-
+      Shows the percentage of subscribed tables in the ready state in the
+      monitored database. Every table has equal weight regardless of size.
+      Subscriptions without tables have no percentage. Adding tables can
+      reduce progress. Shows the 256 lowest percentages.
+
+  - name: "Subscription Tables by Sync State"
+    category: "Logical Replication"
+    family: subscription_tables_by_sync_state
+    chart: stacked_bar
+    unit: tables
+    transparency: 100
+    description: >-
+      Counts table subscriptions by synchronization state in the monitored
+      database. A table in multiple subscriptions counts once per subscription.
+      Ready means normal replication. PostgreSQL 14 and later also report
+      Copy Finished before synchronization completes.
 
   - name: "Autovacuum Workers"
     category: "Vacuum & Analyze"
