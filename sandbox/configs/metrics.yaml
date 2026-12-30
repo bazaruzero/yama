@@ -57,6 +57,89 @@ metrics:
         member_limit: 256
         omitted_metric: stats_omitted
         value_type: counter
+      - name: deadlocks_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: stats_omitted
+        value_type: counter
+      - name: conflicts_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: stats_omitted
+        value_type: counter
+      - name: temp_files_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: stats_omitted
+        value_type: counter
+      - name: temp_bytes_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: stats_omitted
+        value_type: counter
+      - name: cache_hits_by_database
+        type: dynamic
+        member_limit: 255
+        omitted_metric: cache_omitted
+        value_type: counter
+      - name: cache_omitted
+        type: gauge
+        changes_only: true
+      - name: buffer_hits_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: io_omitted
+        value_type: counter
+      - name: block_reads_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: io_omitted
+        value_type: counter
+      - name: block_read_bytes_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: io_omitted
+        value_type: counter
+      - name: io_omitted
+        type: gauge
+        changes_only: true
+      - name: block_read_ms_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: io_time_omitted
+        status_metric: block_read_time_status
+        value_type: counter
+      - name: block_write_ms_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: io_time_omitted
+        status_metric: block_write_time_status
+        value_type: counter
+      - name: io_time_omitted
+        type: gauge
+        changes_only: true
+      - name: block_read_time_status
+        type: text
+        changes_only: true
+      - name: block_write_time_status
+        type: text
+        changes_only: true
+      - name: io_database_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+      - name: active_time_seconds_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: active_time_omitted
+        status_metric: active_time_status
+        value_type: counter
+      - name: active_time_omitted
+        type: gauge
+        changes_only: true
+      - name: active_time_status
+        type: text
+        changes_only: true
       - name: sessions_by_database
         type: dynamic
         member_limit: 256
@@ -85,6 +168,18 @@ metrics:
         value_type: gauge
         changes_only: true
       - name: database_stats_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+      - name: tuple_extracts_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: tuple_extracts_omitted
+        value_type: counter
+      - name: tuple_extracts_omitted
+        type: gauge
+        changes_only: true
+      - name: tuple_extracts_reset
         type: dynamic
         value_type: gauge
         changes_only: true
@@ -185,6 +280,17 @@ metrics:
       - name: max_transaction_duration_by_state
         type: dynamic
         value_type: gauge
+      - name: active_query_duration
+        type: dynamic
+        value_type: gauge
+      - name: total_active_query_duration_by_database
+        type: dynamic
+        member_limit: 256
+        omitted_metric: active_query_duration_omitted
+        value_type: gauge
+      - name: active_query_duration_omitted
+        type: gauge
+        changes_only: true
       - name: autovacuum_workers
         type: dynamic
         value_type: gauge
@@ -226,6 +332,105 @@ metrics:
       - name: heavyweight_locks
         type: dynamic
         value_type: gauge
+
+  - name: pg_stat_io
+    type: group
+    pg_version:
+      - min: 12
+        max: 15
+        query: {file: pg_stat_io_12_15.sql}
+      - min: 16
+        query: {file: pg_stat_io.sql}
+    outputs:
+      - name: read_bytes_by_backend
+        type: dynamic
+        status_metric: backend_reads_status
+        value_type: counter
+      - name: backend_reads_status
+        type: text
+        changes_only: true
+      - name: write_bytes_by_backend
+        type: dynamic
+        value_type: counter
+      - name: read_bytes_by_context
+        type: dynamic
+        status_metric: context_reads_status
+        value_type: counter
+      - name: context_reads_status
+        type: text
+        changes_only: true
+      - name: write_bytes_by_context
+        type: dynamic
+        status_metric: context_writes_status
+        value_type: counter
+      - name: context_writes_status
+        type: text
+        changes_only: true
+      - name: evictions_by_context
+        type: dynamic
+        status_metric: evictions_status
+        value_type: counter
+      - name: evictions_status
+        type: text
+        changes_only: true
+      - name: reuses_by_context
+        type: dynamic
+        status_metric: reuses_status
+        value_type: counter
+      - name: reuses_status
+        type: text
+        changes_only: true
+      - name: fsyncs_by_backend
+        type: dynamic
+        value_type: counter
+      - name: extend_bytes_by_backend
+        type: dynamic
+        status_metric: extensions_status
+        value_type: counter
+      - name: extensions_status
+        type: text
+        changes_only: true
+      - name: buffer_write_bytes
+        type: dynamic
+        value_type: counter
+      - name: buffer_write_total_bytes
+        type: dynamic
+        value_type: counter
+      - name: io_stats_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+
+  - name: pg_stat_checkpointer
+    type: group
+    pg_version:
+      - min: 12
+        max: 16
+        query: {file: pg_stat_bgwriter.sql}
+      - min: 17
+        query: {file: pg_stat_checkpointer.sql}
+    outputs:
+      - name: checkpoint_activity
+        type: multi
+        columns:
+          Timed: counter
+          Requested: counter
+      - name: checkpointer_write_ms
+        type: dynamic
+        value_type: counter
+      - name: checkpointer_sync_ms
+        type: dynamic
+        value_type: counter
+      - name: buffer_allocations
+        type: dynamic
+        value_type: counter
+      - name: bgwriter_limit_hits
+        type: dynamic
+        value_type: counter
+      - name: writer_stats_reset
+        type: dynamic
+        value_type: gauge
+        changes_only: true
 
   - name: pg_stat_wal
     type: group

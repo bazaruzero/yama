@@ -1,7 +1,7 @@
 WITH activity AS MATERIALIZED (
     -- Idle clients and the sampling connection also occupy connection slots.
     SELECT pid, datid, usesysid, backend_type, state, state_change, xact_start,
-           wait_event_type, wait_event,
+           query_start, wait_event_type, wait_event,
            -- Keep only the command type. VACUUM ANALYZE also matches the VACUUM prefix.
            CASE WHEN backend_type IS DISTINCT FROM 'autovacuum worker' THEN NULL
                 WHEN query LIKE 'autovacuum: VACUUM ANALYZE %' THEN 'VACUUM ANALYZE'
@@ -78,13 +78,24 @@ type_counts AS (
     GROUP BY 1
 ),
 clients AS MATERIALIZED (
-    -- Count the sampling connection but exclude its transaction from duration measurements.
+    -- Count the sampling connection but exclude its own transaction and query durations.
     SELECT pid, datid, usesysid, state, state_change,
            CASE WHEN pid <> pg_catalog.pg_backend_pid() AND xact_start IS NOT NULL
                 THEN greatest(0, extract(epoch FROM pg_catalog.statement_timestamp() - xact_start))
-           END AS xact_duration_seconds
+           END AS xact_duration_seconds,
+           CASE WHEN state = 'active' AND pid <> pg_catalog.pg_backend_pid() AND query_start IS NOT NULL
+                THEN greatest(0, extract(epoch FROM pg_catalog.statement_timestamp() - query_start))
+           END AS query_duration_seconds
     FROM activity
     WHERE backend_type = 'client backend'
+),
+active_query_stats AS (
+    -- Both percentiles share one sort of the queries running at sample time.
+    SELECT avg(query_duration_seconds) AS mean_seconds,
+           percentile_cont(ARRAY[0.50, 0.95]) WITHIN GROUP (ORDER BY query_duration_seconds) AS percentiles,
+           max(query_duration_seconds) AS max_seconds
+    FROM clients
+    WHERE query_duration_seconds IS NOT NULL
 ),
 connection_states(state) AS (
     VALUES ('active'), ('idle'), ('idle in transaction'),
@@ -114,7 +125,8 @@ xact_durations_by_state AS (
 database_counts AS (
     -- Keep zeroes for connectable databases and clients without a database.
     SELECT d.oid AS datid, d.datname, count(c.pid) AS sessions,
-           max(c.xact_duration_seconds) AS max_duration
+           max(c.xact_duration_seconds) AS max_duration,
+           sum(c.query_duration_seconds) AS query_seconds
     FROM pg_catalog.pg_database AS d
     FULL JOIN clients AS c ON c.datid = d.oid
     WHERE d.datallowconn OR c.pid IS NOT NULL
@@ -124,8 +136,9 @@ database_members AS MATERIALIZED (
     SELECT CASE WHEN datid IS NULL THEN 'v1:0::Unassigned'
                 ELSE 'v1:' || datid::text || '::' || pg_catalog.quote_ident(datname)
            END AS member_key,
-           sessions, max_duration,
-           row_number() OVER (ORDER BY sessions DESC, datid) AS member_rank
+           sessions, max_duration, query_seconds,
+           row_number() OVER (ORDER BY sessions DESC, datid) AS member_rank,
+           row_number() OVER (ORDER BY query_seconds DESC NULLS LAST, datid) AS query_rank
     FROM database_counts
 ),
 xact_durations_by_database AS MATERIALIZED (
@@ -203,6 +216,16 @@ SELECT (SELECT jsonb_object_agg(t.kind, coalesce(c.sessions, 0))
         FROM xact_durations_by_database WHERE duration_rank <= 256) AS max_transaction_duration_by_database,
        (SELECT coalesce(jsonb_object_agg(state, max_duration), '{}'::jsonb)
         FROM xact_durations_by_state) AS max_transaction_duration_by_state,
+       (SELECT CASE WHEN max_seconds IS NULL THEN '{}'::jsonb
+                    ELSE jsonb_build_object('Avg', mean_seconds, 'P50', percentiles[1],
+                                            'P95', percentiles[2], 'Max', max_seconds)
+               END
+        FROM active_query_stats) AS active_query_duration,
+       (SELECT jsonb_build_object('v1:total::Total', coalesce(sum(query_seconds), 0))
+               || coalesce(jsonb_object_agg(member_key, coalesce(query_seconds, 0))
+                           FILTER (WHERE query_rank <= 255), '{}'::jsonb)
+        FROM database_members) AS total_active_query_duration_by_database,
+       (SELECT count(*) FROM database_members WHERE query_rank > 255) AS active_query_duration_omitted,
        (SELECT jsonb_build_object('Active', count(*))
         FROM autovacuum_workers) AS autovacuum_workers,
        -- Before PostgreSQL 18 the slot setting is absent and LEAST ignores its NULL.

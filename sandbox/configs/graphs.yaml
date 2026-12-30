@@ -1,7 +1,7 @@
 categories:
   - Activity
   - Blocking Sessions & Heavyweight Locks
-  - (TODO) I/O
+  - Cache & I/O
   - WAL
   - (TODO) Physical Replication
   - (TODO) Logical Replication
@@ -292,6 +292,86 @@ graphs:
       includes time spent in earlier states since xact_start. The sampling
       session and sessions without a known xact_start are excluded.
 
+  - name: "Tuple Extract Rate by Database"
+    category: "Activity"
+    family: tuple_extracts_by_database
+    omitted_metric: tuple_extracts_omitted
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: tuple_extracts_reset
+    unit: tuples/s
+    precision: 2
+    description: >-
+      Returned counts live rows read by sequential scans and index entries
+      returned by index scans per second. Fetched counts live rows fetched
+      by index scans per second. These counters can overlap. Each of the
+      first 128 databases accepting connections in OID order has two lines.
+
+  - name: "Tuple Modification Rate by Database"
+    category: "Activity"
+    family: tuple_modifications_by_database
+    omitted_metric: tuple_modifications_omitted
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: tuple_modifications_reset
+    unit: tuples/s
+    precision: 2
+    description: >-
+      Separate lines show rows inserted, updated and deleted per second for
+      each database accepting connections. The first 85 databases by OID
+      contribute three lines each. A statistics reset or counter decrease
+      starts a new baseline.
+
+  - name: "Active Query Duration"
+    category: "Activity"
+    family: active_query_duration
+    chart: line
+    convert: {from: seconds, to: auto_duration}
+    precision: 3
+    description: >-
+      Avg, P50, P95 and Max describe elapsed time since query_start for
+      client queries active at sample time, including time spent waiting.
+      The sampling query and parallel workers are excluded. Samples with
+      no active queries have no duration values. Short queries can finish
+      between samples.
+
+  - name: "Total Active Query Duration by Database"
+    category: "Activity"
+    family: total_active_query_duration_by_database
+    omitted_metric: active_query_duration_omitted
+    chart: line
+    identity_keys: true
+    convert: {from: seconds, to: auto_duration}
+    precision: 3
+    description: >-
+      Each line sums the elapsed durations of client queries currently active
+      in one database, including waits. The sampling query and parallel
+      workers are excluded. A database with no active queries shows zero.
+      Each sample shows up to 255 databases with the largest sums. Total
+      includes all databases, even those omitted from the chart.
+
+  - name: "Average Active Sessions by Database"
+    category: "Activity"
+    family: active_time_seconds_by_database
+    omitted_metric: active_time_omitted
+    status_metric: active_time_status
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: database_stats_reset
+    unit: sessions/s
+    precision: 3
+    description: >-
+      Each line estimates the average number of active sessions in one
+      database over the sampling interval. A value of 1 means one active
+      session on average. The calculation uses the increase in
+      pg_stat_database.active_time per elapsed second, including waits
+      and monitoring queries. PostgreSQL can report activity late, causing
+      spikes over short intervals. A statistics reset starts a new baseline.
+      Requires PostgreSQL 14 or later.
+
   - name: "Blocking Sessions"
     category: "Blocking Sessions & Heavyweight Locks"
     metric: blocking_sessions
@@ -342,6 +422,369 @@ graphs:
       can include time spent executing before the wait began. Sessions with
       no visible state_change are skipped. Total includes all databases,
       even those outside the 255 shown.
+
+  - name: "Deadlocks by Database"
+    category: "Blocking Sessions & Heavyweight Locks"
+    family: deadlocks_by_database
+    omitted_metric: stats_omitted
+    chart: stacked_bar
+    identity_keys: true
+    delta: true
+    reset_family: database_stats_reset
+    unit: events per interval
+    transparency: 100
+    description: >-
+      Each column counts deadlocks detected between samples of pg_stat_database.
+      Each segment shows one database's contribution. A statistics reset or
+      counter decrease starts a new baseline for that database.
+
+  - name: "Recovery Conflicts by Database"
+    category: "Blocking Sessions & Heavyweight Locks"
+    family: conflicts_by_database
+    omitted_metric: stats_omitted
+    chart: stacked_bar
+    identity_keys: true
+    delta: true
+    reset_family: database_stats_reset
+    unit: events per interval
+    transparency: 100
+    description: >-
+      Counts queries canceled on a standby because they conflicted with WAL
+      replay. Each segment shows the increase in pg_stat_database.conflicts
+      for one database between samples. A primary normally reports zero.
+
+  - name: "Temp Files by Database"
+    category: "Cache & I/O"
+    family: temp_files_by_database
+    omitted_metric: stats_omitted
+    chart: stacked_bar
+    identity_keys: true
+    delta: true
+    reset_family: database_stats_reset
+    unit: files per interval
+    transparency: 100
+    description: >-
+      Each segment counts temporary files reported by queries in one database
+      between samples, including files used for sorts and hashes. PostgreSQL
+      accounts for files when they are removed, regardless of log_temp_files.
+
+  - name: "Temp File Write Rate by Database"
+    category: "Cache & I/O"
+    family: temp_bytes_by_database
+    omitted_metric: stats_omitted
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: database_stats_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Each line shows the increase in pg_stat_database.temp_bytes per second
+      for one database. PostgreSQL reports file sizes at removal, so a long
+      query can produce a spike when it releases its temporary files.
+
+  - name: "Buffer Cache Hit Ratio by Database"
+    category: "Cache & I/O"
+    family: cache_hits_by_database
+    omitted_metric: cache_omitted
+    chart: line
+    identity_keys: true
+    reset_family: io_database_reset
+    ratio: {denominator: block_reads_by_database, mode: sum, numerator_unit: blocks, denominator_unit: blocks}
+    precision: 2
+    description: >-
+      Each line shows the percentage of block requests served by PostgreSQL's
+      buffer cache in one database. The ratio uses the increases in blks_hit
+      and blks_read between samples. An interval with no requests leaves a gap.
+      The chart shows up to 255 databases accepting connections in OID order.
+
+  - name: "Buffer Hit Rate by Database"
+    category: "Cache & I/O"
+    family: buffer_hits_by_database
+    omitted_metric: io_omitted
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: io_database_reset
+    unit: blocks/s
+    precision: 2
+    description: >-
+      Counts block requests served by the PostgreSQL buffer cache per second.
+      A high hit rate can reflect repeated access to the same blocks. Total
+      includes all databases accepting connections, including omitted ones.
+
+  - name: "Block Read Rate by Database"
+    category: "Cache & I/O"
+    family: block_reads_by_database
+    omitted_metric: io_omitted
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: io_database_reset
+    unit: blocks/s
+    precision: 2
+    description: >-
+      Each line shows the increase in blks_read per second. The operating
+      system can satisfy these reads from its page cache. Total includes all
+      databases accepting connections, including omitted ones.
+
+  - name: "Block Read Throughput by Database"
+    category: "Cache & I/O"
+    family: block_read_bytes_by_database
+    omitted_metric: io_omitted
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: io_database_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Multiplies blocks read per second by the server's block_size. Reads
+      served by the operating system cache also count. Total covers all
+      databases accepting connections, including omitted ones.
+
+  - name: "Block Read Time by Database"
+    category: "Cache & I/O"
+    family: block_read_ms_by_database
+    omitted_metric: io_time_omitted
+    status_metric: block_read_time_status
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: io_database_reset
+    unit: ms/s
+    precision: 2
+    description: >-
+      Shows time spent reading data file blocks per elapsed second.
+      Concurrent reads can add up to more than 1000 ms/s. Total covers all
+      databases accepting connections. Requires track_io_timing.
+
+  - name: "Block Write Time by Database"
+    category: "Cache & I/O"
+    family: block_write_ms_by_database
+    omitted_metric: io_time_omitted
+    status_metric: block_write_time_status
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: io_database_reset
+    unit: ms/s
+    precision: 2
+    description: >-
+      Shows time spent writing data file blocks per elapsed second.
+      Concurrent writes can add up to more than 1000 ms/s. Total covers all
+      databases accepting connections. Requires track_io_timing.
+
+  - name: "Read Throughput by Backend Type"
+    category: "Cache & I/O"
+    family: read_bytes_by_backend
+    status_metric: backend_reads_status
+    chart: stacked_area
+    stack_order: [Client Backend, Autovacuum Worker, Background Worker, Parallel Worker, Checkpointer, Background Writer, Backends, Other]
+    smoothing_px: 0
+    rate: true
+    reset_family: io_stats_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Shows bytes read from relation files per second by each type of process.
+      Other groups the remaining backend types. PostgreSQL can report parallel
+      work under Background Worker. Reads may come from the operating system
+      cache. Excludes WAL and temporary relations. Requires PostgreSQL 16 or later.
+
+  - name: "Write Throughput by Backend Type"
+    category: "Cache & I/O"
+    family: write_bytes_by_backend
+    chart: stacked_area
+    stack_order: [Client Backend, Autovacuum Worker, Background Worker, Parallel Worker, Checkpointer, Background Writer, Backends, Other]
+    smoothing_px: 0
+    rate: true
+    reset_family: io_stats_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Shows bytes written to relation files per second by process type.
+      Excludes WAL, temporary relations and file extensions on PostgreSQL 16
+      and later. PostgreSQL 12-15 estimates throughput from buffers written by
+      Checkpointer, Background Writer and all other backends combined.
+
+  - name: "Read Throughput by Context"
+    category: "Cache & I/O"
+    family: read_bytes_by_context
+    status_metric: context_reads_status
+    chart: stacked_area
+    stack_order: [Normal, Bulk Read, Bulk Write, Vacuum]
+    smoothing_px: 0
+    rate: true
+    reset_family: io_stats_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Breaks down relation read throughput by the I/O context reported by
+      PostgreSQL. Bulk Read includes large sequential scans. Vacuum includes
+      maintenance reads. Excludes WAL and temporary relations. Requires
+      PostgreSQL 16 or later.
+
+  - name: "Write Throughput by Context"
+    category: "Cache & I/O"
+    family: write_bytes_by_context
+    status_metric: context_writes_status
+    chart: stacked_area
+    stack_order: [Normal, Bulk Read, Bulk Write, Vacuum]
+    smoothing_px: 0
+    rate: true
+    reset_family: io_stats_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Breaks down relation write throughput by I/O context. Bulk Write includes
+      operations such as COPY. A scan can also write dirty buffers during
+      reuse. Excludes WAL, temporary relations and file extensions. Requires
+      PostgreSQL 16 or later.
+
+  - name: "Buffer Eviction Rate by Context"
+    category: "Cache & I/O"
+    family: evictions_by_context
+    status_metric: evictions_status
+    chart: line
+    rate: true
+    reset_family: io_stats_reset
+    unit: buffers/s
+    precision: 2
+    description: >-
+      Counts shared buffer evictions per second. Normal covers ordinary
+      replacement. Bulk Read, Bulk Write and Vacuum count evictions when a
+      shared buffer enters a limited-size buffer ring. Requires PostgreSQL 16
+      or later.
+
+  - name: "Buffer Reuse Rate by Context"
+    category: "Cache & I/O"
+    family: reuses_by_context
+    status_metric: reuses_status
+    chart: line
+    rate: true
+    reset_family: io_stats_reset
+    unit: buffers/s
+    precision: 2
+    description: >-
+      Counts how often bulk operations and vacuum reuse buffers in their
+      existing rings per second. Normal I/O has no ring reuse counter.
+      Requires PostgreSQL 16 or later.
+
+  - name: "Fsync Rate by Backend Type"
+    category: "Cache & I/O"
+    family: fsyncs_by_backend
+    chart: line
+    rate: true
+    reset_family: io_stats_reset
+    unit: fsyncs/s
+    precision: 2
+    description: >-
+      Counts relation file fsync calls per second by process type. Frequent
+      client backend fsyncs warrant investigation. WAL synchronization is
+      excluded. PostgreSQL 12-15 reports only the combined backend count
+      from pg_stat_bgwriter.buffers_backend_fsync.
+
+  - name: "Relation Extension Rate by Backend Type"
+    category: "Cache & I/O"
+    family: extend_bytes_by_backend
+    status_metric: extensions_status
+    chart: stacked_area
+    stack_order: [Client Backend, Autovacuum Worker, Background Worker, Parallel Worker, Checkpointer, Background Writer, Backends, Other]
+    smoothing_px: 0
+    rate: true
+    reset_family: io_stats_reset
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Shows how many bytes each process type adds to relation files per
+      second. This measures file extensions before any truncation or removal.
+      Excludes WAL and temporary relations. Requires PostgreSQL 16 or later.
+
+  - name: "Checkpoint & Restartpoint Activity"
+    category: "Cache & I/O"
+    metric:
+      - name: checkpoint_activity.Timed
+        color_hex: "#15805D"
+      - name: checkpoint_activity.Requested
+        color_hex: "#C63D49"
+    column_chart: true
+    delta: true
+    unit: events per interval
+    transparency: 100
+    description: >-
+      Counts checkpoint and restartpoint triggers between samples, including
+      attempts PostgreSQL can skip. Timed covers scheduled attempts and
+      restartpoint retries. Requested includes WAL pressure and explicit
+      CHECKPOINT commands. A counter decrease starts a new baseline.
+
+  - name: "Buffer Write Share"
+    category: "Cache & I/O"
+    family: buffer_write_bytes
+    chart: line
+    reset_family: io_stats_reset
+    ratio: {denominator: buffer_write_total_bytes, mode: total, numerator_unit: bytes, denominator_unit: bytes}
+    precision: 2
+    description: >-
+      Shows the percentage of shared buffer write volume attributable to
+      Checkpointer, Background Writer and all other backends combined in each
+      interval. Intervals without writes leave a gap. PostgreSQL 12-15 uses
+      pg_stat_bgwriter. PostgreSQL 16 and later use pg_stat_io relation writes.
+
+  - name: "Checkpointer Write Time"
+    category: "Cache & I/O"
+    family: checkpointer_write_ms
+    chart: stacked_bar
+    delta: true
+    reset_family: writer_stats_reset
+    convert: {from: milliseconds, to: auto_duration}
+    precision: 3
+    transparency: 100
+    description: >-
+      Sums time reported for the write phase of checkpoints and restartpoints
+      between samples. This includes deliberate pacing controlled by
+      checkpoint_completion_target. A phase reported at completion can span
+      several sampling intervals.
+
+  - name: "Checkpointer Sync Time"
+    category: "Cache & I/O"
+    family: checkpointer_sync_ms
+    chart: stacked_bar
+    delta: true
+    reset_family: writer_stats_reset
+    convert: {from: milliseconds, to: auto_duration}
+    precision: 3
+    transparency: 100
+    description: >-
+      Sums time reported for the file synchronization phase of checkpoints
+      and restartpoints between samples. A spike can indicate slow storage
+      synchronization. Values are reported when the operation completes.
+
+  - name: "Buffer Allocation Rate"
+    category: "Cache & I/O"
+    family: buffer_allocations
+    chart: line
+    rate: true
+    reset_family: writer_stats_reset
+    unit: buffers/s
+    precision: 2
+    description: >-
+      Shows shared buffers allocated per second from pg_stat_bgwriter.buffers_alloc.
+      Compare allocation demand with evictions, background writer limit hits
+      and writes by client backends.
+
+  - name: "Background Writer Limit Hits"
+    category: "Cache & I/O"
+    family: bgwriter_limit_hits
+    chart: stacked_bar
+    delta: true
+    reset_family: writer_stats_reset
+    unit: events per interval
+    transparency: 100
+    description: >-
+      Counts how often the background writer stopped a cleaning scan after
+      reaching bgwriter_lru_maxpages between samples. Compare repeated hits
+      with the share of writes performed by backends.
 
   - name: "WAL Generation Rate"
     category: "WAL"
@@ -554,22 +997,6 @@ graphs:
       remaining waits.
       CPU indicates that PostgreSQL reports no wait event. The process may be
       running or waiting for CPU time.
-
-  - name: "Tuple Modification Rate by Database"
-    category: "Vacuum & Analyze"
-    family: tuple_modifications_by_database
-    omitted_metric: tuple_modifications_omitted
-    chart: line
-    identity_keys: true
-    rate: true
-    reset_family: tuple_modifications_reset
-    unit: tuples/s
-    precision: 2
-    description: >-
-      Separate lines show rows inserted, updated and deleted per second for
-      each database accepting connections. The first 85 databases by OID
-      contribute three lines each. A statistics reset or counter decrease
-      starts a new baseline.
 
   - name: "Dead Tuples"
     category: "Vacuum & Analyze"
