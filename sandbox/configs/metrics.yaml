@@ -516,6 +516,114 @@ metrics:
         type: text
         changes_only: true
 
+  - name: pg_stat_replication
+    type: group
+    pg_version:
+      - min: 12
+        query: {file: pg_stat_replication.sql}
+    outputs:
+      - name: replication_connections_by_state
+        type: multi
+        columns:
+          Total: gauge
+          startup: gauge
+          catchup: gauge
+          streaming: gauge
+          stopping: gauge
+      - name: replication_connections_by_sync_state
+        type: multi
+        columns:
+          Total: gauge
+          async: gauge
+          potential: gauge
+          sync: gauge
+          quorum: gauge
+      - name: replication_lag_bytes
+        type: dynamic
+        member_limit: 256
+        omitted_metric: replication_lag_omitted
+        value_type: gauge
+      - name: replication_lag_omitted
+        type: gauge
+        changes_only: true
+      - name: replay_lag_seconds
+        type: dynamic
+        value_type: gauge
+      - name: replication_lag_by_stage
+        type: dynamic
+        value_type: gauge
+      - name: replication_latency_by_stage
+        type: dynamic
+        value_type: gauge
+      - name: wal_sent_bytes_by_replica
+        type: dynamic
+        value_type: counter
+      - name: wal_replayed_bytes_by_replica
+        type: dynamic
+        value_type: counter
+      - name: replication_sender_start
+        type: dynamic
+        value_type: gauge
+        changes_only: true
+
+  - name: pg_replication_slots
+    type: group
+    pg_version:
+      - min: 12
+        query: {file: pg_replication_slots.sql}
+    outputs:
+      - name: physical_replication_slots
+        type: multi
+        columns:
+          Total: gauge
+          Active: gauge
+          Inactive: gauge
+      - name: physical_slot_retained_bytes
+        type: dynamic
+        member_limit: 256
+        omitted_metric: retained_slots_omitted
+        value_type: gauge
+      - name: retained_slots_omitted
+        type: gauge
+        changes_only: true
+      - name: physical_slots_by_wal_status
+        type: dynamic
+        status_metric: physical_slot_status_availability
+        value_type: gauge
+      - name: physical_slot_status_availability
+        type: text
+        changes_only: true
+      - name: physical_slot_safe_bytes
+        type: dynamic
+        member_limit: 256
+        omitted_metric: safe_slots_omitted
+        status_metric: physical_slot_safe_status
+        value_type: gauge
+      - name: safe_slots_omitted
+        type: gauge
+        changes_only: true
+      - name: physical_slot_safe_status
+        type: text
+        changes_only: true
+
+  - name: pg_stat_wal_receiver
+    type: group
+    role: replica
+    pg_version:
+      - min: 12
+        query: {file: pg_stat_wal_receiver.sql}
+    outputs:
+      - name: wal_receiver_status
+        type: gauge
+      - name: wal_receiver_message_seconds
+        type: dynamic
+        value_type: gauge
+      - name: wal_replay_backlog_bytes
+        type: dynamic
+        value_type: gauge
+      - name: wal_replay_pause_requested
+        type: gauge
+
   - name: xmin_horizon
     type: group
     pg_version:

@@ -3,7 +3,7 @@ categories:
   - Blocking Sessions & Heavyweight Locks
   - Cache & I/O
   - WAL
-  - (TODO) Physical Replication
+  - Physical Replication
   - (TODO) Logical Replication
   - Vacuum & Analyze
   - (TODO) Progress
@@ -870,6 +870,227 @@ graphs:
       A growing queue can indicate that archiving is falling behind even
       without reported failures. Unavailable when archiving is disabled or
       during recovery unless archive_mode is always.
+
+  - name: "Replication Connections by State"
+    category: "Physical Replication"
+    unit: connections
+    metric:
+      - name: replication_connections_by_state.Total
+        color_hex: "#253752"
+      - name: replication_connections_by_state.startup
+        color_hex: "#8055C8"
+      - name: replication_connections_by_state.catchup
+        color_hex: "#F5A627"
+      - name: replication_connections_by_state.streaming
+        color_hex: "#15805D"
+      - name: replication_connections_by_state.stopping
+        color_hex: "#C63D49"
+    description: >-
+      Counts physical WAL senders by state on this server, including cascading
+      senders and streams without slots. Total includes only direct connections.
+      Base backups and logical replication are excluded.
+
+  - name: "Replication Connections by Sync State"
+    category: "Physical Replication"
+    unit: connections
+    metric:
+      - name: replication_connections_by_sync_state.Total
+        color_hex: "#253752"
+      - name: replication_connections_by_sync_state.async
+        color_hex: "#264CC7"
+      - name: replication_connections_by_sync_state.potential
+        color_hex: "#F5A627"
+      - name: replication_connections_by_sync_state.sync
+        color_hex: "#15805D"
+      - name: replication_connections_by_sync_state.quorum
+        color_hex: "#8055C8"
+    description: >-
+      Counts direct physical streams by sync_state. Potential identifies
+      candidates for priority-based synchronous replication. Quorum identifies
+      candidates for quorum-based replication. Total covers all sync states.
+
+  - name: "Replication Lag by Replica"
+    category: "Physical Replication"
+    family: replication_lag_bytes
+    omitted_metric: replication_lag_omitted
+    chart: line
+    identity_keys: true
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Shows the distance from the sender's flushed WAL to each reported
+      replay position. A cascading sender uses the later of its received and
+      replayed positions as an estimate. The per-replica charts use the same
+      sample of up to 256 streams, largest known byte gaps first. Duplicate
+      application names include the slot or sender PID.
+
+  - name: "Replay Lag by Replica"
+    category: "Physical Replication"
+    family: replay_lag_seconds
+    chart: line
+    identity_keys: true
+    convert: {from: seconds, to: auto_duration}
+    precision: 3
+    description: >-
+      Shows the time from local WAL flush to acknowledgement of replay
+      for recent changes. PostgreSQL can stop reporting this value on an
+      idle, caught-up connection. A gap indicates no timing measurement.
+      This value does not predict catch-up time.
+
+  - name: "Replication Lag by Stage"
+    category: "Physical Replication"
+    family: replication_lag_by_stage
+    chart: stacked_bar
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    transparency: 100
+    description: >-
+      Each column splits the largest known replica byte gap at that sample.
+      Pending awaits sending. Write covers sent WAL awaiting a write report.
+      Flush awaits a flush report. Replay awaits application of flushed WAL.
+      The selected replica can change between samples. Missing or inconsistent
+      positions leave a gap.
+
+  - name: "Replication Latency by Stage"
+    category: "Physical Replication"
+    family: replication_latency_by_stage
+    chart: line
+    convert: {from: seconds, to: auto_duration}
+    precision: 3
+    description: >-
+      Uses the same replica as Replication Lag by Stage at each sample.
+      Write Lag, Flush Lag and Replay Lag measure elapsed time from the
+      sender's local flush to each acknowledgement. They overlap and should
+      not be added. Missing timings leave gaps.
+
+  - name: "WAL Send Rate by Replica"
+    category: "Physical Replication"
+    family: wal_sent_bytes_by_replica
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: replication_sender_start
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Each line shows the advance of sent_lsn per second for a direct
+      physical stream. A new sender connection starts a fresh baseline.
+      The rate measures WAL positions and excludes network protocol overhead.
+
+  - name: "WAL Replay Rate by Replica"
+    category: "Physical Replication"
+    family: wal_replayed_bytes_by_replica
+    chart: line
+    identity_keys: true
+    rate: true
+    reset_family: replication_sender_start
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Each line shows the advance of replay_lsn per second as reported to
+      the sender. Batched feedback can cause brief spikes. A reconnect or
+      a missing replay position breaks the measurement interval.
+
+  - name: "Physical Replication Slots"
+    category: "Physical Replication"
+    unit: slots
+    metric:
+      - name: physical_replication_slots.Total
+        color_hex: "#253752"
+      - name: physical_replication_slots.Active
+        color_hex: "#15805D"
+      - name: physical_replication_slots.Inactive
+        color_hex: "#C63D49"
+    description: >-
+      Counts active and inactive physical replication slots, including
+      temporary slots. An inactive slot can still retain WAL. Logical slots
+      are excluded.
+
+  - name: "WAL Retained by Physical Slot"
+    category: "Physical Replication"
+    family: physical_slot_retained_bytes
+    omitted_metric: retained_slots_omitted
+    chart: line
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Estimates the WAL range from restart_lsn to the local WAL position for
+      each physical slot, including inactive slots. Ranges can overlap. Lost
+      slots and slots without a restart position are omitted. Shows up to 256
+      slots with the largest ranges.
+
+  - name: "Physical Slots by WAL Status"
+    category: "Physical Replication"
+    family: physical_slots_by_wal_status
+    status_metric: physical_slot_status_availability
+    chart: line
+    unit: slots
+    precision: 0
+    description: >-
+      Counts physical slots by WAL availability. Reserved and extended slots
+      still have their WAL. Unreserved slots risk removal of needed segments.
+      Lost slots can no longer be used. Unknown covers slots with no reported
+      status. Requires PostgreSQL 13 or later.
+
+  - name: "Safe WAL Size by Physical Slot"
+    category: "Physical Replication"
+    family: physical_slot_safe_bytes
+    omitted_metric: safe_slots_omitted
+    status_metric: physical_slot_safe_status
+    chart: line
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Shows how much more WAL can be generated before each physical slot
+      risks losing required segments. Shows up to 256 slots with the smallest
+      reported headroom. Requires PostgreSQL 13 or later and a finite
+      max_slot_wal_keep_size. Lost slots and slots without a restart
+      position have no headroom measurement.
+
+  - name: "WAL Receiver Status"
+    category: "Physical Replication"
+    metric: wal_receiver_status
+    unit: "0/1"
+    color_hex: "#15805D"
+    precision: 0
+    description: >-
+      On a standby, 1 means pg_stat_wal_receiver reports a receiver.
+      A value of 0 means none is visible, which can also happen during
+      connection setup. A visible receiver may still be waiting for WAL.
+
+  - name: "Time Since Last WAL Message"
+    category: "Physical Replication"
+    family: wal_receiver_message_seconds
+    chart: line
+    convert: {from: seconds, to: auto_duration}
+    precision: 3
+    description: >-
+      Shows how long ago the local WAL receiver last received a message,
+      including keepalives. Uses the standby's local receipt timestamp.
+      A missing receiver or timestamp leaves a gap.
+
+  - name: "WAL Replay Backlog"
+    category: "Physical Replication"
+    family: wal_replay_backlog_bytes
+    chart: line
+    convert: {from: bytes, to: auto_iec}
+    precision: 2
+    description: >-
+      Shows WAL already received and flushed by streaming replication that
+      the local standby has yet to replay. The last receive position can
+      remain available after a disconnect. A gap means positions are unknown
+      or archive replay has advanced beyond the stream.
+
+  - name: "WAL Replay Pause Requested"
+    category: "Physical Replication"
+    metric: wal_replay_pause_requested
+    unit: "0/1"
+    color_hex: "#C63D49"
+    precision: 0
+    description: >-
+      On a standby, 1 means a WAL replay pause has been requested and
+      0 means no request is pending. Replay can take time to stop after
+      the request.
 
   - name: "Autovacuum Workers"
     category: "Vacuum & Analyze"
